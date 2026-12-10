@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OUTPLAYED — AI Chess Rival</title>
+  <link rel="stylesheet" href="/vendor/chessground-assets/chessground.base.css">
+  <link rel="stylesheet" href="/vendor/chessground-assets/chessground.cburnett.css">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">OUT<span>PLAYED</span></span>
+      <span class="tagline">AI Chess Rival</span>
+    </div>
+    <nav class="actions">
+      <button id="btn-new" class="btn primary">New game</button>
+      <button id="btn-resign" class="btn ghost">Resign</button>
+      <button id="btn-report" class="btn ghost">Scouting report</button>
+      <button id="btn-inspect" class="btn ghost" title="Developer inspection mode">Inspector</button>
+      <a href="/settings.html" class="btn ghost icon" title="Settings">⚙ Settings</a>
+    </nav>
+  </header>
+
+  <div id="config-banner" class="banner" hidden>
+    No inference provider is configured yet. <a href="/settings.html">Open Settings</a> to connect a model and wake up your rival.
+  </div>
+
+  <main class="arena">
+    <section class="rival-panel">
+      <div class="card rival-card">
+        <div class="avatar" id="avatar"><div class="ring"></div><div class="ring r2"></div><span>DV</span></div>
+        <div class="rival-name">GM Dante Voss</div>
+        <div class="rival-sub">Ex-elite GM · streamer · your problem now</div>
+        <div class="mood"><span class="mood-dot" id="mood-dot"></span><span id="mood">Waiting for you</span></div>
+        <div class="wave" id="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="caption" id="caption"></div>
+      </div>
+
+      <div class="card controls-card">
+        <div class="ctl-row">
+          <label for="trash">Trash talk</label>
+          <span class="trash-name" id="trash-name">Trash talker</span>
+        </div>
+        <input type="range" id="trash" min="0" max="3" step="1" value="2">
+        <div class="trash-scale"><span>Coach</span><span>Friendly</span><span>Trash</span><span>Ruthless</span></div>
+        <div class="trash-note">Changes delivery only, never the analysis.</div>
+        <div class="voice-row">
+          <button class="btn chip" id="btn-mute" title="Mute / unmute voice">🔊 Voice on</button>
+          <button class="btn chip" id="btn-stop" title="Interrupt current speech">⏹ Stop</button>
+          <button class="btn chip" id="btn-replay" title="Replay last line">↻ Replay</button>
+        </div>
+        <div class="voice-row">
+          <select id="voice-select" title="Voice"></select>
+          <select id="voice-rate" title="Speech rate">
+            <option value="0.95">0.95×</option><option value="1.05" selected>1.05×</option><option value="1.15">1.15×</option><option value="1.3">1.3×</option>
+          </select>
+        </div>
+        <div class="voice-warn" id="voice-warn" hidden></div>
+      </div>
+
+      <div class="card status-card">
+        <div class="status" id="status"><span class="dot"></span><span id="status-text">Start a new game</span></div>
+        <div class="lat" id="lat"></div>
+      </div>
+    </section>
+
+    <section class="board-panel">
+      <div class="player-strip" id="strip-top">
+        <span class="pname">Dante Voss</span><span class="pcolor" id="ai-color"></span><span class="material" id="mat-top"></span>
+      </div>
+      <div class="board-wrap">
+        <div class="evalbar" id="evalbar" title="Engine evaluation"><div class="fill" id="eval-fill"></div><span id="eval-num">0.0</span></div>
+        <div class="board-holder">
+          <div id="board" class="cg-wrap"></div>
+          <div class="toast-layer" id="toast-layer"></div>
+          <div class="gameover" id="gameover" hidden></div>
+        </div>
+      </div>
+      <div class="player-strip" id="strip-bottom">
+        <span class="pname">You</span><span class="pcolor" id="human-color"></span><span class="material" id="mat-bottom"></span>
+        <span class="last-class" id="last-class"></span>
+      </div>
+      <div class="card moves-card"><div class="moves" id="moves"></div></div>
+    </section>
+
+    <section class="talk-panel card">
+      <div class="talk-head">
+        <span>Live commentary</span>
+        <label class="lessons-toggle"><input type="checkbox" id="show-lessons" checked> lessons</label>
+      </div>
+      <div class="transcript" id="transcript">
+        <div class="empty">Press <b>New game</b>. Voss talks while he plays — you can interrupt, mute, replay, or ask him anything.</div>
+      </div>
+      <form class="ask" id="ask-form">
+        <input id="ask-input" autocomplete="off" placeholder="Ask Voss… e.g. “why not Nxe5?” or “what's your plan?”">
+        <button class="btn primary" type="submit">Ask</button>
+      </form>
+    </section>
+  </main>
+
+  <aside class="inspector" id="inspector" hidden>
+    <div class="insp-head">
+      <div>
+        <div class="insp-title">Inspector <span class="muted">· is the intelligence real?</span></div>
+        <div class="insp-sub">Everything below is recorded data: engine output, computed board facts, and the rival's decision record (written before your reply).</div>
+      </div>
+      <button class="btn ghost" id="insp-close">✕</button>
+    </div>
+    <div class="insp-nav">
+      <label>Decision <select id="insp-ply"></select></label>
+      <div class="insp-tabs" id="insp-tabs">
+        <button data-tab="decision" class="on">Decision</button>
+        <button data-tab="intent">Intent &amp; predictions</button>
+        <button data-tab="theirmove">Your move</button>
+        <button data-tab="position">Position</button>
+        <button data-tab="verify">Verification</button>
+        <button data-tab="latency">Latency</button>
+        <button data-tab="player">Player model</button>
+      </div>
+    </div>
+    <div class="insp-body" id="insp-body"></div>
+  </aside>
+
+  <dialog id="dlg-new" class="dlg">
+    <form method="dialog" id="new-form">
+      <h2>New game</h2>
+      <div class="seg" id="color-seg">
+        <label><input type="radio" name="color" value="w" checked><span>Play White</span></label>
+        <label><input type="radio" name="color" value="b"><span>Play Black</span></label>
+        <label><input type="radio" name="color" value="r"><span>Random</span></label>
+      </div>
+      <details>
+        <summary>Start from a custom position (FEN)</summary>
+        <textarea id="fen-input" rows="2" placeholder="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"></textarea>
+        <div class="hint">The side to move in the FEN decides who starts. Leave empty for the normal starting position.</div>
+      </details>
+      <div class="dlg-err" id="new-err"></div>
+      <div class="dlg-actions">
+        <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+        <button value="go" class="btn primary" id="new-go">Let's play</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-promo" class="dlg small">
+    <form method="dialog"><h2>Promote to</h2>
+      <div class="promo"><button value="q">♛</button><button value="r">♜</button><button value="b">♝</button><button value="n">♞</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-report" class="dlg wide">
+    <div class="dlg-scroll">
+      <div class="report-head"><h2>Scouting report</h2><div>
+        <button class="btn primary" id="report-gen">Generate from all games</button>
+        <button class="btn ghost" id="report-close">Close</button></div></div>
+      <div id="report-body"></div>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-review" class="dlg wide">
+    <div class="dlg-scroll">
+      <div class="report-head"><h2 id="review-title">Post-game review</h2><div>
+        <button class="btn primary" id="review-new">New game</button>
+        <button class="btn ghost" id="review-close">Close</button></div></div>
+      <div id="review-body"></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

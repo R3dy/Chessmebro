@@ -1,0 +1,97 @@
+// Builders for the data part of each prompt. Everything here is verified data.
+import { TRASH_LEVELS } from './persona.js';
+import { CLASS_LABEL } from './chess/analysis.js';
+
+const C = { w: 'White', b: 'Black' };
+export const pawns = (cp) => `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(2)}`;
+export function evalWords(cp, mate) {
+  if (mate != null && mate !== 0) return mate > 0 ? `forced mate in ${mate} for you` : `you get mated in ${-mate}`;
+  const a = Math.abs(cp);
+  const s = pawns(cp);
+  if (a < 30) return `about equal (${s})`;
+  if (a < 100) return `${cp > 0 ? 'slightly better for you' : 'slightly worse for you'} (${s})`;
+  if (a < 250) return `${cp > 0 ? 'clearly better for you' : 'clearly worse for you'} (${s})`;
+  return `${cp > 0 ? 'winning for you' : 'losing for you'} (${s})`;
+}
+
+export function movesText(rec, maxPlies = 80) {
+  const ms = rec.moves.slice(-maxPlies);
+  if (!ms.length) return '(no moves yet)';
+  return ms.map((m, i) => (m.color === 'w' || i === 0 ? m.label : m.san)).join(' ');
+}
+
+export function trashLine(level) {
+  const t = TRASH_LEVELS[level] || TRASH_LEVELS[2];
+  return `Trash-talk intensity: ${t.level} (${t.name}: ${t.desc}).`;
+}
+
+const LENGTH = { silent: 'say nothing (empty commentary)', brief: 'a few words, at most ~12', normal: '1-2 sentences', major: '2-4 sentences' };
+export const lengthGuide = (level) => LENGTH[level] || LENGTH.normal;
+
+export function recentLines(rec, n = 6) {
+  const ls = rec.transcript.filter((t) => t.speaker === 'ai' && t.text).slice(-n);
+  return ls.length ? ls.map((t) => `- "${t.text}"`).join('\n') : '(nothing yet)';
+}
+
+export function predictionText(intent, match) {
+  if (!intent) return 'No prediction recorded (this is your first decision or the game was loaded).';
+  const p = intent.predictions;
+  const list = (a) => (a?.length ? a.map((x) => `${x.move} (${x.why})`).join('; ') : 'none');
+  const lines = [
+    `Recorded at ${intent.recordedAt} right after your move ${intent.label}, before they replied:`,
+    `  likely: ${list(p.likely)}`, `  hoped for: ${list(p.hope)}`, `  worried about: ${list(p.worry)}`,
+    `  engine's expected reply: ${intent.engineExpectedReply || 'n/a'}`,
+    `  opportunities you were developing: ${(p.developing || []).join('; ') || 'none'}`,
+    `  your plan is invalidated if: ${(p.invalidated_if || []).join('; ') || 'n/a'}`,
+  ];
+  if (match) {
+    const s = {
+      concerned: 'They played the reply you were WORRIED about.',
+      hoped: 'They played the reply you HOPED for.',
+      expected: match.engineExpected && !match.likely ? 'They played the engine\'s expected reply (you did not list it yourself).' : 'They played one of the replies you EXPECTED.',
+      surprise: 'They played something you did NOT predict. Be honest about the surprise.',
+    }[match.status];
+    if (s) lines.push(`RESULT: ${s}`);
+  }
+  return lines.join('\n');
+}
+
+export function objectivesText(rec) {
+  const act = rec.objectives.filter((o) => o.status === 'active');
+  const recent = rec.objectives.filter((o) => o.status !== 'active').slice(-2);
+  if (!act.length && !recent.length) return 'No objectives recorded yet. Set 1-2 concrete ones now.';
+  const fmt = (o) => `${o.id} [${o.status}, since ${o.createdLabel}]: ${o.text}. Moves that served it: ${o.linkedMoves.join(', ') || 'none yet'}.${o.history.length ? ` Last note (${o.history.at(-1).label}): ${o.history.at(-1).note}` : ''}`;
+  return [...act.map(fmt), ...recent.map((o) => `(closed) ${fmt(o)}`)].join('\n');
+}
+
+export function humanMoveBlock(a) {
+  if (!a) return 'This is the first move of the game; there is no opponent move to assess.';
+  const lines = [];
+  lines.push(`Engine verdict: ${CLASS_LABEL[a.classification]}${a.isBest ? ' (the engine\'s top choice)' : `; their best was ${a.bestSan}`}. Evaluation from YOUR side: before their move ${evalWords(-a.bestCpHuman)}; after it ${evalWords(-a.playedCpHuman)}.`);
+  if (a.facts.length) lines.push(`What the move does: ${a.facts.join('; ')}.`);
+  if (a.changes.length) lines.push(`What changed: ${a.changes.join(' ')}`);
+  if (a.attacksNow.length) lines.push(`Their moved piece now attacks: ${a.attacksNow.join(', ')}.`);
+  if (a.humanThreat) lines.push(`Intention probe (null-move engine check): if they could move again right now, they would play ${a.humanThreat.san}${a.humanThreat.gain >= 80 ? `, which would gain about ${(a.humanThreat.gain / 100).toFixed(1)} pawns` : ' (no big threat)'}.`);
+  if (a.aiReply) lines.push(`Your best reply per engine: ${a.aiReply.san}; line ${a.aiReply.line}${a.aiReply.notes?.length ? ` (${a.aiReply.notes.join('; ')})` : ''}.`);
+  if (a.aiThreatBefore) lines.push(`Before their move you were threatening ${a.aiThreatBefore.san} (worth ~${(a.aiThreatBefore.gain / 100).toFixed(1)}). ${a.tags.some((t) => t.tag === 'missed_threat') ? 'They IGNORED it.' : a.tags.some((t) => t.tag === 'parried_threat') ? 'They dealt with it.' : ''}`);
+  const tg = a.tags.map((t) => `${t.label}: ${t.detail}`);
+  if (tg.length) lines.push(`Evidence tags recorded: ${tg.join(' | ')}`);
+  return lines.join('\n');
+}
+
+export function tendencyText(matches) {
+  if (!matches?.length) return 'No match with previously recorded tendencies.';
+  return matches.map((m) => `${m.label} — happened ${m.priorCount} time(s) before: ${m.instances.map((i) => `${i.where}: ${i.detail}`).join(' | ')}`).join('\n');
+}
+
+export function candidatesText(cands) {
+  return cands.map((c, i) => [
+    `${i + 1}. ${c.san} | eval ${c.mate != null ? (c.mate > 0 ? `mate in ${c.mate}` : `mated in ${-c.mate}`) : pawns(c.cp)} | ${c.playable ? 'PLAYABLE' : `not playable (${c.why})`}`,
+    `   Line: ${c.line}${c.materialSwing ? ` (net material ${c.materialSwing > 0 ? '+' : ''}${c.materialSwing} for you)` : ''}`,
+    c.facts.length ? `   What it does: ${c.facts.join('; ')}` : null,
+    c.notes.length ? `   Line notes: ${c.notes.join(' | ')}` : null,
+    `   Their legal replies after it: ${c.replies.join(' ')}`,
+  ].filter(Boolean).join('\n')).join('\n');
+}
+
+export { C, CLASS_LABEL };

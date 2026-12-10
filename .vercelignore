@@ -1,0 +1,6 @@
+# never upload local games, cached reports or settings (data/settings.json can hold an API key)
+data/
+playtest/
+test/
+*.log
+public/vendor/

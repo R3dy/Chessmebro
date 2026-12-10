@@ -1,0 +1,825 @@
+// Game orchestration: the decision loop, persistent strategic intent, live speech.
+import { Chess } from 'chess.js';
+import crypto from 'node:crypto';
+import { engines, scoreCp, winChances } from './engine.js';
+import * as B from './chess/board.js';
+import { computeFeatures, summarizeFeatures } from './chess/features.js';
+import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens } from './chess/motifs.js';
+import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
+import { llmJson, llmStream } from './llm/index.js';
+import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
+import { buildProfile, profileSummaryText, tendencyMatches } from './profile.js';
+import { saveGame, loadGame } from './store.js';
+import { getSettings } from './settings.js';
+import { STATELESS } from './runtime.js';
+import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs } from './verify.js';
+import * as P from './prompts.js';
+
+const live = new Map();
+const now = () => new Date().toISOString();
+const uid = () => crypto.randomBytes(4).toString('hex');
+const norm = (s) => (s || '').replace(/[+#!?]/g, '');
+
+export function getGame(id) {
+  // Stateless: the record comes with the request, so every request gets a fresh Game around it.
+  if (!STATELESS && live.has(id)) return live.get(id);
+  const rec = loadGame(id);
+  if (!rec) return null;
+  const g = new Game(rec);
+  if (!STATELESS) live.set(id, g);
+  return g;
+}
+
+export class Game {
+  constructor(rec) {
+    this.rec = rec;
+    this.chess = new Chess(rec.startFen);
+    for (const m of rec.moves) this.chess.move(m.san);
+    this.ponder = null;
+    this.busy = false;
+    this.lock = Promise.resolve();
+    this.abort = new AbortController();
+  }
+
+  static create({ humanColor = 'w', fen, trash = 2 }) {
+    const startFen = fen?.trim() || new Chess().fen();
+    const test = new Chess(startFen); // throws on invalid FEN
+    if (test.isGameOver()) throw new Error('That position is already game over.');
+    const d = new Date();
+    const id = `g_${d.toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${uid()}`;
+    const rec = {
+      id, createdAt: now(), startFen, customStart: !!fen?.trim(), humanColor, aiColor: B.other(humanColor), trash,
+      status: 'active', result: null, termination: null,
+      moves: [], humanMoves: [], decisions: [], objectives: [], objectiveCounter: 0, transcript: [], evals: [], aiThreats: [], gameTags: [], review: null, latency: [],
+    };
+    const g = new Game(rec);
+    if (!STATELESS) {
+      // local single-player server: only one live game at a time, so stop every other game's work (ponder, LLM calls)
+      for (const other of [...live.values()]) other.shutdown();
+      live.set(id, g);
+    }
+    saveGame(rec);
+    return g;
+  }
+
+  shutdown() {
+    this.abort.abort();
+    this.ponder?.promise.stop();
+    this.ponder = null;
+    if (live.get(this.rec.id) === this) live.delete(this.rec.id);
+  }
+  get fen() { return this.chess.fen(); }
+  get turnIsHuman() { return this.chess.turn() === this.rec.humanColor; }
+  save() { saveGame(this.rec); }
+
+  publicState() {
+    const r = this.rec;
+    return {
+      id: r.id, fen: this.fen, startFen: r.startFen, humanColor: r.humanColor, aiColor: r.aiColor, trash: r.trash, status: r.status, result: r.result,
+      termination: r.termination, moves: r.moves.map(({ ply, san, uci, label, by, color, fenAfter }) => ({ ply, san, uci, label, by, color, fenAfter })),
+      transcript: r.transcript, evals: r.evals, decisions: r.decisions, humanMoves: r.humanMoves, objectives: r.objectives, review: r.review,
+      turn: this.chess.turn(), rival: RIVAL, latency: r.latency,
+    };
+  }
+
+  pushMove(mv, by, fenBefore) {
+    const ply = this.rec.moves.length + 1;
+    const label = formatLine(fenBefore, [mv.san]);
+    const m = { ply, san: mv.san, uci: mv.from + mv.to + (mv.promotion || ''), color: mv.color, by, label, fenBefore, fenAfter: mv.after, at: now() };
+    this.rec.moves.push(m);
+    return m;
+  }
+
+  addTranscript(entry) {
+    const e = { id: entry.id || `t_${uid()}`, at: now(), ...entry };
+    this.rec.transcript.push(e);
+    return e;
+  }
+
+  // ---------------- speech ----------------
+  // Streams a spoken line sentence by sentence; each sentence is fact-checked before it is emitted.
+  async speak({ kind, system, prompt, ply, emit, verifyCtx, role = 'fast', t0 = Date.now() }) {
+    const id = `t_${uid()}`;
+    emit({ type: 'speech_start', id, kind, ply });
+    let buffer = '';
+    const spoken = [], removed = [], checks = [];
+    let firstSentenceMs = null;
+    const flush = (final) => {
+      const { ready, rest } = takeSentences(buffer, final);
+      buffer = rest;
+      for (const s of ready) {
+        const v = verifyText(s, verifyCtx);
+        checks.push(...v.checked);
+        if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); continue; }
+        if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
+        spoken.push(s);
+        emit({ type: 'speech_part', id, kind, ply, text: s });
+      }
+    };
+    let meta = null, error = null;
+    try {
+      const r = await llmStream(role, { system, prompt, maxTokens: 1200 }, {
+        signal: this.abort.signal,
+        onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
+      });
+      meta = r.meta;
+      flush(true);
+    } catch (e) { error = e.message; }
+    if (this.abort.signal.aborted) return null;
+    const text = spoken.join(' ').trim();
+    const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed }, meta }) : null;
+    emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed }, meta, firstSentenceMs, error });
+    return { id, text, meta, firstSentenceMs, error, entry };
+  }
+
+  emitLine({ kind, text, ply, emit, verification, meta }) {
+    if (!text) return null;
+    const e = this.addTranscript({ speaker: 'ai', kind, ply, text, verification, meta });
+    emit({ type: 'speech_start', id: e.id, kind, ply });
+    for (const s of splitSentences(text)) emit({ type: 'speech_part', id: e.id, kind, ply, text: s });
+    emit({ type: 'speech_end', id: e.id, kind, ply, text, verification, meta });
+    return e;
+  }
+
+  // ---------------- game start ----------------
+  async start(emit) {
+    const profile = buildProfile();
+    const prev = profile.games.filter((g) => g.gameId !== this.rec.id);
+    const prompt = [
+      `You play ${P.C[this.rec.aiColor]}; your opponent plays ${P.C[this.rec.humanColor]}.${this.rec.customStart ? ` The game starts from a custom position (FEN ${this.rec.startFen}).` : ''}`,
+      P.trashLine(this.rec.trash),
+      `This is game number ${prev.length + 1} you have recorded against this player.`,
+      '## PLAYER HISTORY (recorded evidence)',
+      profileSummaryText(profile, this.rec.id),
+    ].join('\n');
+    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(prompt) } });
+    if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit, { reactionP: intro }));
+    else this.startPonder();
+    await intro;
+    this.save();
+  }
+
+  // ---------------- engine helpers ----------------
+  startPonder() {
+    // Stateless deployments get no CPU between requests, so there is nothing to ponder with.
+    if (STATELESS || this.rec.status !== 'active' || !this.turnIsHuman) return;
+    const fen = this.fen;
+    this.ponder = { fen, promise: engines.main.analyze(fen, { multipv: 3, movetime: 90_000 }) };
+  }
+  async stopPonder(fen) {
+    const p = this.ponder;
+    this.ponder = null;
+    if (p && p.fen === fen) {
+      p.promise.stop();
+      const r = await p.promise;
+      if (r && r.lines.length && r.depth >= 8) return r;
+    } else p?.promise.stop();
+    return engines.helper.analyze(fen, { multipv: 3, movetime: 600 });
+  }
+
+  // ---------------- human move ----------------
+  // Game actions run one at a time: a reply that arrives while Voss is finishing his turn waits.
+  exclusive(fn) {
+    const run = this.lock.then(async () => {
+      this.busy = true;
+      try { return await fn(); } finally { this.busy = false; }
+    });
+    this.lock = run.catch(() => {});
+    return run;
+  }
+
+  humanMove(args, emit) { return this.exclusive(() => this.playHumanMove(args, emit)); }
+
+  async playHumanMove({ from, to, promotion }, emit) {
+    if (this.rec.status !== 'active') throw new Error('Game is over.');
+    if (!this.turnIsHuman) throw new Error('Not your turn.');
+    const lastMove = this.rec.moves.at(-1);
+    if (lastMove?.by === 'ai' && !this.rec.decisions.some((d) => d.ply === lastMove.ply)) throw new Error('Voss has not recorded his plan for his last move.');
+    const t0 = Date.now();
+    const lat = { ply: null, receivedAt: t0 };
+    try {
+      const fenBefore = this.fen;
+      const piece = this.chess.get(from);
+      const needsPromo = piece?.type === 'p' && (to[1] === '8' || to[1] === '1');
+      let mv;
+      try { mv = this.chess.move({ from, to, ...(needsPromo ? { promotion: promotion || 'q' } : {}) }); } catch { throw new Error('Illegal move.'); }
+      const m = this.pushMove(mv, 'human', fenBefore);
+      lat.ply = m.ply;
+      emit({ type: 'move', by: 'human', san: m.san, uci: m.uci, label: m.label, ply: m.ply, fen: this.fen });
+      const fenAfter = this.fen;
+      const over = this.chess.isGameOver();
+      const settings = getSettings();
+
+      // 1) engine: ponder result for the position they moved from; quick look + intention probe after it
+      const ponderP = this.stopPonder(fenBefore);
+      const mainP = over ? null : engines.main.analyze(fenAfter, { multipv: 4, movetime: settings.engineMs });
+      const quickP = over ? null : engines.helper.analyze(fenAfter, { multipv: 1, movetime: 300 });
+      const threatFen = over ? null : B.nullMoveFen(fenAfter);
+      const threatP = threatFen ? engines.helper.analyze(threatFen, { multipv: 1, movetime: 250 }) : null;
+      const [ponder, quick, threat] = await Promise.all([ponderP, quickP, threatP]);
+      lat.engineQuickMs = Date.now() - t0;
+
+      const a = this.analyseHumanMove({ mv, m, fenBefore, fenAfter, ponder, quick, threat, over });
+      lat.analysisMs = Date.now() - t0;
+      emit({ type: 'analysis', ply: m.ply, analysis: publicAnalysis(a), ms: lat.analysisMs });
+
+      // 2) immediate spoken reaction (runs while the deliberation is prepared)
+      const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
+        : this.speak({ kind: 'reaction', system: SYSTEM.react, prompt: this.reactionPrompt(a), ply: m.ply, emit, t0,
+          verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec),
+            past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
+
+      if (over) {
+        this.rec.humanMoves.push(a);
+        const r = await reactionP;
+        lat.reactionFirstSentenceMs = r?.firstSentenceMs;
+        this.rec.latency.push(lat);
+        await this.finishGame(emit);
+        return;
+      }
+
+      // 3) deep search → refine the verdict → deliberate
+      const main = await mainP;
+      lat.engineMainMs = Date.now() - t0;
+      this.refineHumanMove(a, main);
+      this.rec.humanMoves.push(a);
+      emit({ type: 'analysis', ply: m.ply, analysis: publicAnalysis(a), final: true });
+      this.save();
+      const res = await this.aiTurn(emit, { humanAnalysis: a, main, t0, reactionP });
+      const r = await reactionP;
+      Object.assign(lat, { reactionFirstSentenceMs: r?.firstSentenceMs, reactionTtftMs: r?.meta?.ttftMs, reactionTotalMs: r?.meta?.totalMs, ...(res?.lat || {}) });
+      this.rec.latency.push(lat);
+      emit({ type: 'latency', latency: lat });
+      this.save();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  analyseHumanMove({ mv, m, fenBefore, fenAfter, ponder, quick, threat, over }) {
+    const human = this.rec.humanColor;
+    const fb = computeFeatures(fenBefore), fa = computeFeatures(fenAfter);
+    const moveInfo = analyzeMove(fenBefore, mv.san);
+    const lines = ponder?.lines || [];
+    const best = lines[0];
+    const inPonder = lines.find((l) => l.pv[0] === m.uci);
+    let bestCp = best ? scoreCp(best.score) : 0;
+    let playedCp;
+    if (this.chess.isCheckmate()) playedCp = 10000;
+    else if (over) playedCp = 0;
+    else if (inPonder) playedCp = scoreCp(inPonder.score);
+    else playedCp = quick?.lines[0] ? -scoreCp(quick.lines[0].score) : bestCp;
+    if (this.chess.isCheckmate()) bestCp = 10000;
+    const isBest = best?.pv[0] === m.uci || this.chess.isCheckmate();
+    const second = lines[1];
+    const bestSan = best ? uciLineToSan(fenBefore, best.pv, 1)[0] : m.san;
+    const bestLineSans = best ? uciLineToSan(fenBefore, best.pv, 8) : [];
+    const bestMove = bestSan ? analyzeMove(fenBefore, bestSan) : null;
+    const isRecapture = !!mv.captured && this.rec.moves.length >= 2 && this.rec.moves.at(-2).uci.slice(2, 4) === mv.to;
+    const cls = classifyMove({ bestCp, playedCp, isBest, secondCp: second ? scoreCp(second.score) : null, isRecapture,
+      isSacrifice: moveInfo.movedPieceHangs || (mv.captured && B.VALUES[mv.captured] < B.VALUES[mv.piece] && moveInfo.moverLoss > 0) });
+
+    // the opponent's (my) refutation / best reply
+    let aiReplyLine = null;
+    if (inPonder && inPonder.pv.length > 1) aiReplyLine = inPonder.pv.slice(1);
+    else if (quick?.lines[0]) aiReplyLine = quick.lines[0].pv;
+    const aiReply = aiReplyLine && !over ? this.describeReply(fenAfter, aiReplyLine) : null;
+
+    // what they might be up to: null-move probe
+    let humanThreat = null;
+    if (threat?.lines[0]) {
+      const sans = uciLineToSan(B.nullMoveFen(fenAfter), threat.lines[0].pv, 4);
+      const gain = scoreCp(threat.lines[0].score) - playedCp; // human POV both
+      humanThreat = { san: sans[0], sans, gain: Math.round(gain), line: formatLine(B.nullMoveFen(fenAfter), sans) };
+    }
+    const aiThreatBefore = this.rec.aiThreats.find((t) => t.ply === m.ply - 1) || null;
+    const lastIntent = [...this.rec.decisions].reverse().find((d) => d.ply === m.ply - 1)?.intent || null;
+    const prediction = matchPrediction(lastIntent, m.san);
+    const humanFullmove = Number(m.label.match(/^(\d+)/)[1]);
+    const pieceAlreadyMoved = this.rec.moves.slice(0, -1).some((x) => x.color === human && x.uci.slice(2, 4) === mv.from);
+    const castled = !!fa.king[human]?.castled;
+    const allowsForcedMate = !over && quick?.lines[0]?.score.mate > 0;
+    const ctx = {
+      move: { ...moveInfo, piece: mv.piece, captured: mv.captured }, cls, bestCp, playedCp, bestSan, isBest,
+      bestIsForcing: !!bestMove && (bestMove.captured || bestMove.tags.includes('check')), aiReply, aiThreatBefore,
+      phase: fb.phase, humanFullmove, pawnsBefore: fb.pawns[human], pawnsAfter: fa.pawns[human], undevelopedAfter: fa.undeveloped[human],
+      castled, label: m.label, pieceAlreadyMoved, allowsForcedMate, checkDevelopmentMilestone: true,
+    };
+    const tags = tagHumanMove(ctx);
+    const profile = buildProfile();
+    const keepCtx = (obj) => Object.defineProperty(obj, '_ctx', { value: ctx, enumerable: false });
+    const tendency = tendencyMatches(profile, tags, this.rec.id, m.ply);
+    const evalSwing = playedCp - (this.rec.evals.at(-1)?.cpHuman ?? 0);
+    const objectiveEvents = this.rec.objectives.filter((o) => o.status === 'active').length && (prediction.status === 'concerned' || prediction.status === 'surprise') ? 1 : 0;
+    const sig = significance({ cls, move: moveInfo, prediction, tendency: tendency.length > 0, evalSwing, ply: m.ply, objectiveEvents, phaseChange: fb.phase !== fa.phase });
+    this.rec.evals.push({ ply: m.ply, cpWhite: human === 'w' ? playedCp : -playedCp, cpHuman: playedCp });
+    return keepCtx({
+      ply: m.ply, at: now(), san: m.san, uci: m.uci, label: m.label, fenBefore, fenAfter, phase: fb.phase,
+      classification: cls.classification, cpLoss: cls.cpLoss, wcLoss: cls.wcLoss, isBest,
+      bestSan, bestLine: formatLine(fenBefore, bestLineSans), bestLineSans, bestCpHuman: bestCp, playedCpHuman: playedCp,
+      ponderDepth: ponder?.depth || 0, facts: moveInfo.facts, moveTags: moveInfo.tags, attacksNow: moveInfo.attacksNow,
+      changes: diffFeatures(fb, fa, human), humanThreat, aiReply, aiThreatBefore, prediction, tags, tendency, significance: sig,
+      featuresAfter: summarizeFeatures(fa),
+    });
+  }
+
+  describeReply(fen, pv) {
+    const sans = uciLineToSan(fen, pv, 6);
+    if (!sans.length) return null;
+    const first = analyzeMove(fen, sans[0]);
+    const desc = describeLine(fen, sans, 6);
+    const before = B.parseFen(fen).board;
+    const capSq = first.captured ? B.idx(first.to) : -1;
+    const capturedWasHanging = capSq >= 0 ? B.hangingPieces(before, B.other(first.color)).some((h) => h.square === first.to) || desc.materialSwing > 0 : false;
+    return { san: sans[0], uci: first.uci, to: first.to, sans, line: desc.text, notes: desc.notes, motifs: first.tags,
+      capturedValue: first.captured ? B.VALUES[first.captured] : 0, capturedName: first.captured ? B.NAMES[first.captured] : null,
+      captureSquare: first.captured ? first.to : null, capturedWasHanging, materialSwing: desc.materialSwing };
+  }
+
+  // Re-grade with the deep search (same position, more depth) and recompute evidence.
+  refineHumanMove(a, main) {
+    if (!main?.lines[0]) return;
+    const playedCp = -scoreCp(main.lines[0].score);
+    if (a.isBest) return;
+    const cls = classifyMove({ bestCp: a.bestCpHuman, playedCp, isBest: false, secondCp: null });
+    a.playedCpHuman = playedCp;
+    a.classification = cls.classification; a.cpLoss = cls.cpLoss; a.wcLoss = cls.wcLoss;
+    const ev = this.rec.evals.find((e) => e.ply === a.ply);
+    if (ev) { ev.cpHuman = playedCp; ev.cpWhite = this.rec.humanColor === 'w' ? playedCp : -playedCp; }
+    a.aiReply = this.describeReply(a.fenAfter, main.lines[0].pv) || a.aiReply;
+    if (a._ctx) {
+      a.tags = tagHumanMove({ ...a._ctx, cls, playedCp, aiReply: a.aiReply, allowsForcedMate: main.lines[0].score.mate > 0 });
+      a.tendency = tendencyMatches(buildProfile(), a.tags, this.rec.id, a.ply);
+    }
+  }
+
+  reactionPrompt(a) {
+    const r = this.rec;
+    return [
+      '## SITUATION',
+      `You are ${P.C[r.aiColor]}. Your opponent (${P.C[r.humanColor]}) just played ${a.label}. Moves so far: ${P.movesText(r)}`,
+      P.trashLine(r.trash),
+      `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}.`,
+      '## VERIFIED FACTS ABOUT THEIR MOVE',
+      P.humanMoveBlock(a),
+      '## YOUR PREDICTION RECORD',
+      P.predictionText([...r.decisions].reverse().find((d) => d.ply === a.ply - 1)?.intent, a.prediction),
+      '## RECORDED TENDENCIES (previous games / earlier this game)',
+      P.tendencyText(a.tendency),
+      '## WHAT YOU SAID RECENTLY (do not repeat yourself)',
+      P.recentLines(r),
+    ].join('\n');
+  }
+
+  // ---------------- AI move ----------------
+  buildCandidates(fen, lines) {
+    const out = lines.filter((l) => l.pv?.length).map((l) => {
+      const sans = uciLineToSan(fen, l.pv, 10);
+      const san = sans[0];
+      const desc = describeLine(fen, sans, 8);
+      const info = analyzeMove(fen, san);
+      const c = new Chess(fen); c.move(san);
+      return { san, uci: l.pv[0], cp: scoreCp(l.score), mate: l.score.mate, depth: l.depth, sans, line: desc.text, notes: desc.notes,
+        materialSwing: desc.materialSwing, facts: info.facts, tags: info.tags, replies: c.moves(), expectedReply: sans[1] || null };
+    });
+    if (!out.length) return out;
+    const best = out[0];
+    for (const c of out) {
+      if (best.mate != null && best.mate > 0) { c.playable = c.mate != null && c.mate > 0; c.why = c.playable ? '' : 'misses the forced mate'; continue; }
+      const gap = winChances(best.cp) - winChances(c.cp);
+      c.playable = c === best || gap <= 0.035 || (best.cp >= 400 && c.cp >= 400 && best.cp - c.cp <= 150);
+      c.why = c.playable ? '' : `${((best.cp - c.cp) / 100).toFixed(2)} pawns worse than ${best.san}`;
+    }
+    return out;
+  }
+
+  async aiTurn(emit, { humanAnalysis = null, main = null, t0 = Date.now(), reactionP = null } = {}) {
+    const r = this.rec;
+    const fen = this.fen;
+    const lat = {};
+    emit({ type: 'thinking', stage: 'engine' });
+    if (!main) main = await engines.main.analyze(fen, { multipv: 4, movetime: getSettings().engineMs });
+    if (this.abort.signal.aborted) return null;
+    const cands = this.buildCandidates(fen, main.lines);
+    if (!cands.length) return null;
+    const best = cands[0];
+
+    // A grandmaster resigns lost positions.
+    const prevAi = [...r.decisions].reverse()[0];
+    if (best.cp <= -900 && (prevAi?.evalCp ?? 0) <= -900 && r.moves.length > 20) return this.aiResign(emit);
+
+    const feats = computeFeatures(fen);
+    const profile = buildProfile();
+    const lastIntent = prevAi?.intent || null;
+    const sig = humanAnalysis?.significance || { level: r.moves.length === 0 ? 'brief' : 'normal', why: ['your move'] };
+    const prompt = [
+      '## GAME',
+      `You play ${P.C[r.aiColor]}; your opponent plays ${P.C[r.humanColor]}. You are to move (move ${new Chess(fen).moveNumber()}). Phase: ${feats.phase}.`,
+      r.customStart ? `The game started from a custom position: ${r.startFen}` : null,
+      `Moves so far: ${P.movesText(r)}`,
+      P.trashLine(r.trash),
+      `Commentary significance for this move: ${sig.level} (${(sig.why || []).join(', ') || 'routine'}). Length: ${P.lengthGuide(sig.level)}. Even when the reaction was silent you may say something short if your own move is notable.`,
+      humanAnalysis && sig.level !== 'silent'
+        ? 'A separate spoken reaction to their move is being delivered right now. Your commentary is only about your own move and plan.'
+        : humanAnalysis ? 'No reaction to their move was spoken (routine move); your commentary may acknowledge it in a few words.' : null,
+      `Lessons already taught this game: ${r.decisions.filter((x) => x.lesson?.teach).map((x) => `"${x.lesson.concept}" (${x.label})`).join('; ') || 'none'}.`,
+      humanAnalysis ? `## THEIR LAST MOVE: ${humanAnalysis.label}` : '## OPENING MOVE',
+      P.humanMoveBlock(humanAnalysis),
+      '## YOUR RECORDED INTENT FROM YOUR PREVIOUS TURN',
+      P.predictionText(lastIntent, humanAnalysis?.prediction),
+      '## YOUR OBJECTIVES (your own records; ids are stable)',
+      P.objectivesText(r),
+      '## POSITION FACTS (computed from the board)',
+      summarizeFeatures(feats).map((l) => `- ${l}`).join('\n'),
+      `## CANDIDATE MOVES (engine-verified, depth ${main.depth}; eval from YOUR side)`,
+      P.candidatesText(cands),
+      '## OPPONENT PROFILE (recorded evidence)',
+      profileSummaryText(profile, r.id),
+      humanAnalysis ? `Tendency match for their last move:\n${P.tendencyText(humanAnalysis.tendency)}` : null,
+      '## WHAT YOU SAID RECENTLY (do not repeat)',
+      P.recentLines(r),
+      'Return the JSON decision record. Objective ids: reuse existing ids exactly; use "new" for a new objective.',
+    ].filter(Boolean).join('\n');
+
+    emit({ type: 'thinking', stage: 'llm' });
+    const tl = Date.now();
+    const fenBefore = fen;
+    const issues = [];
+    let out = null, err = null, early = null, m = null, decision = null;
+    // speech order: the reaction to their move first, then the commentary on mine
+    let reactionDone = !reactionP;
+    const reactionGate = (reactionP || Promise.resolve()).then(() => { reactionDone = true; });
+
+    // The move is revealed as soon as the streamed decision names a playable candidate.
+    const playMove = (pick, how) => {
+      const mv = this.chess.move(pick.san);
+      m = this.pushMove(mv, 'ai', fenBefore);
+      lat.aiMoveMs = Date.now() - t0;
+      lat.moveRevealedBy = how;
+      emit({ type: 'move', by: 'ai', san: m.san, uci: m.uci, label: m.label, ply: m.ply, fen: this.fen, ms: lat.aiMoveMs, intentPending: true });
+    };
+
+    // Persist the decision record (objectives + predictions). With streaming this happens as soon as the
+    // JSON reaches the lesson field, i.e. before the commentary is finished and before any reply is accepted.
+    const recordDecision = (dd, chosen) => {
+      const replyChess = new Chess(this.fen);
+      const replies = replyChess.moves();
+      const legalReplies = new Set(replies.map(norm));
+      const cleanPred = (arr, kind) => (arr || []).filter((p) => {
+        const ok = legalReplies.has(norm(p.move));
+        if (!ok) issues.push(`dropped ${kind} prediction "${p.move}" (not a legal reply)`);
+        return ok;
+      }).map((p) => ({ move: replies.find((x) => norm(x) === norm(p.move)), why: p.why }));
+      const predictions = dd?.predictions ? {
+        likely: cleanPred(dd.predictions.likely, 'likely'), hope: cleanPred(dd.predictions.hope, 'hope'), worry: cleanPred(dd.predictions.worry, 'worry'),
+        developing: dd.predictions.developing || [], invalidated_if: dd.predictions.invalidated_if || [],
+      } : { likely: chosen.expectedReply ? [{ move: chosen.expectedReply, why: 'engine expectation' }] : [], hope: [], worry: [], developing: [], invalidated_if: [] };
+      if (dd) this.updateObjectives(dd.objectives || [], m);
+      const intent = {
+        recordedAt: now(), ply: m.ply, label: m.label, fenAfter: this.fen,
+        objectives: r.objectives.filter((o) => o.status === 'active').map((o) => ({ id: o.id, text: o.text })),
+        predictions, engineExpectedReply: chosen.expectedReply,
+      };
+      decision = {
+        ply: m.ply, at: now(), label: m.label, san: m.san, fenBefore, evalCp: chosen.cp, evalMate: chosen.mate ?? null, engineDepth: main.depth,
+        engineBest: best.san, deviatedFromEngine: chosen.san !== best.san,
+        candidates: cands.map((c) => ({ san: c.san, cp: c.cp, mate: c.mate ?? null, playable: c.playable, why: c.why, line: c.line, notes: c.notes, facts: c.facts,
+          llm: dd?.candidates?.find((x) => norm(x.move) === norm(c.san)) || null })),
+        llmCandidatesOutsideList: (dd?.candidates || []).filter((x) => !cands.some((c) => norm(c.san) === norm(x.move))).map((x) => x.move),
+        assessment: dd?.assessment || null, keyCharacteristics: dd?.key_characteristics || [], rationale: dd?.rationale || '(engine fallback)',
+        lesson: null, commentary: '', intent, issues, verification: [], featureSummary: summarizeFeatures(feats),
+        llmMeta: null, error: null, complete: false,
+      };
+      r.decisions.push(decision);
+      r.evals.push({ ply: m.ply, cpWhite: r.aiColor === 'w' ? chosen.cp : -chosen.cp, cpHuman: -chosen.cp });
+      this.save();
+      lat.intentMs = Date.now() - t0;
+      emit({ type: 'decision', decision });
+    };
+
+    // Streamed commentary: each sentence is fact-checked before it is spoken.
+    const past = pastRefs(profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
+    const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past });
+    const talk = { id: `t_${uid()}`, raw: '', buf: '', queue: [], spoken: [], removed: [], checks: [], started: false, max: sig.level === 'silent' ? 1 : 12 };
+    const sayQueued = () => {
+      if (!reactionDone || !m) return;
+      while (talk.queue.length) {
+        const text = talk.queue.shift();
+        if (!talk.started) { talk.started = true; lat.commentaryFirstMs = Date.now() - t0; emit({ type: 'speech_start', id: talk.id, kind: 'move', ply: m.ply }); }
+        emit({ type: 'speech_part', id: talk.id, kind: 'move', ply: m.ply, text });
+      }
+    };
+    reactionGate.then(sayQueued);
+    const feedCommentary = (text, final) => {
+      if (text.length > talk.raw.length && text.startsWith(talk.raw)) { talk.buf += text.slice(talk.raw.length); talk.raw = text; }
+      const { ready, rest } = takeSentences(talk.buf, final);
+      talk.buf = rest;
+      for (const sentence of ready) {
+        if (talk.spoken.length >= talk.max) break;
+        const v = verifyText(sentence, verifyCtx());
+        talk.checks.push(...v.checked);
+        if (!v.ok) { talk.removed.push({ sentence, bad: v.bad }); continue; }
+        talk.spoken.push(sentence);
+        talk.queue.push(sentence);
+      }
+      sayQueued();
+    };
+
+    const onPartial = (acc) => {
+      if (!early && !m) {
+        const mm = acc.match(/"chosen_move"\s*:\s*"([^"]+)"/);
+        if (mm) {
+          const pick = cands.find((c) => norm(c.san) === norm(mm[1]));
+          if (pick?.playable) { early = pick; playMove(pick, 'stream'); } else early = 'invalid';
+        }
+      }
+      if (!m || early === 'invalid') return;
+      if (!decision) {
+        const k = acc.search(/"lesson"\s*:/);
+        if (k < 0) return;
+        let dd = null;
+        try { dd = JSON.parse(acc.slice(0, k).replace(/,\s*$/, '') + '}'); } catch { return; }
+        if (!validRecordPrefix(dd)) return; // e.g. a malformed first attempt: wait for the final record
+        recordDecision(dd, early);
+      }
+      const c = partialJsonString(acc, 'commentary');
+      if (c) feedCommentary(c.text, false);
+    };
+    try {
+      out = await llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000 }, { signal: this.abort.signal, onPartial });
+    } catch (e) { err = e.message; }
+    if (this.abort.signal.aborted) return null;
+    lat.deliberationMs = Date.now() - tl;
+
+    // ---- validate the decision against verified facts ----
+    const d = out?.data || null;
+    let chosen = best;
+    if (d) {
+      const pick = cands.find((c) => norm(c.san) === norm(d.chosen_move));
+      if (!pick) issues.push(`chosen move "${d.chosen_move}" is not an engine-verified candidate; engine best used`);
+      else if (!pick.playable) issues.push(`chosen move ${pick.san} is outside the playable tolerance (${pick.why}); engine best used`);
+      else chosen = pick;
+    } else issues.push(`LLM unavailable (${err}); engine best move played without commentary`);
+    if (m && early && early !== 'invalid') {
+      if (chosen !== early) issues.push(`move ${early.san} was revealed from the streamed decision; final record differs`);
+      chosen = early;
+    } else if (!m) playMove(chosen, d ? 'final' : 'fallback');
+    if (!decision) { recordDecision(d, chosen); lat.recordedBy = 'final'; } else lat.recordedBy = 'stream';
+
+    // finish the commentary (the whole text when the provider did not stream)
+    const full = (d?.commentary || '').trim();
+    feedCommentary(full.startsWith(talk.raw) ? full : talk.raw, true);
+    await reactionGate;
+    sayQueued();
+    const commentary = talk.spoken.join(' ');
+    if (talk.removed.length) issues.push(`withheld ${talk.removed.length} commentary sentence(s) with unverifiable moves: ${talk.removed.map((x) => x.bad.join(',')).join('; ')}`);
+    Object.assign(decision, { lesson: d?.lesson || null, commentary, verification: talk.checks, llmMeta: out?.meta || null, error: err, complete: true });
+    if (talk.started) {
+      const verification = { checks: talk.checks, removed: talk.removed };
+      this.addTranscript({ id: talk.id, speaker: 'ai', kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
+      emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
+    }
+    if (d?.lesson?.teach) r.transcript.push({ id: `t_${uid()}`, at: now(), speaker: 'system', kind: 'lesson', ply: m.ply, text: `${d.lesson.concept}: ${d.lesson.takeaway}`, category: d.lesson.category });
+    this.save();
+    emit({ type: 'decision', decision });
+
+    if (this.chess.isGameOver()) { await this.finishGame(emit); return { lat }; }
+    // what am I threatening now? (used later to detect missed threats) + start pondering their reply
+    const nf = B.nullMoveFen(this.fen);
+    if (nf) {
+      const probe = engines.helper.analyze(nf, { multipv: 1, movetime: 300 }).then((t) => {
+        if (!t?.lines[0]) return;
+        const sans = uciLineToSan(nf, t.lines[0].pv, 4);
+        const gain = scoreCp(t.lines[0].score) - chosen.cp;
+        r.aiThreats.push({ ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans) });
+        decision.threat = r.aiThreats.at(-1);
+        this.save();
+        emit({ type: 'threat', ply: m.ply, threat: decision.threat });
+      }).catch((e) => console.warn('[threat probe]', e.message));
+      // stateless: the record goes back to the browser when this request ends, so finish the probe first
+      if (STATELESS) await probe;
+    }
+    this.startPonder();
+    return { lat };
+  }
+
+  updateObjectives(list, m) {
+    const r = this.rec;
+    for (const o of list) {
+      const ex = r.objectives.find((x) => x.id === o.id);
+      if (!ex || o.status === 'new') {
+        if (o.status === 'abandoned' || o.status === 'achieved') continue;
+        if (r.objectives.filter((x) => x.status === 'active').length >= 3) continue;
+        r.objectiveCounter += 1;
+        r.objectives.push({ id: `O${r.objectiveCounter}`, text: o.text, createdPly: m.ply, createdLabel: m.label, status: 'active',
+          history: [{ ply: m.ply, label: m.label, status: 'new', note: o.note }], linkedMoves: o.served_by_this_move ? [m.label] : [] });
+        continue;
+      }
+      if (ex.status !== 'active') continue;
+      ex.history.push({ ply: m.ply, label: m.label, status: o.status, note: o.note });
+      if (o.status === 'adjusted' && o.text) ex.text = o.text;
+      if (o.served_by_this_move && !ex.linkedMoves.includes(m.label)) ex.linkedMoves.push(m.label);
+      if (o.status === 'achieved' || o.status === 'abandoned') { ex.status = o.status; ex.closedLabel = m.label; }
+    }
+  }
+
+  async aiResign(emit) {
+    const r = this.rec;
+    r.status = 'over'; r.termination = 'resignation (AI)'; r.result = r.aiColor === 'w' ? '0-1' : '1-0';
+    this.save();
+    emit({ type: 'game_over', result: r.result, termination: r.termination, winner: r.humanColor });
+    const good = r.humanMoves.filter((h) => ['great', 'brilliant', 'best'].includes(h.classification) && h.tags.some((t) => t.polarity > 0)).slice(-3);
+    await this.speak({ kind: 'resign', system: SYSTEM.resign, ply: r.moves.length, emit,
+      prompt: `${P.trashLine(r.trash)}\nMoves: ${P.movesText(r)}\nTheir best moments (records): ${good.map((h) => `${h.label} (${h.tags.map((t) => t.detail).join('; ')})`).join(' | ') || 'they outplayed you steadily'}`,
+      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r) } });
+    await this.review(emit);
+    return null;
+  }
+
+  // ---------------- end of game ----------------
+  resign(emit) { return this.exclusive(() => this.playResign(emit)); }
+
+  async playResign(emit) {
+    if (this.rec.status !== 'active') throw new Error('Game is already over.');
+    this.ponder?.promise.stop(); this.ponder = null;
+    const r = this.rec;
+    r.status = 'over'; r.termination = 'resignation'; r.result = r.humanColor === 'w' ? '0-1' : '1-0';
+    await this.finishGame(emit, true);
+  }
+
+  async finishGame(emit, resigned = false) {
+    const r = this.rec;
+    const c = this.chess;
+    if (!resigned) {
+      r.status = 'over';
+      if (c.isCheckmate()) { r.result = c.turn() === 'w' ? '0-1' : '1-0'; r.termination = 'checkmate'; }
+      else if (c.isStalemate()) { r.result = '1/2-1/2'; r.termination = 'stalemate'; }
+      else if (c.isThreefoldRepetition()) { r.result = '1/2-1/2'; r.termination = 'threefold repetition'; }
+      else if (c.isInsufficientMaterial()) { r.result = '1/2-1/2'; r.termination = 'insufficient material'; }
+      else if (c.isDraw()) { r.result = '1/2-1/2'; r.termination = '50-move rule'; }
+    }
+    this.ponder?.promise.stop(); this.ponder = null;
+    // conversion evidence (game level)
+    const hm = r.humanMoves;
+    const humanWon = (r.result === '1-0' && r.humanColor === 'w') || (r.result === '0-1' && r.humanColor === 'b');
+    let peak = null;
+    for (const h of hm) if (!peak || h.playedCpHuman > peak.playedCpHuman) peak = h;
+    if (peak && peak.playedCpHuman >= 300) {
+      if (humanWon) r.gameTags.push({ ...pickMove(peak), tag: 'converted_advantage', detail: `Reached ${(peak.playedCpHuman / 100).toFixed(1)} after ${peak.label} and converted the win` });
+      else {
+        const after = hm.filter((h) => h.ply > peak.ply).sort((a, b) => b.cpLoss - a.cpLoss)[0] || peak;
+        r.gameTags.push({ ...pickMove(after), tag: 'conversion_failure', detail: `Was winning (${(peak.playedCpHuman / 100).toFixed(1)} after ${peak.label}) but did not win; biggest slip ${after.label}` });
+      }
+    }
+    this.save();
+    emit({ type: 'game_over', result: r.result, termination: r.termination, winner: r.result === '1/2-1/2' ? null : humanWon ? r.humanColor : r.aiColor });
+    await this.speak({ kind: 'gameover', system: SYSTEM.gameover, ply: r.moves.length, emit,
+      prompt: `${P.trashLine(r.trash)}\nYou played ${P.C[r.aiColor]}. Result: ${r.result} by ${r.termination}${resigned ? ' (your opponent resigned)' : ''}. ${humanWon ? 'You LOST.' : r.result === '1/2-1/2' ? 'Draw.' : 'You WON.'}\nMoves: ${P.movesText(r)}\nFinal position facts:\n${summarizeFeatures(computeFeatures(this.fen)).join('\n')}`,
+      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r) } });
+    await this.review(emit);
+  }
+
+  async review(emit) {
+    const r = this.rec;
+    emit({ type: 'thinking', stage: 'review' });
+    const hm = r.humanMoves;
+    const worst = [...hm].sort((a, b) => b.cpLoss - a.cpLoss).slice(0, 4).filter((h) => h.cpLoss >= 50);
+    const bestOnes = hm.filter((h) => h.tags.some((t) => t.polarity > 0)).slice(0, 5);
+    const fmt = (h) => `ply ${h.ply} ${h.label}: ${CLASS_LABEL[h.classification]}, cp loss ${h.cpLoss}${h.isBest ? '' : `, engine preferred ${h.bestSan} (${h.bestLine})`}. Tags: ${h.tags.map((t) => `${t.label} — ${t.detail}`).join(' | ') || 'none'}`;
+    const lessons = r.decisions.filter((d) => d.lesson?.teach).map((d) => `ply ${d.ply}: ${d.lesson.concept} — ${d.lesson.takeaway}`);
+    const evals = r.evals.filter((_, i) => i % 4 === 3 || i === r.evals.length - 1).map((e) => `ply ${e.ply}: ${P.pawns(e.cpWhite)} (White's view)`).join(', ');
+    const profile = buildProfile();
+    const prompt = [
+      `You played ${P.C[r.aiColor]}. Result: ${r.result} (${r.termination}). ${P.trashLine(r.trash)}`,
+      `Moves: ${P.movesText(r, 200)}`,
+      `Evaluation trajectory: ${evals || 'n/a'}`,
+      '## THEIR MOST COSTLY MOVES', worst.map(fmt).join('\n') || 'none above 50 cp',
+      '## THEIR BEST MOMENTS', bestOnes.map(fmt).join('\n') || 'none tagged',
+      '## GAME-LEVEL EVIDENCE', r.gameTags.map((t) => `${t.tag}: ${t.detail}`).join('\n') || 'none',
+      '## LESSONS YOU TAUGHT DURING THE GAME', lessons.join('\n') || 'none',
+      '## PLAYER HISTORY ACROSS GAMES', profileSummaryText(profile, r.id),
+      `Valid ply numbers: 1-${r.moves.length}. Their moves are on plies: ${hm.map((h) => h.ply).join(', ')}.`,
+    ].join('\n');
+    let out, err;
+    try { out = await llmJson('deep', { system: SYSTEM.review, prompt, schema: REVIEW_SCHEMA, maxTokens: 6000 }, { signal: this.abort.signal }); } catch (e) { err = e.message; }
+    if (this.abort.signal.aborted) return;
+    if (!out) { r.review = { error: err }; this.save(); emit({ type: 'review', review: r.review }); return; }
+    const valid = new Set(r.moves.map((m) => m.ply));
+    const byPly = Object.fromEntries(r.moves.map((m) => [m.ply, m]));
+    const fix = (plies) => (plies || []).filter((p) => valid.has(p)).map((p) => ({ ply: p, label: byPly[p].label, fenBefore: byPly[p].fenBefore }));
+    const v = out.data;
+    const review = {
+      headline: v.headline, summary: v.summary, spoken: v.spoken,
+      keyMoments: (v.key_moments || []).filter((k) => valid.has(k.ply)).map((k) => ({ ...k, label: byPly[k.ply].label })),
+      strengths: (v.strengths || []).map((s) => ({ text: s.text, refs: fix(s.plies) })),
+      improvements: (v.improvements || []).map((s) => ({ focus: s.focus, why: s.why, habit: s.habit_or_drill, refs: fix(s.plies) })),
+      droppedRefs: [...(v.key_moments || []).map((k) => k.ply), ...(v.strengths || []).flatMap((s) => s.plies), ...(v.improvements || []).flatMap((s) => s.plies)].filter((p) => !valid.has(p)),
+      meta: out.meta, at: now(),
+    };
+    r.review = review;
+    this.save();
+    emit({ type: 'review', review });
+    if (review.spoken) {
+      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)) });
+      this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed } });
+    }
+  }
+
+  // ---------------- questions ----------------
+  async ask(question, emit) {
+    const r = this.rec;
+    const q = String(question || '').slice(0, 600).trim();
+    if (!q) throw new Error('Empty question');
+    const qe = this.addTranscript({ speaker: 'human', kind: 'question', ply: r.moves.length, text: q });
+    emit({ type: 'question', entry: qe });
+    const lastDec = r.decisions.at(-1);
+    const positions = [{ fen: this.fen, label: `current position (${this.turnIsHuman ? 'your opponent' : 'you'} to move)` }];
+    if (lastDec) positions.push({ fen: lastDec.fenBefore, label: `the position before your move ${lastDec.label} (you to move)`, played: lastDec });
+    // engine-verify any move mentioned in the question
+    const tokens = [...new Set(extractSanTokens(q).map((t) => norm(t.token)))].slice(0, 4);
+    const checks = [];
+    for (const pos of positions) {
+      const c = new Chess(pos.fen);
+      for (const tok of tokens) {
+        const mv = c.moves({ verbose: true }).find((x) => norm(x.san) === tok);
+        if (!mv) continue;
+        const res = await engines.helper.analyze(pos.fen, { multipv: 1, movetime: 500, searchmoves: [mv.from + mv.to + (mv.promotion || '')] });
+        if (!res?.lines[0]) continue;
+        const sans = uciLineToSan(pos.fen, res.lines[0].pv, 8);
+        const moverIsAi = c.turn() === r.aiColor;
+        const cp = scoreCp(res.lines[0].score) * (moverIsAi ? 1 : -1);
+        const desc = describeLine(pos.fen, sans, 8);
+        checks.push({ where: pos.label, move: mv.san, evalForYou: cp, line: desc.text, notes: desc.notes, sans,
+          compare: pos.played ? `your actual move ${pos.played.san} was evaluated ${P.pawns(pos.played.evalCp)} for you` : null });
+      }
+    }
+    const feats = computeFeatures(this.fen);
+    const prompt = [
+      `You play ${P.C[r.aiColor]}. ${P.trashLine(r.trash)}`,
+      `Moves so far: ${P.movesText(r)}. ${r.status === 'over' ? `Game over: ${r.result} (${r.termination}).` : `${this.turnIsHuman ? 'Your opponent' : 'You'} to move.`}`,
+      '## CURRENT POSITION FACTS', summarizeFeatures(feats).map((l) => `- ${l}`).join('\n'),
+      '## YOUR MOST RECENT DECISION RECORD',
+      lastDec ? [
+        `You played ${lastDec.label} (engine eval for you ${P.pawns(lastDec.evalCp)}; engine top choice ${lastDec.engineBest}).`,
+        `Rationale: ${lastDec.rationale}`,
+        `Candidates you weighed: ${lastDec.candidates.map((c) => `${c.san} ${P.pawns(c.cp)}${c.playable ? '' : ' (not playable)'}${c.llm ? ` — ${c.llm.strategic} / ${c.llm.tactical}` : ''}`).join(' | ')}`,
+        `Predictions you recorded: likely ${lastDec.intent.predictions.likely.map((x) => x.move).join(', ') || '-'}; hoped ${lastDec.intent.predictions.hope.map((x) => x.move).join(', ') || '-'}; worried ${lastDec.intent.predictions.worry.map((x) => x.move).join(', ') || '-'}.`,
+      ].join('\n') : 'No decisions yet.',
+      '## YOUR OBJECTIVES', P.objectivesText(r),
+      '## ENGINE VERIFICATION OF MOVES MENTIONED IN THE QUESTION',
+      checks.length ? checks.map((c) => `- In ${c.where}: ${c.move} → ${P.evalWords(c.evalForYou)}; line ${c.line}${c.notes.length ? ` (${c.notes.join('; ')})` : ''}${c.compare ? `; ${c.compare}` : ''}`).join('\n') : '(no concrete moves mentioned, or none legal in the relevant positions)',
+      '## THE QUESTION', `"${q}"`,
+    ].join('\n');
+    const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
+    const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
+      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(profileSummaryText(buildProfile(), r.id)) } });
+    if (res?.entry) res.entry.engineChecks = checks;
+    this.save();
+  }
+
+  setTrash(level) {
+    this.rec.trash = Math.max(0, Math.min(3, Number(level)));
+    this.save();
+  }
+}
+
+// Structural check of the streamed record before it is persisted early.
+const OBJ_STATUS = ['new', 'continue', 'achieved', 'adjusted', 'abandoned'];
+function validRecordPrefix(dd) {
+  const preds = dd?.predictions;
+  const list = (a) => Array.isArray(a) && a.every((x) => x && typeof x.move === 'string');
+  return !!dd && Array.isArray(dd.objectives) && dd.objectives.every((o) => o && typeof o.id === 'string' && typeof o.text === 'string' && OBJ_STATUS.includes(o.status))
+    && !!preds && list(preds.likely) && list(preds.hope) && list(preds.worry) && typeof dd.chosen_move === 'string' && dd.assessment && typeof dd.assessment === 'object';
+}
+
+// Decode the (possibly unfinished) JSON string value of `key` from a streamed JSON prefix.
+function partialJsonString(acc, key) {
+  const re = new RegExp(`"${key}"\\s*:\\s*"`);
+  const mm = re.exec(acc);
+  if (!mm) return null;
+  let i = mm.index + mm[0].length, out = '';
+  while (i < acc.length) {
+    const ch = acc[i];
+    if (ch === '\\') {
+      if (i + 1 >= acc.length) break;
+      const n = acc[i + 1];
+      if (n === 'u') { if (i + 6 > acc.length) break; out += String.fromCharCode(parseInt(acc.slice(i + 2, i + 6), 16)); i += 6; continue; }
+      out += { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' }[n] ?? n;
+      i += 2;
+      continue;
+    }
+    if (ch === '"') return { text: out, done: true };
+    out += ch;
+    i++;
+  }
+  return { text: out, done: false };
+}
+
+function pickMove(h) { return { ply: h.ply, label: h.label, san: h.san, bestSan: h.bestSan, cpLoss: h.cpLoss, fenBefore: h.fenBefore, at: h.at }; }
+
+export function publicAnalysis(a) {
+  const { featuresAfter, ...rest } = a;
+  return { ...rest, classLabel: CLASS_LABEL[a.classification], featuresAfter };
+}
+
+export { TAG_INFO };

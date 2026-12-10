@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings — OUTPLAYED</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <style>
+    body { overflow: auto; }
+    .wrap { max-width: 760px; margin: 28px auto 60px; padding: 0 20px; }
+    .card { padding: 22px 24px; margin-bottom: 18px; }
+    h1 { margin: 0 0 4px; font-size: 26px; }
+    h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: var(--violet); margin: 0 0 14px; }
+    .field { margin-bottom: 16px; }
+    .field label { display: block; font-weight: 700; font-size: 13px; margin-bottom: 6px; }
+    .field input[type=text], .field input[type=password], .field input[type=number], .field select {
+      width: 100%; background: #0b0e15; border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px 12px; font-size: 14px; outline: none; }
+    .field input:focus, .field select:focus { border-color: var(--violet); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .keyrow { display: flex; gap: 8px; align-items: center; }
+    .keyrow input { flex: 1; }
+    .saved { font-size: 12px; color: var(--good); }
+    .result { margin-top: 12px; font-size: 13px; padding: 10px 12px; border-radius: 10px; display: none; }
+    .result.ok { display: block; background: rgba(52,211,153,.1); border: 1px solid rgba(52,211,153,.4); }
+    .result.bad { display: block; background: rgba(251,90,120,.1); border: 1px solid rgba(251,90,120,.4); }
+    .checkbox { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><a href="/" style="text-decoration:none;color:inherit"><span class="logo">OUT<span>PLAYED</span></span></a><span class="tagline">Settings</span></div>
+    <nav class="actions"><a class="btn ghost" href="/">← Back to the board</a></nav>
+  </header>
+  <div class="wrap">
+    <h1>Inference</h1>
+    <p class="muted">Voss's reasoning and voice lines come from the model you connect here. <span id="storage-note"></span></p>
+
+    <form id="form" class="card" autocomplete="off">
+      <h2>Provider</h2>
+      <div class="field">
+        <label for="provider">API type</label>
+        <select id="provider"></select>
+        <div class="hint" id="provider-hint"></div>
+      </div>
+      <div class="field" id="endpoint-field">
+        <label for="endpoint">Endpoint URL</label>
+        <input type="text" id="endpoint" placeholder="">
+        <div class="hint">Leave empty for the default. Any compatible gateway or proxy works.</div>
+      </div>
+      <div class="field" id="key-field">
+        <label for="apiKey">API key</label>
+        <div class="keyrow">
+          <input type="password" id="apiKey" placeholder="paste a key to set or replace it">
+          <button type="button" class="btn ghost chip" id="clear-key">Clear saved key</button>
+        </div>
+        <div class="hint" id="key-status"></div>
+      </div>
+
+      <h2 style="margin-top:22px">Models</h2>
+      <div class="row">
+        <div class="field">
+          <label for="model">Model (decisions, reviews, reports)</label>
+          <input type="text" id="model" list="model-list">
+          <datalist id="model-list"></datalist>
+        </div>
+        <div class="field">
+          <label for="effort">Effort</label>
+          <select id="effort"><option>auto</option><option>low</option><option>medium</option><option>high</option><option>xhigh</option><option>max</option></select>
+          <div class="hint">Higher effort = slower moves. "low" keeps Voss responsive.</div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="fastModel">Fast model for spoken reactions (optional)</label>
+          <input type="text" id="fastModel" list="model-list" placeholder="same as main model">
+        </div>
+        <div class="field">
+          <label for="fastEffort">Fast effort</label>
+          <select id="fastEffort"><option>auto</option><option>low</option><option>medium</option><option>high</option></select>
+        </div>
+      </div>
+
+      <h2 style="margin-top:22px">Game</h2>
+      <div class="row">
+        <div class="field">
+          <label for="engineMs">Engine think time per move (ms)</label>
+          <input type="number" id="engineMs" min="300" max="10000" step="100">
+          <div class="hint">Embedded Stockfish (WASM), multi-PV search. Runs locally.</div>
+        </div>
+        <div class="field">
+          <label>&nbsp;</label>
+          <label class="checkbox"><input type="checkbox" id="refusalFallback"> Server-side refusal fallback (official Anthropic endpoint only)</label>
+        </div>
+      </div>
+
+      <div class="dlg-actions">
+        <span class="saved" id="saved"></span>
+        <button type="button" class="btn ghost" id="use-defaults" hidden>Use deployment defaults</button>
+        <button type="button" class="btn ghost" id="test">Test connection</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+      <div class="result" id="result"></div>
+    </form>
+
+    <div class="card">
+      <h2>Notes</h2>
+      <ul class="tight muted">
+        <li>Instead of using this page you can set <code>ANTHROPIC_API_KEY</code> (or <code>OPENAI_API_KEY</code>) in the server's environment; a key saved here takes precedence. A key from the environment is only ever sent to the provider's official endpoint (or the one set in <code>OUTPLAYED_ENDPOINT</code>); a custom endpoint needs its own key.</li>
+        <li>Changing the endpoint or provider forgets a key saved for the old one.</li>
+        <li>The OpenAI-compatible option works with any server that implements <code>/chat/completions</code> with JSON output (OpenAI, OpenRouter, vLLM, LM Studio, Ollama…). Quality depends heavily on the model.</li>
+        <li>The chess engine runs on the server; only position facts and verified lines are sent to the model.</li>
+      </ul>
+    </div>
+  </div>
+  <script type="module" src="/js/settings.js"></script>
+</body>
+</html>

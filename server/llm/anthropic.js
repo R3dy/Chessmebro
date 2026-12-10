@@ -1,0 +1,77 @@
+// Anthropic Messages API provider (official SDK). Endpoint, key and model are configurable.
+import Anthropic from '@anthropic-ai/sdk';
+
+const FALLBACK_MODELS = /^claude-(opus-5|opus-5-5|sonnet-5-5|fable-5)/;
+let fallbackUnsupported = false;
+
+function makeClient(cfg) {
+  return new Anthropic({ apiKey: cfg.apiKey || undefined, baseURL: cfg.endpoint || undefined, maxRetries: 1, timeout: 120_000 });
+}
+
+function buildParams(cfg, { system, prompt, schema, maxTokens, effort }) {
+  const output_config = {};
+  if (effort && effort !== 'auto') output_config.effort = effort;
+  if (schema) output_config.format = { type: 'json_schema', schema };
+  const params = {
+    model: cfg.model,
+    max_tokens: maxTokens || 4000,
+    // static persona + task instructions first, so the prefix is cacheable across turns
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: prompt }],
+  };
+  if (Object.keys(output_config).length) params.output_config = output_config;
+  return params;
+}
+
+function useFallbacks(cfg) {
+  const base = cfg.endpoint || process.env.ANTHROPIC_BASE_URL || '';
+  const official = !base || /^https:\/\/api\.anthropic\.com/.test(base);
+  return cfg.refusalFallback && official && !fallbackUnsupported && FALLBACK_MODELS.test(cfg.model);
+}
+
+export async function complete(cfg, req, { onText, signal } = {}) {
+  const client = makeClient(cfg);
+  const t0 = Date.now();
+  let ttft = null;
+  const run = async (withFallback) => {
+    const params = buildParams(cfg, req);
+    let stream;
+    if (withFallback) {
+      // Server-side refusal fallback: if a safety classifier declines, the API re-runs on a fallback model.
+      stream = client.beta.messages.stream({ ...params, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, { signal });
+    } else {
+      stream = client.messages.stream(params, { signal });
+    }
+    for await (const ev of stream) {
+      if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
+        if (ttft == null) ttft = Date.now() - t0;
+        onText?.(ev.delta.text);
+      }
+    }
+    return stream.finalMessage();
+  };
+  let msg;
+  try {
+    msg = await run(useFallbacks(cfg));
+  } catch (err) {
+    // An endpoint/proxy that rejects the beta parameters: retry once without them.
+    if (err instanceof Anthropic.BadRequestError && useFallbacks(cfg) && /fallback|beta/i.test(err.message)) {
+      fallbackUnsupported = true;
+      msg = await run(false);
+    } else if (err instanceof Anthropic.BadRequestError && /effort/i.test(err.message) && req.effort && req.effort !== 'auto') {
+      msg = await complete(cfg, { ...req, effort: 'auto' }, { onText, signal });
+      return msg;
+    } else throw err;
+  }
+  if (msg.stop_reason === 'refusal') throw new Error(`Model refused (${msg.stop_details?.category || 'unspecified'})`);
+  const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+  if (msg.stop_reason === 'max_tokens' && req.schema) throw new Error('Response truncated (max_tokens)');
+  return {
+    text,
+    meta: {
+      provider: 'anthropic', model: msg.model, ttftMs: ttft, totalMs: Date.now() - t0,
+      inputTokens: msg.usage?.input_tokens, outputTokens: msg.usage?.output_tokens,
+      cacheRead: msg.usage?.cache_read_input_tokens, cacheWrite: msg.usage?.cache_creation_input_tokens,
+    },
+  };
+}
