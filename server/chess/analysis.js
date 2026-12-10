@@ -45,6 +45,14 @@ export function classifyMove({ bestCp, playedCp, isBest, secondCp, isRecapture, 
   else if (wcLoss >= 0.1) cls = 'inaccuracy';
   else if (cpLoss <= 30) cls = 'good';
   else cls = 'okay';
+  // Win-chance grading barely moves once a game is already decided; material still counts.
+  // Unless the mover is still clearly winning after the move, large concrete losses are graded on centipawns too.
+  const rank = ['best', 'good', 'okay', 'inaccuracy', 'mistake', 'blunder'];
+  const atLeast = (c) => { if (rank.indexOf(cls) < rank.indexOf(c)) cls = c; };
+  if (cls !== 'best' && playedCp < 400) {
+    if (cpLoss >= 250) atLeast('mistake');
+    else if (cpLoss >= 120) atLeast('inaccuracy');
+  }
   const gap = secondCp == null ? 0 : winChances(bestCp) - winChances(secondCp);
   const only = cls === 'best' && gap >= 0.15 && !isRecapture;
   if (only) cls = isSacrifice && playedCp > -100 ? 'brilliant' : 'great';
@@ -65,12 +73,14 @@ export function tagHumanMove(ctx) {
   const negative = [];
   if (ctx.allowsForcedMate) { addTag(negative, 'allowed_mate', `${label} allowed a forced mate (${aiReply?.text || ''})`); }
   // material left en prise and taken advantage of by the engine's best reply
+  const replyMotifs = (aiReply?.motifs || []).filter((t) => ['fork', 'pin', 'skewer', 'discovered_attack'].includes(t));
   if (cpLoss >= 150 && aiReply?.capturedValue >= 3 && aiReply.capturedWasHanging) {
     addTag(negative, 'hung_piece', `${label} left the ${aiReply.capturedName} on ${aiReply.captureSquare} en prise; best reply ${aiReply.san} wins it`);
+  } else if (cpLoss >= 150 && replyMotifs.length) {
+    // the real damage is the tactic, even if its first move happens to take a pawn
+    addTag(negative, 'walked_into_tactic', `${label} allowed ${aiReply.san} (${replyMotifs.join(', ')})`);
   } else if (cpLoss >= 90 && aiReply?.capturedValue === 1 && aiReply.capturedWasHanging) {
     addTag(negative, 'dropped_pawn', `${label} dropped the pawn on ${aiReply.captureSquare} to ${aiReply.san}`);
-  } else if (cpLoss >= 150 && aiReply?.motifs?.some((t) => ['fork', 'pin', 'skewer', 'discovered_attack'].includes(t))) {
-    addTag(negative, 'walked_into_tactic', `${label} allowed ${aiReply.san} (${aiReply.motifs.filter((t) => ['fork', 'pin', 'skewer', 'discovered_attack'].includes(t)).join(', ')})`);
   } else if (cpLoss >= 150 && isForcing) {
     addTag(negative, 'calculation_error', `${label} started a forcing sequence that loses (${cls.cpLoss} cp worse than ${bestSan})`);
   }
@@ -156,7 +166,8 @@ export function matchPrediction(intent, san) {
   const likely = inList(intent.predictions?.likely);
   const engineExpected = norm(intent.engineExpectedReply) === s;
   let status = 'surprise';
-  if (worry) status = 'concerned';
+  // a reply listed as both likely and worrying (e.g. a forced recapture) was expected, not a scare
+  if (worry && !likely) status = 'concerned';
   else if (hoped) status = 'hoped';
   else if (likely || engineExpected) status = 'expected';
   return { status, hoped: hoped || null, worry: worry || null, likely: likely || null, engineExpected,

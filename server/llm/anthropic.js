@@ -24,7 +24,8 @@ function buildParams(cfg, { system, prompt, schema, maxTokens, effort }) {
 }
 
 function useFallbacks(cfg) {
-  const official = !cfg.endpoint || /^https:\/\/api\.anthropic\.com/.test(cfg.endpoint);
+  const base = cfg.endpoint || process.env.ANTHROPIC_BASE_URL || '';
+  const official = !base || /^https:\/\/api\.anthropic\.com/.test(base);
   return cfg.refusalFallback && official && !fallbackUnsupported && FALLBACK_MODELS.test(cfg.model);
 }
 

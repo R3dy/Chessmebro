@@ -89,8 +89,11 @@ app.post('/api/game/:id/trash', withGame((g, req, res) => { g.setTrash(req.body?
 app.post('/api/game/:id/resume', withGame((g, req, res) => {
   // resume after a reload: if it's the AI's turn and nothing is running, think again
   stream(res, async (emit) => {
-    if (g.rec.status === 'active' && !g.turnIsHuman && !g.busy) { g.busy = true; try { await g.aiTurn(emit); } finally { g.busy = false; } }
-    else if (g.rec.status === 'active') g.startPonder();
+    if (g.busy) return; // work in progress on the server; the client will receive its result by reloading state
+    await g.exclusive(async () => {
+      if (g.rec.status === 'active' && !g.turnIsHuman) await g.aiTurn(emit);
+      else if (g.rec.status === 'active' && !g.ponder) g.startPonder();
+    });
   });
 }));
 

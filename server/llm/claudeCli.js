@@ -28,6 +28,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(bin, args, { cwd: workDir, stdio: ['pipe', 'pipe', 'pipe'] });
     let buf = '', text = '', result = null, stderr = '';
+    const schemaRetries = [];
     const onAbort = () => { p.kill('SIGTERM'); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); };
     if (signal) {
       if (signal.aborted) return onAbort();
@@ -50,6 +51,11 @@ export async function complete(cfg, req, { onText, signal } = {}) {
             else if (req.schema && (d2.partial_json || d2.text)) onText?.(d2.partial_json || d2.text); // streamed JSON (for early parsing)
           }
         } else if (j.type === 'result') result = j;
+        else if (j.type === 'user') {
+          // a rejected structured output (schema validation) makes the CLI ask the model again
+          const tr = (j.message?.content || []).find((c) => c.type === 'tool_result' && c.is_error);
+          if (tr) schemaRetries.push(String(typeof tr.content === 'string' ? tr.content : JSON.stringify(tr.content)).slice(0, 300));
+        }
       }
     });
     p.on('error', (e) => reject(new Error(`Could not start Claude Code CLI (${bin}): ${e.message}`)));
@@ -62,7 +68,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
       resolve({
         text: out,
         meta: { provider: 'claude-cli', model: Object.keys(result.modelUsage || {})[0] || cfg.model, ttftMs: ttft, totalMs: Date.now() - t0,
-          apiMs: result.duration_api_ms, inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens },
+          apiMs: result.duration_api_ms, turns: result.num_turns, schemaRetries: schemaRetries.length ? schemaRetries : undefined, inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens },
       });
     });
     p.stdin.end(req.prompt);

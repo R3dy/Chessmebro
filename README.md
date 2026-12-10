@@ -1,0 +1,183 @@
+# OUTPLAYED — AI Chess Rival
+
+A dark-mode chess game against **GM Dante Voss**, a fictional grandmaster persona. Voss thinks out loud, records a plan and predictions *before* you move, and grades your move against them. He trash-talks at the level you choose, teaches when you make a real mistake, and builds a scouting report on you across games.
+
+Chess facts come from an embedded Stockfish (WASM, running locally; no remote engine API) plus our own board-feature and tactic detectors. The LLM decides among engine-verified candidates and does the talking. Every spoken sentence is fact-checked against the board before it is shown or spoken.
+
+## Quick start
+
+Requires Node 22+.
+
+```bash
+npm install
+```
+
+```bash
+npm start
+```
+
+Open http://localhost:3000. Go to **Settings** (top right), choose a provider, then enter an endpoint, API key and model. Press **Test connection**, then **Save**.
+
+| Provider | Endpoint | Key |
+|---|---|---|
+| Anthropic Messages API (default) | blank = `https://api.anthropic.com`, or a proxy/gateway URL | settings page, or `ANTHROPIC_API_KEY` env |
+| OpenAI-compatible `/chat/completions` | e.g. `https://api.openai.com/v1`, OpenRouter, vLLM, Ollama | settings page, or `OPENAI_API_KEY` env |
+| Local Claude Code CLI (dev) | none — runs `claude -p` with your existing login | none |
+
+The default model is `claude-opus-5-5` at effort `low`. You can also set a cheaper "fast model" for quick reactions and Q&A; it defaults to the main model.
+
+Keys stay on the server. They are saved to `data/settings.json` with file mode 0600, and the browser only ever learns whether a key is set and its last 4 characters. `data/` is gitignored.
+
+**Optional environment variables:**
+- `PORT` (default 3000)
+- `OUTPLAYED_PROVIDER`, `OUTPLAYED_ENDPOINT`, `OUTPLAYED_MODEL`, `OUTPLAYED_FAST_MODEL`, `OUTPLAYED_EFFORT`
+- `OUTPLAYED_ENGINE_MS` — engine time per search, default 1400
+- `OUTPLAYED_DATA_DIR`
+- `OUTPLAYED_CLAUDE_BIN`
+- `OUTPLAYED_DEBUG_PROMPTS=1` — dumps every prompt and response to `data/debug/`
+
+**Notes on the Anthropic provider:**
+- It uses `@anthropic-ai/sdk` 1.19, which sends the key as `Authorization: Bearer …`.
+- With the endpoint left blank, the SDK honours `ANTHROPIC_BASE_URL` if it is set, and the settings page shows the URL actually in use.
+- The server-side refusal fallback (a settings checkbox) is only requested on the official endpoint. If a gateway rejects it, the server retries without it.
+
+## Playing
+
+- **Moves:** drag or click. While Voss is still writing down his plan (a second or two after his move appears), you can premove.
+- **New game:** pick your colour and trash-talk level. Optionally paste a FEN.
+- **During the game:**
+  - **Resign** and **Ask** — Q&A about his choices, answered from the recorded decision and engine data.
+  - **Trash-talk slider:** can be changed at any time.
+  - **Voice controls:** mute, stop or interrupt, and replay. Voice uses the browser's `speechSynthesis`. A voice and rate picker is in the controls card.
+- **Trash-talk levels:** Coach, Friendly rival, Trash talker, Ruthless. Changing the level changes only *delivery*. The chess analysis prompt, candidate moves and the decision are the same at every level. This was checked with an A/B run on the same position: same move, same predictions, different wording.
+- **Review:** after the game, a review cites real plies with drills.
+- **Scouting report:** the scouting report (top bar) is generated from all stored games. It summarises your tendencies, citing evidence ids.
+- **Inspector:** the right-hand inspector (toggle with the 🔍 button) shows, for every AI move:
+  - **Decision:** the candidates with evaluations, the chosen move and rationale, and the lesson.
+  - **Intent:** objectives with their status history, predictions (likely, hoped, worried), opportunities and invalidation conditions.
+  - **Their move:** your move graded by the engine, its tag, and how it matched the recorded predictions.
+  - **Position:** feature extraction (material, mobility, king safety, pawn structure, hanging pieces, pins, forks, threats).
+  - **Verify:** which spoken sentences passed or were withheld, and why.
+  - **Latency:** per-stage timings.
+  - **Player:** the profile evidence.
+
+  Hovering a move in the inspector draws it on the board.
+
+## How a turn works
+
+1. **Your move is graded instantly.** The engine evaluates the position before and after your move; the cached ponder result usually answers this.
+   - It classifies the move with lichess-style win-chance loss, with a centipawn floor so that hanging a piece is never called "Okay".
+   - It tags the move: hung piece, walked into a tactic, dropped pawn, missed or parried threat, found a tactic, development, king safety, and so on.
+   - It compares the move against Voss's recorded predictions: expected, hoped-for, surprise, or concerned.
+2. **Reaction.** A short spoken reaction streams sentence by sentence while the engine searches. It is grounded in the grade and in your recorded tendencies from earlier games.
+3. **Deliberation.** The LLM gets:
+   - the board features
+   - engine candidates with verified lines
+   - each candidate's legal replies
+   - its open objectives
+   - the prediction match
+   - your profile
+
+   It follows a 12-step method (what changed; was it expected; their idea; is it sound; opportunities; objectives continue / achieved / adjusted / abandoned; key characteristics; weigh candidates; choose; predict replies; lesson). It may only choose a candidate marked playable, i.e. within tolerance of the best move. Clear best moves (mates, forced tactics, large eval gaps) are mandatory.
+4. **Streamed commitment.**
+   - The move is played as soon as `chosen_move` appears in the streamed JSON.
+   - Objectives and predictions are saved as soon as the stream reaches the lesson field, before the board unlocks for you, so a prediction can never be rewritten after the fact.
+   - Commentary then streams sentence by sentence.
+5. **Fact-check.** Every sentence that names a move must name one that is either:
+   - legal in a relevant position
+   - in an engine-verified line
+   - in this game's history (numbered references need the right move number and colour)
+   - or in the recorded evidence from an earlier game
+
+   Anything else is withheld, never spoken, and shown in the inspector. The LLM is told the material balance, threats and tactics from the detectors rather than computing them.
+6. **Ponder.** While you think, the engine analyses your likely replies, so the next grade is fast.
+
+A per-game lock serialises your moves, AI turns, resume and resign.
+
+## Player profile
+
+Each game is stored under `data/games/`. Evidence is collected per move into these categories:
+- missed threats
+- tactical oversights
+- positional planning
+- development
+- king safety
+- pawn structure
+- exchanges
+- calculation
+- conversion
+- endgame
+
+**Pattern labels** come from counts only: *isolated* (1), *emerging* (2+), *recurring* (3+ across 2+ games). There are no invented ratings and **no Elo claims**.
+
+Later games use the profile: the intro, reactions and deliberation all receive it, and cross-game callbacks ("same as 3...Bh3 in our first game") are checked against the stored record.
+
+## Measured latency (live inference)
+
+These numbers come from playtests against `claude-opus-5-5` at effort `low` through the local CLI provider, which adds process start-up overhead. A direct API connection should be the same or faster.
+
+| Stage | Time after your move |
+|---|---|
+| Engine verdict on your move | ~0.6 s |
+| First reaction words (text) | ~1.9 s |
+| Voss's move on the board | 6.1–8.0 s |
+| Plan recorded, board unlocked (premoves allowed before this) | 8.5–11.8 s |
+
+When the CLI's structured output fails schema validation and retries, a deliberation can take 18–22 s. The inspector's latency tab shows these retries.
+
+## Development
+
+```bash
+npm test
+```
+
+`npm test` runs the unit tests (node:test) for: the verifier, sentence streaming, history and cross-game references, move classification, prediction matching, and the fork and hanging-piece detectors.
+
+`playtest/` contains the Playwright scripts used for acceptance testing:
+- `ui.mjs` drives the real UI.
+- `harness.mjs` uses a second Stockfish to pick realistic human moves: book moves, blunders, quiet moves, and moves that contradict Voss's prediction.
+- `game1`–`game5.mjs` are the playtest games.
+
+Run them against a live server, for example:
+
+```bash
+node playtest/game1.mjs
+```
+
+They call the configured LLM for real (they cost tokens) and write to `playtest/out/` and `playtest/shots/`.
+
+## Acceptance playtest results
+
+Five games were played through the real UI with live inference, with no scripted model output.
+
+| Scenario | Result |
+|---|---|
+| Conventional opening | Book replies, every one recorded as "expected" against the pre-move predictions. 4.a3 correctly named as the Sämisch. |
+| Terrible move exploited | 6.Ba6 hung the bishop and was taken with bxa6; the lesson card named the concept. In a later game, 5.Ba6 drew "three games running now: 3...Bh3, 6.Bh6, and now this". All three references were verified against stored games. |
+| Quiet positional move | Discussed in terms of plans, with no invented tactics. |
+| Surprise vs prediction | 5.Nbd2 marked "surprise" against the recorded likely replies. 4.d4 matched the "worried" prediction. |
+| Verifiable tactic | From a custom FEN, Voss chose 1...Nc2+ (the engine's best), correctly described as a fork. In another game, the 2...Nb4 → 3...Nxc2+ fork was planned and then executed. |
+| Plan across moves | The objective "Trade Bxc3 to double White's c-pawns" was set at 4...Bb4, kept through 5...bxa6 and executed at 7...Bxc3. In another game, b6 → Bb7 was developed over several moves. |
+| Excellent human move | 1.Nc7+ fork graded "great" and acknowledged as such. |
+| Later game references earlier tendency | Intros and reactions cited specific earlier moves (both hung bishops), and these were verified. |
+| Post-game recommendation | The review cited real plies and gave drills. The scouting report cited evidence ids and distinguished emerging from isolated patterns, noting when data was thin. |
+
+Problems found in playtesting and fixed:
+- An 85 s first move: a stale game's ponder was hogging the engine.
+- The board stayed locked for about 20 s on big moments. Fixed by streaming the decision record.
+- A hung knight was graded "Okay". Fixed with the centipawn floor.
+- A fork was mis-tagged as a dropped pawn.
+- Commentary repeated the reaction.
+- Lessons stopped appearing after a prompt change.
+- A valid cross-game reference was withheld by the verifier.
+- Words were glued together across stream chunks ("c4pawn").
+- A hidden inspector blocked clicks.
+
+## Known limitations
+
+- **The Anthropic and OpenAI providers were not exercised with a real key here.** No API key was available in the build environment, so live playtesting used the CLI provider, with the same model and the same prompts and schemas. The Anthropic provider was checked against a local mock of the Messages API: the request shape, streaming, structured output (`output_config.format`) and prompt caching all checked out. The OpenAI-compatible provider was also checked against a local mock: streaming, Bearer auth, and falling back from `json_schema` to `json_object` when an endpoint rejects strict schemas. It was not tested against a live endpoint.
+- **Prose is only partly verifiable.** The fact-checker validates move references, not every qualitative claim. In playtests, the model occasionally miscounted material in passing: "eight points of free wood", or "a piece down" when it was really the exchange. These were rare and minor, but they are possible.
+- **TTS depends on the browser.** Headless Chromium has no voices, so first-audio latency was measured as first-text latency. Voice quality varies by OS.
+- **Engine strength** is Stockfish 19 WASM at about 1.4 s per move, constrained by the persona's playable-move tolerance. Voss is strong but deliberately not always the engine's top choice, and no rating is claimed.
+- Stockfish is GPL-3.0 (served from `node_modules`). The rest of this code is provided as-is.
+- **Single user.** Starting a new game stops any other live game on the server.

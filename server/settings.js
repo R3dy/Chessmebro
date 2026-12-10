@@ -40,7 +40,9 @@ export function resolvedKey(s = getSettings()) {
 }
 
 export function resolvedEndpoint(s = getSettings()) {
-  return (s.endpoint || PROVIDERS[s.provider]?.defaultEndpoint || '').replace(/\/+$/, '');
+  // With no endpoint set, the Anthropic SDK honours ANTHROPIC_BASE_URL; show what it will really use.
+  const envDefault = s.provider === 'anthropic' ? process.env.ANTHROPIC_BASE_URL : '';
+  return (s.endpoint || envDefault || PROVIDERS[s.provider]?.defaultEndpoint || '').replace(/\/+$/, '');
 }
 
 export function isConfigured(s = getSettings()) {

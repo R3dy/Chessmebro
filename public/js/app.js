@@ -15,7 +15,7 @@ const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const S = {
   game: null, chess: new Chess(), cg: null,
   moves: [], decisions: [], humanMoves: {}, objectives: [], latency: [], transcript: [],
-  clientLat: {}, speech: new Map(), pending: null, pendingLessons: new Map(),
+  clientLat: {}, speech: new Map(), pending: null, lessonShown: new Set(),
   moveChain: Promise.resolve(), ctrl: new AbortController(),
   thinking: null, inspOpen: false, inspTab: 'decision', inspPly: null, inspFollow: true,
   lastSpoken: null, reviewShown: false,
@@ -217,10 +217,8 @@ function onDecision(d) {
   }
   setEval(S.game.aiColor === 'w' ? d.evalCp : -d.evalCp);
   setMood(d.evalCp);
-  if (d.lesson?.teach) {
-    if (d.commentary) S.pendingLessons.set(d.ply, d.lesson);
-    else addLesson(d.lesson);
-  }
+  // the lesson arrives with the completed record, after the move commentary has been spoken
+  if (d.complete !== false && d.lesson?.teach && !S.lessonShown.has(d.ply)) { S.lessonShown.add(d.ply); addLesson(d.lesson); }
   // objectives are part of the decision's intent; keep a local copy for the inspector
   refreshObjectives();
   if (S.inspFollow) S.inspPly = d.ply;
@@ -256,7 +254,6 @@ function onSpeechEnd(ev) {
   s.el.querySelector('.text').classList.remove('typing');
   finalizeBubble(s.el, ev.text || s.parts.join(' '), ev.verification);
   S.lastSpoken = ev.text || s.parts.join(' ');
-  if (ev.kind === 'move' && S.pendingLessons.has(ev.ply)) { addLesson(S.pendingLessons.get(ev.ply)); S.pendingLessons.delete(ev.ply); }
 }
 
 function addBubble({ speaker, kind, ply, text, live = false, verification = null, category }) {
@@ -335,7 +332,7 @@ function loadState(st) {
   tr.innerHTML = '';
   if (!S.transcript.length) tr.innerHTML = '<div class="empty">Voss is getting ready…</div>';
   for (const t of S.transcript) {
-    if (t.speaker === 'system' && t.kind === 'lesson') addBubble({ speaker: 'system', kind: 'lesson', text: t.text, category: t.category });
+    if (t.speaker === 'system' && t.kind === 'lesson') { S.lessonShown.add(t.ply); addBubble({ speaker: 'system', kind: 'lesson', text: t.text, category: t.category }); }
     else addBubble({ speaker: t.speaker, kind: t.kind, ply: t.ply, text: t.text, verification: t.verification });
   }
   const ev = st.evals?.at(-1);
@@ -545,7 +542,7 @@ async function startGame({ color, fen }) {
   S.moveChain = Promise.resolve();
   voice.stop();
   voice.staleBefore = -1;
-  Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), pendingLessons: new Map(), reviewShown: false, toasted: new Set(), inspFollow: true });
+  Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), lessonShown: new Set(), reviewShown: false, toasted: new Set(), inspFollow: true });
   $('lat').innerHTML = '';
   $('last-class').textContent = ''; $('last-class').className = 'last-class';
   $('caption').textContent = '';
@@ -555,11 +552,14 @@ async function startGame({ color, fen }) {
   const ctrl = S.ctrl;
   let started = false;
   try {
-    await streamEvents('/api/game/new', { humanColor, fen, trash }, (ev) => {
+    const p = streamEvents('/api/game/new', { humanColor, fen, trash }, (ev) => {
       if (ctrl.signal.aborted) return;
       if (ev.type === 'game') { started = true; $('dlg-new').close(); }
       handle(ev);
     }, { signal: ctrl.signal });
+    // if Voss moves first, your reply is sent only after his opening work has finished
+    S.moveChain = p.catch(() => {});
+    await p;
   } catch (e) {
     if (ctrl.signal.aborted) return;
     if (!started) { $('new-err').textContent = e.message; if (!$('dlg-new').open) $('dlg-new').showModal(); setStatus('Start a new game'); }

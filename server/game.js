@@ -11,7 +11,7 @@ import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js'
 import { buildProfile, profileSummaryText, tendencyMatches } from './profile.js';
 import { saveGame, loadGame } from './store.js';
 import { getSettings } from './settings.js';
-import { buildHistory, verifyText, splitSentences, scrubText } from './verify.js';
+import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs } from './verify.js';
 import * as P from './prompts.js';
 
 const live = new Map();
@@ -36,6 +36,7 @@ export class Game {
     for (const m of rec.moves) this.chess.move(m.san);
     this.ponder = null;
     this.busy = false;
+    this.lock = Promise.resolve();
     this.abort = new AbortController();
   }
 
@@ -50,8 +51,8 @@ export class Game {
       status: 'active', result: null, termination: null,
       moves: [], humanMoves: [], decisions: [], objectives: [], objectiveCounter: 0, transcript: [], evals: [], aiThreats: [], gameTags: [], review: null, latency: [],
     };
-    // only one live game at a time: stop the previous one's work
-    if (activeId && live.has(activeId)) live.get(activeId).shutdown();
+    // only one live game at a time: stop every other game's work (engine ponder, LLM calls)
+    for (const g of [...live.values()]) g.shutdown();
     const g = new Game(rec);
     live.set(id, g);
     activeId = id;
@@ -59,7 +60,12 @@ export class Game {
     return g;
   }
 
-  shutdown() { this.abort.abort(); this.ponder?.promise.stop(); this.ponder = null; }
+  shutdown() {
+    this.abort.abort();
+    this.ponder?.promise.stop();
+    this.ponder = null;
+    if (live.get(this.rec.id) === this) live.delete(this.rec.id);
+  }
   get fen() { return this.chess.fen(); }
   get turnIsHuman() { return this.chess.turn() === this.rec.humanColor; }
   save() { saveGame(this.rec); }
@@ -97,9 +103,8 @@ export class Game {
     const spoken = [], removed = [], checks = [];
     let firstSentenceMs = null;
     const flush = (final) => {
-      const parts = splitSentences(buffer);
-      const ready = final ? parts : parts.slice(0, -1);
-      buffer = final ? '' : (parts.at(-1) || '');
+      const { ready, rest } = takeSentences(buffer, final);
+      buffer = rest;
       for (const s of ready) {
         const v = verifyText(s, verifyCtx);
         checks.push(...v.checked);
@@ -145,11 +150,9 @@ export class Game {
       '## PLAYER HISTORY (recorded evidence)',
       profileSummaryText(profile, this.rec.id),
     ].join('\n');
-    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [] } });
-    if (!this.turnIsHuman) {
-      this.busy = true;
-      try { await this.aiTurn(emit, { reactionP: intro }); } finally { this.busy = false; }
-    } else this.startPonder();
+    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(prompt) } });
+    if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit, { reactionP: intro }));
+    else this.startPonder();
     await intro;
     this.save();
   }
@@ -172,13 +175,23 @@ export class Game {
   }
 
   // ---------------- human move ----------------
-  async humanMove({ from, to, promotion }, emit) {
+  // Game actions run one at a time: a reply that arrives while Voss is finishing his turn waits.
+  exclusive(fn) {
+    const run = this.lock.then(async () => {
+      this.busy = true;
+      try { return await fn(); } finally { this.busy = false; }
+    });
+    this.lock = run.catch(() => {});
+    return run;
+  }
+
+  humanMove(args, emit) { return this.exclusive(() => this.playHumanMove(args, emit)); }
+
+  async playHumanMove({ from, to, promotion }, emit) {
     if (this.rec.status !== 'active') throw new Error('Game is over.');
     if (!this.turnIsHuman) throw new Error('Not your turn.');
-    if (this.busy) throw new Error('Still thinking about the last move.');
     const lastMove = this.rec.moves.at(-1);
-    if (lastMove?.by === 'ai' && !this.rec.decisions.some((d) => d.ply === lastMove.ply)) throw new Error('Voss is still writing down his plan; try again in a moment.');
-    this.busy = true;
+    if (lastMove?.by === 'ai' && !this.rec.decisions.some((d) => d.ply === lastMove.ply)) throw new Error('Voss has not recorded his plan for his last move.');
     const t0 = Date.now();
     const lat = { ply: null, receivedAt: t0 };
     try {
@@ -210,7 +223,8 @@ export class Game {
       // 2) immediate spoken reaction (runs while the deliberation is prepared)
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
         : this.speak({ kind: 'reaction', system: SYSTEM.react, prompt: this.reactionPrompt(a), ply: m.ply, emit, t0,
-          verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec) } });
+          verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec),
+            past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
       if (over) {
         this.rec.humanMoves.push(a);
@@ -402,6 +416,10 @@ export class Game {
       `Moves so far: ${P.movesText(r)}`,
       P.trashLine(r.trash),
       `Commentary significance for this move: ${sig.level} (${(sig.why || []).join(', ') || 'routine'}). Length: ${P.lengthGuide(sig.level)}. Even when the reaction was silent you may say something short if your own move is notable.`,
+      humanAnalysis && sig.level !== 'silent'
+        ? 'A separate spoken reaction to their move is being delivered right now. Your commentary is only about your own move and plan.'
+        : humanAnalysis ? 'No reaction to their move was spoken (routine move); your commentary may acknowledge it in a few words.' : null,
+      `Lessons already taught this game: ${r.decisions.filter((x) => x.lesson?.teach).map((x) => `"${x.lesson.concept}" (${x.label})`).join('; ') || 'none'}.`,
       humanAnalysis ? `## THEIR LAST MOVE: ${humanAnalysis.label}` : '## OPENING MOVE',
       P.humanMoveBlock(humanAnalysis),
       '## YOUR RECORDED INTENT FROM YOUR PREVIOUS TURN',
@@ -423,9 +441,13 @@ export class Game {
     emit({ type: 'thinking', stage: 'llm' });
     const tl = Date.now();
     const fenBefore = fen;
-    let out = null, err = null, early = null, m = null;
-    // The move is revealed as soon as the streamed decision names a playable candidate; the
-    // rest of the record (objectives, predictions) completes before the player's reply is accepted.
+    const issues = [];
+    let out = null, err = null, early = null, m = null, decision = null;
+    // speech order: the reaction to their move first, then the commentary on mine
+    let reactionDone = !reactionP;
+    const reactionGate = (reactionP || Promise.resolve()).then(() => { reactionDone = true; });
+
+    // The move is revealed as soon as the streamed decision names a playable candidate.
     const playMove = (pick, how) => {
       const mv = this.chess.move(pick.san);
       m = this.pushMove(mv, 'ai', fenBefore);
@@ -433,12 +455,92 @@ export class Game {
       lat.moveRevealedBy = how;
       emit({ type: 'move', by: 'ai', san: m.san, uci: m.uci, label: m.label, ply: m.ply, fen: this.fen, ms: lat.aiMoveMs, intentPending: true });
     };
+
+    // Persist the decision record (objectives + predictions). With streaming this happens as soon as the
+    // JSON reaches the lesson field, i.e. before the commentary is finished and before any reply is accepted.
+    const recordDecision = (dd, chosen) => {
+      const replyChess = new Chess(this.fen);
+      const replies = replyChess.moves();
+      const legalReplies = new Set(replies.map(norm));
+      const cleanPred = (arr, kind) => (arr || []).filter((p) => {
+        const ok = legalReplies.has(norm(p.move));
+        if (!ok) issues.push(`dropped ${kind} prediction "${p.move}" (not a legal reply)`);
+        return ok;
+      }).map((p) => ({ move: replies.find((x) => norm(x) === norm(p.move)), why: p.why }));
+      const predictions = dd?.predictions ? {
+        likely: cleanPred(dd.predictions.likely, 'likely'), hope: cleanPred(dd.predictions.hope, 'hope'), worry: cleanPred(dd.predictions.worry, 'worry'),
+        developing: dd.predictions.developing || [], invalidated_if: dd.predictions.invalidated_if || [],
+      } : { likely: chosen.expectedReply ? [{ move: chosen.expectedReply, why: 'engine expectation' }] : [], hope: [], worry: [], developing: [], invalidated_if: [] };
+      if (dd) this.updateObjectives(dd.objectives || [], m);
+      const intent = {
+        recordedAt: now(), ply: m.ply, label: m.label, fenAfter: this.fen,
+        objectives: r.objectives.filter((o) => o.status === 'active').map((o) => ({ id: o.id, text: o.text })),
+        predictions, engineExpectedReply: chosen.expectedReply,
+      };
+      decision = {
+        ply: m.ply, at: now(), label: m.label, san: m.san, fenBefore, evalCp: chosen.cp, evalMate: chosen.mate ?? null, engineDepth: main.depth,
+        engineBest: best.san, deviatedFromEngine: chosen.san !== best.san,
+        candidates: cands.map((c) => ({ san: c.san, cp: c.cp, mate: c.mate ?? null, playable: c.playable, why: c.why, line: c.line, notes: c.notes, facts: c.facts,
+          llm: dd?.candidates?.find((x) => norm(x.move) === norm(c.san)) || null })),
+        llmCandidatesOutsideList: (dd?.candidates || []).filter((x) => !cands.some((c) => norm(c.san) === norm(x.move))).map((x) => x.move),
+        assessment: dd?.assessment || null, keyCharacteristics: dd?.key_characteristics || [], rationale: dd?.rationale || '(engine fallback)',
+        lesson: null, commentary: '', intent, issues, verification: [], featureSummary: summarizeFeatures(feats),
+        llmMeta: null, error: null, complete: false,
+      };
+      r.decisions.push(decision);
+      r.evals.push({ ply: m.ply, cpWhite: r.aiColor === 'w' ? chosen.cp : -chosen.cp, cpHuman: -chosen.cp });
+      this.save();
+      lat.intentMs = Date.now() - t0;
+      emit({ type: 'decision', decision });
+    };
+
+    // Streamed commentary: each sentence is fact-checked before it is spoken.
+    const past = pastRefs(profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
+    const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past });
+    const talk = { id: `t_${uid()}`, raw: '', buf: '', queue: [], spoken: [], removed: [], checks: [], started: false, max: sig.level === 'silent' ? 1 : 12 };
+    const sayQueued = () => {
+      if (!reactionDone || !m) return;
+      while (talk.queue.length) {
+        const text = talk.queue.shift();
+        if (!talk.started) { talk.started = true; lat.commentaryFirstMs = Date.now() - t0; emit({ type: 'speech_start', id: talk.id, kind: 'move', ply: m.ply }); }
+        emit({ type: 'speech_part', id: talk.id, kind: 'move', ply: m.ply, text });
+      }
+    };
+    reactionGate.then(sayQueued);
+    const feedCommentary = (text, final) => {
+      if (text.length > talk.raw.length && text.startsWith(talk.raw)) { talk.buf += text.slice(talk.raw.length); talk.raw = text; }
+      const { ready, rest } = takeSentences(talk.buf, final);
+      talk.buf = rest;
+      for (const sentence of ready) {
+        if (talk.spoken.length >= talk.max) break;
+        const v = verifyText(sentence, verifyCtx());
+        talk.checks.push(...v.checked);
+        if (!v.ok) { talk.removed.push({ sentence, bad: v.bad }); continue; }
+        talk.spoken.push(sentence);
+        talk.queue.push(sentence);
+      }
+      sayQueued();
+    };
+
     const onPartial = (acc) => {
-      if (early || m) return;
-      const mm = acc.match(/"chosen_move"\s*:\s*"([^"]+)"/);
-      if (!mm) return;
-      const pick = cands.find((c) => norm(c.san) === norm(mm[1]));
-      if (pick?.playable) { early = pick; playMove(pick, 'stream'); } else early = 'invalid';
+      if (!early && !m) {
+        const mm = acc.match(/"chosen_move"\s*:\s*"([^"]+)"/);
+        if (mm) {
+          const pick = cands.find((c) => norm(c.san) === norm(mm[1]));
+          if (pick?.playable) { early = pick; playMove(pick, 'stream'); } else early = 'invalid';
+        }
+      }
+      if (!m || early === 'invalid') return;
+      if (!decision) {
+        const k = acc.search(/"lesson"\s*:/);
+        if (k < 0) return;
+        let dd = null;
+        try { dd = JSON.parse(acc.slice(0, k).replace(/,\s*$/, '') + '}'); } catch { return; }
+        if (!validRecordPrefix(dd)) return; // e.g. a malformed first attempt: wait for the final record
+        recordDecision(dd, early);
+      }
+      const c = partialJsonString(acc, 'commentary');
+      if (c) feedCommentary(c.text, false);
     };
     try {
       out = await llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000 }, { signal: this.abort.signal, onPartial });
@@ -448,7 +550,6 @@ export class Game {
 
     // ---- validate the decision against verified facts ----
     const d = out?.data || null;
-    const issues = [];
     let chosen = best;
     if (d) {
       const pick = cands.find((c) => norm(c.san) === norm(d.chosen_move));
@@ -456,55 +557,28 @@ export class Game {
       else if (!pick.playable) issues.push(`chosen move ${pick.san} is outside the playable tolerance (${pick.why}); engine best used`);
       else chosen = pick;
     } else issues.push(`LLM unavailable (${err}); engine best move played without commentary`);
-    if (m) {
+    if (m && early && early !== 'invalid') {
       if (chosen !== early) issues.push(`move ${early.san} was revealed from the streamed decision; final record differs`);
       chosen = early;
-    } else playMove(chosen, d ? 'final' : 'fallback');
-    const replyChess = new Chess(this.fen);
-    const legalReplies = new Set(replyChess.moves().map(norm));
-    const cleanPred = (arr, kind) => (arr || []).filter((p) => {
-      const ok = legalReplies.has(norm(p.move));
-      if (!ok) issues.push(`dropped ${kind} prediction "${p.move}" (not a legal reply)`);
-      return ok;
-    }).map((p) => ({ move: replyChess.moves().find((x) => norm(x) === norm(p.move)), why: p.why }));
-    const predictions = d ? {
-      likely: cleanPred(d.predictions.likely, 'likely'), hope: cleanPred(d.predictions.hope, 'hope'), worry: cleanPred(d.predictions.worry, 'worry'),
-      developing: d.predictions.developing || [], invalidated_if: d.predictions.invalidated_if || [],
-    } : { likely: chosen.expectedReply ? [{ move: chosen.expectedReply, why: 'engine expectation' }] : [], hope: [], worry: [], developing: [], invalidated_if: [] };
+    } else if (!m) playMove(chosen, d ? 'final' : 'fallback');
+    if (!decision) { recordDecision(d, chosen); lat.recordedBy = 'final'; } else lat.recordedBy = 'stream';
 
-    if (d) this.updateObjectives(d.objectives || [], m);
-    // commentary: strip sentences whose move claims cannot be verified
-    let commentary = d?.commentary?.trim() || '';
-    const verifyCtx = { fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r) };
-    const scrub = scrubText(commentary, verifyCtx);
-    if (scrub.removed.length) issues.push(`removed ${scrub.removed.length} commentary sentence(s) with unverifiable moves: ${scrub.removed.map((x) => x.bad.join(',')).join('; ')}`);
-    commentary = scrub.text;
-    if (sig.level === 'silent' && commentary.split(/\s+/).length > 25) commentary = splitSentences(commentary)[0] || '';
-
-    const intent = {
-      recordedAt: now(), ply: m.ply, label: m.label, fenAfter: this.fen,
-      objectives: r.objectives.filter((o) => o.status === 'active').map((o) => ({ id: o.id, text: o.text })),
-      predictions, engineExpectedReply: chosen.expectedReply,
-    };
-    const decision = {
-      ply: m.ply, at: now(), label: m.label, san: m.san, fenBefore, evalCp: chosen.cp, evalMate: chosen.mate ?? null, engineDepth: main.depth,
-      engineBest: best.san, deviatedFromEngine: chosen.san !== best.san,
-      candidates: cands.map((c) => ({ san: c.san, cp: c.cp, mate: c.mate ?? null, playable: c.playable, why: c.why, line: c.line, notes: c.notes, facts: c.facts,
-        llm: d?.candidates?.find((x) => norm(x.move) === norm(c.san)) || null })),
-      llmCandidatesOutsideList: (d?.candidates || []).filter((x) => !cands.some((c) => norm(c.san) === norm(x.move))).map((x) => x.move),
-      assessment: d?.assessment || null, keyCharacteristics: d?.key_characteristics || [], rationale: d?.rationale || '(engine fallback)',
-      lesson: d?.lesson || null, commentary, intent, issues, verification: scrub.checks, featureSummary: summarizeFeatures(feats),
-      llmMeta: out?.meta || null, error: err,
-    };
-    r.decisions.push(decision);
-    r.evals.push({ ply: m.ply, cpWhite: r.aiColor === 'w' ? chosen.cp : -chosen.cp, cpHuman: -chosen.cp });
+    // finish the commentary (the whole text when the provider did not stream)
+    const full = (d?.commentary || '').trim();
+    feedCommentary(full.startsWith(talk.raw) ? full : talk.raw, true);
+    await reactionGate;
+    sayQueued();
+    const commentary = talk.spoken.join(' ');
+    if (talk.removed.length) issues.push(`withheld ${talk.removed.length} commentary sentence(s) with unverifiable moves: ${talk.removed.map((x) => x.bad.join(',')).join('; ')}`);
+    Object.assign(decision, { lesson: d?.lesson || null, commentary, verification: talk.checks, llmMeta: out?.meta || null, error: err, complete: true });
+    if (talk.started) {
+      const verification = { checks: talk.checks, removed: talk.removed };
+      this.addTranscript({ id: talk.id, speaker: 'ai', kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
+      emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
+    }
     if (d?.lesson?.teach) r.transcript.push({ id: `t_${uid()}`, at: now(), speaker: 'system', kind: 'lesson', ply: m.ply, text: `${d.lesson.concept}: ${d.lesson.takeaway}`, category: d.lesson.category });
-    // intent is persisted before the player's reply is accepted (moves are serialized per game)
     this.save();
-    lat.intentMs = Date.now() - t0;
     emit({ type: 'decision', decision });
-    if (reactionP) await reactionP; // keep speech order: reaction first, then the move commentary
-    if (commentary) this.emitLine({ kind: 'move', text: commentary, ply: m.ply, emit, verification: { checks: scrub.checks, removed: scrub.removed }, meta: out?.meta });
 
     if (this.chess.isGameOver()) { await this.finishGame(emit); return { lat }; }
     // what am I threatening now? (used later to detect missed threats) + start pondering their reply
@@ -558,7 +632,9 @@ export class Game {
   }
 
   // ---------------- end of game ----------------
-  async resign(emit) {
+  resign(emit) { return this.exclusive(() => this.playResign(emit)); }
+
+  async playResign(emit) {
     if (this.rec.status !== 'active') throw new Error('Game is already over.');
     this.ponder?.promise.stop(); this.ponder = null;
     const r = this.rec;
@@ -639,7 +715,7 @@ export class Game {
     this.save();
     emit({ type: 'review', review });
     if (review.spoken) {
-      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r) });
+      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)) });
       this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed } });
     }
   }
@@ -691,7 +767,7 @@ export class Game {
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
-      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r) } });
+      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(profileSummaryText(buildProfile(), r.id)) } });
     if (res?.entry) res.entry.engineChecks = checks;
     this.save();
   }
@@ -700,6 +776,38 @@ export class Game {
     this.rec.trash = Math.max(0, Math.min(3, Number(level)));
     this.save();
   }
+}
+
+// Structural check of the streamed record before it is persisted early.
+const OBJ_STATUS = ['new', 'continue', 'achieved', 'adjusted', 'abandoned'];
+function validRecordPrefix(dd) {
+  const preds = dd?.predictions;
+  const list = (a) => Array.isArray(a) && a.every((x) => x && typeof x.move === 'string');
+  return !!dd && Array.isArray(dd.objectives) && dd.objectives.every((o) => o && typeof o.id === 'string' && typeof o.text === 'string' && OBJ_STATUS.includes(o.status))
+    && !!preds && list(preds.likely) && list(preds.hope) && list(preds.worry) && typeof dd.chosen_move === 'string' && dd.assessment && typeof dd.assessment === 'object';
+}
+
+// Decode the (possibly unfinished) JSON string value of `key` from a streamed JSON prefix.
+function partialJsonString(acc, key) {
+  const re = new RegExp(`"${key}"\\s*:\\s*"`);
+  const mm = re.exec(acc);
+  if (!mm) return null;
+  let i = mm.index + mm[0].length, out = '';
+  while (i < acc.length) {
+    const ch = acc[i];
+    if (ch === '\\') {
+      if (i + 1 >= acc.length) break;
+      const n = acc[i + 1];
+      if (n === 'u') { if (i + 6 > acc.length) break; out += String.fromCharCode(parseInt(acc.slice(i + 2, i + 6), 16)); i += 6; continue; }
+      out += { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' }[n] ?? n;
+      i += 2;
+      continue;
+    }
+    if (ch === '"') return { text: out, done: true };
+    out += ch;
+    i++;
+  }
+  return { text: out, done: false };
 }
 
 function pickMove(h) { return { ply: h.ply, label: h.label, san: h.san, bestSan: h.bestSan, cpLoss: h.cpLoss, fenBefore: h.fenBefore, at: h.at }; }

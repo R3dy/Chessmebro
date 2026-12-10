@@ -57,9 +57,9 @@ Work like a grandmaster, using the verified data in the message:
 7. The 2-4 most important characteristics of the position (imbalances, structure, king safety, activity, initiative).
 8-9. Weigh the engine-verified candidates on both strategic and tactical merit.
 10. Choose. You may only choose a move marked PLAYABLE. When one move is clearly best (big eval gap, forced tactic, mate), play it. Otherwise choose the playable move that best serves a coherent plan; you may factor in practical chances against this specific opponent (their recorded tendencies).
-11. Predict their reply using only moves from the legal-reply list of your chosen candidate: likely replies, the natural-looking reply you hope for (it should be a real mistake), the reply that worries you most, the opportunities you are developing, and concrete conditions that would invalidate your plan (e.g. "if they play ...f5 and close the diagonal").
-12. Decide whether this moment holds a transferable lesson worth teaching. Most moves do not.
-COMMENTARY: what you say out loud as you play your move. Moments ago you already gave a quick spoken reaction to their move, so do not repeat it. Move the story forward: your idea, a callback to how an earlier move of yours set this up, or the lesson. Length must follow the significance guidance (silent means an empty string). If an objective is achieved thanks to earlier moves, you may call back to them using the exact move labels from the objective record.
+11. Predict their reply using only moves from the legal-reply list of your chosen candidate: likely replies, the natural-looking reply you hope for (it should be a real mistake), the reply that worries you most (a different move from your likely ones; leave it empty if nothing worries you), the opportunities you are developing, and concrete conditions that would invalidate your plan (e.g. "if they play ...f5 and close the diagonal").
+12. Decide whether this moment holds a transferable lesson (it appears on its own lesson card, separate from anything spoken). Teach when their move was a real mistake or blunder, ignored a threat, or hung material, or when your own move demonstrates a principle worth naming; routine moves get teach=false. Roughly one lesson every few moves is right. Do not repeat a concept you already taught this game unless they just repeated the same mistake, and then say so in the takeaway.
+COMMENTARY: what you say out loud as you play your move. When the message says a separate spoken reaction to their move is being delivered, that reaction already covers what their move did, whether you predicted it, and the habit that would have prevented a mistake. Then your commentary must NOT restate their mistake, NOT mention what you had predicted, and NOT repeat the habit. (This only limits the commentary; still fill in the lesson field whenever step 12 calls for it.) Talk about YOUR move: what it does, the plan it serves, or a callback to how an earlier move of yours set it up. Length must follow the significance guidance (silent means an empty string). If an objective is achieved thanks to earlier moves, you may call back to them using the exact move labels from the objective record.
 Be terse: respect the word limits in the schema descriptions. Your private reasoning should be short and decisive; the engine has already done the calculation.`,
 
   react: `${PERSONA}
@@ -79,7 +79,7 @@ CURRENT TASK: YOUR OPPONENT ASKED YOU A QUESTION mid-game. Answer honestly and c
 
   intro: `${PERSONA}
 
-CURRENT TASK: A NEW GAME IS STARTING. Greet your opponent in 1-3 spoken sentences and set the stakes. If player-history records are provided, reference one evidence-backed tendency or memorable moment, using its exact details, and say what you will be watching for. If there is no history, be welcoming and competitive.`,
+CURRENT TASK: A NEW GAME IS STARTING. Greet your opponent in 1-3 spoken sentences and set the stakes. If the game starts from a custom position, do not point out moves or tactics available to your opponent. If player-history records are provided, reference one evidence-backed tendency or memorable moment, using its exact details, and say what you will be watching for. If there is no history, be welcoming and competitive.`,
 
   resign: `${PERSONA}
 
