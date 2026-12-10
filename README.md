@@ -2,11 +2,11 @@
 
 A dark-mode chess game against **GM Dante Voss**, a fictional grandmaster persona. Voss thinks out loud, records a plan and predictions *before* you move, and grades your move against them. He trash-talks at the level you choose, teaches when you make a real mistake, and builds a scouting report on you across games.
 
-Chess facts come from an embedded Stockfish (WASM, running locally; no remote engine API) plus our own board-feature and tactic detectors. The LLM decides among engine-verified candidates and does the talking. Every spoken sentence is fact-checked against the board before it is shown or spoken.
+Chess facts come from an embedded Stockfish (WASM, running inside the server; no remote engine API) plus our own board-feature and tactic detectors. The LLM decides among engine-verified candidates and does the talking. Every spoken sentence is fact-checked against the board before it is shown or spoken.
 
 ## Quick start
 
-Requires Node 22+.
+Requires Node 22 or 24.
 
 ```bash
 npm install
@@ -28,10 +28,17 @@ The default model is `claude-opus-5-5` at effort `low`. You can also set a cheap
 
 Keys stay on the server. They are saved to `data/settings.json` with file mode 0600, and the browser only ever learns whether a key is set and its last 4 characters. `data/` is gitignored.
 
+A key from the environment is only ever sent to that provider's official endpoint, or to the one set in `OUTPLAYED_ENDPOINT` (or `ANTHROPIC_BASE_URL`). If you point the settings page at another endpoint, enter a key for it. Changing the endpoint or provider forgets a key saved for the old one.
+
 **Optional environment variables:**
 - `PORT` (default 3000)
-- `OUTPLAYED_PROVIDER`, `OUTPLAYED_ENDPOINT`, `OUTPLAYED_MODEL`, `OUTPLAYED_FAST_MODEL`, `OUTPLAYED_EFFORT`
+- `OUTPLAYED_PROVIDER`, `OUTPLAYED_ENDPOINT`, `OUTPLAYED_MODEL`, `OUTPLAYED_FAST_MODEL`, `OUTPLAYED_EFFORT`, `OUTPLAYED_FAST_EFFORT`
+- `OUTPLAYED_REFUSAL_FALLBACK=0` — turns off the refusal fallback by default
 - `OUTPLAYED_ENGINE_MS` — engine time per search, default 1400
+- `OUTPLAYED_ENGINE_THREADS`, `OUTPLAYED_ENGINE_FILE`, `OUTPLAYED_HELPER_ENGINE_FILE` — engine overrides (files from `node_modules/stockfish/bin`)
+- `OUTPLAYED_ACCESS_CODE` — if set, the API asks each browser for this code once
+- `OUTPLAYED_SECRET` — on a stateless deployment, lets the settings page save personal settings (see below)
+- `OUTPLAYED_STATELESS=1` — run locally the way Vercel runs it (games kept in the browser)
 - `OUTPLAYED_DATA_DIR`
 - `OUTPLAYED_CLAUDE_BIN`
 - `OUTPLAYED_DEBUG_PROMPTS=1` — dumps every prompt and response to `data/debug/`
@@ -40,6 +47,42 @@ Keys stay on the server. They are saved to `data/settings.json` with file mode 0
 - It uses `@anthropic-ai/sdk` 1.19, which sends the key as `Authorization: Bearer …`.
 - With the endpoint left blank, the SDK honours `ANTHROPIC_BASE_URL` if it is set, and the settings page shows the URL actually in use.
 - The server-side refusal fallback (a settings checkbox) is only requested on the official endpoint. If a gateway rejects it, the server retries without it.
+
+## Deploying to Vercel
+
+The repository deploys as-is: `vercel.json` sets everything up, so no framework preset or build settings need changing.
+
+1. Import the repository in Vercel (or run `vercel` in the project folder). `.vercelignore` keeps `data/`, which can hold a saved API key, out of CLI uploads.
+2. In **Project → Settings → Environment Variables**, add `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` plus `OUTPLAYED_PROVIDER=openai` and `OUTPLAYED_ENDPOINT`. Optionally also set:
+   - `OUTPLAYED_MODEL`
+   - `OUTPLAYED_ACCESS_CODE` — **recommended**: a public URL would otherwise let anyone play on your API key.
+   - `OUTPLAYED_SECRET` — any long random string. It lets visitors save their own endpoint, key and model from the settings page.
+3. Deploy, then open the site.
+
+**What is different on Vercel:**
+- **The browser keeps the games.** A Vercel function has no writable disk and keeps nothing between requests. So the server runs *stateless*: each browser stores its own games in `localStorage`, and sends the current game plus a compact history of earlier games with each request. The server streams the updated record back.
+  - Each browser has its own player profile, which fits a public URL with several players.
+  - Clearing site data erases the history. Games don't follow you to another browser.
+  - The current game and the last few are kept whole; older games are reduced to what the profile needs.
+- **Settings come from environment variables.** With `OUTPLAYED_SECRET` set, the settings page can save personal settings for one browser. The server encrypts them (AES-256-GCM) and the browser keeps only that encrypted token, so a key entered there never sits readable in the browser. Without the secret, the settings page is read-only.
+- **The engine is Stockfish 19 with its lite network** (1.8 MB, ready in about 0.5 s, one thread) instead of the full 99 MB network. This keeps cold starts fast and the function well under Vercel's 250 MB limit. The lite network searches deeper in the same time but evaluates less precisely; for grading human moves the difference is small.
+- **No pondering between moves**, because a function gets no CPU between requests. Each move is graded with a fresh 0.6 s search.
+- **Limits:**
+  - Functions run for at most 300 s on Hobby (`maxDuration` in `vercel.json`); a turn normally takes 10–25 s.
+  - Engine and server together use about 0.5 GB of the 2 GB function memory.
+  - The Local Claude Code CLI provider is not offered, because there is no `claude` binary on Vercel.
+
+You can try this locally:
+
+```bash
+OUTPLAYED_STATELESS=1 npm start
+```
+
+```bash
+npx vercel build
+```
+
+After `vercel link`, `npx vercel build` produces the exact deployment output.
 
 ## Playing
 
@@ -52,7 +95,7 @@ Keys stay on the server. They are saved to `data/settings.json` with file mode 0
 - **Trash-talk levels:** Coach, Friendly rival, Trash talker, Ruthless. Changing the level changes only *delivery*. The chess analysis prompt, candidate moves and the decision are the same at every level. This was checked with an A/B run on the same position: same move, same predictions, different wording.
 - **Review:** after the game, a review cites real plies with drills.
 - **Scouting report:** the scouting report (top bar) is generated from all stored games. It summarises your tendencies, citing evidence ids.
-- **Inspector:** the right-hand inspector (toggle with the 🔍 button) shows, for every AI move:
+- **Inspector:** the right-hand inspector (the **Inspector** button) shows, for every AI move:
   - **Decision:** the candidates with evaluations, the chosen move and rationale, and the lesson.
   - **Intent:** objectives with their status history, predictions (likely, hoped, worried), opportunities and invalidation conditions.
   - **Their move:** your move graded by the engine, its tag, and how it matched the recorded predictions.
@@ -90,13 +133,13 @@ Keys stay on the server. They are saved to `data/settings.json` with file mode 0
    - or in the recorded evidence from an earlier game
 
    Anything else is withheld, never spoken, and shown in the inspector. The LLM is told the material balance, threats and tactics from the detectors rather than computing them.
-6. **Ponder.** While you think, the engine analyses your likely replies, so the next grade is fast.
+6. **Ponder.** While you think, the engine analyses your likely replies, so the next grade is fast. Ponder is not available on stateless deployments.
 
 A per-game lock serialises your moves, AI turns, resume and resign.
 
 ## Player profile
 
-Each game is stored under `data/games/`. Evidence is collected per move into these categories:
+Each game is stored under `data/games/`, or in the browser on a stateless deployment. Evidence is collected per move into these categories:
 - missed threats
 - tactical oversights
 - positional planning
@@ -131,7 +174,11 @@ When the CLI's structured output fails schema validation and retries, a delibera
 npm test
 ```
 
-`npm test` runs the unit tests (node:test) for: the verifier, sentence streaming, history and cross-game references, move classification, prediction matching, and the fork and hanging-piece detectors.
+`npm test` runs the unit tests (node:test) for:
+- the verifier, sentence streaming, and history and cross-game references
+- move classification and prediction matching
+- the fork and hanging-piece detectors
+- the deployment pieces: sealed settings, the rule binding a key to its endpoint, the request-scoped store, and the browser store's merge and compaction
 
 `playtest/` contains the Playwright scripts used for acceptance testing:
 - `ui.mjs` drives the real UI.
@@ -178,6 +225,10 @@ Problems found in playtesting and fixed:
 - **The Anthropic and OpenAI providers were not exercised with a real key here.** No API key was available in the build environment, so live playtesting used the CLI provider, with the same model and the same prompts and schemas. The Anthropic provider was checked against a local mock of the Messages API: the request shape, streaming, structured output (`output_config.format`) and prompt caching all checked out. The OpenAI-compatible provider was also checked against a local mock: streaming, Bearer auth, and falling back from `json_schema` to `json_object` when an endpoint rejects strict schemas. It was not tested against a live endpoint.
 - **Prose is only partly verifiable.** The fact-checker validates move references, not every qualitative claim. In playtests, the model occasionally miscounted material in passing: "eight points of free wood", or "a piece down" when it was really the exchange. These were rare and minor, but they are possible.
 - **TTS depends on the browser.** Headless Chromium has no voices, so first-audio latency was measured as first-text latency. Voice quality varies by OS.
-- **Engine strength** is Stockfish 19 WASM at about 1.4 s per move, constrained by the persona's playable-move tolerance. Voss is strong but deliberately not always the engine's top choice, and no rating is claimed.
+- **Engine strength** is Stockfish 19 WASM (lite network on Vercel) at about 1.4 s per move, constrained by the persona's playable-move tolerance. Voss is strong but deliberately not always the engine's top choice, and no rating is claimed.
 - Stockfish is GPL-3.0 (served from `node_modules`). The rest of this code is provided as-is.
-- **Single user.** Starting a new game stops any other live game on the server.
+- **Local mode is single-user.** Starting a new game stops any other live game on that server. Stateless deployments have no such limit, because each browser holds its own games.
+- **Not yet run on Vercel itself.** The deployment was verified without a Vercel account:
+  - `vercel build` succeeds: Node 24, an 8.2 MB function, and only the lite engine files included.
+  - The built function, run locally behind a stand-in for Vercel's routing, played games end to end, including resume after a reload.
+  - Cold-start time on Vercel's hardware is not measured.

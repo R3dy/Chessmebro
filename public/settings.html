@@ -33,7 +33,7 @@
   </header>
   <div class="wrap">
     <h1>Inference</h1>
-    <p class="muted">Voss's reasoning and voice lines come from the model you connect here. Your key is stored only on this server (<code>data/settings.json</code>, owner-readable) and is never sent back to the browser.</p>
+    <p class="muted">Voss's reasoning and voice lines come from the model you connect here. <span id="storage-note"></span></p>
 
     <form id="form" class="card" autocomplete="off">
       <h2>Provider</h2>
@@ -95,6 +95,7 @@
 
       <div class="dlg-actions">
         <span class="saved" id="saved"></span>
+        <button type="button" class="btn ghost" id="use-defaults" hidden>Use deployment defaults</button>
         <button type="button" class="btn ghost" id="test">Test connection</button>
         <button type="submit" class="btn primary">Save</button>
       </div>
@@ -104,9 +105,10 @@
     <div class="card">
       <h2>Notes</h2>
       <ul class="tight muted">
-        <li>Instead of using this page you can set <code>ANTHROPIC_API_KEY</code> (or <code>OPENAI_API_KEY</code>) in the server's environment; a key saved here takes precedence.</li>
+        <li>Instead of using this page you can set <code>ANTHROPIC_API_KEY</code> (or <code>OPENAI_API_KEY</code>) in the server's environment; a key saved here takes precedence. A key from the environment is only ever sent to the provider's official endpoint (or the one set in <code>OUTPLAYED_ENDPOINT</code>); a custom endpoint needs its own key.</li>
+        <li>Changing the endpoint or provider forgets a key saved for the old one.</li>
         <li>The OpenAI-compatible option works with any server that implements <code>/chat/completions</code> with JSON output (OpenAI, OpenRouter, vLLM, LM Studio, Ollama…). Quality depends heavily on the model.</li>
-        <li>The chess engine never leaves this machine; only position facts and verified lines are sent to the model.</li>
+        <li>The chess engine runs on the server; only position facts and verified lines are sent to the model.</li>
       </ul>
     </div>
   </div>

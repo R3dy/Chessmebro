@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build": "node scripts/vendor.mjs"
   },
   "repository": {
     "type": "git",
@@ -29,6 +30,6 @@
   "type": "module",
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": "22.x || 24.x"
   }
 }

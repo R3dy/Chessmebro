@@ -11,21 +11,22 @@ import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js'
 import { buildProfile, profileSummaryText, tendencyMatches } from './profile.js';
 import { saveGame, loadGame } from './store.js';
 import { getSettings } from './settings.js';
+import { STATELESS } from './runtime.js';
 import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs } from './verify.js';
 import * as P from './prompts.js';
 
 const live = new Map();
-let activeId = null;
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomBytes(4).toString('hex');
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
 export function getGame(id) {
-  if (live.has(id)) return live.get(id);
+  // Stateless: the record comes with the request, so every request gets a fresh Game around it.
+  if (!STATELESS && live.has(id)) return live.get(id);
   const rec = loadGame(id);
   if (!rec) return null;
   const g = new Game(rec);
-  live.set(id, g);
+  if (!STATELESS) live.set(id, g);
   return g;
 }
 
@@ -51,11 +52,12 @@ export class Game {
       status: 'active', result: null, termination: null,
       moves: [], humanMoves: [], decisions: [], objectives: [], objectiveCounter: 0, transcript: [], evals: [], aiThreats: [], gameTags: [], review: null, latency: [],
     };
-    // only one live game at a time: stop every other game's work (engine ponder, LLM calls)
-    for (const g of [...live.values()]) g.shutdown();
     const g = new Game(rec);
-    live.set(id, g);
-    activeId = id;
+    if (!STATELESS) {
+      // local single-player server: only one live game at a time, so stop every other game's work (ponder, LLM calls)
+      for (const other of [...live.values()]) other.shutdown();
+      live.set(id, g);
+    }
     saveGame(rec);
     return g;
   }
@@ -159,7 +161,8 @@ export class Game {
 
   // ---------------- engine helpers ----------------
   startPonder() {
-    if (this.rec.status !== 'active' || !this.turnIsHuman) return;
+    // Stateless deployments get no CPU between requests, so there is nothing to ponder with.
+    if (STATELESS || this.rec.status !== 'active' || !this.turnIsHuman) return;
     const fen = this.fen;
     this.ponder = { fen, promise: engines.main.analyze(fen, { multipv: 3, movetime: 90_000 }) };
   }
@@ -584,7 +587,7 @@ export class Game {
     // what am I threatening now? (used later to detect missed threats) + start pondering their reply
     const nf = B.nullMoveFen(this.fen);
     if (nf) {
-      engines.helper.analyze(nf, { multipv: 1, movetime: 300 }).then((t) => {
+      const probe = engines.helper.analyze(nf, { multipv: 1, movetime: 300 }).then((t) => {
         if (!t?.lines[0]) return;
         const sans = uciLineToSan(nf, t.lines[0].pv, 4);
         const gain = scoreCp(t.lines[0].score) - chosen.cp;
@@ -592,7 +595,9 @@ export class Game {
         decision.threat = r.aiThreats.at(-1);
         this.save();
         emit({ type: 'threat', ply: m.ply, threat: decision.threat });
-      });
+      }).catch((e) => console.warn('[threat probe]', e.message));
+      // stateless: the record goes back to the browser when this request ends, so finish the probe first
+      if (STATELESS) await probe;
     }
     this.startPonder();
     return { lat };

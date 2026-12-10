@@ -1,7 +1,8 @@
 // OUTPLAYED client: board, live event stream, voice, transcript, inspector, reports.
 import { Chessground } from '/vendor/chessground/chessground.js';
 import { Chess } from '/vendor/chess.js/chess.js';
-import { streamEvents, getJson, postJson } from './api.js';
+import { streamEvents, getJson, postJson, setStatelessHooks } from './api.js';
+import * as store from './store.js';
 import { Voice } from './voice.js';
 import { renderInspector, renderReview, renderReport, esc } from './views.js';
 
@@ -19,6 +20,7 @@ const S = {
   moveChain: Promise.resolve(), ctrl: new AbortController(),
   thinking: null, inspOpen: false, inspTab: 'decision', inspPly: null, inspFollow: true,
   lastSpoken: null, reviewShown: false,
+  stateless: false, streaming: 0, resyncPending: false,
 };
 
 // ---------------- voice ----------------
@@ -118,18 +120,43 @@ function moveLabel(mv, ply) {
 // ---------------- streaming ----------------
 async function run(url, body) {
   const ctrl = S.ctrl;
+  S.streaming++;
   try {
     await streamEvents(url, body, (ev) => { if (!ctrl.signal.aborted) handle(ev); }, { signal: ctrl.signal });
   } catch (e) {
     if (ctrl.signal.aborted) return;
     sysMsg(`Error: ${e.message}`, true);
-    await resync();
+    S.resyncPending = true;
+  } finally {
+    S.streaming--;
+    if (S.resyncPending && !S.streaming && !ctrl.signal.aborted) { S.resyncPending = false; resync(); }
   }
+}
+
+// Current game state from the server (stateless servers compute it from the browser's stored copy).
+function fetchState(id) {
+  return S.stateless ? postJson(`/api/game/${id}/state`, {}) : getJson(`/api/game/${id}`);
 }
 
 async function resync() {
   if (!S.game) return;
-  try { loadState(await getJson(`/api/game/${S.game.id}`)); } catch {}
+  // stateless: the updated record arrives at the end of the stream, so reload once every stream has finished
+  if (S.stateless && S.streaming) { S.resyncPending = true; return; }
+  try { loadState(await fetchState(S.game.id)); } catch {}
+}
+
+// ---------------- stateless servers: the browser keeps the games ----------------
+function requestContext(url) {
+  if (!S.stateless) return null;
+  const m = url.match(/^\/api\/game\/([^/]+)\//);
+  if (m) { const id = decodeURIComponent(m[1]); return { game: store.get(id), history: store.history(id) }; }
+  if (/^\/api\/(game\/new|profile|report)/.test(url)) return { history: store.history() };
+  return null;
+}
+
+function onSync(rec) {
+  const saved = store.put(rec, (r) => { if (S.game?.id === r.id && S.game.trash != null) r.trash = S.game.trash; });
+  if (saved && S.game?.id === saved.id) { S.objectives = saved.objectives || S.objectives; refreshInspector(); }
 }
 
 function handle(ev) {
@@ -226,8 +253,8 @@ function onDecision(d) {
 }
 
 async function refreshObjectives() {
-  if (!S.game) return;
-  try { const st = await getJson(`/api/game/${S.game.id}`); S.objectives = st.objectives; refreshInspector(); } catch {}
+  if (!S.game || S.stateless) return; // stateless: objectives arrive with the synced record
+  try { const st = await fetchState(S.game.id); S.objectives = st.objectives; refreshInspector(); } catch {}
 }
 
 // ---------------- speech + transcript ----------------
@@ -501,7 +528,7 @@ function bindArrows(root) {
 
 async function loadProfileInto(body) {
   try {
-    const prof = await getJson('/api/profile');
+    const prof = await postJson('/api/profile', {});
     const { renderProfile } = await import('./views.js');
     if (S.inspTab === 'player') body.innerHTML = renderProfile(prof);
   } catch (e) { body.innerHTML = `<p class="note">Could not load profile: ${esc(e.message)}</p>`; }
@@ -513,7 +540,7 @@ async function openReport() {
   const body = $('report-body');
   body.innerHTML = '<p class="note"><span class="spinner"></span>Loading…</p>';
   try {
-    const r = await getJson('/api/report');
+    const r = S.stateless ? store.getReport() : await getJson('/api/report');
     body.innerHTML = r ? renderReport(r) : '<p class="note">No scouting report yet. Play a game or two, then press <b>Generate</b>. Voss only writes what the recorded evidence supports.</p>';
   } catch (e) { body.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
 }
@@ -525,6 +552,7 @@ async function generateReport() {
   body.innerHTML = '<p class="note"><span class="spinner"></span>Voss is going through every recorded game…</p>';
   try {
     const r = await postJson('/api/report', {});
+    if (S.stateless && !r.empty) store.setReport(r);
     body.innerHTML = r.empty ? `<p class="note">${esc(r.message)}</p>` : renderReport(r);
   } catch (e) { body.innerHTML = `<p class="note">Report failed: ${esc(e.message)}</p>`; }
   btn.disabled = false;
@@ -552,11 +580,15 @@ async function startGame({ color, fen }) {
   const ctrl = S.ctrl;
   let started = false;
   try {
+    S.streaming++;
     const p = streamEvents('/api/game/new', { humanColor, fen, trash }, (ev) => {
       if (ctrl.signal.aborted) return;
       if (ev.type === 'game') { started = true; $('dlg-new').close(); }
       handle(ev);
-    }, { signal: ctrl.signal });
+    }, { signal: ctrl.signal }).finally(() => {
+      S.streaming--;
+      if (S.resyncPending && !S.streaming && !ctrl.signal.aborted) { S.resyncPending = false; resync(); }
+    });
     // if Voss moves first, your reply is sent only after his opening work has finished
     S.moveChain = p.catch(() => {});
     await p;
@@ -607,7 +639,10 @@ function wire() {
   $('trash').addEventListener('input', (e) => { $('trash-name').textContent = TRASH[e.target.value]; });
   $('trash').addEventListener('change', async (e) => {
     localStorage.setItem('outplayed.trash', e.target.value);
-    if (S.game) { try { await postJson(`/api/game/${S.game.id}/trash`, { level: Number(e.target.value) }); S.game.trash = Number(e.target.value); } catch {} }
+    if (!S.game) return;
+    const level = Number(e.target.value);
+    if (S.stateless) { S.game.trash = level; store.update(S.game.id, (r) => { r.trash = level; }); return; }
+    try { await postJson(`/api/game/${S.game.id}/trash`, { level }); S.game.trash = level; } catch {}
   });
   const saved = localStorage.getItem('outplayed.trash');
   if (saved != null) { $('trash').value = saved; $('trash-name').textContent = TRASH[saved]; }
@@ -639,11 +674,18 @@ async function boot() {
   initBoard();
   wire();
   try {
+    const meta = await getJson('/api/meta');
+    S.stateless = !!meta.stateless;
+    if (S.stateless) setStatelessHooks({ context: requestContext, onSync });
+  } catch {}
+  try {
     const s = await getJson('/api/settings');
     $('config-banner').hidden = !!s.configured;
   } catch {}
   try {
-    const st = await getJson('/api/game/latest');
+    let st = null;
+    if (S.stateless) { const rec = store.latestActive(); if (rec) st = await fetchState(rec.id); }
+    else st = await getJson('/api/game/latest');
     if (st) {
       loadState(st);
       sysMsg('Resumed your unfinished game.');

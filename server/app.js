@@ -1,0 +1,159 @@
+// OUTPLAYED HTTP API + static UI. Used by `npm start` (server/index.js) and by Vercel (api/index.js).
+import express from 'express';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { Chess } from 'chess.js';
+import { ROOT, listGames } from './store.js';
+import { STATELESS, runWithContext, requestContext } from './runtime.js';
+import { publicSettings, saveSettings, unsealSettings } from './settings.js';
+import { testConnection } from './llm/index.js';
+import { Game, getGame } from './game.js';
+import { buildProfile } from './profile.js';
+import { generateReport, cachedReport } from './report.js';
+import { RIVAL, TRASH_LEVELS } from './persona.js';
+
+const ACCESS_CODE = process.env.OUTPLAYED_ACCESS_CODE || '';
+const sameSecret = (a, b) => {
+  const x = crypto.createHash('sha256').update(String(a)).digest();
+  const y = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(x, y);
+};
+
+export const app = express();
+app.disable('x-powered-by');
+// stateless requests carry the current game plus a compact history of earlier games
+app.use(express.json({ limit: STATELESS ? '4mb' : '200kb' }));
+
+const nm = (p) => path.join(ROOT, 'node_modules', p);
+app.use('/vendor/chessground', express.static(nm('chessground/dist')));
+app.use('/vendor/chessground-assets', express.static(nm('chessground/assets')));
+app.use('/vendor/chess.js', express.static(nm('chess.js/dist/esm')));
+app.use(express.static(path.join(ROOT, 'public')));
+
+app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, stateless: STATELESS, needAccess: !!ACCESS_CODE }));
+
+// Optional shared access code (OUTPLAYED_ACCESS_CODE) so a public deployment does not spend your API credits for strangers.
+app.use('/api', (req, res, next) => {
+  if (!ACCESS_CODE || sameSecret(req.get('x-outplayed-access') || '', ACCESS_CODE)) return next();
+  res.status(401).json({ error: 'This deployment needs an access code.', needAccess: true });
+});
+
+// Stateless mode: build the request-scoped store from what the browser sent.
+const ID_RE = /^g_[\w-]{1,64}$/;
+function validRecord(g) {
+  return g && typeof g === 'object' && typeof g.id === 'string' && ID_RE.test(g.id) && typeof g.createdAt === 'string'
+    && Array.isArray(g.humanMoves);
+}
+app.use('/api', (req, res, next) => {
+  if (!STATELESS) return next();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const c = { games: new Map(), saved: new Set(), settings: unsealSettings(req.get('x-outplayed-settings')) };
+  const history = Array.isArray(body.ctx?.history) ? body.ctx.history : [];
+  for (const g of history.slice(-200)) if (validRecord(g)) c.games.set(g.id, g);
+  const game = body.ctx?.game;
+  if (game !== undefined && game !== null) {
+    if (!validRecord(game) || !Array.isArray(game.moves) || typeof game.startFen !== 'string') return res.status(400).json({ error: 'The saved game sent by the browser is not valid.' });
+    c.games.set(game.id, game);
+  }
+  runWithContext(c, next);
+});
+
+function ndjson(res) {
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  return (obj) => { if (!res.writableEnded) res.write(JSON.stringify(obj) + '\n'); };
+}
+
+async function stream(res, fn) {
+  const emit = ndjson(res);
+  // heartbeats keep proxies and HTTP/1.1 clients from closing a quiet stream while the engine or model works
+  const beat = setInterval(() => emit({ type: 'ping' }), 10_000);
+  try { await fn(emit); } catch (e) {
+    console.error('[stream]', e);
+    emit({ type: 'error', message: e.message });
+  }
+  clearInterval(beat);
+  // stateless: hand every record this request changed back to the browser, which is where it lives
+  const c = requestContext();
+  if (STATELESS && c) for (const id of c.saved) emit({ type: 'sync', game: c.games.get(id) });
+  res.end();
+}
+
+app.get('/api/settings', (req, res) => res.json(publicSettings()));
+app.post('/api/settings', (req, res) => {
+  try { res.json(saveSettings(req.body || {})); } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/settings/test', async (req, res) => {
+  try { res.json(await testConnection()); } catch (e) { res.status(200).json({ ok: false, error: e.message }); }
+});
+
+app.post('/api/game/new', (req, res) => {
+  const { humanColor = 'w', fen = '', trash = 2 } = req.body || {};
+  let g;
+  try {
+    if (fen) new Chess(String(fen).trim());
+    g = Game.create({ humanColor: humanColor === 'b' ? 'b' : 'w', fen: String(fen || ''), trash: Number(trash) || 0 });
+  } catch (e) { return res.status(400).json({ error: `Invalid position: ${e.message}` }); }
+  stream(res, async (emit) => {
+    emit({ type: 'game', state: g.publicState() });
+    await g.start(emit);
+  });
+});
+
+app.get('/api/game/latest', (req, res) => {
+  if (STATELESS) return res.json(null); // the browser knows its own games
+  const last = listGames().filter((x) => x.status === 'active').at(-1);
+  if (!last) return res.json(null);
+  res.json(getGame(last.id).publicState());
+});
+
+const withGame = (handler) => (req, res) => {
+  let g;
+  try { g = getGame(req.params.id); } catch (e) { return res.status(400).json({ error: `Could not load that game: ${e.message}` }); }
+  if (!g) return res.status(404).json({ error: 'Game not found' });
+  return handler(g, req, res);
+};
+
+app.get('/api/game/:id', withGame((g, req, res) => res.json(g.publicState())));
+app.post('/api/game/:id/state', withGame((g, req, res) => res.json(g.publicState())));
+app.post('/api/game/:id/move', withGame((g, req, res) => {
+  const { from, to, promotion } = req.body || {};
+  if (!/^[a-h][1-8]$/.test(from || '') || !/^[a-h][1-8]$/.test(to || '')) return res.status(400).json({ error: 'Bad move' });
+  if (promotion != null && !/^[qrbn]$/.test(promotion)) return res.status(400).json({ error: 'Bad promotion piece' });
+  stream(res, (emit) => g.humanMove({ from, to, promotion }, emit));
+}));
+app.post('/api/game/:id/ask', withGame((g, req, res) => stream(res, (emit) => g.ask(String(req.body?.question || '').slice(0, 500), emit))));
+app.post('/api/game/:id/resign', withGame((g, req, res) => stream(res, (emit) => g.resign(emit))));
+app.post('/api/game/:id/trash', withGame((g, req, res) => {
+  g.setTrash(req.body?.level);
+  res.json({ trash: g.rec.trash, game: STATELESS ? g.rec : undefined });
+}));
+app.post('/api/game/:id/resume', withGame((g, req, res) => {
+  // resume after a reload: if it's the AI's turn and nothing is running, think again
+  stream(res, async (emit) => {
+    if (g.busy) return; // work in progress on the server; the client will receive its result by reloading state
+    await g.exclusive(async () => {
+      if (g.rec.status === 'active' && !g.turnIsHuman) await g.aiTurn(emit);
+      else if (g.rec.status === 'active' && !g.ponder) g.startPonder();
+    });
+  });
+}));
+
+app.get('/api/games', (req, res) => res.json(listGames().map((g) => ({ id: g.id, createdAt: g.createdAt, humanColor: g.humanColor, status: g.status, result: g.result, plies: g.moves?.length || 0 }))));
+
+const profileView = () => {
+  const p = buildProfile();
+  return { ...p, evidence: undefined, tags: p.tags.map((t) => ({ ...t, examples: t.examples.map(({ fen, ...e }) => e) })) };
+};
+app.get('/api/profile', (req, res) => res.json(profileView()));
+app.post('/api/profile', (req, res) => res.json(profileView()));
+app.get('/api/report', (req, res) => res.json(cachedReport()));
+app.post('/api/report', async (req, res) => {
+  try { res.json(await generateReport()); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+export default app;

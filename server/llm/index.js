@@ -30,9 +30,11 @@ import { DATA_DIR } from '../store.js';
 let debugN = 0;
 function dumpPrompt(role, req) {
   if (!process.env.OUTPLAYED_DEBUG_PROMPTS) return;
-  const dir = path.join(DATA_DIR, 'debug');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${String(++debugN).padStart(4, '0')}-${role}.json`), JSON.stringify(req, null, 1));
+  try {
+    const dir = path.join(DATA_DIR, 'debug');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${String(++debugN).padStart(4, '0')}-${role}.json`), JSON.stringify(req, null, 1));
+  } catch (e) { console.warn('[debug] could not write prompt dump:', e.message); } // e.g. a read-only serverless disk
 }
 
 async function call(role, req, opts) {

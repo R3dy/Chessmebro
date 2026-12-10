@@ -1,4 +1,4 @@
-import { getJson, postJson } from './api.js';
+import { getJson, postJson, LS_SETTINGS } from './api.js';
 
 const $ = (id) => document.getElementById(id);
 let current = null;
@@ -22,6 +22,15 @@ function paint(s) {
   $('engineMs').value = s.engineMs;
   $('refusalFallback').checked = !!s.refusalFallback;
   $('apiKey').value = '';
+  const note = $('storage-note');
+  if (s.storage === 'server') note.innerHTML = 'Your key is stored only on this server (<code>data/settings.json</code>, owner-readable) and is never sent back to the browser.';
+  else if (s.storage === 'browser') note.innerHTML = 'This deployment reads its defaults from environment variables. Settings you save here apply to this browser only: the server encrypts them (including any key) and this browser keeps only the encrypted copy.';
+  else note.innerHTML = 'This deployment takes its settings from environment variables (<code>ANTHROPIC_API_KEY</code>, <code>OUTPLAYED_MODEL</code>, …). To save settings from this page, set <code>OUTPLAYED_SECRET</code> on the server.';
+  const readOnly = !s.storage;
+  for (const el of $('form').querySelectorAll('input, select')) el.disabled = readOnly;
+  $('form').querySelector('button[type=submit]').hidden = readOnly;
+  $('clear-key').hidden = readOnly;
+  $('use-defaults').hidden = !s.personal;
   paintProvider();
 }
 
@@ -40,7 +49,9 @@ function paintProvider() {
   list.innerHTML = (s.modelSuggestions[prov] || []).map((m) => `<option value="${m}">`).join('');
   if (prov === s.provider) {
     $('key-status').textContent = s.hasKey
-      ? `A key is configured (${s.keySource === 'settings' ? 'saved here' : `from ${s.keySource.replace('env:', 'environment variable ')}`}, ending ${s.keyHint}). Leave the field empty to keep it.`
+      ? `A key is configured (${{ settings: 'saved here', browser: 'saved encrypted in this browser' }[s.keySource] || `from ${s.keySource.replace('env:', 'environment variable ')}`}, ending ${s.keyHint}). Leave the field empty to keep it.`
+      : s.envKeyUnused ? `The server's ${p.envKey} is only sent to ${p.defaultEndpoint}; enter a key for this endpoint.`
+      : s.endpoint && s.endpoint.replace(/\/+$/, '') !== p.defaultEndpoint ? 'No key configured for this endpoint.'
       : `No key configured${p.envKey ? ` (you can also set ${p.envKey} on the server)` : ''}.`;
   } else $('key-status').textContent = 'Save to switch provider.';
 }
@@ -60,8 +71,9 @@ async function save(extra = {}) {
   const k = $('apiKey').value.trim();
   if (k) body.apiKey = k;
   const s = await postJson('/api/settings', body);
+  if (s.token) localStorage.setItem(LS_SETTINGS, s.token);
   paint(s);
-  $('saved').textContent = 'Saved ✓';
+  $('saved').textContent = s.keyCleared ? 'Saved ✓ (the key for the previous endpoint was removed)' : 'Saved ✓';
   setTimeout(() => { $('saved').textContent = ''; }, 2500);
   return s;
 }
@@ -80,10 +92,14 @@ $('form').addEventListener('submit', async (e) => {
 $('clear-key').addEventListener('click', async () => {
   try { await save({ clearKey: true }); showResult(true, 'Saved key removed.'); } catch (err) { showResult(false, err.message); }
 });
+$('use-defaults').addEventListener('click', async () => {
+  localStorage.removeItem(LS_SETTINGS);
+  try { paint(await getJson('/api/settings')); showResult(true, 'Using the deployment\'s settings.'); } catch (err) { showResult(false, err.message); }
+});
 $('test').addEventListener('click', async () => {
-  showResult(true, 'Saving and testing…');
+  showResult(true, current?.storage ? 'Saving and testing…' : 'Testing…');
   try {
-    await save();
+    if (current?.storage) await save();
     const r = await postJson('/api/settings/test', {});
     if (r.ok) showResult(true, `Connected to ${r.meta?.model || 'the model'} in ${(r.wallMs / 1000).toFixed(2)} s (first token ${((r.meta?.ttftMs || 0) / 1000).toFixed(2)} s). It said: "${(r.reply || '').slice(0, 160)}"`);
     else showResult(false, `Failed: ${r.error}`);

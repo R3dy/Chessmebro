@@ -1,6 +1,7 @@
 // Embedded Stockfish (WASM, runs locally in a Node child process; no remote engine service).
 // Provides candidate moves, objective evaluations and tactical verification.
 import { spawn } from 'node:child_process';
+import { STATELESS } from './runtime.js';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -147,10 +148,14 @@ export class UciEngine {
   }
 }
 
-const cpus = os.cpus().length;
+// Locally: Stockfish 19 with its full network (99 MB, ~4 s to load) on several threads.
+// Serverless (one vCPU, cold starts, 250 MB bundle limit): the lite network (1.8 MB, loads in ~0.5 s, single thread).
+// The files used on Vercel must also be listed under includeFiles in vercel.json.
+const cpus = os.availableParallelism?.() || os.cpus().length;
+const threads = Number(process.env.OUTPLAYED_ENGINE_THREADS) || (STATELESS ? 1 : Math.max(1, Math.min(4, cpus - 1)));
 export const engines = {
-  main: new UciEngine({ name: 'main', file: process.env.OUTPLAYED_ENGINE_FILE || 'stockfish-19.js', threads: Math.max(1, Math.min(4, cpus - 1)), hash: 128 }),
-  helper: new UciEngine({ name: 'helper', file: process.env.OUTPLAYED_HELPER_ENGINE_FILE || 'stockfish-19-single.js', threads: 1, hash: 32 }),
+  main: new UciEngine({ name: 'main', file: process.env.OUTPLAYED_ENGINE_FILE || (STATELESS ? 'stockfish-19-lite-single.js' : 'stockfish-19.js'), threads, hash: STATELESS ? 64 : 128 }),
+  helper: new UciEngine({ name: 'helper', file: process.env.OUTPLAYED_HELPER_ENGINE_FILE || (STATELESS ? 'stockfish-19-lite-single.js' : 'stockfish-19-single.js'), threads: 1, hash: 32 }),
 };
 
 export async function warmEngines() {

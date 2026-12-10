@@ -2,9 +2,9 @@
 import { buildProfile, reportInput } from './profile.js';
 import { llmJson } from './llm/index.js';
 import { SYSTEM, REPORT_SCHEMA } from './persona.js';
-import { paths, readJson, writeJson } from './store.js';
+import { loadReport, saveReport } from './store.js';
 
-export function cachedReport() { return readJson(paths.report, null); }
+export function cachedReport() { return loadReport(); }
 
 export async function generateReport() {
   const profile = buildProfile();
@@ -38,6 +38,6 @@ export async function generateReport() {
     stats: { phaseStats: profile.phaseStats, threats: profile.threats, tags: profile.tags.map(({ examples, ...t }) => t), followUps: profile.followUps },
     dropped, meta: out.meta,
   };
-  writeJson(paths.report, report);
+  saveReport(report);
   return report;
 }
