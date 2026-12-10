@@ -1,0 +1,209 @@
+// Turning engine numbers + board features into judgements: move classification,
+// evidence tags for the player profile, significance, prediction matching, diffs.
+import { winChances, scoreCp, MATE_CP } from '../engine.js';
+import * as B from './board.js';
+
+export const TAG_INFO = {
+  hung_piece: { category: 'tactical_oversights', polarity: -1, label: 'Left a piece en prise' },
+  dropped_pawn: { category: 'tactical_oversights', polarity: -1, label: 'Dropped a pawn' },
+  walked_into_tactic: { category: 'tactical_oversights', polarity: -1, label: 'Walked into a tactic' },
+  allowed_mate: { category: 'tactical_oversights', polarity: -1, label: 'Allowed a forced mate' },
+  missed_tactic: { category: 'tactical_oversights', polarity: -1, label: 'Missed a winning tactic' },
+  found_tactic: { category: 'tactical_oversights', polarity: 1, label: 'Found a winning tactic' },
+  missed_threat: { category: 'missed_threats', polarity: -1, label: "Missed the opponent's threat" },
+  parried_threat: { category: 'missed_threats', polarity: 1, label: "Correctly parried the opponent's threat" },
+  calculation_error: { category: 'calculation', polarity: -1, label: 'Forcing sequence that backfired' },
+  only_move: { category: 'calculation', polarity: 1, label: 'Found the only good move' },
+  bad_exchange: { category: 'exchanges', polarity: -1, label: 'Unfavourable exchange' },
+  development_issue: { category: 'development', polarity: -1, label: 'Development problem' },
+  good_development: { category: 'development', polarity: 1, label: 'Healthy development' },
+  king_safety_issue: { category: 'king_safety', polarity: -1, label: 'Weakened own king' },
+  pawn_structure_issue: { category: 'pawn_structure', polarity: -1, label: 'Created a pawn weakness' },
+  positional_inaccuracy: { category: 'positional_planning', polarity: -1, label: 'Aimless/positional inaccuracy' },
+  strong_quiet_move: { category: 'positional_planning', polarity: 1, label: 'Strong quiet move' },
+  endgame_error: { category: 'endgame', polarity: -1, label: 'Endgame technique error' },
+  conversion_failure: { category: 'conversion', polarity: -1, label: 'Let a winning position slip' },
+  converted_advantage: { category: 'conversion', polarity: 1, label: 'Converted a winning position' },
+};
+
+export const CATEGORY_LABEL = {
+  missed_threats: 'Missed opponent threats', tactical_oversights: 'Tactical oversights', calculation: 'Calculation',
+  positional_planning: 'Positional planning', development: 'Piece development', king_safety: 'King safety',
+  pawn_structure: 'Pawn structure', exchanges: 'Exchange decisions', conversion: 'Converting winning positions', endgame: 'Endgame technique',
+};
+
+const clampCp = (cp) => Math.max(-1500, Math.min(1500, cp));
+
+// cps are from the mover's point of view
+export function classifyMove({ bestCp, playedCp, isBest, secondCp, isRecapture, isSacrifice }) {
+  const wcLoss = Math.max(0, winChances(bestCp) - winChances(playedCp));
+  const cpLoss = Math.max(0, clampCp(bestCp) - clampCp(playedCp));
+  let cls;
+  if (isBest || cpLoss <= 8) cls = 'best';
+  else if (wcLoss >= 0.3) cls = 'blunder';
+  else if (wcLoss >= 0.2) cls = 'mistake';
+  else if (wcLoss >= 0.1) cls = 'inaccuracy';
+  else if (cpLoss <= 30) cls = 'good';
+  else cls = 'okay';
+  const gap = secondCp == null ? 0 : winChances(bestCp) - winChances(secondCp);
+  const only = cls === 'best' && gap >= 0.15 && !isRecapture;
+  if (only) cls = isSacrifice && playedCp > -100 ? 'brilliant' : 'great';
+  return { classification: cls, wcLoss: +wcLoss.toFixed(3), cpLoss: Math.round(cpLoss), onlyMoveGap: +gap.toFixed(3) };
+}
+
+export const CLASS_LABEL = { brilliant: 'Brilliant', great: 'Great move', best: 'Best', good: 'Good', okay: 'Okay', inaccuracy: 'Inaccuracy', mistake: 'Mistake', blunder: 'Blunder' };
+
+function addTag(list, tag, detail) { list.push({ tag, ...TAG_INFO[tag], detail }); }
+
+// ctx: everything we know about one human move (see game.js)
+export function tagHumanMove(ctx) {
+  const tags = [];
+  const { move, cls, bestCp, playedCp, bestSan, bestIsForcing, aiReply, aiThreatBefore, phase, humanFullmove,
+    pawnsBefore, pawnsAfter, undevelopedAfter, castled, label } = ctx;
+  const cpLoss = cls.cpLoss;
+  const isForcing = move.captured || move.tags.includes('check');
+  const negative = [];
+  if (ctx.allowsForcedMate) { addTag(negative, 'allowed_mate', `${label} allowed a forced mate (${aiReply?.text || ''})`); }
+  // material left en prise and taken advantage of by the engine's best reply
+  if (cpLoss >= 150 && aiReply?.capturedValue >= 3 && aiReply.capturedWasHanging) {
+    addTag(negative, 'hung_piece', `${label} left the ${aiReply.capturedName} on ${aiReply.captureSquare} en prise; best reply ${aiReply.san} wins it`);
+  } else if (cpLoss >= 90 && aiReply?.capturedValue === 1 && aiReply.capturedWasHanging) {
+    addTag(negative, 'dropped_pawn', `${label} dropped the pawn on ${aiReply.captureSquare} to ${aiReply.san}`);
+  } else if (cpLoss >= 150 && aiReply?.motifs?.some((t) => ['fork', 'pin', 'skewer', 'discovered_attack'].includes(t))) {
+    addTag(negative, 'walked_into_tactic', `${label} allowed ${aiReply.san} (${aiReply.motifs.filter((t) => ['fork', 'pin', 'skewer', 'discovered_attack'].includes(t)).join(', ')})`);
+  } else if (cpLoss >= 150 && isForcing) {
+    addTag(negative, 'calculation_error', `${label} started a forcing sequence that loses (${cls.cpLoss} cp worse than ${bestSan})`);
+  }
+  // opponent threat that existed before this move
+  if (aiThreatBefore && aiThreatBefore.gain >= 150) {
+    const sameIdea = aiReply && (aiReply.uci === aiThreatBefore.uci || aiReply.to === aiThreatBefore.to);
+    if (cpLoss >= 100 && sameIdea) addTag(negative, 'missed_threat', `Before ${label}, I was threatening ${aiThreatBefore.san}; it still works afterwards`);
+    else if (cpLoss < 50) addTag(tags, 'parried_threat', `${label} dealt with my threat of ${aiThreatBefore.san}`);
+  }
+  // missed opportunity
+  if (!ctx.isBest && bestIsForcing && bestCp - playedCp >= 200 && bestCp >= 150) {
+    addTag(negative, 'missed_tactic', `Missed ${bestSan} (${(bestCp / 100).toFixed(1)}) — played ${label} instead`);
+  }
+  if (ctx.isBest && bestIsForcing && cls.onlyMoveGap >= 0.12 && bestCp >= 100) addTag(tags, 'found_tactic', `${label} was the winning shot`);
+  else if (['great', 'brilliant'].includes(cls.classification)) addTag(tags, 'only_move', `${label} was the only move that holds/keeps the advantage`);
+  // exchanges
+  if (!negative.length && move.captured && cpLoss >= 60 && Math.abs(B.VALUES[move.captured] - B.VALUES[move.piece]) <= 0.5 && move.piece !== 'p') {
+    addTag(negative, 'bad_exchange', `${label} traded into a worse position (${cpLoss} cp)`);
+  }
+  // development (opening only)
+  if (phase === 'opening' && humanFullmove <= 12 && cpLoss >= 40 && !negative.length) {
+    if (move.tags.includes('early_queen')) addTag(negative, 'development_issue', `${label}: early queen move while pieces are undeveloped`);
+    else if (ctx.pieceAlreadyMoved && !move.captured && undevelopedAfter.length >= 2) addTag(negative, 'development_issue', `${label}: moved the same piece again with ${undevelopedAfter.join(', ')} still at home`);
+  }
+  if (humanFullmove === 10 && ctx.checkDevelopmentMilestone) {
+    if (undevelopedAfter.length >= 2 && !castled) addTag(negative, 'development_issue', `By move 10: ${undevelopedAfter.join(', ')} undeveloped and king not castled`);
+    else if (undevelopedAfter.length === 0 && castled) addTag(tags, 'good_development', 'All minor pieces developed and castled by move 10');
+  }
+  // king safety
+  if (cpLoss >= 50 && (move.tags.includes('weakens_king_shelter') || (move.tags.includes('forfeits_castling') && phase !== 'endgame'))) {
+    addTag(negative, 'king_safety_issue', `${label} ${move.tags.includes('weakens_king_shelter') ? 'loosened the pawn cover in front of the king' : 'gave up castling rights'}`);
+  }
+  // pawn structure
+  if (cpLoss >= 50 && (move.piece === 'p' || move.captured)) {
+    const created = [];
+    for (const k of ['isolated', 'backward']) for (const s of pawnsAfter[k]) if (!pawnsBefore[k].includes(s)) created.push(`${k} pawn on ${s}`);
+    for (const f of pawnsAfter.doubled) if (!pawnsBefore.doubled.includes(f)) created.push(`doubled pawns on the ${f}-file`);
+    if (created.length) addTag(negative, 'pawn_structure_issue', `${label} created ${created.join(', ')}`);
+  }
+  if (phase === 'endgame' && cpLoss >= 100 && !negative.length) addTag(negative, 'endgame_error', `${label} in the endgame (${cpLoss} cp worse than ${bestSan})`);
+  if (!negative.length && !isForcing && cpLoss >= 50 && cpLoss < 150 && phase !== 'endgame') {
+    addTag(negative, 'positional_inaccuracy', `${label}: quiet move ${cpLoss} cp worse than ${bestSan}`);
+  }
+  if (ctx.isBest && !isForcing && cls.onlyMoveGap >= 0.06 && !tags.some((t) => t.tag === 'only_move')) addTag(tags, 'strong_quiet_move', `${label} was the strongest quiet move in a position with worse alternatives`);
+  return [...negative, ...tags];
+}
+
+// How much does this moment deserve to be talked about?
+export function significance({ cls, move, prediction, tendency, evalSwing, ply, objectiveEvents = 0, phaseChange = false }) {
+  let s = 0;
+  const why = [];
+  const add = (v, r) => { s += v; why.push(r); };
+  const c = cls?.classification;
+  if (c === 'blunder') add(0.65, 'blunder');
+  else if (c === 'mistake') add(0.45, 'mistake');
+  else if (c === 'inaccuracy') add(0.18, 'inaccuracy');
+  else if (c === 'brilliant' || c === 'great') add(0.5, 'excellent move');
+  if (prediction?.status === 'concerned') add(0.3, 'they found the reply I was worried about');
+  else if (prediction?.status === 'hoped') add(0.25, 'they fell for what I hoped');
+  else if (prediction?.status === 'surprise') add(0.12, 'unexpected move');
+  if (move?.tags?.includes('checkmate')) add(1, 'checkmate');
+  else if (move?.tags?.includes('check')) add(0.08, 'check');
+  if (move?.captured) add(move.captured === 'p' ? 0.04 : 0.12, 'capture');
+  if (move?.tags?.includes('castles')) add(0.06, 'castling');
+  if (move?.tags?.includes('promotion')) add(0.4, 'promotion');
+  if (tendency) add(0.25, 'repeats a recorded tendency');
+  if (objectiveEvents) add(0.15 * objectiveEvents, 'affects my plan');
+  if (phaseChange) add(0.12, 'phase change');
+  if (Math.abs(evalSwing || 0) >= 150) add(0.1, 'big eval swing');
+  if (ply <= 4 && c !== 'blunder' && c !== 'mistake') { s -= 0.15; }
+  const level = s >= 0.6 ? 'major' : s >= 0.32 ? 'normal' : s >= 0.12 ? 'brief' : 'silent';
+  return { score: +s.toFixed(2), level, why };
+}
+
+// Compare the move actually played with the intent recorded *before* the move.
+export function matchPrediction(intent, san) {
+  if (!intent) return { status: 'none' };
+  const norm = (x) => (x || '').replace(/[+#!?]/g, '');
+  const s = norm(san);
+  const inList = (arr) => (arr || []).find((p) => norm(p.move) === s);
+  const hoped = inList(intent.predictions?.hope);
+  const worry = inList(intent.predictions?.worry);
+  const likely = inList(intent.predictions?.likely);
+  const engineExpected = norm(intent.engineExpectedReply) === s;
+  let status = 'surprise';
+  if (worry) status = 'concerned';
+  else if (hoped) status = 'hoped';
+  else if (likely || engineExpected) status = 'expected';
+  return { status, hoped: hoped || null, worry: worry || null, likely: likely || null, engineExpected,
+    recordedAt: intent.recordedAt, recordedPly: intent.ply, recordedLabel: intent.label };
+}
+
+export function evalText(cp, mate) {
+  if (mate != null) return mate > 0 ? `forced mate in ${mate}` : `getting mated in ${-mate}`;
+  const v = cp / 100;
+  const a = Math.abs(v);
+  const who = v > 0 ? 'better' : 'worse';
+  if (a < 0.3) return `roughly equal (${v >= 0 ? '+' : ''}${v.toFixed(2)})`;
+  if (a < 1) return `slightly ${who} (${v > 0 ? '+' : ''}${v.toFixed(2)})`;
+  if (a < 2.5) return `clearly ${who} (${v > 0 ? '+' : ''}${v.toFixed(2)})`;
+  return `${v > 0 ? 'winning' : 'losing'} (${v > 0 ? '+' : ''}${v.toFixed(2)})`;
+}
+
+// What changed between two feature snapshots, from the mover's viewpoint.
+export function diffFeatures(fb, fa, mover) {
+  const opp = B.other(mover);
+  const C = B.COLOR_NAME;
+  const out = [];
+  if (fa.material.diff !== fb.material.diff) out.push(`Material balance moved from ${fb.material.diff} to ${fa.material.diff} (White minus Black).`);
+  for (const c of [mover, opp]) {
+    const hb = new Set(fb.tactics.hanging[c].map((h) => h.square));
+    const newly = fa.tactics.hanging[c].filter((h) => !hb.has(h.square));
+    if (newly.length) out.push(`${C[c]} now has en prise: ${newly.map((h) => `${B.LETTER[h.piece] || 'pawn '}${h.square}`).join(', ')}.`);
+    const ha = new Set(fa.tactics.hanging[c].map((h) => h.square));
+    const fixed = fb.tactics.hanging[c].filter((h) => !ha.has(h.square));
+    if (fixed.length && c === mover) out.push(`${C[c]} no longer has ${fixed.map((h) => `${B.LETTER[h.piece] || 'pawn '}${h.square}`).join(', ')} en prise.`);
+    const pk = (p) => `${p.pinned}>${p.to}`;
+    const pb = new Set(fb.tactics.pins[c].map(pk));
+    for (const p of fa.tactics.pins[c]) if (!pb.has(pk(p))) out.push(`New pin: ${C[c]} ${B.NAMES[p.pinnedPiece]} on ${p.pinned} pinned to the ${B.NAMES[p.toPiece]} on ${p.to}.`);
+    const kb = fb.king[c], ka = fa.king[c];
+    if (kb && ka) {
+      if (!kb.castled && ka.castled) out.push(`${C[c]} castled ${ka.castled}.`);
+      if (ka.shieldPawns < kb.shieldPawns && ka.castled) out.push(`${C[c]}'s king shelter got thinner (${kb.shieldPawns}→${ka.shieldPawns} shield pawns).`);
+      if (ka.pressure - kb.pressure >= 4) out.push(`More pressure on the ${C[c]} king (${ka.attackers.join(', ')}).`);
+    }
+    const pa = fa.pawns[c], pbs = fb.pawns[c];
+    for (const k of ['isolated', 'backward']) for (const s of pa[k]) if (!pbs[k].includes(s)) out.push(`${C[c]} now has a ${k} pawn on ${s}.`);
+    for (const s of pa.passed) if (!pbs.passed.some((x) => x.square === s.square)) out.push(`${C[c]} has a new passed pawn on ${s.square}.`);
+  }
+  const newOpen = fa.files.open.filter((x) => !fb.files.open.includes(x));
+  if (newOpen.length) out.push(`The ${newOpen.join(', ')}-file${newOpen.length > 1 ? 's are' : ' is'} now open.`);
+  if (fb.phase !== fa.phase) out.push(`The game has moved into the ${fa.phase}.`);
+  return out;
+}
+
+export { scoreCp, MATE_CP };

@@ -1,0 +1,137 @@
+// Player intelligence: evidence accumulated from engine-checked human moves across games.
+// No invented scores: only counts, rates with sample sizes, and concrete examples.
+import { listGames } from './store.js';
+import { TAG_INFO, CATEGORY_LABEL } from './chess/analysis.js';
+
+const LESSON_TO_EVIDENCE = {
+  tactics: ['tactical_oversights'], threat_awareness: ['missed_threats'], calculation: ['calculation'], development: ['development'],
+  king_safety: ['king_safety'], pawn_structure: ['pawn_structure'], exchanges: ['exchanges'], piece_activity: ['positional_planning'],
+  planning: ['positional_planning'], prophylaxis: ['missed_threats', 'positional_planning'], initiative: ['positional_planning'],
+  endgame: ['endgame'], conversion: ['conversion'],
+};
+
+export function patternLabel(count, games) {
+  if (count >= 3 && games >= 2) return 'recurring';
+  if (count >= 2) return 'emerging';
+  return 'isolated';
+}
+
+export function buildProfile() {
+  const games = listGames().filter((g) => g.humanMoves?.length);
+  const evidence = [];
+  const perGame = [];
+  const moves = [];
+  games.forEach((g, gi) => {
+    const n = gi + 1;
+    const date = g.createdAt.slice(0, 10);
+    const gs = { gameId: g.id, game: n, date, result: g.result, humanColor: g.humanColor, status: g.status, humanMoves: g.humanMoves.length, negatives: {}, positives: {} };
+    const push = (hm, t) => {
+      const info = TAG_INFO[t.tag] || {};
+      const e = { id: `G${n}-${hm.ply}-${t.tag}`, gameId: g.id, game: n, date, ply: hm.ply, label: hm.label, san: hm.san, best: hm.bestSan,
+        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: t.detail, fen: hm.fenBefore, at: hm.at };
+      evidence.push(e);
+      const bucket = info.polarity > 0 ? gs.positives : gs.negatives;
+      bucket[info.category] = (bucket[info.category] || 0) + 1;
+    };
+    for (const hm of g.humanMoves) {
+      moves.push({ game: n, at: hm.at, phase: hm.phase, cpLoss: hm.cpLoss, classification: hm.classification });
+      for (const t of hm.tags || []) push(hm, t);
+    }
+    for (const gt of g.gameTags || []) push(gt, gt);
+    perGame.push(gs);
+  });
+
+  const byTag = {};
+  for (const e of evidence) {
+    const t = (byTag[e.tag] ||= { tag: e.tag, label: e.tagLabel, category: e.category, polarity: e.polarity, count: 0, games: new Set(), examples: [] });
+    t.count++; t.games.add(e.game); t.examples.push(e);
+  }
+  const tags = Object.values(byTag).map((t) => ({ ...t, games: t.games.size, pattern: patternLabel(t.count, t.games.size),
+    examples: t.examples.sort((a, b) => b.cpLoss - a.cpLoss).slice(0, 4) }));
+  tags.sort((a, b) => b.count - a.count);
+
+  const phaseStats = {};
+  for (const m of moves) {
+    const p = (phaseStats[m.phase] ||= { moves: 0, totalLoss: 0, blunders: 0, mistakes: 0 });
+    p.moves++; p.totalLoss += Math.min(m.cpLoss || 0, 1000);
+    if (m.classification === 'blunder') p.blunders++;
+    if (m.classification === 'mistake') p.mistakes++;
+  }
+  for (const p of Object.values(phaseStats)) p.avgCpLoss = Math.round(p.totalLoss / Math.max(1, p.moves));
+
+  const threatsMissed = byTag.missed_threat?.count || 0, threatsParried = byTag.parried_threat?.count || 0;
+
+  // lessons taught and what happened afterwards
+  const lessons = [];
+  games.forEach((g, gi) => {
+    for (const d of g.decisions || []) {
+      if (d.lesson?.teach && d.lesson.category !== 'none') {
+        lessons.push({ id: `L${gi + 1}-${d.ply}`, game: gi + 1, gameId: g.id, ply: d.ply, at: d.at, category: d.lesson.category, concept: d.lesson.concept, takeaway: d.lesson.takeaway });
+      }
+    }
+  });
+  const followUps = [];
+  const seenCats = new Set();
+  for (const l of lessons) {
+    if (seenCats.has(l.category)) continue;
+    seenCats.add(l.category);
+    const cats = LESSON_TO_EVIDENCE[l.category] || [];
+    const rel = evidence.filter((e) => cats.includes(e.category));
+    const before = rel.filter((e) => e.at < l.at), after = rel.filter((e) => e.at > l.at);
+    const movesBefore = moves.filter((m) => m.at < l.at).length, movesAfter = moves.filter((m) => m.at > l.at).length;
+    const count = (arr, pol) => arr.filter((e) => e.polarity === pol).length;
+    followUps.push({ lessonId: l.id, concept: l.concept, category: l.category, taughtIn: `game ${l.game}, ply ${l.ply}`,
+      movesBefore, movesAfter, mistakesBefore: count(before, -1), mistakesAfter: count(after, -1), goodBefore: count(before, 1), goodAfter: count(after, 1),
+      evidenceAfter: after.slice(-4).map((e) => e.id) });
+  }
+
+  return { games: perGame, gamesCount: games.length, humanMoves: moves.length, tags, evidence, phaseStats,
+    threats: { missed: threatsMissed, parried: threatsParried }, lessons, followUps };
+}
+
+// Compact text for in-game prompts.
+export function profileSummaryText(profile, currentGameId) {
+  const prev = profile.games.filter((g) => g.gameId !== currentGameId);
+  if (!prev.length && !profile.evidence.some((e) => e.gameId === currentGameId)) return 'No previous games recorded with this player.';
+  const lines = [`Games recorded with this player: ${profile.gamesCount} (${profile.humanMoves} of their moves analysed).`];
+  const neg = profile.tags.filter((t) => t.polarity < 0 && t.pattern !== 'isolated').slice(0, 5);
+  const pos = profile.tags.filter((t) => t.polarity > 0 && t.count >= 2).slice(0, 3);
+  for (const t of neg) {
+    const ex = t.examples.slice(0, 2).map((e) => `game ${e.game} ${e.label}: ${e.detail}`).join(' | ');
+    lines.push(`- ${t.pattern.toUpperCase()} weakness: ${t.label} x${t.count} across ${t.games} game(s). e.g. ${ex}`);
+  }
+  for (const t of pos) lines.push(`- Strength: ${t.label} x${t.count} across ${t.games} game(s).`);
+  if (profile.threats.missed + profile.threats.parried >= 2) lines.push(`- Threat awareness: parried ${profile.threats.parried} of ${profile.threats.missed + profile.threats.parried} serious threats.`);
+  const lastLessons = profile.lessons.slice(-3).map((l) => `game ${l.game}: "${l.concept}"`);
+  if (lastLessons.length) lines.push(`- Lessons you already taught: ${lastLessons.join('; ')}.`);
+  if (lines.length === 1) lines.push('- No recurring patterns yet (too little evidence).');
+  return lines.join('\n');
+}
+
+// Previous instances of the same negative tag (for "you did this before" callbacks).
+export function tendencyMatches(profile, tags, gameId, ply) {
+  const out = [];
+  for (const t of tags.filter((x) => x.polarity < 0)) {
+    const prior = profile.evidence.filter((e) => e.tag === t.tag && !(e.gameId === gameId && e.ply >= ply));
+    if (prior.length) out.push({ tag: t.tag, label: TAG_INFO[t.tag]?.label, priorCount: prior.length,
+      instances: prior.slice(-3).map((e) => ({ id: e.id, where: e.gameId === gameId ? `earlier this game, ${e.label}` : `game ${e.game} (${e.date}), ${e.label}`, detail: e.detail })) });
+  }
+  return out;
+}
+
+export function reportInput(profile) {
+  const lines = [`Games: ${profile.gamesCount}. Human moves analysed: ${profile.humanMoves}.`];
+  for (const g of profile.games) lines.push(`Game ${g.game} (${g.date}, played ${g.humanColor === 'w' ? 'White' : 'Black'}, ${g.status === 'over' ? 'result ' + (g.result || '?') : 'unfinished'}, ${g.humanMoves} moves): mistakes by category ${JSON.stringify(g.negatives)}; good signs ${JSON.stringify(g.positives)}`);
+  lines.push('\nPhase stats (average centipawn loss per move, counts):');
+  for (const [p, s] of Object.entries(profile.phaseStats)) lines.push(`- ${p}: ${s.moves} moves, avg loss ${s.avgCpLoss}, blunders ${s.blunders}, mistakes ${s.mistakes}`);
+  lines.push(`\nThreat handling: parried ${profile.threats.parried}, missed ${profile.threats.missed}.`);
+  lines.push('\nEvidence by tag (pattern labels are computed: recurring = 3+ times across 2+ games):');
+  for (const t of profile.tags) {
+    lines.push(`- [${t.polarity > 0 ? 'STRENGTH' : 'WEAKNESS'}] ${t.label} (${CATEGORY_LABEL[t.category]}): ${t.count}x in ${t.games} game(s) -> ${t.pattern}`);
+    for (const e of t.examples) lines.push(`    ${e.id}: game ${e.game}, ${e.label} — ${e.detail}${e.best && e.best !== e.san ? ` (engine preferred ${e.best})` : ''}`);
+  }
+  lines.push('\nLessons taught and what happened after (same category):');
+  if (!profile.followUps.length) lines.push('- none yet');
+  for (const f of profile.followUps) lines.push(`- ${f.lessonId} "${f.concept}" [${f.category}] taught ${f.taughtIn}: before = ${f.mistakesBefore} mistakes / ${f.goodBefore} good signs in ${f.movesBefore} moves; after = ${f.mistakesAfter} mistakes / ${f.goodAfter} good signs in ${f.movesAfter} moves. Evidence after: ${f.evidenceAfter.join(', ') || 'none'}`);
+  return lines.join('\n');
+}

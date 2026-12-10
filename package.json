@@ -1,0 +1,34 @@
+{
+  "name": "outplayed",
+  "version": "1.0.0",
+  "description": "OUTPLAYED — AI chess rival prototype: a trash-talking grandmaster coach with verified strategic intelligence",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test test/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/R3dy/Chessmebro.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/R3dy/Chessmebro/issues"
+  },
+  "homepage": "https://github.com/R3dy/Chessmebro#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "chess.js": "^1.4.0",
+    "chessground": "^9.2.1",
+    "express": "^5.3.0",
+    "stockfish": "^19.0.1"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}

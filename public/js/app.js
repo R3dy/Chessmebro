@@ -1,0 +1,657 @@
+// OUTPLAYED client: board, live event stream, voice, transcript, inspector, reports.
+import { Chessground } from '/vendor/chessground/chessground.js';
+import { Chess } from '/vendor/chess.js/chess.js';
+import { streamEvents, getJson, postJson } from './api.js';
+import { Voice } from './voice.js';
+import { renderInspector, renderReview, renderReport, esc } from './views.js';
+
+const $ = (id) => document.getElementById(id);
+const COLOR = { w: 'white', b: 'black' };
+const TRASH = ['Coach', 'Friendly rival', 'Trash talker', 'Ruthless'];
+const ANN = { blunder: '??', mistake: '?', inaccuracy: '?!', great: '!', brilliant: '!!' };
+const KIND = { intro: 'Pre-game', reaction: 'Reaction', move: 'His move', answer: 'Answer', gameover: 'Game over', review: 'Review', resign: 'Resigns', lesson: 'Lesson' };
+const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+const S = {
+  game: null, chess: new Chess(), cg: null,
+  moves: [], decisions: [], humanMoves: {}, objectives: [], latency: [], transcript: [],
+  clientLat: {}, speech: new Map(), pending: null, pendingLessons: new Map(),
+  moveChain: Promise.resolve(), ctrl: new AbortController(),
+  thinking: null, inspOpen: false, inspTab: 'decision', inspPly: null, inspFollow: true,
+  lastSpoken: null, reviewShown: false,
+};
+
+// ---------------- voice ----------------
+const voice = new Voice({
+  onSpeaking: (on) => { $('avatar').classList.toggle('speaking', on); $('wave').classList.toggle('on', on); },
+  onFirstAudio: (item, t) => {
+    const p = S.pending;
+    if (p && item.ply >= p.ply && p.firstAudio == null && item.kind !== 'intro') { p.firstAudio = t - p.t0; renderLatency(); }
+  },
+  onUnavailable: (msg) => { const w = $('voice-warn'); w.hidden = false; w.textContent = msg; },
+});
+
+// ---------------- board ----------------
+function legalDests() {
+  const dests = new Map();
+  for (const m of S.chess.moves({ verbose: true })) {
+    if (!dests.has(m.from)) dests.set(m.from, []);
+    dests.get(m.from).push(m.to);
+  }
+  return dests;
+}
+const active = () => S.game && S.game.status === 'active';
+const humansTurn = () => active() && S.chess.turn() === S.game.humanColor;
+const canMoveNow = () => humansTurn() && !S.intentPending;
+
+function syncBoard() {
+  const last = S.moves.at(-1);
+  const hc = S.game ? COLOR[S.game.humanColor] : 'white';
+  S.cg.set({
+    fen: S.chess.fen(),
+    orientation: hc,
+    // while Voss is still recording his plan the board behaves as if it were his turn (premoves allowed)
+    turnColor: S.intentPending && S.game ? COLOR[S.game.aiColor] : COLOR[S.chess.turn()],
+    lastMove: last ? [last.uci.slice(0, 2), last.uci.slice(2, 4)] : undefined,
+    check: S.chess.inCheck() ? COLOR[S.chess.turn()] : false,
+    movable: { color: active() ? hc : undefined, dests: canMoveNow() ? legalDests() : new Map() },
+    premovable: { enabled: active() },
+  });
+  renderMaterial();
+}
+
+function initBoard() {
+  S.cg = Chessground($('board'), {
+    fen: S.chess.fen(),
+    animation: { enabled: true, duration: 220 },
+    highlight: { lastMove: true, check: true },
+    movable: { free: false, showDests: true, color: undefined, events: { after: onUserMove } },
+    premovable: { enabled: true, showDests: true },
+    draggable: { showGhost: true },
+    drawable: { enabled: true, visible: true },
+    coordinates: true,
+  });
+}
+
+async function onUserMove(orig, dest, meta) {
+  const piece = S.chess.get(orig);
+  let promotion;
+  if (piece?.type === 'p' && (dest[1] === '8' || dest[1] === '1')) {
+    promotion = meta?.premove ? 'q' : await askPromotion();
+    if (!promotion) { syncBoard(); return; }
+  }
+  sendMove(orig, dest, promotion);
+}
+
+function askPromotion() {
+  const dlg = $('dlg-promo');
+  return new Promise((resolve) => {
+    dlg.returnValue = '';
+    dlg.addEventListener('close', () => resolve(dlg.returnValue || null), { once: true });
+    dlg.showModal();
+  });
+}
+
+function sendMove(from, to, promotion) {
+  let mv;
+  try { mv = S.chess.move({ from, to, promotion }); } catch { syncBoard(); return; }
+  const ply = S.moves.length + 1;
+  S.moves.push({ ply, san: mv.san, uci: from + to + (promotion || ''), color: mv.color, by: 'human', label: moveLabel(mv, ply) });
+  syncBoard();
+  renderMoves();
+  voice.dropStale(ply);
+  S.pending = { ply, t0: performance.now() };
+  S.clientLat[ply] = S.pending;
+  renderLatency();
+  setStatus('Voss is looking at your move…', 'busy');
+  const id = S.game.id;
+  S.moveChain = S.moveChain.then(() => run(`/api/game/${id}/move`, { from, to, promotion }));
+}
+
+function moveLabel(mv, ply) {
+  // fullmove number from the FEN before the move
+  const before = new Chess(mv.before);
+  const n = before.moveNumber();
+  return mv.color === 'w' ? `${n}.${mv.san}` : `${n}...${mv.san}`;
+}
+
+// ---------------- streaming ----------------
+async function run(url, body) {
+  const ctrl = S.ctrl;
+  try {
+    await streamEvents(url, body, (ev) => { if (!ctrl.signal.aborted) handle(ev); }, { signal: ctrl.signal });
+  } catch (e) {
+    if (ctrl.signal.aborted) return;
+    sysMsg(`Error: ${e.message}`, true);
+    await resync();
+  }
+}
+
+async function resync() {
+  if (!S.game) return;
+  try { loadState(await getJson(`/api/game/${S.game.id}`)); } catch {}
+}
+
+function handle(ev) {
+  switch (ev.type) {
+    case 'game': loadState(ev.state); break;
+    case 'move': onMoveEvent(ev); break;
+    case 'analysis': onAnalysis(ev); break;
+    case 'speech_start': S.speech.set(ev.id, { kind: ev.kind, ply: ev.ply, el: null, parts: [] }); break;
+    case 'speech_part': onSpeechPart(ev); break;
+    case 'speech_end': onSpeechEnd(ev); break;
+    case 'decision': onDecision(ev.decision); break;
+    case 'thinking': onThinking(ev.stage); break;
+    case 'threat': {
+      const d = S.decisions.find((x) => x.ply === ev.ply);
+      if (d) { d.threat = ev.threat; refreshInspector(); }
+      break;
+    }
+    case 'latency': S.latency.push(ev.latency); renderLatency(); refreshInspector(); break;
+    case 'game_over': onGameOver(ev); break;
+    case 'review': onReview(ev.review); break;
+    case 'question': addBubble({ speaker: 'human', kind: 'question', text: ev.entry.text }); break;
+    case 'error': sysMsg(`Server: ${ev.message}`, true); resync(); break;
+    default: break;
+  }
+}
+
+function onMoveEvent(ev) {
+  if (ev.by === 'human') {
+    const local = S.moves.find((m) => m.ply === ev.ply);
+    if (!local || local.san !== ev.san || S.chess.fen() !== ev.fen) resync();
+    else local.label = ev.label;
+    return;
+  }
+  // the rival's move
+  try { S.chess.move({ from: ev.uci.slice(0, 2), to: ev.uci.slice(2, 4), promotion: ev.uci[4] }); } catch { resync(); return; }
+  S.moves.push({ ply: ev.ply, san: ev.san, uci: ev.uci, color: COLOR[S.game.aiColor][0], by: 'ai', label: ev.label });
+  S.thinking = null;
+  S.intentPending = !!ev.intentPending;
+  $('avatar').classList.remove('thinking');
+  syncBoard();
+  renderMoves();
+  const p = S.pending;
+  if (p && p.aiMove == null && ev.ply === p.ply + 1) { p.aiMove = performance.now() - p.t0; renderLatency(); }
+  if (S.intentPending) setStatus(`Voss played ${ev.san} and is noting his plan…`, 'busy');
+  else if (humansTurn()) { setStatus('Your move', 'yours'); setTimeout(() => S.cg.playPremove(), 30); }
+}
+
+function onAnalysis(ev) {
+  const a = ev.analysis;
+  S.humanMoves[a.ply] = a;
+  const p = S.clientLat[a.ply];
+  if (p && p.verdict == null) { p.verdict = performance.now() - p.t0; renderLatency(); }
+  if (p && p.firstText == null && a.significance?.level === 'silent') { p.firstText = 'silent'; renderLatency(); }
+  const lc = $('last-class');
+  lc.className = `last-class cls-${a.classification}`;
+  lc.textContent = `${a.label}: ${a.classLabel}${ev.final ? '' : ' …'}`;
+  lc.title = a.isBest ? 'Engine top choice' : `Engine preferred ${a.bestSan} (${a.bestLine}); cost ${a.cpLoss} cp`;
+  if (ev.final || ['blunder', 'brilliant', 'great'].includes(a.classification)) {
+    if (!S.toasted?.has(a.ply) && ['blunder', 'mistake', 'brilliant', 'great'].includes(a.classification)) {
+      (S.toasted ||= new Set()).add(a.ply);
+      toast(a.classLabel, a.classification);
+    }
+  }
+  const ev2 = S.game && { ply: a.ply, cpWhite: S.game.humanColor === 'w' ? a.playedCpHuman : -a.playedCpHuman };
+  if (ev2) setEval(ev2.cpWhite);
+  renderMoves();
+  refreshInspector();
+}
+
+function onThinking(stage) {
+  S.thinking = stage;
+  $('avatar').classList.add('thinking');
+  const text = { engine: 'Voss is calculating…', llm: 'Voss is weighing his options…', review: 'Voss is writing up your game…' }[stage] || 'Voss is thinking…';
+  setStatus(text, 'busy');
+  $('mood').textContent = stage === 'review' ? 'Reviewing' : 'Thinking';
+}
+
+function onDecision(d) {
+  const i = S.decisions.findIndex((x) => x.ply === d.ply);
+  if (i >= 0) S.decisions[i] = d; else S.decisions.push(d);
+  if (S.intentPending && S.moves.at(-1)?.ply === d.ply) {
+    S.intentPending = false;
+    syncBoard();
+    if (humansTurn()) { setStatus('Your move', 'yours'); setTimeout(() => S.cg.playPremove(), 30); }
+  }
+  setEval(S.game.aiColor === 'w' ? d.evalCp : -d.evalCp);
+  setMood(d.evalCp);
+  if (d.lesson?.teach) {
+    if (d.commentary) S.pendingLessons.set(d.ply, d.lesson);
+    else addLesson(d.lesson);
+  }
+  // objectives are part of the decision's intent; keep a local copy for the inspector
+  refreshObjectives();
+  if (S.inspFollow) S.inspPly = d.ply;
+  refreshInspector();
+}
+
+async function refreshObjectives() {
+  if (!S.game) return;
+  try { const st = await getJson(`/api/game/${S.game.id}`); S.objectives = st.objectives; refreshInspector(); } catch {}
+}
+
+// ---------------- speech + transcript ----------------
+function onSpeechPart(ev) {
+  let s = S.speech.get(ev.id);
+  if (!s) { s = { kind: ev.kind, ply: ev.ply, el: null, parts: [] }; S.speech.set(ev.id, s); }
+  if (!s.el) {
+    s.el = addBubble({ speaker: 'ai', kind: ev.kind, ply: ev.ply, text: '', live: true });
+    const p = S.pending;
+    if (p && ev.ply >= p.ply && p.firstText == null && ev.kind !== 'intro') { p.firstText = performance.now() - p.t0; renderLatency(); }
+  }
+  s.parts.push(ev.text);
+  s.el.querySelector('.text').textContent = s.parts.join(' ');
+  $('caption').textContent = `“${ev.text}”`;
+  scrollTranscript();
+  voice.enqueue({ id: ev.id, ply: ev.ply, kind: ev.kind, text: ev.text });
+}
+
+function onSpeechEnd(ev) {
+  const s = S.speech.get(ev.id);
+  if (ev.error && !(s && s.el)) { sysMsg(`Voss could not speak (${ev.error.slice(0, 160)})`, true); return; }
+  if (!s?.el) return;
+  s.el.classList.remove('now');
+  s.el.querySelector('.text').classList.remove('typing');
+  finalizeBubble(s.el, ev.text || s.parts.join(' '), ev.verification);
+  S.lastSpoken = ev.text || s.parts.join(' ');
+  if (ev.kind === 'move' && S.pendingLessons.has(ev.ply)) { addLesson(S.pendingLessons.get(ev.ply)); S.pendingLessons.delete(ev.ply); }
+}
+
+function addBubble({ speaker, kind, ply, text, live = false, verification = null, category }) {
+  const tr = $('transcript');
+  tr.querySelector('.empty')?.remove();
+  const el = document.createElement('div');
+  el.className = `msg ${speaker === 'human' ? 'human' : kind === 'lesson' ? 'lesson' : 'ai'}${live ? ' now' : ''}`;
+  const moveLbl = ply ? S.moves.find((m) => m.ply === ply)?.label : null;
+  const kindName = speaker === 'human' ? 'You asked' : KIND[kind] || kind;
+  el.innerHTML = `<div class="meta"><span class="kind">${esc(kindName)}</span>${moveLbl && speaker !== 'human' && kind !== 'intro' ? `<span>${esc(moveLbl)}</span>` : ''}${category ? `<span>${esc(category.replace(/_/g, ' '))}</span>` : ''}</div><div class="text${live ? ' typing' : ''}"></div>`;
+  el.querySelector('.text').textContent = text;
+  tr.appendChild(el);
+  if (!live && speaker === 'ai') finalizeBubble(el, text, verification);
+  scrollTranscript();
+  return el;
+}
+
+function finalizeBubble(el, text, verification) {
+  const meta = el.querySelector('.meta');
+  if (verification) {
+    const checks = verification.checks || [];
+    const removed = verification.removed || [];
+    const span = document.createElement('span');
+    span.className = `ver${removed.length ? ' warn' : ''}`;
+    if (removed.length) {
+      span.textContent = `⚠ ${removed.length} unverifiable sentence${removed.length > 1 ? 's' : ''} withheld`;
+      span.title = removed.map((r) => `"${r.sentence}" — unverified: ${r.bad.join(', ')}`).join('\n');
+    } else if (checks.length) {
+      span.textContent = `✓ ${checks.length} move ref${checks.length > 1 ? 's' : ''} verified`;
+      span.title = checks.map((c) => `${c.token}: ${c.via}`).join('\n');
+    }
+    if (span.textContent) meta.appendChild(span);
+  }
+  const btn = document.createElement('button');
+  btn.className = 'replay'; btn.title = 'Replay'; btn.textContent = '↻';
+  btn.onclick = () => voice.replay(text);
+  meta.appendChild(btn);
+}
+
+function addLesson(lesson) {
+  addBubble({ speaker: 'system', kind: 'lesson', text: `${lesson.concept} — ${lesson.takeaway}`, category: lesson.category });
+}
+
+function sysMsg(text, err = false) {
+  const tr = $('transcript');
+  tr.querySelector('.empty')?.remove();
+  const el = document.createElement('div');
+  el.className = `msg ${err ? 'err' : 'sys'}`;
+  el.textContent = text;
+  tr.appendChild(el);
+  scrollTranscript();
+}
+const scrollTranscript = () => { const t = $('transcript'); t.scrollTop = t.scrollHeight; };
+
+// ---------------- state ----------------
+function loadState(st) {
+  S.game = st;
+  S.intentPending = false;
+  S.chess = new Chess(st.startFen);
+  S.moves = [];
+  for (const m of st.moves) {
+    S.chess.move({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] });
+    S.moves.push({ ...m });
+  }
+  S.decisions = st.decisions || [];
+  S.humanMoves = Object.fromEntries((st.humanMoves || []).map((h) => [h.ply, h]));
+  S.objectives = st.objectives || [];
+  S.latency = st.latency || [];
+  S.transcript = st.transcript || [];
+  $('trash').value = st.trash; $('trash-name').textContent = TRASH[st.trash];
+  $('ai-color').className = `pcolor ${st.aiColor}`;
+  $('human-color').className = `pcolor ${st.humanColor}`;
+  $('evalbar').classList.toggle('flip', st.humanColor === 'b');
+  // transcript (only rebuild if the stream has not already populated it)
+  const tr = $('transcript');
+  tr.innerHTML = '';
+  if (!S.transcript.length) tr.innerHTML = '<div class="empty">Voss is getting ready…</div>';
+  for (const t of S.transcript) {
+    if (t.speaker === 'system' && t.kind === 'lesson') addBubble({ speaker: 'system', kind: 'lesson', text: t.text, category: t.category });
+    else addBubble({ speaker: t.speaker, kind: t.kind, ply: t.ply, text: t.text, verification: t.verification });
+  }
+  const ev = st.evals?.at(-1);
+  setEval(ev ? ev.cpWhite : 0);
+  const lastDec = S.decisions.at(-1);
+  if (lastDec) setMood(lastDec.evalCp); else { $('mood').textContent = 'Ready'; }
+  $('gameover').hidden = true;
+  syncBoard();
+  renderMoves();
+  if (st.status === 'over') showGameOver({ result: st.result, termination: st.termination });
+  else setStatus(humansTurn() ? 'Your move' : 'Voss to move', humansTurn() ? 'yours' : 'busy');
+  S.inspPly = lastDec?.ply ?? null;
+  refreshInspector();
+}
+
+function renderMoves() {
+  const el = $('moves');
+  el.innerHTML = '';
+  if (!S.moves.length) return;
+  let row = null;
+  S.moves.forEach((m, i) => {
+    const num = Number(m.label.match(/^(\d+)/)[1]);
+    const isWhite = m.color === 'w';
+    if (isWhite || i === 0) {
+      row = { n: num };
+      el.insertAdjacentHTML('beforeend', `<span class="n">${num}.</span>`);
+      if (!isWhite) el.insertAdjacentHTML('beforeend', '<span class="m">…</span>');
+    }
+    const a = S.humanMoves[m.ply];
+    const ann = a ? ANN[a.classification] || '' : '';
+    const cls = a ? `ann-${a.classification}` : '';
+    const title = a ? `${a.classLabel}${a.isBest ? '' : ` — engine preferred ${a.bestSan}`}` : m.by === 'ai' ? 'Voss' : '';
+    el.insertAdjacentHTML('beforeend', `<span class="m${i === S.moves.length - 1 ? ' last' : ''}" title="${esc(title)}">${esc(m.san)}${ann ? `<sup class="${cls}">${ann}</sup>` : ''}</span>`);
+  });
+  el.parentElement.scrollTop = el.parentElement.scrollHeight;
+}
+
+function renderMaterial() {
+  const sum = { w: 0, b: 0 };
+  for (const row of S.chess.board()) for (const sq of row) if (sq) sum[sq.color] += VALUES[sq.type];
+  const diff = sum.w - sum.b;
+  if (!S.game) return;
+  const ai = S.game.aiColor, hu = S.game.humanColor;
+  const adv = (c) => { const d = c === 'w' ? diff : -diff; return d > 0 ? `+${d}` : ''; };
+  $('mat-top').textContent = adv(ai);
+  $('mat-bottom').textContent = adv(hu);
+}
+
+function winChance(cp) { return 2 / (1 + Math.exp(-0.00368208 * cp)) - 1; }
+function setEval(cpWhite) {
+  const pct = 50 + 50 * winChance(Math.max(-1500, Math.min(1500, cpWhite)));
+  $('eval-fill').style.height = `${pct}%`;
+  const a = Math.abs(cpWhite);
+  $('eval-num').textContent = a >= 9000 ? `M${Math.max(1, Math.round((10000 - a) / 10))}` : (Math.abs(cpWhite / 100)).toFixed(1);
+  $('evalbar').title = `Engine evaluation (White's view): ${cpWhite >= 0 ? '+' : ''}${(cpWhite / 100).toFixed(2)}`;
+}
+
+function setMood(cpAi) {
+  $('avatar').classList.remove('thinking');
+  let mood = 'Focused', color = '#8a93a8';
+  if (cpAi >= 600) { mood = 'Smelling blood'; color = '#fb5a78'; }
+  else if (cpAi >= 150) { mood = 'Pressing'; color = '#fbbf24'; }
+  else if (cpAi <= -600) { mood = 'In real trouble'; color = '#22d3ee'; }
+  else if (cpAi <= -150) { mood = 'Uncomfortable'; color = '#5b8cff'; }
+  $('mood').textContent = mood;
+  $('mood-dot').style.background = color;
+  $('mood-dot').style.color = color;
+}
+
+function setStatus(text, cls = '') {
+  $('status').className = `status ${cls}`;
+  $('status-text').textContent = text;
+}
+
+function renderLatency() {
+  const p = S.pending;
+  const el = $('lat');
+  if (!p) { el.innerHTML = ''; return; }
+  const f = (ms) => (ms == null ? '…' : `${(ms / 1000).toFixed(1)}s`);
+  const srv = S.latency.find((l) => l.ply === p.ply);
+  const chips = [
+    ['verdict', p.verdict],
+    ['first words', p.firstText],
+    ['first audio', voice.muted || !voice.available ? 'off' : p.firstAudio],
+    ['his move', p.aiMove],
+  ];
+  el.innerHTML = chips.map(([k, v]) => `<span title="time from your move">${k} ${typeof v === 'string' ? v : f(v)}</span>`).join('')
+    + (srv?.deliberationMs ? `<span title="LLM deliberation time">LLM ${f(srv.deliberationMs)}</span>` : '');
+}
+
+function toast(text, cls) {
+  const t = document.createElement('div');
+  t.className = `class-toast cls-${cls}`;
+  t.textContent = text;
+  $('toast-layer').appendChild(t);
+  setTimeout(() => t.remove(), 1900);
+}
+
+// ---------------- game over / review ----------------
+function onGameOver(ev) {
+  S.game.status = 'over';
+  S.game.result = ev.result;
+  S.game.termination = ev.termination;
+  syncBoard();
+  showGameOver(ev);
+}
+
+function showGameOver({ result, termination }) {
+  const g = S.game;
+  const humanWon = (result === '1-0' && g.humanColor === 'w') || (result === '0-1' && g.humanColor === 'b');
+  const big = result === '1/2-1/2' ? 'Draw' : humanWon ? 'You win' : 'Voss wins';
+  const el = $('gameover');
+  el.hidden = false;
+  el.innerHTML = `<div class="box"><div class="big">${big}</div><div class="small">${esc(result || '')} · ${esc(termination || '')}</div>
+    <button class="btn ghost" id="go-review">${g.review ? 'Read the review' : 'Review is being written…'}</button>
+    <button class="btn primary" id="go-new">New game</button></div>`;
+  $('go-new').onclick = openNewDialog;
+  $('go-review').onclick = () => { if (S.game.review) openReview(S.game.review); };
+  setStatus(`Game over: ${big.toLowerCase()} (${termination || result})`, '');
+  $('mood').textContent = humanWon ? 'Stung' : result === '1/2-1/2' ? 'Split the point' : 'Victorious';
+}
+
+function onReview(review) {
+  S.game.review = review;
+  S.thinking = null;
+  $('avatar').classList.remove('thinking');
+  const b = $('go-review');
+  if (b) b.textContent = 'Read the review';
+  if (S.game.status === 'over') setStatus('Game over. Review ready.', '');
+  if (!S.reviewShown) { S.reviewShown = true; openReview(review); }
+}
+
+function openReview(review) {
+  $('review-body').innerHTML = renderReview(review, S);
+  $('dlg-review').showModal();
+}
+
+// ---------------- inspector ----------------
+function refreshInspector() {
+  if (!S.inspOpen) return;
+  const sel = $('insp-ply');
+  const opts = S.decisions.map((d) => `<option value="${d.ply}">${esc(d.label)}</option>`).join('');
+  if (sel.dataset.sig !== opts) { sel.innerHTML = opts || '<option>no decisions yet</option>'; sel.dataset.sig = opts; }
+  if (S.inspPly == null && S.decisions.length) S.inspPly = S.decisions.at(-1).ply;
+  if (S.inspPly != null) sel.value = String(S.inspPly);
+  const body = $('insp-body');
+  const scroll = body.scrollTop;
+  body.innerHTML = renderInspector(S.inspTab, S, S.inspPly);
+  body.scrollTop = scroll;
+  if (S.inspTab === 'player') loadProfileInto(body);
+  bindArrows(body);
+}
+
+function bindArrows(root) {
+  for (const el of root.querySelectorAll('[data-arrow]')) {
+    el.addEventListener('mouseenter', () => {
+      const [fen, san, brush] = el.dataset.arrow.split('|');
+      try {
+        const m = new Chess(fen).move(san);
+        S.cg.setAutoShapes([{ orig: m.from, dest: m.to, brush: brush || 'paleBlue' }]);
+      } catch {}
+    });
+    el.addEventListener('mouseleave', () => S.cg.setAutoShapes([]));
+  }
+}
+
+async function loadProfileInto(body) {
+  try {
+    const prof = await getJson('/api/profile');
+    const { renderProfile } = await import('./views.js');
+    if (S.inspTab === 'player') body.innerHTML = renderProfile(prof);
+  } catch (e) { body.innerHTML = `<p class="note">Could not load profile: ${esc(e.message)}</p>`; }
+}
+
+// ---------------- report ----------------
+async function openReport() {
+  $('dlg-report').showModal();
+  const body = $('report-body');
+  body.innerHTML = '<p class="note"><span class="spinner"></span>Loading…</p>';
+  try {
+    const r = await getJson('/api/report');
+    body.innerHTML = r ? renderReport(r) : '<p class="note">No scouting report yet. Play a game or two, then press <b>Generate</b>. Voss only writes what the recorded evidence supports.</p>';
+  } catch (e) { body.innerHTML = `<p class="note">${esc(e.message)}</p>`; }
+}
+
+async function generateReport() {
+  const body = $('report-body');
+  const btn = $('report-gen');
+  btn.disabled = true;
+  body.innerHTML = '<p class="note"><span class="spinner"></span>Voss is going through every recorded game…</p>';
+  try {
+    const r = await postJson('/api/report', {});
+    body.innerHTML = r.empty ? `<p class="note">${esc(r.message)}</p>` : renderReport(r);
+  } catch (e) { body.innerHTML = `<p class="note">Report failed: ${esc(e.message)}</p>`; }
+  btn.disabled = false;
+}
+
+// ---------------- new game ----------------
+function openNewDialog() {
+  $('new-err').textContent = '';
+  $('dlg-new').showModal();
+}
+
+async function startGame({ color, fen }) {
+  S.ctrl.abort();
+  S.ctrl = new AbortController();
+  S.moveChain = Promise.resolve();
+  voice.stop();
+  voice.staleBefore = -1;
+  Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), pendingLessons: new Map(), reviewShown: false, toasted: new Set(), inspFollow: true });
+  $('lat').innerHTML = '';
+  $('last-class').textContent = ''; $('last-class').className = 'last-class';
+  $('caption').textContent = '';
+  const humanColor = color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : color;
+  const trash = Number($('trash').value);
+  setStatus('Setting up the board…', 'busy');
+  const ctrl = S.ctrl;
+  let started = false;
+  try {
+    await streamEvents('/api/game/new', { humanColor, fen, trash }, (ev) => {
+      if (ctrl.signal.aborted) return;
+      if (ev.type === 'game') { started = true; $('dlg-new').close(); }
+      handle(ev);
+    }, { signal: ctrl.signal });
+  } catch (e) {
+    if (ctrl.signal.aborted) return;
+    if (!started) { $('new-err').textContent = e.message; if (!$('dlg-new').open) $('dlg-new').showModal(); setStatus('Start a new game'); }
+    else sysMsg(`Error: ${e.message}`, true);
+  }
+}
+
+// ---------------- wiring ----------------
+function wire() {
+  $('btn-new').onclick = openNewDialog;
+  $('new-form').addEventListener('submit', (e) => {
+    if (e.submitter?.value !== 'go') return;
+    e.preventDefault();
+    const fen = $('fen-input').value.trim();
+    if (fen) {
+      try { new Chess(fen); } catch (err) { $('new-err').textContent = `Invalid FEN: ${err.message}`; return; }
+    }
+    const color = new FormData(e.target).get('color');
+    startGame({ color, fen });
+  });
+  $('btn-resign').onclick = async () => {
+    if (!active()) return;
+    if (!confirm('Resign this game?')) return;
+    voice.stop();
+    const id = S.game.id;
+    S.moveChain = S.moveChain.then(() => run(`/api/game/${id}/resign`, {}));
+  };
+  $('btn-report').onclick = openReport;
+  $('report-gen').onclick = generateReport;
+  $('report-close').onclick = () => $('dlg-report').close();
+  $('review-close').onclick = () => $('dlg-review').close();
+  $('review-new').onclick = () => { $('dlg-review').close(); openNewDialog(); };
+  $('btn-inspect').onclick = () => { S.inspOpen = !$('inspector').hidden ? false : true; $('inspector').hidden = !S.inspOpen; refreshInspector(); };
+  $('insp-close').onclick = () => { S.inspOpen = false; $('inspector').hidden = true; S.cg.setAutoShapes([]); };
+  $('insp-ply').onchange = (e) => { S.inspPly = Number(e.target.value); S.inspFollow = S.inspPly === S.decisions.at(-1)?.ply; refreshInspector(); };
+  $('insp-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (!b) return;
+    S.inspTab = b.dataset.tab;
+    for (const x of $('insp-tabs').children) x.classList.toggle('on', x === b);
+    refreshInspector();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.inspOpen) $('insp-close').click(); });
+
+  $('trash').addEventListener('input', (e) => { $('trash-name').textContent = TRASH[e.target.value]; });
+  $('trash').addEventListener('change', async (e) => {
+    localStorage.setItem('outplayed.trash', e.target.value);
+    if (S.game) { try { await postJson(`/api/game/${S.game.id}/trash`, { level: Number(e.target.value) }); S.game.trash = Number(e.target.value); } catch {} }
+  });
+  const saved = localStorage.getItem('outplayed.trash');
+  if (saved != null) { $('trash').value = saved; $('trash-name').textContent = TRASH[saved]; }
+
+  const muteBtn = $('btn-mute');
+  const paintMute = () => { muteBtn.textContent = voice.muted ? '🔇 Muted' : '🔊 Voice on'; };
+  paintMute();
+  muteBtn.onclick = () => { voice.setMuted(!voice.muted); paintMute(); renderLatency(); };
+  $('btn-stop').onclick = () => voice.stop();
+  $('btn-replay').onclick = () => { if (S.lastSpoken) voice.replay(S.lastSpoken); };
+  $('voice-rate').value = String(voice.rate);
+  $('voice-rate').onchange = (e) => voice.setRate(e.target.value);
+  voice.init($('voice-select'));
+
+  $('show-lessons').onchange = (e) => $('transcript').classList.toggle('hide-lessons', !e.target.checked);
+  $('ask-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = $('ask-input').value.trim();
+    if (!q) return;
+    if (!S.game) { sysMsg('Start a game first.'); return; }
+    $('ask-input').value = '';
+    voice.stop();
+    const id = S.game.id;
+    run(`/api/game/${id}/ask`, { question: q });
+  });
+}
+
+async function boot() {
+  initBoard();
+  wire();
+  try {
+    const s = await getJson('/api/settings');
+    $('config-banner').hidden = !!s.configured;
+  } catch {}
+  try {
+    const st = await getJson('/api/game/latest');
+    if (st) {
+      loadState(st);
+      sysMsg('Resumed your unfinished game.');
+      const id = st.id;
+      S.moveChain = S.moveChain.then(() => run(`/api/game/${id}/resume`, {}));
+    }
+  } catch {}
+}
+
+window.__outplayed = S; // handy for debugging in the console
+boot();
