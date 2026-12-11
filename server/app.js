@@ -7,6 +7,7 @@ import { ROOT, listGames } from './store.js';
 import { STATELESS, runWithContext, requestContext } from './runtime.js';
 import { publicSettings, saveSettings, unsealSettings } from './settings.js';
 import { testConnection } from './llm/index.js';
+import { startOpenRouter, makeCallback } from './oauth.js';
 import { Game, getGame } from './game.js';
 import { buildProfile } from './profile.js';
 import { generateReport, cachedReport } from './report.js';
@@ -31,6 +32,10 @@ app.use('/vendor/chess.js', express.static(nm('chess.js/dist/esm')));
 app.use(express.static(path.join(ROOT, 'public')));
 
 app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, stateless: STATELESS, needAccess: !!ACCESS_CODE }));
+
+// OpenRouter sends the browser back here as a plain navigation, which cannot carry the access-code header.
+// It is guarded instead by the one-time encrypted cookie that /api/auth/openrouter/start (behind the code) set.
+app.get('/api/auth/openrouter/callback', makeCallback());
 
 // Optional shared access code (OUTPLAYED_ACCESS_CODE) so a public deployment does not spend your API credits for strangers.
 app.use('/api', (req, res, next) => {
@@ -85,6 +90,7 @@ app.get('/api/settings', (req, res) => res.json(publicSettings()));
 app.post('/api/settings', (req, res) => {
   try { res.json(saveSettings(req.body || {})); } catch (e) { res.status(400).json({ error: e.message }); }
 });
+app.post('/api/auth/openrouter/start', startOpenRouter);
 app.post('/api/settings/test', async (req, res) => {
   try { res.json(await testConnection()); } catch (e) { res.status(200).json({ ok: false, error: e.message }); }
 });

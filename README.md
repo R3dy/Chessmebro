@@ -22,6 +22,7 @@ Open http://localhost:3000. Go to **Settings** (top right), choose a provider, t
 |---|---|---|
 | Anthropic Messages API (default) | blank = `https://api.anthropic.com`, or a proxy/gateway URL | settings page, or `ANTHROPIC_API_KEY` env |
 | OpenAI-compatible `/chat/completions` | e.g. `https://api.openai.com/v1`, OpenRouter, vLLM, Ollama | settings page, or `OPENAI_API_KEY` env |
+| OpenRouter | blank = `https://openrouter.ai/api/v1` | **Sign in with OpenRouter** button, settings page, or `OPENROUTER_API_KEY` env |
 | Local Claude Code CLI (dev) | none — runs `claude -p` with your existing login | none |
 
 The default model is `claude-opus-5-5` at effort `low`. You can also set a cheaper "fast model" for quick reactions and Q&A; it defaults to the main model.
@@ -30,14 +31,28 @@ Keys stay on the server. They are saved to `data/settings.json` with file mode 0
 
 A key from the environment is only ever sent to that provider's official endpoint, or to the one set in `OUTPLAYED_ENDPOINT` (or `ANTHROPIC_BASE_URL`). If you point the settings page at another endpoint, enter a key for it. Changing the endpoint or provider forgets a key saved for the old one.
 
+### Sign in with OpenRouter
+
+Players can connect their own OpenRouter account instead of pasting a key, so usage is billed to them. On the settings page choose **OpenRouter**, press **Sign in with OpenRouter**, and approve the key on openrouter.ai (you can set a credit limit and expiry there). You land back on the settings page with the key saved.
+
+This uses OpenRouter's [OAuth PKCE flow](https://openrouter.ai/docs/use-cases/oauth-pkce):
+1. `POST /api/auth/openrouter/start` makes a random `code_verifier` and returns the `openrouter.ai/auth` URL with its S256 `code_challenge`, a `state` value and the callback URL. The verifier stays on the server side, in a 10-minute, single-use, encrypted `HttpOnly` cookie.
+2. OpenRouter redirects to `/api/auth/openrouter/callback`. The server checks `state`, sends the code and verifier to `https://openrouter.ai/api/v1/auth/keys`, and saves the returned key exactly like a pasted one: `data/settings.json` (mode 0600) locally, or the encrypted per-browser token on a stateless deployment (needs `OUTPLAYED_SECRET`). The key is never logged and never reaches the browser in readable form.
+
+Inference then goes to `https://openrouter.ai/api/v1/chat/completions`. Use OpenRouter model names such as `anthropic/claude-opus-5.5`; signing in switches a bare `claude-…` model id to that default. **Clear saved key** forgets the key here; revoke it on openrouter.ai under Settings → Keys.
+
+The callback URL is built from the request's host. Behind a proxy that rewrites the host, set `OUTPLAYED_PUBLIC_URL` (e.g. `https://chess.example.com`). OpenRouter accepts `http://localhost` callbacks on any port, so this works with `npm start` too.
+
 **Optional environment variables:**
 - `PORT` (default 3000)
-- `OUTPLAYED_PROVIDER`, `OUTPLAYED_ENDPOINT`, `OUTPLAYED_MODEL`, `OUTPLAYED_FAST_MODEL`, `OUTPLAYED_EFFORT`, `OUTPLAYED_FAST_EFFORT`
+- `OUTPLAYED_PROVIDER` (`anthropic`, `openai`, `openrouter`, `claude-cli`), `OUTPLAYED_ENDPOINT`, `OUTPLAYED_MODEL`, `OUTPLAYED_FAST_MODEL`, `OUTPLAYED_EFFORT`, `OUTPLAYED_FAST_EFFORT`
 - `OUTPLAYED_REFUSAL_FALLBACK=0` — turns off the refusal fallback by default
 - `OUTPLAYED_ENGINE_MS` — engine time per search, default 1400
 - `OUTPLAYED_ENGINE_THREADS`, `OUTPLAYED_ENGINE_FILE`, `OUTPLAYED_HELPER_ENGINE_FILE` — engine overrides (files from `node_modules/stockfish/bin`)
 - `OUTPLAYED_ACCESS_CODE` — if set, the API asks each browser for this code once
 - `OUTPLAYED_SECRET` — on a stateless deployment, lets the settings page save personal settings (see below)
+- `OPENROUTER_API_KEY` — server-wide OpenRouter key for `OUTPLAYED_PROVIDER=openrouter` (players can still sign in with their own)
+- `OUTPLAYED_PUBLIC_URL` — public origin used to build the OpenRouter sign-in callback URL
 - `OUTPLAYED_STATELESS=1` — run locally the way Vercel runs it (games kept in the browser)
 - `OUTPLAYED_DATA_DIR`
 - `OUTPLAYED_CLAUDE_BIN`
@@ -53,7 +68,7 @@ A key from the environment is only ever sent to that provider's official endpoin
 The repository deploys as-is: `vercel.json` sets everything up, so no framework preset or build settings need changing.
 
 1. Import the repository in Vercel (or run `vercel` in the project folder). `.vercelignore` keeps `data/`, which can hold a saved API key, out of CLI uploads.
-2. In **Project → Settings → Environment Variables**, add `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` plus `OUTPLAYED_PROVIDER=openai` and `OUTPLAYED_ENDPOINT`. Optionally also set:
+2. In **Project → Settings → Environment Variables**, add `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` plus `OUTPLAYED_PROVIDER=openai` and `OUTPLAYED_ENDPOINT`, or `OPENROUTER_API_KEY` plus `OUTPLAYED_PROVIDER=openrouter`. To let visitors use their own OpenRouter accounts instead, set `OUTPLAYED_SECRET` (below); "Sign in with OpenRouter" needs it to store their key. Optionally also set:
    - `OUTPLAYED_MODEL`
    - `OUTPLAYED_ACCESS_CODE` — **recommended**: a public URL would otherwise let anyone play on your API key.
    - `OUTPLAYED_SECRET` — any long random string. It lets visitors save their own endpoint, key and model from the settings page.

@@ -6,3 +6,5 @@ playtest/shots/
 playtest/out/
 public/vendor/
 .vercel/
+.env
+.env.local
