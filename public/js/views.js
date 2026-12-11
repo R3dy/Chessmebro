@@ -115,8 +115,16 @@ function intentTab(d, S) {
   const spot = (x, brush, title, tone, verdict) => teachBoard({
     ...base, tone, arrows: [{ san: x.move, brush }], circles: ring(x.why, 'yellow'),
     keys: [[brush, `${title} ${x.move}`], squaresIn(x.why).length ? ['yellow', 'squares that matter'] : null, ['violet', `his move ${d.san}`]],
-    caption: `<p><b class="tb-move ${tone}">${esc(x.move)}</b> ${esc(x.why)}</p>${verdict(x)}`,
+    caption: `<p><b class="tb-move ${tone}">${esc(x.move)}</b> ${esc(x.why)}</p>${engineNote(x, tone)}${verdict(x)}`,
   });
+  const engineNote = (x, tone) => {
+    const e = x.engine;
+    if (!e) return chk ? '' : '<p class="note">Engine check pending…</p>';
+    if (tone === 'hope') return `<p class="note">Engine check: costs you ${(e.loss / 100).toFixed(2)} pawns. <span class="mono">${esc(e.line)}</span></p>`;
+    return `<p class="note">Engine check: ${e.best ? 'your best reply' : `within ${(e.loss / 100).toFixed(2)} pawns of your best reply`}. <span class="mono">${esc(e.line)}</span></p>`;
+  };
+  const chk = i.predictionCheck;
+  const dropped = (chk?.rejected || []).map((x) => `${x.kind === 'worry' ? 'Worried about' : 'Hoped for'} <b>${esc(x.move)}</b> (“${esc(x.why)}”): the engine rates it ${(x.loss / 100).toFixed(2)} pawns worse than your best reply, so ${x.kind === 'worry' ? 'it was never a real danger to him' : 'it is not actually a mistake'}.`);
   const worryVerdict = (x) => (!reply ? '<p class="note">Your move. Can you see what he is afraid of?</p>'
     : reply.san === x.move ? `<p>${pill('you found it', 'ok')} You played the move he feared.</p>`
       : `<p>${pill(`you played ${reply.san}`, 'warn')} The move he feared was ${esc(x.move)}. Look at the board: why does it hurt him?</p>`);
@@ -139,6 +147,7 @@ function intentTab(d, S) {
   <h4>The move he hopes you won't play</h4>
   ${worries || '<p class="note">Voss recorded no reply he was worried about.</p>'}
   ${hopes ? `<h4>The reply he is hoping for</h4>${hopes}` : ''}
+  ${dropped.length ? `<h4>Predictions the engine threw out</h4>${ul(dropped)}` : ''}
   <h4>Predictions</h4>
   ${overview}
   ${kv([['Likely', list(p.likely, 'paleBlue')], ['Hoped for', list(p.hope, 'green')], ['Worried about', list(p.worry, 'red')],
