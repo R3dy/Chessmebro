@@ -11,50 +11,61 @@ import { STATELESS, requestContext } from './runtime.js';
 const ALL_PROVIDERS = {
   anthropic: { label: 'Anthropic Messages API', defaultEndpoint: 'https://api.anthropic.com', envKey: 'ANTHROPIC_API_KEY' },
   openai: { label: 'OpenAI-compatible (chat/completions)', defaultEndpoint: 'https://api.openai.com/v1', envKey: 'OPENAI_API_KEY' },
+  openrouter: { label: 'OpenRouter (sign in, or paste a key)', defaultEndpoint: 'https://openrouter.ai/api/v1', envKey: 'OPENROUTER_API_KEY' },
   'claude-cli': { label: 'Local Claude Code CLI (dev; uses your `claude` login)', defaultEndpoint: '', envKey: null },
 };
 // the CLI provider needs a `claude` binary on the server, which Vercel does not have
-export const PROVIDERS = process.env.VERCEL ? { anthropic: ALL_PROVIDERS.anthropic, openai: ALL_PROVIDERS.openai } : ALL_PROVIDERS;
+export const PROVIDERS = process.env.VERCEL ? { anthropic: ALL_PROVIDERS.anthropic, openai: ALL_PROVIDERS.openai, openrouter: ALL_PROVIDERS.openrouter } : ALL_PROVIDERS;
 
 export const MODEL_SUGGESTIONS = {
   anthropic: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
   openai: [],
+  openrouter: ['anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-haiku-5.5', 'anthropic/claude-fable-5.2'],
   'claude-cli': ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
 };
 
 const envProvider = PROVIDERS[process.env.OUTPLAYED_PROVIDER] ? process.env.OUTPLAYED_PROVIDER : 'anthropic';
+// OpenRouter names models "vendor/model"; this is the default when switching to it from a bare Anthropic model id
+export const OPENROUTER_DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
 const DEFAULTS = {
   provider: envProvider,
   endpoint: (process.env.OUTPLAYED_ENDPOINT || '').trim(),
   apiKey: '',
-  model: process.env.OUTPLAYED_MODEL || 'claude-opus-5-5',
+  keyVia: '', // 'openrouter-oauth' when the key came from "Sign in with OpenRouter"
+  model: process.env.OUTPLAYED_MODEL || (envProvider === 'openrouter' ? OPENROUTER_DEFAULT_MODEL : 'claude-opus-5-5'),
   fastModel: process.env.OUTPLAYED_FAST_MODEL || '',
   effort: process.env.OUTPLAYED_EFFORT || 'low',
   fastEffort: process.env.OUTPLAYED_FAST_EFFORT || 'low',
   engineMs: Number(process.env.OUTPLAYED_ENGINE_MS || 1400),
   refusalFallback: process.env.OUTPLAYED_REFUSAL_FALLBACK !== '0',
 };
-const EDITABLE = ['provider', 'endpoint', 'apiKey', 'model', 'fastModel', 'effort', 'fastEffort', 'engineMs', 'refusalFallback'];
+const EDITABLE = ['provider', 'endpoint', 'apiKey', 'keyVia', 'model', 'fastModel', 'effort', 'fastEffort', 'engineMs', 'refusalFallback'];
 
 // ---- sealed per-browser settings (stateless mode) ----
 const SECRET = process.env.OUTPLAYED_SECRET || '';
 const SEAL_KEY = SECRET ? crypto.createHash('sha256').update(`outplayed-settings:${SECRET}`).digest() : null;
 
-export function sealSettings(obj) {
+export const canSeal = () => !!SEAL_KEY;
+export function seal(obj, key = SEAL_KEY) {
   const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', SEAL_KEY, iv);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
   const ct = Buffer.concat([c.update(JSON.stringify(obj), 'utf8'), c.final()]);
   return `v1.${Buffer.concat([iv, c.getAuthTag(), ct]).toString('base64url')}`;
 }
-export function unsealSettings(token) {
-  if (!SEAL_KEY || typeof token !== 'string' || !token.startsWith('v1.') || token.length > 8000) return null;
+export function unseal(token, key = SEAL_KEY) {
+  if (!key || typeof token !== 'string' || !token.startsWith('v1.') || token.length > 8000) return null;
   try {
     const raw = Buffer.from(token.slice(3), 'base64url');
-    const d = crypto.createDecipheriv('aes-256-gcm', SEAL_KEY, raw.subarray(0, 12));
+    const d = crypto.createDecipheriv('aes-256-gcm', key, raw.subarray(0, 12));
     d.setAuthTag(raw.subarray(12, 28));
     const obj = JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString('utf8'));
-    return obj && typeof obj === 'object' ? Object.fromEntries(EDITABLE.filter((k) => k in obj).map((k) => [k, obj[k]])) : null;
+    return obj && typeof obj === 'object' ? obj : null;
   } catch { return null; }
+}
+export const sealSettings = (obj) => seal(obj);
+export function unsealSettings(token) {
+  const obj = unseal(token);
+  return obj ? Object.fromEntries(EDITABLE.filter((k) => k in obj).map((k) => [k, obj[k]])) : null;
 }
 
 let cache = null;
@@ -102,7 +113,7 @@ export function publicSettings() {
   return {
     provider: s.provider, endpoint: s.endpoint, endpointResolved: resolvedEndpoint(s), model: s.model, fastModel: s.fastModel,
     effort: s.effort, fastEffort: s.fastEffort, engineMs: s.engineMs, refusalFallback: s.refusalFallback,
-    hasKey: !!k.key, keySource: k.source, keyHint: k.key ? `…${k.key.slice(-4)}` : '', envKeyUnused,
+    hasKey: !!k.key, keySource: k.source, keyVia: k.source === 'settings' || k.source === 'browser' ? s.keyVia || '' : '', keyHint: k.key ? `…${k.key.slice(-4)}` : '', envKeyUnused,
     configured: isConfigured(s), providers: PROVIDERS, modelSuggestions: MODEL_SUGGESTIONS,
     // where saved settings go: 'server' (data/settings.json), 'browser' (sealed token), or null (environment only)
     storage: !STATELESS ? 'server' : SEAL_KEY ? 'browser' : null,
@@ -111,7 +122,8 @@ export function publicSettings() {
 }
 
 const EFFORTS = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
-export function saveSettings(patch) {
+// `via` is set only by the server itself (the OpenRouter sign-in), never from the settings form.
+export function saveSettings(patch, { via = '' } = {}) {
   if (STATELESS && !SEAL_KEY) {
     throw new Error('This deployment takes its settings from environment variables. Set OUTPLAYED_SECRET on the server to allow saving personal settings from this page.');
   }
@@ -131,8 +143,8 @@ export function saveSettings(patch) {
   if (typeof patch.refusalFallback === 'boolean') s.refusalFallback = patch.refusalFallback;
   // a saved key belongs to the endpoint it was entered for: moving to another endpoint or provider forgets it
   const moved = s.provider !== before.provider || trimUrl(s.endpoint) !== before.endpoint;
-  if (patch.clearKey || moved) s.apiKey = '';
-  if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) s.apiKey = patch.apiKey.trim().slice(0, 1000);
+  if (patch.clearKey || moved) { s.apiKey = ''; s.keyVia = ''; }
+  if (typeof patch.apiKey === 'string' && patch.apiKey.trim()) { s.apiKey = patch.apiKey.trim().slice(0, 1000); s.keyVia = via; }
 
   const keyCleared = moved && before.hadKey && !s.apiKey;
   if (STATELESS) {

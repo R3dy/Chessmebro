@@ -4,3 +4,4 @@ playtest/
 test/
 *.log
 public/vendor/
+.env

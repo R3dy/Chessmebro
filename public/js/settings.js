@@ -30,6 +30,7 @@ function paint(s) {
   for (const el of $('form').querySelectorAll('input, select')) el.disabled = readOnly;
   $('form').querySelector('button[type=submit]').hidden = readOnly;
   $('clear-key').hidden = readOnly;
+  $('openrouter-signin').disabled = readOnly;
   $('use-defaults').hidden = !s.personal;
   paintProvider();
 }
@@ -39,17 +40,20 @@ function paintProvider() {
   const prov = $('provider').value;
   const p = s.providers[prov];
   const cli = prov === 'claude-cli';
+  $('openrouter-field').hidden = prov !== 'openrouter';
   $('endpoint-field').hidden = cli;
   $('key-field').hidden = cli;
   $('endpoint').placeholder = p.defaultEndpoint || '';
   $('provider-hint').textContent = cli
     ? 'Development option: runs the locally installed `claude` command with its own login. No key needed here.'
-    : prov === 'anthropic' ? 'Native Messages API with structured outputs and streaming.' : 'Any OpenAI-compatible /chat/completions endpoint.';
+    : prov === 'anthropic' ? 'Native Messages API with structured outputs and streaming.'
+    : prov === 'openrouter' ? 'Sign in with your OpenRouter account, or paste an OpenRouter key. Uses its OpenAI-compatible API.'
+    : 'Any OpenAI-compatible /chat/completions endpoint.';
   const list = $('model-list');
   list.innerHTML = (s.modelSuggestions[prov] || []).map((m) => `<option value="${m}">`).join('');
   if (prov === s.provider) {
     $('key-status').textContent = s.hasKey
-      ? `A key is configured (${{ settings: 'saved here', browser: 'saved encrypted in this browser' }[s.keySource] || `from ${s.keySource.replace('env:', 'environment variable ')}`}, ending ${s.keyHint}). Leave the field empty to keep it.`
+      ? `A key is configured (${s.keyVia === 'openrouter-oauth' ? 'from OpenRouter sign-in, ' : ''}${{ settings: 'saved here', browser: 'saved encrypted in this browser' }[s.keySource] || `from ${s.keySource.replace('env:', 'environment variable ')}`}, ending ${s.keyHint}). Leave the field empty to keep it.`
       : s.envKeyUnused ? `The server's ${p.envKey} is only sent to ${p.defaultEndpoint}; enter a key for this endpoint.`
       : s.endpoint && s.endpoint.replace(/\/+$/, '') !== p.defaultEndpoint ? 'No key configured for this endpoint.'
       : `No key configured${p.envKey ? ` (you can also set ${p.envKey} on the server)` : ''}.`;
@@ -84,7 +88,33 @@ function showResult(ok, text) {
   r.textContent = text;
 }
 
-$('provider').addEventListener('change', paintProvider);
+$('provider').addEventListener('change', () => {
+  // OpenRouter names models "vendor/model"; offer its name for a bare Anthropic id
+  if ($('provider').value === 'openrouter' && !$('model').value.includes('/')) $('model').value = current.modelSuggestions.openrouter?.[0] || '';
+  paintProvider();
+});
+$('openrouter-signin').addEventListener('click', async () => {
+  showResult(true, 'Opening OpenRouter…');
+  try {
+    const { url } = await postJson('/api/auth/openrouter/start', {});
+    location.assign(url);
+  } catch (err) { showResult(false, err.message); }
+});
+
+// back from OpenRouter's sign-in page
+const OR_ERRORS = {
+  denied: 'OpenRouter sign-in was cancelled.',
+  expired: 'The OpenRouter sign-in expired or was already used. Please try again.',
+  state: 'The OpenRouter sign-in could not be verified. Please start it again from this page.',
+  exchange: 'OpenRouter did not issue a key. Please try again.',
+  save: 'Signed in, but the key could not be saved on this server.',
+};
+const back = new URLSearchParams(location.search);
+if (back.has('openrouter')) {
+  if (back.get('openrouter') === 'connected') showResult(true, 'Signed in with OpenRouter. Your key is saved; press Test connection to try it.');
+  else showResult(false, OR_ERRORS[back.get('reason')] || 'OpenRouter sign-in failed.');
+  history.replaceState(null, '', location.pathname);
+}
 $('form').addEventListener('submit', async (e) => {
   e.preventDefault();
   try { await save(); } catch (err) { showResult(false, err.message); }

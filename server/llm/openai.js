@@ -34,7 +34,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
     : { type: 'json_object' };
   const res = await fetch(url, {
     method: 'POST', signal,
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.apiKey}` },
+    headers: { ...(cfg.headers || {}), 'content-type': 'application/json', authorization: `Bearer ${cfg.apiKey}` },
     body: JSON.stringify(body),
   });
   if (!res.ok) {
@@ -63,6 +63,6 @@ export async function complete(cfg, req, { onText, signal } = {}) {
   }
   return {
     text,
-    meta: { provider: 'openai', model, ttftMs: ttft, totalMs: Date.now() - t0, inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens },
+    meta: { provider: cfg.provider || 'openai', model, ttftMs: ttft, totalMs: Date.now() - t0, inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens },
   };
 }

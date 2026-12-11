@@ -4,14 +4,17 @@ import * as anthropic from './anthropic.js';
 import * as openai from './openai.js';
 import * as claudeCli from './claudeCli.js';
 
-const impl = { anthropic, openai, 'claude-cli': claudeCli };
+// OpenRouter speaks the OpenAI-compatible /chat/completions API
+const impl = { anthropic, openai, openrouter: openai, 'claude-cli': claudeCli };
 
 function cfgFor(role) {
   const s = getSettings();
   const model = role === 'fast' ? (s.fastModel || s.model) : s.model;
   const effort = role === 'fast' ? s.fastEffort : s.effort;
   return { provider: s.provider, endpoint: s.provider === 'anthropic' && !s.endpoint ? '' : resolvedEndpoint(s), apiKey: resolvedKey(s).key,
-    model, effort, refusalFallback: s.refusalFallback };
+    model, effort, refusalFallback: s.refusalFallback,
+    // OpenRouter's optional app attribution header
+    headers: s.provider === 'openrouter' ? { 'X-Title': 'OUTPLAYED' } : undefined };
 }
 
 export class LlmNotConfigured extends Error {}
