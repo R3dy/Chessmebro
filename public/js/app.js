@@ -73,6 +73,11 @@ function initBoard() {
     drawable: { enabled: true, visible: true },
     coordinates: true,
   });
+  // Chessground caches the board's screen position and only re-measures on scroll / window resize.
+  // Content above the board changes height (config banner, Voss's caption, mobile toolbars), which moves the
+  // board without either event, so taps would land on the wrong square. Re-measure at the start of every press;
+  // pointerdown fires before the touchstart / mousedown chessground listens to.
+  $('board').addEventListener('pointerdown', () => S.cg.state.dom?.bounds?.clear?.(), { capture: true });
 }
 
 async function onUserMove(orig, dest, meta) {
@@ -394,7 +399,9 @@ function renderMoves() {
     const title = a ? `${a.classLabel}${a.isBest ? '' : ` — engine preferred ${a.bestSan}`}` : m.by === 'ai' ? 'Voss' : '';
     el.insertAdjacentHTML('beforeend', `<span class="m${i === S.moves.length - 1 ? ' last' : ''}" title="${esc(title)}">${esc(m.san)}${ann ? `<sup class="${cls}">${ann}</sup>` : ''}</span>`);
   });
+  // the list is a grid on wide screens and a single swipeable line on phones: follow the latest move either way
   el.parentElement.scrollTop = el.parentElement.scrollHeight;
+  el.parentElement.scrollLeft = el.parentElement.scrollWidth;
 }
 
 function renderMaterial() {
@@ -600,7 +607,18 @@ async function startGame({ color, fen }) {
 }
 
 // ---------------- wiring ----------------
+// phones keep Resign / Scouting report / Inspector / Settings behind the ☰ button
+function wireMenu() {
+  const nav = $('actions'), btn = $('btn-menu');
+  const setOpen = (open) => { nav.classList.toggle('open', open); btn.setAttribute('aria-expanded', String(open)); };
+  btn.onclick = (e) => { e.stopPropagation(); setOpen(!nav.classList.contains('open')); };
+  // any other tap (including on a menu item, after its own handler runs) closes it
+  document.addEventListener('click', (e) => { if (nav.classList.contains('open') && e.target !== btn) setOpen(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && nav.classList.contains('open')) { setOpen(false); btn.focus(); } });
+}
+
 function wire() {
+  wireMenu();
   $('btn-new').onclick = openNewDialog;
   $('new-form').addEventListener('submit', (e) => {
     if (e.submitter?.value !== 'go') return;
