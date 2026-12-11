@@ -2,28 +2,46 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07090e">
   <title>Settings — OUTPLAYED</title>
   <link rel="stylesheet" href="/css/app.css">
   <style>
+    /* mobile first: one column of fields; two side by side from 640px */
+    html, body { height: auto; }
     body { overflow: auto; }
-    .wrap { max-width: 760px; margin: 28px auto 60px; padding: 0 20px; }
-    .card { padding: 22px 24px; margin-bottom: 18px; }
-    h1 { margin: 0 0 4px; font-size: 26px; }
+    .wrap { max-width: 760px; margin: 18px auto calc(40px + env(safe-area-inset-bottom, 0px)); padding: 0 var(--pad); }
+    .card { padding: 16px; margin-bottom: 16px; }
+    h1 { margin: 0 0 4px; font-size: 24px; }
     h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .12em; color: var(--violet); margin: 0 0 14px; }
     .field { margin-bottom: 16px; }
     .field label { display: block; font-weight: 700; font-size: 13px; margin-bottom: 6px; }
     .field input[type=text], .field input[type=password], .field input[type=number], .field select {
-      width: 100%; background: #0b0e15; border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px 12px; font-size: 14px; outline: none; }
+      width: 100%; min-height: 44px; background: #0b0e15; border: 1px solid var(--line); border-radius: 10px; color: var(--text); padding: 10px 12px; font-size: 16px; outline: none; }
     .field input:focus, .field select:focus { border-color: var(--violet); }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .keyrow { display: flex; gap: 8px; align-items: center; }
-    .keyrow input { flex: 1; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 14px; }
+    .keyrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .keyrow input { flex: 1 1 220px; min-width: 0; }
     .saved { font-size: 12px; color: var(--good); }
     .result { margin-top: 12px; font-size: 13px; padding: 10px 12px; border-radius: 10px; display: none; }
     .result.ok { display: block; background: rgba(52,211,153,.1); border: 1px solid rgba(52,211,153,.4); }
     .result.bad { display: block; background: rgba(251,90,120,.1); border: 1px solid rgba(251,90,120,.4); }
-    .checkbox { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+    .field .checkbox { display: flex; gap: 10px; align-items: center; font-size: 14px; font-weight: 500; cursor: pointer; }
+    .checkbox input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--violet); }
+    .field .spacer { display: none; }
+    .dlg-actions .saved { margin-right: auto; }
+    @media (min-width: 640px) {
+      .wrap { margin-top: 28px; margin-bottom: 60px; padding: 0 20px; }
+      .card { padding: 22px 24px; margin-bottom: 18px; }
+      h1 { font-size: 26px; }
+      .row { grid-template-columns: 1fr 1fr; }
+      .field .spacer { display: block; }
+    }
+    @media (hover: hover) and (pointer: fine) {
+      .field input[type=text], .field input[type=password], .field input[type=number], .field select { min-height: 0; font-size: 14px; }
+      .field .checkbox { font-size: 13px; }
+      .checkbox input { width: auto; height: auto; }
+    }
   </style>
 </head>
 <body>
@@ -88,7 +106,7 @@
           <div class="hint">Embedded Stockfish (WASM), multi-PV search. Runs locally.</div>
         </div>
         <div class="field">
-          <label>&nbsp;</label>
+          <label class="spacer" aria-hidden="true">&nbsp;</label>
           <label class="checkbox"><input type="checkbox" id="refusalFallback"> Server-side refusal fallback (official Anthropic endpoint only)</label>
         </div>
       </div>

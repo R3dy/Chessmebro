@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07090e">
   <title>OUTPLAYED — AI Chess Rival</title>
   <link rel="stylesheet" href="/vendor/chessground-assets/chessground.base.css">
   <link rel="stylesheet" href="/vendor/chessground-assets/chessground.cburnett.css">
@@ -14,12 +15,15 @@
       <span class="logo">OUT<span>PLAYED</span></span>
       <span class="tagline">AI Chess Rival</span>
     </div>
-    <nav class="actions">
+    <nav class="actions" id="actions">
       <button id="btn-new" class="btn primary">New game</button>
-      <button id="btn-resign" class="btn ghost">Resign</button>
-      <button id="btn-report" class="btn ghost">Scouting report</button>
-      <button id="btn-inspect" class="btn ghost" title="Developer inspection mode">Inspector</button>
-      <a href="/settings.html" class="btn ghost icon" title="Settings">⚙ Settings</a>
+      <button id="btn-menu" class="btn ghost menu-btn" type="button" aria-label="More actions" aria-haspopup="true" aria-expanded="false" aria-controls="more-actions">☰</button>
+      <div class="more" id="more-actions">
+        <button id="btn-resign" class="btn ghost">Resign</button>
+        <button id="btn-report" class="btn ghost">Scouting report</button>
+        <button id="btn-inspect" class="btn ghost" title="Developer inspection mode">Inspector</button>
+        <a href="/settings.html" class="btn ghost icon" title="Settings">⚙ Settings</a>
+      </div>
     </nav>
   </header>
 
@@ -94,7 +98,7 @@
         <div class="empty">Press <b>New game</b>. Voss talks while he plays — you can interrupt, mute, replay, or ask him anything.</div>
       </div>
       <form class="ask" id="ask-form">
-        <input id="ask-input" autocomplete="off" placeholder="Ask Voss… e.g. “why not Nxe5?” or “what's your plan?”">
+        <input id="ask-input" autocomplete="off" enterkeyhint="send" aria-label="Ask Voss a question" placeholder="Ask Voss… e.g. “why not Nxe5?” or “what's your plan?”">
         <button class="btn primary" type="submit">Ask</button>
       </form>
     </section>
@@ -106,7 +110,7 @@
         <div class="insp-title">Inspector <span class="muted">· is the intelligence real?</span></div>
         <div class="insp-sub">Everything below is recorded data: engine output, computed board facts, and the rival's decision record (written before your reply).</div>
       </div>
-      <button class="btn ghost" id="insp-close">✕</button>
+      <button class="btn ghost" id="insp-close" aria-label="Close inspector">✕</button>
     </div>
     <div class="insp-nav">
       <label>Decision <select id="insp-ply"></select></label>
