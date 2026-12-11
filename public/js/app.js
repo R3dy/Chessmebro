@@ -5,6 +5,7 @@ import { streamEvents, getJson, postJson, setStatelessHooks } from './api.js';
 import * as store from './store.js';
 import { Voice } from './voice.js';
 import { renderInspector, renderReview, renderReport, esc } from './views.js';
+import { mountTeachBoards } from './teachboard.js';
 
 const $ = (id) => document.getElementById(id);
 const COLOR = { w: 'white', b: 'black' };
@@ -16,7 +17,7 @@ const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const S = {
   game: null, chess: new Chess(), cg: null,
   moves: [], decisions: [], humanMoves: {}, objectives: [], latency: [], transcript: [],
-  clientLat: {}, speech: new Map(), pending: null, lessonShown: new Set(),
+  clientLat: {}, speech: new Map(), teachBoards: [], pending: null, lessonShown: new Set(),
   moveChain: Promise.resolve(), ctrl: new AbortController(),
   thinking: null, inspOpen: false, inspTab: 'decision', inspPly: null, inspFollow: true,
   lastSpoken: null, reviewShown: false,
@@ -515,6 +516,7 @@ function refreshInspector() {
   const body = $('insp-body');
   const scroll = body.scrollTop;
   body.innerHTML = renderInspector(S.inspTab, S, S.inspPly);
+  mountTeachBoards(body, S.teachBoards);
   body.scrollTop = scroll;
   if (S.inspTab === 'player') loadProfileInto(body);
   bindArrows(body);

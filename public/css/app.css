@@ -430,3 +430,19 @@ textarea { width: 100%; margin-top: 8px; background: #0b0e15; color: var(--text)
   cg-board square.move-dest:hover { background: rgba(34,211,238,.35); }
   table.cands tr:hover td { background: rgba(34,211,238,.08); }
 }
+
+/* ---------- inspector: annotated teaching boards (arrows always drawn; no hover needed) ---------- */
+.teach-board { margin: 10px 0 14px; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.02); }
+.teach-board.worry { border-color: rgba(244,63,94,.55); background: rgba(244,63,94,.06); }
+.teach-board.hope { border-color: rgba(34,197,94,.45); background: rgba(34,197,94,.05); }
+.teach-board .tb { width: 100%; max-width: 360px; aspect-ratio: 1 / 1; margin: 0 auto; border-radius: 6px; overflow: hidden; }
+.teach-board figcaption { margin-top: 8px; font-size: 14px; line-height: 1.45; }
+.teach-board figcaption p { margin: 6px 0 0; }
+.teach-board .tb-move { font-size: 16px; }
+.teach-board .tb-move.worry { color: #fb7185; } .teach-board .tb-move.hope { color: #4ade80; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { display: inline-block; width: 14px; height: 4px; border-radius: 2px; }
+.sw.green { background: #22c55e; } .sw.red { background: #f43f5e; } .sw.blue { background: #38bdf8; } .sw.yellow { background: #facc15; }
+.sw.grey { background: #e2e8f0; opacity: .6; } .sw.paleBlue { background: #38bdf8; opacity: .5; }
+.sw.violet { height: 10px; width: 10px; background: rgba(139,108,255,.7); }
