@@ -219,6 +219,7 @@ export class Game {
       const [ponder, quick, threat] = await Promise.all([ponderP, quickP, threatP]);
       lat.engineQuickMs = Date.now() - t0;
 
+      await this.predCheck; // grade against the engine-checked predictions
       const a = this.analyseHumanMove({ mv, m, fenBefore, fenAfter, ponder, quick, threat, over });
       lat.analysisMs = Date.now() - t0;
       emit({ type: 'analysis', ply: m.ply, analysis: publicAnalysis(a), ms: lat.analysisMs });
@@ -495,6 +496,13 @@ export class Game {
       this.save();
       lat.intentMs = Date.now() - t0;
       emit({ type: 'decision', decision });
+      // The engine audits "worried about" / "hoped for" before the student's reply is graded against them.
+      const rec = decision;
+      this.predCheck = this.checkPredictions(rec).then((changed) => {
+        if (!changed) return;
+        this.save();
+        emit({ type: 'decision', decision: rec });
+      }).catch((e) => console.warn('[prediction check]', e.message));
     };
 
     // Streamed commentary: each sentence is fact-checked before it is spoken.
@@ -579,6 +587,7 @@ export class Game {
       this.addTranscript({ id: talk.id, speaker: 'ai', kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
       emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
     }
+    await this.predCheck;
     if (d?.lesson?.teach) r.transcript.push({ id: `t_${uid()}`, at: now(), speaker: 'system', kind: 'lesson', ply: m.ply, text: `${d.lesson.concept}: ${d.lesson.takeaway}`, category: d.lesson.category });
     this.save();
     emit({ type: 'decision', decision });
@@ -601,6 +610,57 @@ export class Game {
     }
     this.startPonder();
     return { lat };
+  }
+
+  // The LLM names the reply it is "worried about" and the one it "hopes for", but only the engine knows whether
+  // they are good. A worried-about move must be one of the student's strongest replies; a hoped-for move must be
+  // a real mistake. Anything that fails is dropped (and logged), and an empty worry list falls back to the
+  // engine's strongest reply, so the inspector never tells the student to fear a bad move.
+  async checkPredictions(decision) {
+    const intent = decision.intent;
+    const fen = intent.fenAfter;
+    const p = intent.predictions;
+    if (new Chess(fen).isGameOver()) return false;
+    const top = await engines.helper.analyze(fen, { multipv: 3, movetime: STATELESS ? 250 : 400 });
+    if (!top?.lines?.length) return false;
+    const toUci = (san) => { try { const m = new Chess(fen).move(san); return m.from + m.to + (m.promotion || ''); } catch { return null; } };
+    const evals = new Map(top.lines.map((l) => [l.pv[0], { cp: scoreCp(l.score), pv: l.pv }]));
+    const named = [...p.worry, ...p.hope].map((x) => toUci(x.move)).filter(Boolean);
+    const missing = [...new Set(named.filter((u) => !evals.has(u)))];
+    if (missing.length) {
+      const more = await engines.helper.analyze(fen, { multipv: missing.length, movetime: STATELESS ? 200 : 300, searchmoves: missing });
+      for (const l of more?.lines || []) if (!evals.has(l.pv[0])) evals.set(l.pv[0], { cp: scoreCp(l.score), pv: l.pv });
+    }
+    const bestUci = top.lines[0].pv[0];
+    const bestCp = scoreCp(top.lines[0].score);
+    const line = (pv) => formatLine(fen, uciLineToSan(fen, pv, 4));
+    const judge = (x) => {
+      const e = evals.get(toUci(x.move));
+      if (!e) return null;
+      const loss = Math.max(0, bestCp - e.cp);
+      return { cp: e.cp, loss, wcLoss: +(winChances(bestCp) - winChances(e.cp)).toFixed(3), best: toUci(x.move) === bestUci, line: line(e.pv) };
+    };
+    const strong = (j) => j && (j.best || j.loss <= 40 || j.wcLoss <= 0.03);
+    const mistake = (j) => j && j.loss >= 70 && j.wcLoss >= 0.05;
+    const rejected = [];
+    const keep = (arr, kind, ok) => arr.filter((x) => {
+      const j = judge(x);
+      x.engine = j;
+      if (!j || ok(j)) return true;
+      rejected.push({ kind, move: x.move, why: x.why, loss: j.loss, line: j.line });
+      decision.issues.push(kind === 'worry'
+        ? `dropped worried-about ${x.move}: engine rates it ${(j.loss / 100).toFixed(2)} pawns worse than the best reply`
+        : `dropped hoped-for ${x.move}: engine says it is not a mistake (only ${(j.loss / 100).toFixed(2)} pawns worse than the best reply)`);
+      return false;
+    });
+    p.worry = keep(p.worry, 'worry', strong);
+    p.hope = keep(p.hope, 'hope', mistake);
+    if (!p.worry.length) {
+      const bestSan = uciLineToSan(fen, [bestUci], 1)[0];
+      if (bestSan) p.worry.push({ move: bestSan, why: "engine's strongest reply", source: 'engine', engine: { cp: bestCp, loss: 0, wcLoss: 0, best: true, line: line(top.lines[0].pv) } });
+    }
+    intent.predictionCheck = { depth: top.depth, bestUci, bestCp, rejected };
+    return true;
   }
 
   updateObjectives(list, m) {
