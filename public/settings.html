@@ -65,6 +65,11 @@
         <input type="text" id="endpoint" placeholder="">
         <div class="hint">Leave empty for the default. Any compatible gateway or proxy works.</div>
       </div>
+      <div class="field" id="openrouter-field" hidden>
+        <label>OpenRouter account</label>
+        <button type="button" class="btn primary" id="openrouter-signin">Sign in with OpenRouter</button>
+        <div class="hint">Opens OpenRouter, where you approve a key for this app (you can set a credit limit there). It comes back here and is saved like a pasted key.</div>
+      </div>
       <div class="field" id="key-field">
         <label for="apiKey">API key</label>
         <div class="keyrow">
@@ -123,8 +128,9 @@
     <div class="card">
       <h2>Notes</h2>
       <ul class="tight muted">
-        <li>Instead of using this page you can set <code>ANTHROPIC_API_KEY</code> (or <code>OPENAI_API_KEY</code>) in the server's environment; a key saved here takes precedence. A key from the environment is only ever sent to the provider's official endpoint (or the one set in <code>OUTPLAYED_ENDPOINT</code>); a custom endpoint needs its own key.</li>
+        <li>Instead of using this page you can set <code>ANTHROPIC_API_KEY</code> (or <code>OPENAI_API_KEY</code>, or <code>OPENROUTER_API_KEY</code>) in the server's environment; a key saved here takes precedence. A key from the environment is only ever sent to the provider's official endpoint (or the one set in <code>OUTPLAYED_ENDPOINT</code>); a custom endpoint needs its own key.</li>
         <li>Changing the endpoint or provider forgets a key saved for the old one.</li>
+        <li>OpenRouter: "Sign in with OpenRouter" gets a key for your own OpenRouter account (OAuth with PKCE), so usage is billed to you. Use OpenRouter model names such as <code>anthropic/claude-opus-5.5</code>. "Clear saved key" signs out here; revoke the key itself on openrouter.ai/settings/keys.</li>
         <li>The OpenAI-compatible option works with any server that implements <code>/chat/completions</code> with JSON output (OpenAI, OpenRouter, vLLM, LM Studio, Ollama…). Quality depends heavily on the model.</li>
         <li>The chess engine runs on the server; only position facts and verified lines are sent to the model.</li>
       </ul>

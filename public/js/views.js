@@ -9,6 +9,19 @@ const ul = (items) => (items?.length ? `<ul class="tight">${items.map((x) => `<l
 const pill = (text, cls = '') => `<span class="pill ${cls}">${esc(text)}</span>`;
 const arrow = (fen, san, brush = 'paleBlue') => `data-arrow="${esc(`${fen}|${san}|${brush}`)}"`;
 
+// Squares named in free text ("pressure on f7", "Nd4 jump") so the board can ring them.
+export const squaresIn = (text) => [...new Set(String(text ?? '').match(/(?<![a-h1-8])[a-h][1-8](?![0-9])/g) || [])];
+const orient = (S) => (S?.game?.humanColor === 'b' ? 'black' : 'white');
+const legend = (items) => `<div class="legend">${items.filter(Boolean).map(([b, t]) => `<span><i class="sw ${b}"></i>${esc(t)}</span>`).join('')}</div>`;
+// An annotated board: arrows and rings are drawn permanently (mounted by teachboard.js), so nothing needs hover.
+function teachBoard({ fen, orientation, arrows = [], circles = [], last, caption = '', keys = [], tone = '' }) {
+  if (!fen) return '';
+  const spec = { fen, orientation, arrows: arrows.filter((a) => a?.san), circles, last };
+  return `<figure class="teach-board ${tone}"><div class="tb" data-board="${esc(JSON.stringify(spec))}"></div>
+  <figcaption>${keys.length ? legend(keys) : ''}${caption}</figcaption></figure>`;
+}
+const ring = (text, brush = 'yellow', skip = []) => squaresIn(text).filter((sq) => !skip.includes(sq)).map((sq) => ({ sq, brush }));
+
 const STATUS_PILL = {
   expected: ['as expected', 'info'], hoped: ['the reply I hoped for', 'ok'], concerned: ['the reply I worried about', 'warn'],
   surprise: ['not predicted', 'bad'], none: ['no prediction', ''],
@@ -21,24 +34,36 @@ export function renderInspector(tab, S, ply) {
   if (!d) {
     if (tab === 'theirmove') {
       const last = Object.values(S.humanMoves).at(-1);
-      return last ? humanMoveTab(last) : '<p class="note">No moves analysed yet.</p>';
+      return last ? humanMoveTab(last, S) : '<p class="note">No moves analysed yet.</p>';
     }
     return '<p class="note">No decision recorded yet. Make a move (or let Voss open) and his full decision record will appear here.</p>';
   }
-  if (tab === 'decision') return decisionTab(d);
+  if (tab === 'decision') return decisionTab(d, S);
   if (tab === 'intent') return intentTab(d, S);
   if (tab === 'theirmove') {
     const h = S.humanMoves[d.ply - 1];
-    return h ? humanMoveTab(h) : '<p class="note">This decision was not a reply to one of your moves (game start or custom position).</p>';
+    return h ? humanMoveTab(h, S) : '<p class="note">This decision was not a reply to one of your moves (game start or custom position).</p>';
   }
   if (tab === 'position') return positionTab(d);
   if (tab === 'verify') return verifyTab(d, S);
   return '';
 }
 
-function decisionTab(d) {
+function decisionTab(d, S) {
   const a = d.assessment;
   const m = d.llmMeta;
+  const prev = S.humanMoves?.[d.ply - 1];
+  const others = d.candidates.filter((c) => c.san !== d.san && c.playable && c.san !== d.engineBest).slice(0, 3);
+  const deviated = d.deviatedFromEngine && d.engineBest && d.engineBest !== d.san;
+  const rings = ring(d.rationale, 'yellow');
+  const moveBoard = teachBoard({
+    fen: d.fenBefore, orientation: orient(S), last: prev?.uci ? { uci: prev.uci } : undefined,
+    arrows: [...others.map((c) => ({ san: c.san, brush: 'paleBlue' })), deviated ? { san: d.engineBest, brush: 'blue' } : null, { san: d.san, brush: 'green' }],
+    circles: rings,
+    keys: [['green', `played ${d.san}`], deviated ? ['blue', `engine #1 ${d.engineBest}`] : null, others.length ? ['paleBlue', 'also considered'] : null,
+      rings.length ? ['yellow', 'squares in his rationale'] : null, prev ? ['violet', `your last move ${prev.san}`] : null],
+    caption: `<p><b>Why ${esc(d.san)}?</b> ${esc(d.rationale)}</p>`,
+  });
   const cands = d.candidates.map((c) => `<tr class="${c.san === d.san ? 'chosen' : ''}" ${arrow(d.fenBefore, c.san, c.san === d.san ? 'green' : 'paleBlue')}>
     <td><b>${esc(c.san)}</b>${c.san === d.engineBest ? ' <span class="pill info">engine #1</span>' : ''}${c.san === d.san ? ' <span class="pill ok">played</span>' : ''}</td>
     <td class="mono">${pawns(c.cp, c.mate)}</td>
@@ -53,6 +78,7 @@ function decisionTab(d) {
     ['Rationale', esc(d.rationale)],
     d.error ? ['LLM error', `<span class="pill bad">${esc(d.error)}</span>`] : null,
   ])}
+  ${moveBoard}
   <h4>Assessment (method steps 1–6)</h4>
   ${a ? kv([
     ['What changed', esc(a.what_changed)], ['Expected?', esc(a.expected)], ['Their idea', esc(a.their_idea)],
@@ -60,7 +86,7 @@ function decisionTab(d) {
     ['Plan impact', `${pill(a.plan_impact)} ${esc(a.plan_impact_reason)}`],
   ]) : '<p class="note">No LLM assessment (engine fallback).</p>'}
   <h4>Key characteristics (step 7)</h4>${ul((d.keyCharacteristics || []).map(esc))}
-  <h4>Candidates (steps 8–10) — hover to see the arrow</h4>
+  <h4>Candidates (steps 8–10)</h4>
   <table class="cands"><tr><th>Move</th><th>Eval</th><th>Status</th><th>LLM: strategic / tactical</th><th>Verified line</th></tr>${cands}</table>
   ${d.llmCandidatesOutsideList?.length ? `<p class="note">LLM also mentioned (not engine-verified, ignored): ${d.llmCandidatesOutsideList.map(esc).join(', ')}</p>` : ''}
   <h4>Teaching opportunity (step 12)</h4>
@@ -85,10 +111,45 @@ function intentTab(d, S) {
   const objs = (S.objectives || []).map((o) => `<div class="obj"><b>${esc(o.id)}</b> ${pill(o.status, o.status === 'achieved' ? 'ok' : o.status === 'abandoned' ? 'bad' : 'info')} ${esc(o.text)}
     <div class="hist">${o.history.map((h) => `${esc(h.label)}: ${esc(h.status)}${h.note ? ` — ${esc(h.note)}` : ''}`).join('<br>')}</div>
     ${o.linkedMoves?.length ? `<div class="hist">moves that served it: ${o.linkedMoves.map(esc).join(', ')}</div>` : ''}</div>`).join('');
+  const base = { fen: i.fenAfter, orientation: orient(S), last: d.fenBefore ? { fen: d.fenBefore, san: d.san } : undefined };
+  const spot = (x, brush, title, tone, verdict) => teachBoard({
+    ...base, tone, arrows: [{ san: x.move, brush }], circles: ring(x.why, 'yellow'),
+    keys: [[brush, `${title} ${x.move}`], squaresIn(x.why).length ? ['yellow', 'squares that matter'] : null, ['violet', `his move ${d.san}`]],
+    caption: `<p><b class="tb-move ${tone}">${esc(x.move)}</b> ${esc(x.why)}</p>${engineNote(x, tone)}${verdict(x)}`,
+  });
+  const engineNote = (x, tone) => {
+    const e = x.engine;
+    if (!e) return chk ? '' : '<p class="note">Engine check pending…</p>';
+    if (tone === 'hope') return `<p class="note">Engine check: costs you ${(e.loss / 100).toFixed(2)} pawns. <span class="mono">${esc(e.line)}</span></p>`;
+    return `<p class="note">Engine check: ${e.best ? 'your best reply' : `within ${(e.loss / 100).toFixed(2)} pawns of your best reply`}. <span class="mono">${esc(e.line)}</span></p>`;
+  };
+  const chk = i.predictionCheck;
+  const dropped = (chk?.rejected || []).map((x) => `${x.kind === 'worry' ? 'Worried about' : 'Hoped for'} <b>${esc(x.move)}</b> (“${esc(x.why)}”): the engine rates it ${(x.loss / 100).toFixed(2)} pawns worse than your best reply, so ${x.kind === 'worry' ? 'it was never a real danger to him' : 'it is not actually a mistake'}.`);
+  const worryVerdict = (x) => (!reply ? '<p class="note">Your move. Can you see what he is afraid of?</p>'
+    : reply.san === x.move ? `<p>${pill('you found it', 'ok')} You played the move he feared.</p>`
+      : `<p>${pill(`you played ${reply.san}`, 'warn')} The move he feared was ${esc(x.move)}. Look at the board: why does it hurt him?</p>`);
+  const hopeVerdict = (x) => (!reply ? '<p class="note">This is the reply he wants. Don\'t give it to him.</p>'
+    : reply.san === x.move ? `<p>${pill('you fell for it', 'bad')} This was exactly what he hoped you would play.</p>`
+      : `<p>${pill('avoided', 'ok')} You did not give him this one.</p>`);
+  const worries = (p.worry || []).map((x) => spot(x, 'red', 'feared', 'worry', worryVerdict)).join('');
+  const hopes = (p.hope || []).map((x) => spot(x, 'green', 'hoped', 'hope', hopeVerdict)).join('');
+  const overview = teachBoard({
+    ...base,
+    arrows: [...(p.likely || []).map((x) => ({ san: x.move, brush: 'paleBlue' })), i.engineExpectedReply ? { san: i.engineExpectedReply, brush: 'grey' } : null,
+      ...(p.hope || []).map((x) => ({ san: x.move, brush: 'green' })), ...(p.worry || []).map((x) => ({ san: x.move, brush: 'red' })),
+      reply ? { san: reply.san, brush: 'yellow' } : null],
+    keys: [p.likely?.length ? ['paleBlue', 'likely'] : null, i.engineExpectedReply ? ['grey', 'engine expects'] : null, p.hope?.length ? ['green', 'hoped for'] : null,
+      p.worry?.length ? ['red', 'worried about'] : null, reply ? ['yellow', `you played ${reply.san}`] : null],
+  });
   return `
   <h4>Recorded before your reply</h4>
   ${kv([['Recorded at', esc(new Date(i.recordedAt).toLocaleTimeString())], ['After', `<b>${esc(i.label)}</b>`]])}
-  <h4>Predictions — hover for arrows</h4>
+  <h4>The move he hopes you won't play</h4>
+  ${worries || '<p class="note">Voss recorded no reply he was worried about.</p>'}
+  ${hopes ? `<h4>The reply he is hoping for</h4>${hopes}` : ''}
+  ${dropped.length ? `<h4>Predictions the engine threw out</h4>${ul(dropped)}` : ''}
+  <h4>Predictions</h4>
+  ${overview}
   ${kv([['Likely', list(p.likely, 'paleBlue')], ['Hoped for', list(p.hope, 'green')], ['Worried about', list(p.worry, 'red')],
     ['Engine expects', i.engineExpectedReply ? `<span ${arrow(i.fenAfter, i.engineExpectedReply, 'paleGrey')}>${esc(i.engineExpectedReply)}</span>` : '—'],
     ['Opportunities developing', ul((p.developing || []).map(esc))], ['Plan invalidated if', ul((p.invalidated_if || []).map(esc))]])}
@@ -96,10 +157,33 @@ function intentTab(d, S) {
   <h4>Objectives (whole game)</h4>${objs || '<p class="note">none yet</p>'}`;
 }
 
-function humanMoveTab(h) {
+function humanMoveTab(h, S) {
   const st = STATUS_PILL[h.prediction?.status] || STATUS_PILL.none;
+  const o = orient(S);
+  const vossPrev = (S?.decisions || []).find((x) => x.ply === h.ply - 1);
+  const good = ['brilliant', 'great', 'best', 'good'].includes(h.classification);
+  const moveBoard = teachBoard({
+    fen: h.fenBefore, orientation: o, last: vossPrev ? { fen: vossPrev.fenBefore, san: vossPrev.san } : undefined,
+    arrows: [h.isBest ? null : { san: h.bestSan, brush: 'green' }, { san: h.san, brush: h.isBest ? 'green' : good ? 'blue' : 'yellow' }],
+    keys: [[h.isBest ? 'green' : good ? 'blue' : 'yellow', `you played ${h.san}`], h.isBest ? null : ['green', `engine preferred ${h.bestSan}`], vossPrev ? ['violet', `his move ${vossPrev.san}`] : null],
+    caption: `<p><span class="pill cls-${h.classification}">${esc(CLASS_LABEL[h.classification])}</span> ${h.isBest ? 'You found the engine\'s top move.' : `${h.cpLoss} cp worse than ${esc(h.bestSan)}: <span class="mono">${esc(h.bestLine)}</span>`}</p>`,
+  });
+  const flipped = h.fenAfter?.replace(/ [wb] /, (m) => (m === ' w ' ? ' b ' : ' w '));
+  const ideaBoard = h.humanThreat ? teachBoard({
+    fen: h.fenAfter, orientation: o, last: h.uci ? { uci: h.uci } : undefined,
+    arrows: [{ fen: flipped, san: h.humanThreat.san, brush: 'blue' }],
+    keys: [['blue', `your follow-up ${h.humanThreat.san}`], ['violet', `your move ${h.san}`]],
+    caption: `<p><span class="mono">${esc(h.humanThreat.line)}</span> <span class="note">gain if allowed: ${h.humanThreat.gain} cp</span></p>`,
+  }) : '';
+  const replyBoard = h.aiReply ? teachBoard({
+    fen: h.fenAfter, orientation: o, last: h.uci ? { uci: h.uci } : undefined, tone: 'worry',
+    arrows: [{ san: h.aiReply.san, brush: 'red' }], circles: h.aiReply.captureSquare ? [{ sq: h.aiReply.captureSquare, brush: 'red' }] : [],
+    keys: [['red', `his best reply ${h.aiReply.san}`], ['violet', `your move ${h.san}`]],
+    caption: `<p class="mono">${esc(h.aiReply.line)}</p>${h.aiReply.notes?.length ? ul(h.aiReply.notes.map(esc)) : ""}`,
+  }) : '';
   return `
   <h4>Your move ${esc(h.label)}</h4>
+  ${moveBoard}
   ${kv([
     ['Classification', `<span class="pill cls-${h.classification}">${esc(CLASS_LABEL[h.classification])}</span>`],
     ['Centipawn loss', `${h.cpLoss} cp · win-chance loss ${(h.wcLoss * 100).toFixed(1)}%`],
@@ -114,9 +198,9 @@ function humanMoveTab(h) {
   <h4>Board facts about the move</h4>${ul((h.facts || []).map(esc))}
   <h4>What changed</h4>${ul((h.changes || []).map(esc))}
   <h4>Your idea (null-move probe: what would you play again?)</h4>
-  ${h.humanThreat ? `<p><span ${arrow(h.fenAfter.replace(/ [wb] /, (m) => (m === ' w ' ? ' b ' : ' w ')), h.humanThreat.san, 'red')}>${esc(h.humanThreat.line)}</span> <span class="note">gain if allowed: ${h.humanThreat.gain} cp</span></p>` : '<p class="note">n/a</p>'}
+  ${ideaBoard || '<p class="note">n/a</p>'}
   <h4>Voss's best reply (engine)</h4>
-  ${h.aiReply ? `<p class="mono">${esc(h.aiReply.line)}</p>${ul((h.aiReply.notes || []).map(esc))}` : '<p class="note">n/a</p>'}
+  ${replyBoard || '<p class="note">n/a</p>'}
   ${h.aiThreatBefore ? `<h4>Voss's threat before your move</h4><p class="mono">${esc(h.aiThreatBefore.line)} <span class="note">(${h.aiThreatBefore.gain} cp)</span></p>` : ''}`;
 }
 
