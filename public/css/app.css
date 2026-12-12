@@ -100,10 +100,11 @@ button, a, input, select, label, summary { -webkit-tap-highlight-color: transpar
 #strip-top { order: 2; margin-bottom: -4px; }
 .board-wrap { order: 3; }
 #strip-bottom { order: 4; margin-top: -4px; }
-.status-card { order: 5; }
-.moves-card { order: 6; }
-.talk-panel { order: 7; }
-.controls-card { order: 8; }
+.coach-card { order: 5; }
+.status-card { order: 6; }
+.moves-card { order: 7; }
+.talk-panel { order: 8; }
+.controls-card { order: 9; }
 /* the board's pieces share its width (centred when the board is height-limited, e.g. tablets) */
 .board-panel > * { width: calc(var(--board) + var(--evalw) + var(--bgap)); max-width: 100%; align-self: center; }
 
@@ -447,3 +448,34 @@ textarea { width: 100%; margin-top: 8px; background: #0b0e15; color: var(--text)
 .sw.grey { background: #e2e8f0; opacity: .6; } .sw.paleBlue { background: #38bdf8; opacity: .5; }
 .sw.violet { height: 10px; width: 10px; background: rgba(139,108,255,.7); }
 .strength-pick { margin-bottom: 14px; } .strength-pick .seg { margin-bottom: 6px; } .strength-pick .seg span { padding: 10px 4px; }
+
+/* ---------- live coaching card (under the board) ---------- */
+.coach-card { padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.coach-card[hidden] { display: none; }
+.coach-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.coach-title { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #a5b4fc; }
+.coach-toggle { font-size: 12px; color: var(--muted, #8a93a8); display: flex; align-items: center; gap: 5px; }
+.coach-body { display: flex; flex-direction: column; gap: 6px; }
+.coach-row { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; line-height: 1.35; background: none; border: 0; color: inherit; text-align: left; padding: 0; font-family: inherit; width: 100%; }
+.coach-row .ic { flex: none; width: 20px; text-align: center; }
+.coach-row .tx { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.coach-row.open .tx, .coach-row.full .tx { -webkit-line-clamp: unset; display: block; }
+.coach-row b { color: #fff; }
+.coach-row.threat .ic { color: #fb5a78; }
+.coach-row.threat.quiet .ic { color: #6b7280; }
+.coach-row.plan .ic { color: #fbbf24; }
+.coach-row.worry .ic { color: #34d399; }
+.coach-row .k { color: var(--muted, #8a93a8); font-weight: 700; }
+button.coach-row { cursor: pointer; min-height: 32px; }
+.coach-ask { color: #6ee7b7; font-weight: 700; text-decoration: underline dotted; text-underline-offset: 3px; }
+.coach-fb { font-size: 16px; line-height: 1.4; font-weight: 600; }
+.coach-fb.good { color: #6ee7b7; }
+.coach-fb.meh { color: #fcd34d; }
+.coach-fb.bad { color: #fda4af; }
+.coach-warn { font-size: 16px; font-weight: 700; color: #fda4af; }
+.coach-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.coach-actions .btn { flex: 1; min-height: 40px; }
+.coach-muted { font-size: 14px; color: var(--muted, #8a93a8); }
+/* during a game: no eval numbers, timing chips or evidence tags (the Inspector keeps them) */
+body.playing .evalbar { visibility: hidden; }
+body.playing .lat, body.playing .last-class, body.playing .msg .ver { display: none; }

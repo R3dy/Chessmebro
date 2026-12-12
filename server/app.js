@@ -131,6 +131,13 @@ app.post('/api/game/:id/move', withGame((g, req, res) => {
   if (promotion != null && !/^[qrbn]$/.test(promotion)) return res.status(400).json({ error: 'Bad promotion piece' });
   stream(res, (emit) => g.humanMove({ from, to, promotion }, emit));
 }));
+// Safety check while the player picks a move: engine-verified warning only, nothing is played or saved.
+app.post('/api/game/:id/check', withGame(async (g, req, res) => {
+  const { from, to, promotion } = req.body || {};
+  if (!/^[a-h][1-8]$/.test(from || '') || !/^[a-h][1-8]$/.test(to || '')) return res.status(400).json({ error: 'Bad move' });
+  if (promotion != null && !/^[qrbn]$/.test(promotion)) return res.status(400).json({ error: 'Bad promotion piece' });
+  try { res.json(await g.checkMove({ from, to, promotion })); } catch (e) { res.status(500).json({ error: e.message }); }
+}));
 app.post('/api/game/:id/ask', withGame((g, req, res) => stream(res, (emit) => g.ask(String(req.body?.question || '').slice(0, 500), emit))));
 app.post('/api/game/:id/resign', withGame((g, req, res) => stream(res, (emit) => g.resign(emit))));
 app.post('/api/game/:id/trash', withGame((g, req, res) => {

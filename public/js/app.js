@@ -28,6 +28,8 @@ const S = {
   thinking: null, inspOpen: false, inspTab: 'decision', inspPly: null, inspFollow: true,
   lastSpoken: null, reviewShown: false,
   stateless: false, streaming: 0, resyncPending: false,
+  // live coaching card: which ply's "afraid of" hint is revealed, which rows are expanded, the safety check in progress
+  coach: { revealPly: null, open: new Set() }, checking: false, safety: null,
 };
 
 // ---------------- voice ----------------
@@ -51,7 +53,7 @@ function legalDests() {
 }
 const active = () => S.game && S.game.status === 'active';
 const humansTurn = () => active() && S.chess.turn() === S.game.humanColor;
-const canMoveNow = () => humansTurn() && !S.intentPending;
+const canMoveNow = () => humansTurn() && !S.intentPending && !S.checking && !S.safety;
 
 function syncBoard() {
   const last = S.moves.at(-1);
@@ -67,6 +69,7 @@ function syncBoard() {
     premovable: { enabled: active() },
   });
   renderMaterial();
+  renderCoach();
 }
 
 function initBoard() {
@@ -94,7 +97,41 @@ async function onUserMove(orig, dest, meta) {
     promotion = meta?.premove ? 'q' : await askPromotion();
     if (!promotion) { syncBoard(); return; }
   }
+  // Safety check: the engine looks at the move before it is sent (premoves are not checked).
+  if (!meta?.premove && $('safety-on').checked && S.game) {
+    const res = await checkMove(orig, dest, promotion);
+    if (res?.warn) {
+      S.safety = { from: orig, to: dest, promotion, ...res, showReply: false };
+      renderCoach();
+      return;
+    }
+  }
   sendMove(orig, dest, promotion);
+}
+
+async function checkMove(from, to, promotion) {
+  S.checking = true;
+  S.cg.set({ movable: { dests: new Map() } }); // keep the piece where it was dropped, block other moves
+  renderCoach();
+  const id = S.game.id;
+  const ctrl = S.ctrl;
+  try {
+    // stateless: the browser's copy of the game must include Voss's last move first
+    const work = S.moveChain.then(() => postJson(`/api/game/${id}/check`, { from, to, promotion }));
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), 6000));
+    const res = await Promise.race([work, timeout]);
+    return ctrl.signal.aborted ? null : res;
+  } catch { return null; } finally {
+    S.checking = false;
+  }
+}
+
+function resolveSafety(play) {
+  const s = S.safety;
+  S.safety = null;
+  if (!s) return;
+  if (play) sendMove(s.from, s.to, s.promotion);
+  else syncBoard();
 }
 
 function askPromotion() {
@@ -183,7 +220,7 @@ function handle(ev) {
     case 'thinking': onThinking(ev.stage); break;
     case 'threat': {
       const d = S.decisions.find((x) => x.ply === ev.ply);
-      if (d) { d.threat = ev.threat; refreshInspector(); }
+      if (d) { d.threat = ev.threat; refreshInspector(); renderCoach(); }
       break;
     }
     case 'latency': S.latency.push(ev.latency); renderLatency(); refreshInspector(); break;
@@ -236,6 +273,7 @@ function onAnalysis(ev) {
   if (ev2) setEval(ev2.cpWhite);
   renderMoves();
   refreshInspector();
+  renderCoach();
 }
 
 function onThinking(stage) {
@@ -262,6 +300,7 @@ function onDecision(d) {
   refreshObjectives();
   if (S.inspFollow) S.inspPly = d.ply;
   refreshInspector();
+  renderCoach();
 }
 
 async function refreshObjectives() {
@@ -472,6 +511,110 @@ function toast(text, cls) {
   setTimeout(() => t.remove(), 1900);
 }
 
+// ---------------- live coaching (under the board) ----------------
+// The few things a player needs to decide right now, all engine-verified: his threat, what he is afraid of,
+// his plan and where it is weak, a safety check on the move, then one sentence on the move just played.
+const sentence = (t) => { t = String(t || '').trim().replace(/[.;:,\s]+$/, ''); return t ? `${t[0].toUpperCase()}${t.slice(1)}.` : ''; };
+
+function sanSquares(fen, san) {
+  try { const m = new Chess(fen).move(san); return { from: m.from, to: m.to }; } catch { return null; }
+}
+
+function coachState() {
+  if (!S.game || S.game.status !== 'active') return null;
+  if (S.safety) return { mode: 'safety' };
+  if (S.checking) return { mode: 'checking' };
+  if (humansTurn() && !S.intentPending) {
+    const ply = S.moves.length;
+    const d = S.decisions.find((x) => x.ply === ply) || null;
+    return { mode: 'turn', ply, d };
+  }
+  const last = [...S.moves].reverse().find((m) => m.by === 'human');
+  return { mode: 'wait', a: last ? S.humanMoves[last.ply] : null, label: last?.label };
+}
+
+function renderCoach() {
+  document.body.classList.toggle('playing', !!(S.game && S.game.status === 'active'));
+  const card = $('coach');
+  const st = coachState();
+  card.hidden = !st;
+  if (!st) { applyCoachShapes(); return; }
+  const body = $('coach-body');
+  const title = $('coach-title');
+  const row = (cls, icon, html, key) => `<${key ? `button type="button" data-row="${key}"` : 'div'} class="coach-row ${cls}${key && S.coach.open.has(key) ? ' open' : ''}"><span class="ic">${icon}</span><span class="tx">${html}</span></${key ? 'button' : 'div'}>`;
+  if (st.mode === 'safety') {
+    const s = S.safety;
+    title.textContent = 'Safety check';
+    body.innerHTML = `<div class="coach-warn">⚠ ${esc(s.sentence)}</div>
+      ${s.showReply ? `<div class="coach-muted">His answer: <b>${esc(s.reply.san)}</b></div>` : ''}
+      <div class="coach-actions">
+        ${s.showReply ? '' : '<button type="button" class="btn ghost" data-act="show">Show his answer</button>'}
+        <button type="button" class="btn primary" data-act="back">Take back</button>
+        <button type="button" class="btn ghost" data-act="play">Play it anyway</button>
+      </div>`;
+  } else if (st.mode === 'checking') {
+    title.textContent = 'Safety check';
+    body.innerHTML = '<div class="coach-muted"><span class="spinner"></span>Checking your move…</div>';
+  } else if (st.mode === 'wait') {
+    title.textContent = st.label ? `Your move ${st.label}` : 'Voss to move';
+    const fb = st.a?.feedback;
+    body.innerHTML = fb ? `<div class="coach-fb ${fb.tone}">${esc(fb.text)}</div>`
+      : `<div class="coach-muted">${st.a ? '' : '<span class="spinner"></span>'}${st.label ? 'Looking at your move…' : 'Voss is thinking…'}</div>`;
+  } else {
+    title.textContent = 'Your turn';
+    const d = st.d;
+    const rows = [];
+    if (S.chess.inCheck()) rows.push(row('threat full', '⚔', '<b>You are in check.</b> Every legal move must deal with it.'));
+    else if (d?.threat?.sentence) rows.push(row(`threat full${d.threat.real ? '' : ' quiet'}`, '⚔', esc(d.threat.sentence)));
+    else if (d) rows.push(row('threat full quiet', '⚔', '<span class="k">Checking his threats…</span>'));
+    const obj = d?.intent?.objectives?.[0]?.text;
+    const weak = d?.intent?.predictions?.invalidated_if?.[0];
+    if (obj) rows.push(row('plan', '♟', `<span class="k">His plan:</span> ${esc(sentence(obj))}${weak ? ` <span class="k">It breaks if:</span> ${esc(sentence(weak))}` : ''}`, 'plan'));
+    const worry = d?.intent?.predictionCheck ? d.intent.predictions?.worry?.[0] : null; // only after the engine audit
+    if (worry) {
+      if (S.coach.revealPly === st.ply) {
+        const why = worry.source === 'engine' ? '' : ` ${esc(sentence(worry.why))}`;
+        rows.push(row('worry', '👁', `<span class="k">He's afraid of</span> <b>${esc(worry.move)}</b>.${why}`, 'worry'));
+      } else rows.push(`<button type="button" class="coach-row worry" data-act="reveal"><span class="ic">👁</span><span class="tx coach-ask">Can you see what he's afraid of?</span></button>`);
+    }
+    body.innerHTML = rows.join('') || '<div class="coach-muted">Your move. Look at what each of his pieces attacks before you choose.</div>';
+  }
+  applyCoachShapes();
+}
+
+// Arrows on the live board: his threat (red), the move he fears once revealed (green), the safety-check answer.
+function applyCoachShapes() {
+  if (!S.cg) return;
+  const shapes = [];
+  const st = coachState();
+  if (st?.mode === 'safety' && S.safety.showReply) shapes.push({ orig: S.safety.reply.from, dest: S.safety.reply.to, brush: 'red' });
+  if (st?.mode === 'turn' && st.d) {
+    const t = st.d.threat;
+    if (t?.real && t.uci && !S.chess.inCheck()) shapes.push({ orig: t.uci.slice(0, 2), dest: t.uci.slice(2, 4), brush: 'red' });
+    const worry = st.d.intent?.predictionCheck ? st.d.intent.predictions?.worry?.[0] : null;
+    if (worry && S.coach.revealPly === st.ply) {
+      const m = sanSquares(S.chess.fen(), worry.move);
+      if (m) shapes.push({ orig: m.from, dest: m.to, brush: 'green' });
+    }
+  }
+  S.cg.setAutoShapes(shapes);
+}
+
+function wireCoach() {
+  $('coach-body').addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'reveal') { S.coach.revealPly = S.moves.length; renderCoach(); return; }
+    if (act === 'show' && S.safety) { S.safety.showReply = true; renderCoach(); return; }
+    if (act === 'back') { resolveSafety(false); return; }
+    if (act === 'play') { resolveSafety(true); return; }
+    const key = e.target.closest('[data-row]')?.dataset.row;
+    if (key) { if (S.coach.open.has(key)) S.coach.open.delete(key); else S.coach.open.add(key); renderCoach(); }
+  });
+  const saved = localStorage.getItem('outplayed.safety');
+  if (saved != null) $('safety-on').checked = saved === '1';
+  $('safety-on').onchange = (e) => localStorage.setItem('outplayed.safety', e.target.checked ? '1' : '0');
+}
+
 // ---------------- game over / review ----------------
 function onGameOver(ev) {
   S.game.status = 'over';
@@ -537,7 +680,7 @@ function bindArrows(root) {
         S.cg.setAutoShapes([{ orig: m.from, dest: m.to, brush: brush || 'paleBlue' }]);
       } catch {}
     });
-    el.addEventListener('mouseleave', () => S.cg.setAutoShapes([]));
+    el.addEventListener('mouseleave', () => applyCoachShapes());
   }
 }
 
@@ -585,7 +728,8 @@ async function startGame({ color, fen, strength }) {
   S.moveChain = Promise.resolve();
   voice.stop();
   voice.staleBefore = -1;
-  Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), lessonShown: new Set(), reviewShown: false, toasted: new Set(), inspFollow: true });
+  Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), lessonShown: new Set(), reviewShown: false, toasted: new Set(), inspFollow: true,
+    coach: { revealPly: null, open: new Set() }, checking: false, safety: null });
   $('lat').innerHTML = '';
   $('last-class').textContent = ''; $('last-class').className = 'last-class';
   $('caption').textContent = '';
@@ -627,6 +771,7 @@ function wireMenu() {
 
 function wire() {
   wireMenu();
+  wireCoach();
   $('btn-new').onclick = openNewDialog;
   $('new-form').addEventListener('submit', (e) => {
     if (e.submitter?.value !== 'go') return;
@@ -658,7 +803,7 @@ function wire() {
   $('review-close').onclick = () => $('dlg-review').close();
   $('review-new').onclick = () => { $('dlg-review').close(); openNewDialog(); };
   $('btn-inspect').onclick = () => { S.inspOpen = !$('inspector').hidden ? false : true; $('inspector').hidden = !S.inspOpen; refreshInspector(); };
-  $('insp-close').onclick = () => { S.inspOpen = false; $('inspector').hidden = true; S.cg.setAutoShapes([]); };
+  $('insp-close').onclick = () => { S.inspOpen = false; $('inspector').hidden = true; applyCoachShapes(); };
   $('insp-ply').onchange = (e) => { S.inspPly = Number(e.target.value); S.inspFollow = S.inspPly === S.decisions.at(-1)?.ply; refreshInspector(); };
   $('insp-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-tab]');
