@@ -14,6 +14,10 @@ import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
 import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs } from './verify.js';
 import * as P from './prompts.js';
+import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
+
+// Enough engine candidates for the human-like strength levels to have real alternatives.
+const CAND_MULTIPV = 5;
 
 const live = new Map();
 const now = () => new Date().toISOString();
@@ -41,14 +45,14 @@ export class Game {
     this.abort = new AbortController();
   }
 
-  static create({ humanColor = 'w', fen, trash = 2 }) {
+  static create({ humanColor = 'w', fen, trash = 2, strength }) {
     const startFen = fen?.trim() || new Chess().fen();
     const test = new Chess(startFen); // throws on invalid FEN
     if (test.isGameOver()) throw new Error('That position is already game over.');
     const d = new Date();
     const id = `g_${d.toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${uid()}`;
     const rec = {
-      id, createdAt: now(), startFen, customStart: !!fen?.trim(), humanColor, aiColor: B.other(humanColor), trash,
+      id, createdAt: now(), startFen, customStart: !!fen?.trim(), humanColor, aiColor: B.other(humanColor), trash, strength: normalizeStrength(strength),
       status: 'active', result: null, termination: null,
       moves: [], humanMoves: [], decisions: [], objectives: [], objectiveCounter: 0, transcript: [], evals: [], aiThreats: [], gameTags: [], review: null, latency: [],
     };
@@ -75,7 +79,7 @@ export class Game {
   publicState() {
     const r = this.rec;
     return {
-      id: r.id, fen: this.fen, startFen: r.startFen, humanColor: r.humanColor, aiColor: r.aiColor, trash: r.trash, status: r.status, result: r.result,
+      id: r.id, fen: this.fen, startFen: r.startFen, humanColor: r.humanColor, aiColor: r.aiColor, trash: r.trash, strength: r.strength || 'engine', status: r.status, result: r.result,
       termination: r.termination, moves: r.moves.map(({ ply, san, uci, label, by, color, fenAfter }) => ({ ply, san, uci, label, by, color, fenAfter })),
       transcript: r.transcript, evals: r.evals, decisions: r.decisions, humanMoves: r.humanMoves, objectives: r.objectives, review: r.review,
       turn: this.chess.turn(), rival: RIVAL, latency: r.latency,
@@ -212,7 +216,7 @@ export class Game {
 
       // 1) engine: ponder result for the position they moved from; quick look + intention probe after it
       const ponderP = this.stopPonder(fenBefore);
-      const mainP = over ? null : engines.main.analyze(fenAfter, { multipv: 4, movetime: settings.engineMs });
+      const mainP = over ? null : engines.main.analyze(fenAfter, { multipv: CAND_MULTIPV, movetime: settings.engineMs });
       const quickP = over ? null : engines.helper.analyze(fenAfter, { multipv: 1, movetime: 300 });
       const threatFen = over ? null : B.nullMoveFen(fenAfter);
       const threatP = threatFen ? engines.helper.analyze(threatFen, { multipv: 1, movetime: 250 }) : null;
@@ -383,14 +387,8 @@ export class Game {
       return { san, uci: l.pv[0], cp: scoreCp(l.score), mate: l.score.mate, depth: l.depth, sans, line: desc.text, notes: desc.notes,
         materialSwing: desc.materialSwing, facts: info.facts, tags: info.tags, replies: c.moves(), expectedReply: sans[1] || null };
     });
-    if (!out.length) return out;
-    const best = out[0];
-    for (const c of out) {
-      if (best.mate != null && best.mate > 0) { c.playable = c.mate != null && c.mate > 0; c.why = c.playable ? '' : 'misses the forced mate'; continue; }
-      const gap = winChances(best.cp) - winChances(c.cp);
-      c.playable = c === best || gap <= 0.035 || (best.cp >= 400 && c.cp >= 400 && best.cp - c.cp <= 150);
-      c.why = c.playable ? '' : `${((best.cp - c.cp) / 100).toFixed(2)} pawns worse than ${best.san}`;
-    }
+    // Games saved before strength levels existed keep the original full-strength behaviour.
+    applyStrength(out, this.rec.strength || 'engine');
     return out;
   }
 
@@ -399,11 +397,13 @@ export class Game {
     const fen = this.fen;
     const lat = {};
     emit({ type: 'thinking', stage: 'engine' });
-    if (!main) main = await engines.main.analyze(fen, { multipv: 4, movetime: getSettings().engineMs });
+    if (!main) main = await engines.main.analyze(fen, { multipv: CAND_MULTIPV, movetime: getSettings().engineMs });
     if (this.abort.signal.aborted) return null;
     const cands = this.buildCandidates(fen, main.lines);
     if (!cands.length) return null;
     const best = cands[0];
+    const strength = strengthOf(r.strength || 'engine');
+    const seen = cands.filter((c) => !c.unseen);
 
     // A grandmaster resigns lost positions.
     const prevAi = [...r.decisions].reverse()[0];
@@ -433,7 +433,8 @@ export class Game {
       '## POSITION FACTS (computed from the board)',
       summarizeFeatures(feats).map((l) => `- ${l}`).join('\n'),
       `## CANDIDATE MOVES (engine-verified, depth ${main.depth}; eval from YOUR side)`,
-      P.candidatesText(cands),
+      strength.engine ? null : `You are playing at "${strength.name}" strength: these are the moves you saw at the board this turn. A stronger move may exist that you did not spot, so never call your move the best move, the engine move or the only move.`,
+      P.candidatesText(seen),
       '## OPPONENT PROFILE (recorded evidence)',
       profileSummaryText(profile, r.id),
       humanAnalysis ? `Tendency match for their last move:\n${P.tendencyText(humanAnalysis.tendency)}` : null,
@@ -483,8 +484,8 @@ export class Game {
       };
       decision = {
         ply: m.ply, at: now(), label: m.label, san: m.san, fenBefore, evalCp: chosen.cp, evalMate: chosen.mate ?? null, engineDepth: main.depth,
-        engineBest: best.san, deviatedFromEngine: chosen.san !== best.san,
-        candidates: cands.map((c) => ({ san: c.san, cp: c.cp, mate: c.mate ?? null, playable: c.playable, why: c.why, line: c.line, notes: c.notes, facts: c.facts,
+        engineBest: best.san, deviatedFromEngine: chosen.san !== best.san, strength: strength.id,
+        candidates: cands.map((c) => ({ san: c.san, cp: c.cp, mate: c.mate ?? null, playable: c.playable, unseen: !!c.unseen, why: c.why, line: c.line, notes: c.notes, facts: c.facts,
           llm: dd?.candidates?.find((x) => norm(x.move) === norm(c.san)) || null })),
         llmCandidatesOutsideList: (dd?.candidates || []).filter((x) => !cands.some((c) => norm(c.san) === norm(x.move))).map((x) => x.move),
         assessment: dd?.assessment || null, keyCharacteristics: dd?.key_characteristics || [], rationale: dd?.rationale || '(engine fallback)',
@@ -561,13 +562,15 @@ export class Game {
 
     // ---- validate the decision against verified facts ----
     const d = out?.data || null;
-    let chosen = best;
+    // Fallback: the first move Voss saw this turn (the engine's #1 at Engine strength).
+    const fallback = cands.find((c) => c.playable) || best;
+    let chosen = fallback;
     if (d) {
       const pick = cands.find((c) => norm(c.san) === norm(d.chosen_move));
-      if (!pick) issues.push(`chosen move "${d.chosen_move}" is not an engine-verified candidate; engine best used`);
-      else if (!pick.playable) issues.push(`chosen move ${pick.san} is outside the playable tolerance (${pick.why}); engine best used`);
+      if (!pick) issues.push(`chosen move "${d.chosen_move}" is not an engine-verified candidate; ${fallback.san} used`);
+      else if (!pick.playable) issues.push(`chosen move ${pick.san} is outside the playable tolerance (${pick.why}); ${fallback.san} used`);
       else chosen = pick;
-    } else issues.push(`LLM unavailable (${err}); engine best move played without commentary`);
+    } else issues.push(`LLM unavailable (${err}); ${fallback.san} played without commentary`);
     if (m && early && early !== 'invalid') {
       if (chosen !== early) issues.push(`move ${early.san} was revealed from the streamed decision; final record differs`);
       chosen = early;

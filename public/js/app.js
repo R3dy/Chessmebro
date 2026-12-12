@@ -10,6 +10,12 @@ import { mountTeachBoards } from './teachboard.js';
 const $ = (id) => document.getElementById(id);
 const COLOR = { w: 'white', b: 'black' };
 const TRASH = ['Coach', 'Friendly rival', 'Trash talker', 'Ruthless'];
+const STRENGTH_DESC = {
+  club: 'Strong club player: decent moves with real inaccuracies',
+  master: 'Master: solid, with the occasional slip',
+  gm: 'Human GM: strong, not always the engine move, rare inaccuracies',
+  engine: 'Full engine strength: the top move every time',
+};
 const ANN = { blunder: '??', mistake: '?', inaccuracy: '?!', great: '!', brilliant: '!!' };
 const KIND = { intro: 'Pre-game', reaction: 'Reaction', move: 'His move', answer: 'Answer', gameover: 'Game over', review: 'Review', resign: 'Resigns', lesson: 'Lesson' };
 const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -573,7 +579,7 @@ function openNewDialog() {
   $('dlg-new').showModal();
 }
 
-async function startGame({ color, fen }) {
+async function startGame({ color, fen, strength }) {
   S.ctrl.abort();
   S.ctrl = new AbortController();
   S.moveChain = Promise.resolve();
@@ -590,7 +596,7 @@ async function startGame({ color, fen }) {
   let started = false;
   try {
     S.streaming++;
-    const p = streamEvents('/api/game/new', { humanColor, fen, trash }, (ev) => {
+    const p = streamEvents('/api/game/new', { humanColor, fen, trash, strength }, (ev) => {
       if (ctrl.signal.aborted) return;
       if (ev.type === 'game') { started = true; $('dlg-new').close(); }
       handle(ev);
@@ -629,8 +635,10 @@ function wire() {
     if (fen) {
       try { new Chess(fen); } catch (err) { $('new-err').textContent = `Invalid FEN: ${err.message}`; return; }
     }
-    const color = new FormData(e.target).get('color');
-    startGame({ color, fen });
+    const form = new FormData(e.target);
+    const strength = form.get('strength') || 'gm';
+    localStorage.setItem('outplayed.strength', strength);
+    startGame({ color: form.get('color'), fen, strength });
   });
   $('btn-resign').onclick = async () => {
     if (!active()) return;
@@ -639,6 +647,11 @@ function wire() {
     const id = S.game.id;
     S.moveChain = S.moveChain.then(() => run(`/api/game/${id}/resign`, {}));
   };
+  const showStrength = (v) => { $('strength-desc').textContent = STRENGTH_DESC[v] || ''; };
+  for (const el of document.querySelectorAll('input[name="strength"]')) el.addEventListener('change', () => showStrength(el.value));
+  const savedStrength = localStorage.getItem('outplayed.strength');
+  const savedEl = savedStrength && document.querySelector(`input[name="strength"][value="${savedStrength}"]`);
+  if (savedEl) { savedEl.checked = true; showStrength(savedStrength); }
   $('btn-report').onclick = openReport;
   $('report-gen').onclick = generateReport;
   $('report-close').onclick = () => $('dlg-report').close();
