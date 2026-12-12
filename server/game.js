@@ -15,6 +15,7 @@ import { STATELESS } from './runtime.js';
 import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs } from './verify.js';
 import * as P from './prompts.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
+import { describeThreat, safetyCheck, moveFeedback } from './coach.js';
 
 // Enough engine candidates for the human-like strength levels to have real alternatives.
 const CAND_MULTIPV = 5;
@@ -312,7 +313,7 @@ export class Game {
     };
     const tags = tagHumanMove(ctx);
     const profile = buildProfile();
-    const keepCtx = (obj) => Object.defineProperty(obj, '_ctx', { value: ctx, enumerable: false });
+    const keepCtx = (obj) => { Object.defineProperty(obj, '_ctx', { value: ctx, enumerable: false }); obj.feedback = moveFeedback(obj); return obj; };
     const tendency = tendencyMatches(profile, tags, this.rec.id, m.ply);
     const evalSwing = playedCp - (this.rec.evals.at(-1)?.cpHuman ?? 0);
     const objectiveEvents = this.rec.objectives.filter((o) => o.status === 'active').length && (prediction.status === 'concerned' || prediction.status === 'surprise') ? 1 : 0;
@@ -356,6 +357,19 @@ export class Game {
       a.tags = tagHumanMove({ ...a._ctx, cls, playedCp, aiReply: a.aiReply, allowsForcedMate: main.lines[0].score.mate > 0 });
       a.tendency = tendencyMatches(buildProfile(), a.tags, this.rec.id, a.ply);
     }
+    a.feedback = moveFeedback(a);
+  }
+
+  // Live safety check of a move the player is about to make (nothing is played or saved).
+  async checkMove({ from, to, promotion }) {
+    const r = this.rec;
+    if (r.status !== 'active' || !this.turnIsHuman) return { warn: false };
+    const ply = r.moves.length;
+    const dec = r.decisions.find((d) => d.ply === ply);
+    const pc = dec?.intent?.predictionCheck;
+    const baseCp = pc ? -pc.bestCp : dec ? dec.evalCp : null;
+    const threat = r.aiThreats.find((t) => t.ply === ply) || null;
+    return safetyCheck({ fen: this.fen, from, to, promotion, baseCp, threat });
   }
 
   reactionPrompt(a) {
@@ -599,17 +613,20 @@ export class Game {
     // what am I threatening now? (used later to detect missed threats) + start pondering their reply
     const nf = B.nullMoveFen(this.fen);
     if (nf) {
-      const probe = engines.helper.analyze(nf, { multipv: 1, movetime: 300 }).then((t) => {
+      const probe = engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 }).then((t) => {
         if (!t?.lines[0]) return;
         const sans = uciLineToSan(nf, t.lines[0].pv, 4);
         const gain = scoreCp(t.lines[0].score) - chosen.cp;
-        r.aiThreats.push({ ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans) });
+        const coach = describeThreat(nf, t.lines[0], gain);
+        r.aiThreats.push({ ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans),
+          real: !!coach?.real, mate: coach?.mate ?? null, sentence: coach?.sentence || null });
         decision.threat = r.aiThreats.at(-1);
         this.save();
         emit({ type: 'threat', ply: m.ply, threat: decision.threat });
       }).catch((e) => console.warn('[threat probe]', e.message));
-      // stateless: the record goes back to the browser when this request ends, so finish the probe first
-      if (STATELESS) await probe;
+      // finish the probe before the stream ends: the live coaching card needs it (and stateless: the record goes back
+      // to the browser when this request ends)
+      await probe;
     }
     this.startPonder();
     return { lat };

@@ -103,6 +103,14 @@ After `vercel link`, `npx vercel build` produces the exact deployment output.
 
 - **Moves:** drag or click. While Voss is still writing down his plan (a second or two after his move appears), you can premove.
 - **New game:** pick your colour and trash-talk level. Optionally paste a FEN.
+- **Live coaching (under the board):** the point of OUTPLAYED is help *during* the game, so the card under the board shows only what you need to choose your move. Everything in it is checked by the engine:
+  - **His threat:** what Voss would play if you passed (a null-move probe), in one sentence, with a red arrow on the board.
+  - **What he's afraid of:** tap "Can you see what he's afraid of?" to reveal the engine-checked worried-about move (green arrow).
+  - **His plan:** his current objective and what would break it. Tap to read the whole line.
+  - **Safety check:** before your move is sent, the engine looks at it. If it hangs material, allows mate, or ignores his threat, you get a warning with **Take back**, **Play it anyway** and **Show his answer**. Turn it off with the checkbox; premoves are not checked.
+  - **After your move:** one plain sentence, e.g. "You missed his threat: Ng5 still works" or "You found the move he was afraid of."
+
+  During a game the eval bar, centipawns, timing chips and verification tags are hidden. They come back when the game ends, and the Inspector always has them for study.
 - **During the game:**
   - **Resign** and **Ask** — Q&A about his choices, answered from the recorded decision and engine data.
   - **Trash-talk slider:** can be changed at any time.
