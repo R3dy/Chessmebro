@@ -12,6 +12,7 @@ import { Game, getGame } from './game.js';
 import { buildProfile } from './profile.js';
 import { generateReport, cachedReport } from './report.js';
 import { RIVAL, TRASH_LEVELS } from './persona.js';
+import { STRENGTHS, DEFAULT_STRENGTH } from './strength.js';
 
 const ACCESS_CODE = process.env.OUTPLAYED_ACCESS_CODE || '';
 const sameSecret = (a, b) => {
@@ -31,7 +32,7 @@ app.use('/vendor/chessground-assets', express.static(nm('chessground/assets')));
 app.use('/vendor/chess.js', express.static(nm('chess.js/dist/esm')));
 app.use(express.static(path.join(ROOT, 'public')));
 
-app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, stateless: STATELESS, needAccess: !!ACCESS_CODE }));
+app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, strengths: STRENGTHS.map(({ id, name, desc }) => ({ id, name, desc })), defaultStrength: DEFAULT_STRENGTH, stateless: STATELESS, needAccess: !!ACCESS_CODE }));
 
 // OpenRouter sends the browser back here as a plain navigation, which cannot carry the access-code header.
 // It is guarded instead by the one-time encrypted cookie that /api/auth/openrouter/start (behind the code) set.
@@ -96,11 +97,11 @@ app.post('/api/settings/test', async (req, res) => {
 });
 
 app.post('/api/game/new', (req, res) => {
-  const { humanColor = 'w', fen = '', trash = 2 } = req.body || {};
+  const { humanColor = 'w', fen = '', trash = 2, strength } = req.body || {};
   let g;
   try {
     if (fen) new Chess(String(fen).trim());
-    g = Game.create({ humanColor: humanColor === 'b' ? 'b' : 'w', fen: String(fen || ''), trash: Number(trash) || 0 });
+    g = Game.create({ humanColor: humanColor === 'b' ? 'b' : 'w', fen: String(fen || ''), trash: Number(trash) || 0, strength: String(strength || '') });
   } catch (e) { return res.status(400).json({ error: `Invalid position: ${e.message}` }); }
   stream(res, async (emit) => {
     emit({ type: 'game', state: g.publicState() });

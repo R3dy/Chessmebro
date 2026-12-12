@@ -135,6 +135,16 @@
         <label><input type="radio" name="color" value="b"><span>Play Black</span></label>
         <label><input type="radio" name="color" value="r"><span>Random</span></label>
       </div>
+      <div class="strength-pick">
+        <div class="ctl-row"><label>Voss plays like</label></div>
+        <div class="seg" id="strength-seg">
+          <label><input type="radio" name="strength" value="club"><span>Club</span></label>
+          <label><input type="radio" name="strength" value="master"><span>Master</span></label>
+          <label><input type="radio" name="strength" value="gm" checked><span>GM</span></label>
+          <label><input type="radio" name="strength" value="engine"><span>Engine</span></label>
+        </div>
+        <div class="hint" id="strength-desc">Human GM: strong, not always the engine move, rare inaccuracies</div>
+      </div>
       <details>
         <summary>Start from a custom position (FEN)</summary>
         <textarea id="fen-input" rows="2" placeholder="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"></textarea>

@@ -73,7 +73,10 @@ function decisionTab(d, S) {
   return `
   <h4>The move</h4>
   ${kv([
-    ['Played', `<b>${esc(d.label)}</b> ${d.deviatedFromEngine ? pill(`chose over engine #1 ${d.engineBest}`, 'warn') : pill('engine #1', 'info')}`],
+    ['Played', `<b>${esc(d.label)}</b> ${!d.deviatedFromEngine ? pill('engine #1', 'info')
+      : d.candidates.some((c) => c.san === d.engineBest && c.unseen) ? pill(`missed engine #1 ${d.engineBest}`, 'warn')
+      : pill(`chose over engine #1 ${d.engineBest}`, 'warn')}`],
+    d.strength ? ['Playing strength', esc({ club: 'Club', master: 'Master', gm: 'Grandmaster', engine: 'Engine' }[d.strength] || d.strength)] : null,
     ['Eval after (Voss POV)', `<span class="mono">${pawns(d.evalCp, d.evalMate)}</span> at depth ${d.engineDepth}`],
     ['Rationale', esc(d.rationale)],
     d.error ? ['LLM error', `<span class="pill bad">${esc(d.error)}</span>`] : null,

@@ -446,3 +446,4 @@ textarea { width: 100%; margin-top: 8px; background: #0b0e15; color: var(--text)
 .sw.green { background: #22c55e; } .sw.red { background: #f43f5e; } .sw.blue { background: #38bdf8; } .sw.yellow { background: #facc15; }
 .sw.grey { background: #e2e8f0; opacity: .6; } .sw.paleBlue { background: #38bdf8; opacity: .5; }
 .sw.violet { height: 10px; width: 10px; background: rgba(139,108,255,.7); }
+.strength-pick { margin-bottom: 14px; } .strength-pick .seg { margin-bottom: 6px; } .strength-pick .seg span { padding: 10px 4px; }
