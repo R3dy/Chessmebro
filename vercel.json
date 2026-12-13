@@ -11,5 +11,8 @@
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" }
+  ],
+  "redirects": [
+    { "source": "/vision", "destination": "/vision/", "permanent": false }
   ]
 }
