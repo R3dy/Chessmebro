@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OUTPLAYED chess coach</title>
-<meta name="claude:search" content="Landing page for OUTPLAYED, a chess app where you play GM Dante Voss, a fictional grandmaster who coaches you live during the game. Dark, demo-led design: a replay of a real Two Knights game you can interact with, a trash-talk dial that changes Voss's voice, an Inspector of engine-checked predictions, a sample scouting report and a new-game setup that opens the app.">
+<meta name="claude:search" content="Landing page for OUTPLAYED, a chess app where you play GM Dante Voss, a fictional grandmaster who coaches you live during the game. Dark, demo-led design: an interactive replay of a Two Knights game where you find the Fried Liver sacrifice Voss is afraid of, a safety check you can take back or ignore, a trash-talk dial, an Inspector of engine-checked predictions, a sample scouting report and a new-game setup that opens the app.">
 <meta name="description" content="Play a grandmaster who coaches you while you play. Watch a real game against Dante Voss, then play your own.">
-<meta name="theme-color" content="#07090e">
+<meta name="theme-color" content="#09090b">
 <meta property="og:type" content="website">
 <meta property="og:title" content="OUTPLAYED: think better at the board, not after it">
 <meta property="og:description" content="Play GM Dante Voss. He tells you his plan, warns you before you blunder, and checks every word with Stockfish.">
@@ -15,10 +15,18 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%238b6cff'/%3E%3Cpath d='M11 28h15c0-6-1.5-10-4-13.5L24 10l-2.5-3.5L19 8.5 15 7l-4.5 5.5L9 17l3 1.5 4-3c1 1.2 1 3-.5 4.8C13 23 11.5 25 11 28z' fill='%230a0c12'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Inter+Tight:wght@500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="pieces.css">
 <style>
-:root{color-scheme:dark;--bg:#07090e;--bg2:#0b0e15;--panel:#10131b;--panel2:#151926;--line:#1c2230;--line2:#2a3144;--ink:#f3f4f8;--soft:#c9cede;--muted:#8a93a8;--dim:#5d667b;--violet:#8b6cff;--violet2:#b5a4ff;--cyan:#22d3ee;--good:#34d399;--warn:#fbbf24;--bad:#fb5a78;--max:1200px;--ease:cubic-bezier(.2,.7,.2,1);--serif:"Instrument Serif",Georgia,"Times New Roman",serif}
+:root{color-scheme:dark;
+  --bg:#09090b;--bg2:#0d0d10;--panel:#131317;--panel2:#18181d;--line:#1d1d22;--line2:#2a2a31;
+  --ink:#f5f4f0;--soft:#d2d0c9;--muted:#9a9892;--dim:#7c7a74;
+  --you:#8b6cff;--you2:#b3a2ff;--voss:#ff5a3c;--voss2:#ff8a70;--good:#3ecf8e;--warn:#f2c94c;
+  --sq-l:#d6dbe5;--sq-d:#717d96;
+  --max:1200px;--ease:cubic-bezier(.22,.8,.24,1);
+  --display:"Inter Tight",Inter,ui-sans-serif,system-ui,sans-serif;
+  --serif:"Instrument Serif",Georgia,"Times New Roman",serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
 :root[data-theme=light]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:72px;-webkit-text-size-adjust:100%}
@@ -26,245 +34,291 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,ui-sans-
 img{max-width:100%;height:auto;display:block}
 a{color:inherit;text-decoration:none}
 button{font:inherit;color:inherit}
-h1,h2,h3{margin:0;font-weight:500;letter-spacing:-.03em;line-height:1.02}
-h1{font-size:clamp(42px,6.2vw,80px);letter-spacing:-.045em}
-h2{font-size:clamp(34px,4.6vw,58px)}
-h3{font-size:19px;letter-spacing:-.015em;line-height:1.3}
+h1,h2,h3{margin:0;font-family:var(--display);font-weight:600;letter-spacing:-.035em;line-height:1}
+h1{font-size:clamp(40px,6vw,84px);letter-spacing:-.04em;line-height:.98}
+h2{font-size:clamp(34px,4.4vw,60px);letter-spacing:-.038em}
+h3{font-size:18px;letter-spacing:-.02em;line-height:1.3;font-weight:600}
 p{margin:0}
 .wrap{max-width:var(--max);margin:0 auto;padding:0 max(20px,env(safe-area-inset-left,0px))}
-.lead{color:var(--muted);font-size:clamp(17px,1.6vw,20px);line-height:1.5;letter-spacing:-.01em;max-width:36em}
+.lead{color:var(--muted);font-size:clamp(16.5px,1.45vw,19px);line-height:1.55;letter-spacing:-.011em;max-width:34em}
 .note{font-size:13px;color:var(--dim)}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:12px;font-weight:500;font-size:15.5px;border:1px solid var(--line2);background:none;cursor:pointer;transition:background .2s,border-color .2s,transform .2s var(--ease),box-shadow .2s}
+.mono{font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:0 22px;border-radius:999px;font-weight:500;font-size:15.5px;border:1px solid var(--line2);background:none;cursor:pointer;transition:background .2s,border-color .2s,transform .2s var(--ease),box-shadow .25s}
 .btn svg{width:16px;height:16px;transition:transform .2s var(--ease)}
-.btn.pri{background:var(--ink);color:#0a0c12;border-color:var(--ink)}
-:focus-visible{outline:2px solid var(--violet2);outline-offset:3px}
+.btn.pri{background:var(--ink);color:#0b0b0d;border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--you2);outline-offset:3px}
 @media(hover:hover){
-  .btn.pri:hover{background:#fff;transform:translateY(-1px);box-shadow:0 10px 30px -10px #ffffff50}
-  .btn.ghost:hover{border-color:#4a5370;background:#ffffff08}
+  .btn.pri:hover{background:#fff;transform:translateY(-1px);box-shadow:0 12px 32px -12px #ffffff66}
+  .btn.ghost:hover{border-color:#45454e;background:#ffffff07}
   .btn:hover svg{transform:translateX(3px)}
   nav .links a:hover,footer a:hover{color:var(--ink)}
 }
 section{position:relative}
-.sec{padding:clamp(88px,10vw,148px) 0}
+.sec{padding:clamp(96px,11vw,160px) 0}
 .rule{border-top:1px solid var(--line)}
-.kick{display:flex;align-items:center;gap:10px;color:var(--violet2);font-size:15px;margin-bottom:22px}
-.kick::before{content:"";width:22px;height:1px;background:currentColor}
+.kick{font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:22px;display:flex;align-items:center;gap:10px}
+.kick i{width:6px;height:6px;border-radius:50%;background:var(--voss)}
+
+/* Voss's mark: one ember circle, used wherever he speaks */
+.vm{flex:none;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--voss);color:#140805;font-family:var(--serif);font-style:italic;font-size:21px;line-height:1;padding-bottom:2px}
+.ym{flex:none;display:inline-grid;place-items:center;width:34px;height:34px;border-radius:50%;border:1.5px solid var(--you);color:var(--you2);font-family:var(--mono);font-size:10px;font-weight:500}
 
 /* nav */
-nav{position:sticky;top:0;z-index:50;background:#07090ed9;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid transparent;transition:border-color .3s}
+nav{position:sticky;top:0;z-index:50;background:#09090bcc;backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);border-bottom:1px solid transparent;transition:border-color .3s}
 nav.scrolled{border-bottom-color:var(--line)}
-nav .wrap{display:flex;align-items:center;gap:32px;height:64px}
-.logo{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:.04em;font-size:15.5px}
+nav .wrap{display:flex;align-items:center;gap:36px;height:64px}
+.logo{display:flex;align-items:center;gap:10px;font-family:var(--display);font-weight:700;letter-spacing:.06em;font-size:15px}
 .logo svg{width:26px;height:26px}
-nav .links{display:flex;gap:26px;color:var(--muted);font-size:15px}
+nav .links{display:flex;gap:28px;color:var(--muted);font-size:14.5px}
 nav .links a{transition:color .2s}
-nav .r{margin-left:auto;display:flex;align-items:center;gap:8px}
-nav .r .btn{min-height:38px;padding:0 16px;font-size:14.5px;border-radius:10px}
+nav .r{margin-left:auto}
+nav .r .btn{min-height:38px;padding:0 18px;font-size:14.5px}
 @media(max-width:760px){nav .links{display:none}}
 
 /* hero */
-.hero{padding:clamp(48px,6vw,84px) 0 0;text-align:center;overflow-x:clip}
-.hero::before{content:"";position:absolute;left:50%;top:-200px;width:1200px;height:900px;translate:-50% 0;background:radial-gradient(500px 300px at 50% 35%,#8b6cff24,transparent 70%);pointer-events:none}
-.hero .wrap{position:relative}
-.hero h1{max-width:15ch;margin:0 auto 22px}
-.hero .lead{margin:0 auto 30px;max-width:31em}
-.ctas{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.hero{padding:clamp(40px,6vw,88px) 0 0;overflow-x:clip}
+.hero .top{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:28px 64px;align-items:end}
+.hero h1{max-width:11.5ch}
+.hero .side .lead{margin-bottom:26px}
+.ctas{display:flex;gap:10px;flex-wrap:wrap}
+@media(max-width:900px){.hero .top{grid-template-columns:minmax(0,1fr)}.hero h1{max-width:13ch}}
+@media(max-width:560px){.hero .side .lead{font-size:16px;margin-bottom:20px}.ctas .btn{flex:1;padding:0 14px}}
 
 /* demo frame */
-.demo{margin-top:clamp(44px,5vw,64px);text-align:left}
-.frame{border:1px solid var(--line2);border-radius:22px;background:linear-gradient(180deg,#11151f,#0a0d14);box-shadow:0 60px 140px -50px #000,0 0 0 1px #00000080,inset 0 1px 0 #ffffff0d;overflow:hidden}
-.fbar{display:flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--dim)}
-.fbar i{width:11px;height:11px;border-radius:50%;background:#262c3c}
-.fbar span{margin-left:10px}
-.fbar .ctl{margin-left:auto;display:flex;gap:4px}
-.ctl button{display:grid;place-items:center;height:30px;min-width:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line2);background:#0f131c;cursor:pointer;color:var(--soft);font-size:12.5px;gap:6px;grid-auto-flow:column}
-.ctl button svg{width:12px;height:12px}
-@media(hover:hover){.ctl button:hover{border-color:#4a5370}}
-.app{display:grid;grid-template-columns:300px minmax(0,1fr) 340px;min-height:620px}
+.demo{margin-top:clamp(36px,4.5vw,64px)}
+.frame{border:1px solid var(--line2);border-radius:20px;background:var(--bg2);box-shadow:0 70px 140px -60px #000,inset 0 1px 0 #ffffff0a;overflow:hidden}
+.vs{display:flex;align-items:center;gap:14px;min-height:60px;padding:10px 14px 10px 18px;border-bottom:1px solid var(--line)}
+.vs .side{display:flex;align-items:center;gap:10px;min-width:0}
+.vs .side strong{display:block;font-size:14px;font-weight:600;line-height:1.2;white-space:nowrap}
+.vs .side small{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--dim);white-space:nowrap}
+.vs .x{font-family:var(--serif);font-style:italic;font-size:20px;color:var(--dim);padding:0 4px}
+.vs .ym,.vs .vm{width:30px;height:30px}.vs .vm{font-size:18px}.vs .ym{font-size:9px}
+.ctl{margin-left:auto;display:flex;gap:6px}
+.ctl button{display:grid;place-items:center;grid-auto-flow:column;gap:6px;height:36px;min-width:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line2);background:none;cursor:pointer;color:var(--soft);font-size:12.5px;transition:border-color .2s}
+.ctl button svg{width:11px;height:11px}
+@media(hover:hover){.ctl button:hover{border-color:#4a4a54}}
+.app{display:grid;grid-template-columns:290px minmax(0,1fr) 330px;min-height:600px}
 .feed{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
-.who{display:flex;align-items:center;gap:12px;padding:18px;border-bottom:1px solid var(--line)}
-.who strong{display:block;font-weight:600;font-size:15px;line-height:1.2}
-.who small{color:var(--muted);font-size:12.5px}
-.live{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--good);font-weight:600}
-.live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--good)}
-.live.think{color:var(--violet2)}.live.think::before{background:var(--violet2);animation:pulse 1.2s infinite}
+.feed .hd{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 0}
+.live{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.live::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--good)}
+.live.think{color:var(--voss2)}.live.think::before{background:var(--voss);animation:pulse 1.1s infinite}
 @keyframes pulse{50%{opacity:.25}}
-.av{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;letter-spacing:.02em;color:#0a0c12;background:conic-gradient(from 210deg,#22d3ee,#8b6cff 45%,#c084fc 70%,#22d3ee)}
-.lines{flex:1;overflow-y:auto;padding:18px;display:flex;flex-direction:column;gap:14px;scrollbar-width:thin;scrollbar-color:#2a3144 transparent;max-height:560px}
-.ln{animation:in .45s var(--ease) both}
-.ln .mv{font-size:12px;color:var(--dim);margin-bottom:3px;font-variant-numeric:tabular-nums}
-.ln p{font-family:var(--serif);font-style:italic;font-size:19px;line-height:1.35;color:var(--ink)}
-.ln.me{align-self:flex-end;max-width:85%;background:#8b6cff1f;border:1px solid #8b6cff40;border-radius:14px 14px 4px 14px;padding:9px 13px}
-.ln.me p{font-family:Inter;font-style:normal;font-size:14.5px}
-@keyframes in{from{opacity:0;transform:translateY(8px)}}
-.center{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px;gap:12px}
-.bwrap{width:min(100%,520px)}
-.pl{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--soft);padding:0 2px 8px}
-.pl i{width:10px;height:10px;border-radius:3px;border:1.5px solid var(--muted)}
-.pl.you{padding:8px 2px 0}.pl.you i{background:#0a0c12}
-.moves{width:min(100%,520px);display:flex;flex-wrap:wrap;gap:4px 2px;font-size:14px;color:var(--muted);min-height:26px;font-variant-numeric:tabular-nums}
-.moves span{padding:1px 6px;border-radius:6px}
-.moves b{font-weight:400;color:var(--dim);padding:1px 2px 1px 6px}
-.moves .last{background:#8b6cff26;color:var(--ink)}
-.coach{border-left:1px solid var(--line);padding:18px;display:flex;flex-direction:column;gap:12px}
-.coach h4{margin:0;font-size:12.5px;font-weight:500;color:var(--dim)}
-.card{background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:16px 18px;font-size:15px;line-height:1.5;animation:in .4s var(--ease) both}
-.cap{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;font-size:12px;font-weight:600;letter-spacing:.08em;color:var(--violet2)}
-.chk{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12.5px;font-weight:500;letter-spacing:0}
-.chk i{width:14px;height:14px;border-radius:4px;background:#9cc4ff;display:grid;place-items:center}
-.chk i::after{content:"";width:7px;height:4px;border:2px solid #10131b;border-top:0;border-right:0;rotate:-45deg;translate:0 -1px}
-.card ul{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.card li{display:grid;grid-template-columns:18px 1fr;gap:10px}
-.card li>span:first-child{display:grid;place-items:center;height:23px}
-.dot{width:9px;height:9px;border-radius:50%}
-.card b{color:#aeb6c8;font-weight:600}
+.lines{flex:1;overflow-y:auto;padding:14px 18px 18px;display:flex;flex-direction:column;gap:16px;scrollbar-width:none;max-height:540px;mask-image:linear-gradient(to bottom,transparent 0,#000 28px)}
+.lines::-webkit-scrollbar{display:none}
+.ln{animation:rise .5s var(--ease) both}
+.ln .mv{font-family:var(--mono);font-size:11px;color:var(--dim);margin-bottom:4px;letter-spacing:.02em}
+.ln p{font-family:var(--serif);font-style:italic;font-size:20px;line-height:1.3;color:var(--ink);transition:color .6s}
+.ln.old p{color:var(--muted)}
+.ln.me{align-self:flex-end;max-width:88%;background:#8b6cff1a;border:1px solid #8b6cff3d;border-radius:14px 14px 4px 14px;padding:9px 13px}
+.ln.me p{font-family:Inter;font-style:normal;font-size:14.5px;line-height:1.45;color:var(--ink)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+.center{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:26px 28px;gap:12px}
+.bwrap{width:min(100%,500px)}
+.pl{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:600;color:var(--soft);padding:0 0 9px}
+.pl .vm,.pl .ym{width:22px;height:22px;font-size:14px}.pl .ym{font-size:7.5px}
+.pl small{font-family:var(--mono);font-weight:400;font-size:11px;color:var(--dim);letter-spacing:.04em}
+.pl em{margin-left:auto;font-style:normal;font-family:var(--mono);font-size:11px;color:var(--voss2);letter-spacing:.06em;text-transform:uppercase;opacity:0;transition:opacity .3s}
+.pl em.on{opacity:1}
+.pl.you{padding:9px 0 0}
+.moves{width:min(100%,500px);display:flex;flex-wrap:wrap;gap:3px 1px;font-family:var(--mono);font-size:12.5px;color:var(--muted);min-height:24px}
+.moves span{padding:1px 6px;border-radius:5px}
+.moves b{font-weight:400;color:var(--dim);padding:1px 1px 1px 6px}
+.moves .last{background:#ffffff12;color:var(--ink)}
+.coach{border-left:1px solid var(--line);padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.coach h4{margin:0;font-family:var(--mono);font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.card{background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:16px 18px;font-size:15px;line-height:1.5;animation:rise .4s var(--ease) both}
+.cap{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.1em;color:var(--muted)}
+.cap.alert{color:var(--voss2)}
+.chk{display:flex;align-items:center;gap:6px;font-family:Inter;color:var(--dim);font-size:12px;font-weight:500;letter-spacing:0}
+.chk i{width:13px;height:13px;border-radius:4px;background:var(--you);display:grid;place-items:center}
+.chk i::after{content:"";width:6px;height:3.5px;border:1.8px solid #fff;border-top:0;border-right:0;rotate:-45deg;translate:0 -1px}
+.card ul{list-style:none;margin:0;padding:0;display:grid;gap:11px}
+.card li{display:grid;grid-template-columns:14px 1fr;gap:10px;animation:rise .45s var(--ease) both}
+.card li:nth-child(2){animation-delay:.12s}.card li:nth-child(3){animation-delay:.24s}
+.card li>i{width:8px;height:8px;border-radius:50%;margin-top:8px}
+.card b{color:var(--muted);font-weight:500}
 .card strong{color:#fff;font-weight:600}
-.warn{color:#ff8fa3;font-weight:600;font-size:16.5px;line-height:1.35;display:flex;gap:8px}
+.warn{color:var(--voss2);font-weight:600;font-size:17px;line-height:1.35;display:flex;gap:9px;letter-spacing:-.01em}
 .warn svg{flex:none;width:16px;height:16px;margin-top:3px}
-.ans{color:var(--muted);margin:6px 0 14px}
-.acts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.acts button{min-height:46px;border-radius:12px;border:1px solid var(--line2);background:#151926;font-weight:600;font-size:14.5px;cursor:pointer;transition:border-color .2s,transform .15s}
-.acts .tb{background:linear-gradient(90deg,#8b6cff,#5b8cff);border:0;color:#fff}
-.acts button:active{transform:scale(.98)}
-.acts.wait .tb{animation:nudge 2s ease-in-out infinite}
-@keyframes nudge{50%{box-shadow:0 0 0 6px #8b6cff2e}}
-.fbk{font-weight:600;font-size:16.5px;line-height:1.35}
-.fbk.good{color:#6ee7b7}.fbk.bad{color:#ff8fa3}
+.ans{color:var(--muted);margin:8px 0 16px}
+.ans strong{font-family:var(--mono);font-size:14px}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.acts button{min-height:46px;border-radius:999px;border:1px solid var(--line2);background:none;font-weight:600;font-size:14.5px;cursor:pointer;transition:border-color .2s,transform .15s,background .2s}
+.acts .tb{background:var(--ink);border-color:var(--ink);color:#0b0b0d}
+.acts button:active{transform:scale(.97)}
+.acts.wait .tb{animation:nudge 2.2s ease-in-out infinite}
+@keyframes nudge{50%{box-shadow:0 0 0 6px #ffffff14}}
+@media(hover:hover){.acts button:not(.tb):hover{border-color:#4a4a54;background:#ffffff06}}
+.timer{height:2px;border-radius:2px;background:var(--line2);margin-top:12px;overflow:hidden}
+.timer i{display:block;height:100%;background:var(--muted);transform-origin:left;animation:drain 10s linear forwards}
+@keyframes drain{to{transform:scaleX(0)}}
+.fbk{font-weight:600;font-size:16.5px;line-height:1.35;letter-spacing:-.01em}
+.fbk.good{color:#7ee2b2}.fbk.bad{color:var(--voss2)}
+.grade{display:inline-block;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;padding:2px 8px;border-radius:99px;margin-bottom:8px}
+.grade.good{color:#7ee2b2;background:#3ecf8e1a;border:1px solid #3ecf8e40}
+.grade.bad{color:var(--voss2);background:#ff5a3c1a;border:1px solid #ff5a3c47}
 .status{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--soft)}
-.status::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--cyan);animation:pulse 1.2s infinite}
-.status.you::before{background:var(--good);animation:none}
-.endc{text-align:center;padding:22px 18px}
-.endc p{font-family:var(--serif);font-style:italic;font-size:22px;line-height:1.3;margin-bottom:16px}
+.status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--voss);animation:pulse 1.1s infinite}
+.status.you::before{background:var(--you);animation:none}
+.endc{text-align:center;padding:24px 20px}
+.endc .vm{margin-bottom:12px}
+.endc p{font-family:var(--serif);font-style:italic;font-size:23px;line-height:1.28;margin-bottom:18px}
 .endc .btn{width:100%}
-.endc .again{margin-top:8px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;min-height:40px}
-.capt{display:none;width:min(100%,520px);min-height:56px}
-.capt p{font-family:var(--serif);font-style:italic;font-size:19px;line-height:1.35;animation:in .4s var(--ease) both}
-.capt small{display:block;font-size:12px;color:var(--dim);margin-bottom:2px}
-@media(max-width:1060px){.app{grid-template-columns:minmax(0,1fr) 330px}.feed{display:none}.capt{display:block}}
+.endc .again{margin-top:6px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:14px;min-height:40px}
+.capt{display:none;width:min(100%,500px);min-height:72px}
+.capt .in{display:flex;gap:10px;align-items:flex-start;animation:rise .4s var(--ease) both}
+.capt .vm{width:24px;height:24px;font-size:15px;margin-top:3px}
+.capt .ym{width:24px;height:24px;font-size:7.5px;margin-top:3px}
+.capt p{font-family:var(--serif);font-style:italic;font-size:19px;line-height:1.3}
+.capt small{display:block;font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.04em}
+.capt .me p{font-family:Inter;font-style:normal;font-size:15px}
+@media(max-width:1080px){.app{grid-template-columns:minmax(0,1fr) 320px}.feed{display:none}.capt{display:block}}
 @media(max-width:760px){
   .app{grid-template-columns:minmax(0,1fr);min-height:0}
   .coach{border-left:0;border-top:1px solid var(--line);padding:14px}
   .center{padding:14px 12px 12px}
-  .fbar>span{display:none}
+  .vs{padding:10px 10px 10px 12px;gap:8px}.vs .side small,.vs .x{display:none}.vs .side.v strong{font-size:13px}
+  .ctl button span{display:none}
 }
-.under{display:flex;justify-content:space-between;gap:8px 16px;margin-top:14px;flex-wrap:wrap}
+.under{display:flex;justify-content:space-between;gap:6px 16px;margin-top:14px;flex-wrap:wrap}
 
 /* board */
-.bd{position:relative;aspect-ratio:1;border-radius:6px;overflow:hidden;background:repeating-conic-gradient(#c3c9dc 0 25%,#6a7792 0 50%) 0 0/25% 25%;box-shadow:0 0 0 1px #2a3144,0 20px 50px -20px #000}
-.bd .hl{position:absolute;width:12.5%;height:12.5%;background:#7a63dd;opacity:.8;transition:left .3s,top .3s,opacity .3s}
-.bd .hl.b{background:#a99cf0}
-.pc{position:absolute;width:12.5%;height:12.5%;background-size:cover;transition:left .45s var(--ease),top .45s var(--ease),opacity .3s}
-.pc.ghost{opacity:.8}.pc.under{opacity:.12;transition:opacity .3s}
-.pc.gone{opacity:0}
+.bd{position:relative;aspect-ratio:1;border-radius:4px;overflow:hidden;background:repeating-conic-gradient(var(--sq-d) 0 25%,var(--sq-l) 0 50%) 0 0/25% 25%;box-shadow:0 0 0 1px #00000080,0 30px 60px -30px #000}
+.bd .hl{position:absolute;width:12.5%;height:12.5%;background:#8b6cff;opacity:.5;transition:left .38s var(--ease),top .38s var(--ease),opacity .3s}
+.pc{position:absolute;width:12.5%;height:12.5%;background-size:cover;transition:left .42s var(--ease),top .42s var(--ease),opacity .3s,transform .2s;filter:drop-shadow(0 1.5px 1px #0000003a)}
+.pc.ghost{opacity:.85}.pc.under{opacity:.15}
+.pc.gone{opacity:0;transform:scale(.85)}
 .bd svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
-.arw line{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .55s var(--ease) forwards}
-.arw polygon{opacity:0;animation:fade .2s .45s forwards}
+.arw line{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .45s var(--ease) forwards}
+.arw polygon{opacity:0;animation:fade .15s .38s forwards}
 @keyframes draw{to{stroke-dashoffset:0}}
 @keyframes fade{to{opacity:1}}
-.ring{fill:none;stroke-width:.07;transform-box:fill-box;transform-origin:center;animation:ring .5s var(--ease) both}
-@keyframes ring{from{transform:scale(.5);opacity:0}}
-.coord{position:absolute;font-size:10px;font-weight:600;line-height:1;pointer-events:none}
-.badge{position:absolute;z-index:3;padding:5px 14px;border-radius:12px;background:#fb5a7840;border:1px solid #fb5a7899;color:#ffc2cd;font-weight:700;font-size:clamp(16px,2.4vw,24px);left:50%;top:50%;translate:-50% -50%;animation:in .3s var(--ease) both;backdrop-filter:blur(2px)}
+.ring{fill:none;stroke-width:.075;transform-box:fill-box;transform-origin:center;animation:ring .45s var(--ease) both}
+@keyframes ring{from{transform:scale(.6);opacity:0}}
+.coord{position:absolute;font-family:var(--mono);font-size:9.5px;font-weight:500;line-height:1;pointer-events:none;opacity:.85}
+.badge{position:absolute;z-index:3;left:50%;top:50%;translate:-50% -50%;padding:8px 18px;border-radius:999px;background:#0b0b0dd9;border:1px solid #ff5a3c80;color:var(--voss2);font-family:var(--mono);font-weight:500;letter-spacing:.14em;text-transform:uppercase;font-size:clamp(12px,1.6vw,15px);animation:pop .35s var(--ease) both;backdrop-filter:blur(4px)}
+@keyframes pop{from{opacity:0;scale:.9}}
 
 /* voss */
-.voss{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(40px,7vw,110px);align-items:center}
-.portrait{display:flex;align-items:center;gap:22px;margin:34px 0 30px}
-.portrait .av{width:84px;height:84px;font-size:28px;box-shadow:0 0 0 6px #07090e,0 0 0 7px #2a3144,0 20px 60px -10px #8b6cff80}
-.portrait strong{display:block;font-size:22px;font-weight:500;letter-spacing:-.02em}
-.portrait small{color:var(--muted);font-size:15px}
-.traits{list-style:none;margin:0;padding:26px 0 0;display:grid;gap:18px;border-top:1px solid var(--line)}
-.traits li{font-family:var(--serif);font-style:italic;font-size:clamp(22px,2.2vw,27px);line-height:1.25;color:var(--soft)}
-.traits li span{display:block;font-family:Inter;font-style:normal;font-size:13.5px;color:var(--dim);margin-top:4px}
-.dial{border:1px solid var(--line2);border-radius:22px;background:linear-gradient(180deg,#11151f,#0a0d14);padding:clamp(18px,3vw,28px);box-shadow:0 50px 120px -50px #000}
-.dial .top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:16px}
-.dial .top span{font-size:14px;color:var(--muted);white-space:nowrap}
-.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--line);border-radius:13px;background:#0a0d14;margin-bottom:22px}
-.seg button{min-height:44px;border:0;border-radius:9px;background:none;cursor:pointer;color:var(--muted);font-size:14px;font-weight:500;padding:0 6px;transition:background .2s,color .2s}
-.seg button[aria-pressed=true]{background:var(--panel2);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line2)}
-.dial .row{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:26px;align-items:center}
-.quote{font-family:var(--serif);font-style:italic;font-size:clamp(22px,2.3vw,28px);line-height:1.28;min-height:6.6em;display:flex;align-items:center}
-.quote span{animation:in .4s var(--ease) both}
-.dial .foot{display:flex;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-top:18px;padding-top:16px;border-top:1px solid var(--line);font-size:14px;color:var(--muted)}
-@media(max-width:900px){.voss{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:560px){.dial .row{grid-template-columns:minmax(0,1fr)}.dial .row>div:first-child{max-width:220px}.quote{min-height:0}.seg button{font-size:13px;padding:0 2px}}
+.voss{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(40px,7vw,110px);align-items:start}
+.name{display:flex;align-items:center;gap:18px;margin:6px 0 10px}
+.name .vm{width:64px;height:64px;font-size:40px;padding-bottom:4px}
+.name h2{font-family:var(--serif);font-style:italic;font-weight:400;letter-spacing:-.02em;font-size:clamp(52px,6vw,84px);line-height:.95}
+.bio{color:var(--muted);font-size:17px;line-height:1.55;max-width:30em;margin:18px 0 34px}
+.traits{list-style:none;margin:0;padding:0;display:grid;border-top:1px solid var(--line)}
+.traits li{display:grid;gap:4px;padding:18px 0;border-bottom:1px solid var(--line)}
+.traits q{font-family:var(--serif);font-style:italic;font-size:clamp(22px,2.1vw,26px);line-height:1.25;color:var(--ink)}
+.traits span{font-size:14px;color:var(--dim)}
+.dial{border:1px solid var(--line2);border-radius:20px;background:var(--bg2);padding:clamp(18px,2.6vw,26px);box-shadow:0 60px 120px -60px #000;position:sticky;top:96px}
+.dial .top{display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;margin-bottom:16px;flex-wrap:wrap}
+.dial .top span{font-family:var(--mono);font-size:11.5px;color:var(--dim);white-space:nowrap}
+.seg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;padding:3px;border:1px solid var(--line);border-radius:999px;background:#0a0a0c;margin-bottom:20px;position:relative}
+.seg button{position:relative;z-index:1;min-height:40px;border:0;border-radius:999px;background:none;cursor:pointer;color:var(--muted);font-size:13.5px;font-weight:500;padding:0 4px;transition:color .25s}
+.seg button[aria-pressed=true]{color:var(--ink)}
+.seg .thumb{position:absolute;z-index:0;top:3px;bottom:3px;left:3px;width:calc((100% - 12px)/4);border-radius:999px;background:var(--panel2);box-shadow:inset 0 0 0 1px var(--line2);transition:transform .35s var(--ease)}
+.dial .row{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}
+.dial .bwrap{width:100%}
+.quote{display:flex;gap:12px;align-items:flex-start;min-height:6.4em}
+.quote .vm{margin-top:4px}
+.quote p{font-family:var(--serif);font-style:italic;font-size:clamp(21px,2vw,25px);line-height:1.28;animation:rise .4s var(--ease) both}
+.dial .foot{display:flex;justify-content:space-between;gap:6px 12px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--line);font-size:13.5px;color:var(--muted)}
+@media(max-width:900px){.voss{grid-template-columns:minmax(0,1fr)}.dial{position:relative;top:0}}
+@media(max-width:560px){.quote{min-height:0}.seg{grid-template-columns:repeat(2,minmax(0,1fr));border-radius:16px}.seg .thumb{display:none}.seg button{border-radius:12px}.seg button[aria-pressed=true]{background:var(--panel2);box-shadow:inset 0 0 0 1px var(--line2)}}
 
 /* inspector */
-.ihead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,6vw,96px);align-items:end;margin-bottom:56px}
+.ihead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,6vw,96px);align-items:end;margin-bottom:52px}
 @media(max-width:820px){.ihead{grid-template-columns:minmax(0,1fr)}}
-.insp{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);border:1px solid var(--line2);border-radius:22px;overflow:hidden;background:var(--bg2);box-shadow:0 50px 120px -50px #000}
-.rec{padding:clamp(22px,3vw,34px);border-right:1px solid var(--line);display:flex;flex-direction:column}
-.rec .meta{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;font-size:14px;margin:0 0 24px}
-.rec .meta dt{color:var(--dim)}.rec .meta dd{margin:0;color:var(--soft);font-variant-numeric:tabular-nums}
-.itabs{display:grid;gap:8px}
-.itabs button{display:grid;grid-template-columns:12px 1fr auto;gap:12px;align-items:center;text-align:left;padding:14px 16px;border-radius:14px;border:1px solid var(--line);background:none;cursor:pointer;transition:border-color .2s,background .2s}
-.itabs button[aria-selected=true]{border-color:var(--line2);background:var(--panel2)}
-.itabs button i{width:10px;height:10px;border-radius:3px}
+.insp{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.05fr);border:1px solid var(--line2);border-radius:20px;overflow:hidden;background:var(--bg2);box-shadow:0 60px 120px -60px #000}
+.rec{padding:clamp(20px,3vw,32px);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.rec .meta{display:grid;grid-template-columns:auto 1fr;gap:6px 18px;font-size:13.5px;margin:0 0 22px}
+.rec .meta dt{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);padding-top:2px}.rec .meta dd{margin:0;color:var(--soft)}
+.itabs{display:grid;gap:6px}
+.itabs button{display:grid;grid-template-columns:3px 1fr auto;gap:14px;align-items:center;text-align:left;padding:14px 16px 14px 14px;border-radius:12px;border:1px solid transparent;background:none;cursor:pointer;transition:border-color .2s,background .2s}
+.itabs button[aria-selected=true]{border-color:var(--line2);background:var(--panel)}
+.itabs button i{align-self:stretch;border-radius:3px;opacity:.35;transition:opacity .2s}
+.itabs button[aria-selected=true] i{opacity:1}
 .itabs strong{display:block;font-weight:500;font-size:15.5px}
+.itabs strong code{font-family:var(--mono);font-size:14px}
 .itabs small{display:block;color:var(--muted);font-size:13.5px;line-height:1.4}
-.itabs em{font-style:normal;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
-.ishow{padding:clamp(22px,3vw,34px);display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;background:radial-gradient(500px 300px at 50% 0,#8b6cff10,transparent)}
+.itabs em{font-style:normal;font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap}
+.ishow{padding:clamp(20px,3vw,32px);display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center}
 .ishow .bwrap{width:min(100%,430px)}
-.icap{width:min(100%,430px);font-size:15.5px;line-height:1.5;color:var(--soft);min-height:6.5em}
-.icap strong{font-size:18px;margin-right:6px}
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;border-radius:99px;padding:2px 10px;margin-top:10px}
-.pill.ok{color:#6ee7b7;background:#34d39918;border:1px solid #34d39940}
-.pill.no{color:#ff8fa3;background:#fb5a7818;border:1px solid #fb5a7840}
+.icap{width:min(100%,430px);font-size:15.5px;line-height:1.5;color:var(--soft);min-height:7em}
+.icap>div{animation:rise .35s var(--ease) both}
+.icap strong{font-family:var(--mono);font-size:15px;margin-right:8px}
+.icap q{font-family:var(--serif);font-style:italic;font-size:18px;color:var(--ink)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:11px;letter-spacing:.03em;border-radius:99px;padding:3px 10px;margin-top:12px}
+.pill.ok{color:#7ee2b2;background:#3ecf8e14;border:1px solid #3ecf8e3a}
+.pill.no{color:var(--voss2);background:#ff5a3c14;border:1px solid #ff5a3c3a}
+.pill.mid{color:var(--soft);background:#ffffff08;border:1px solid var(--line2)}
 @media(max-width:860px){.insp{grid-template-columns:minmax(0,1fr)}.rec{border-right:0;border-bottom:1px solid var(--line)}}
-.real{margin-top:72px}
-.real .head{display:flex;justify-content:space-between;align-items:end;gap:16px;margin-bottom:16px;flex-wrap:wrap}
+.real{margin-top:64px}
+.real .head{display:flex;justify-content:space-between;align-items:end;gap:12px 16px;margin-bottom:16px;flex-wrap:wrap}
 .real .head p{color:var(--muted);font-size:15px;max-width:44ch}
-.strip{overflow-x:auto;max-width:100%;min-width:0;border:1px solid var(--line2);border-radius:18px;background:#000;padding:10px;scrollbar-color:#2a3144 transparent}
-.strip img{width:2200px;max-width:none;border-radius:10px}
+.strip{overflow-x:auto;max-width:100%;border:1px solid var(--line2);border-radius:16px;background:#000;padding:10px;scrollbar-color:#2a2a31 transparent}
+.strip img{width:2200px;max-width:none;border-radius:8px}
 
 /* scouting */
 .scout{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(40px,7vw,110px);align-items:center}
-.report{border:1px solid var(--line2);border-radius:22px;background:#0d1018;padding:clamp(22px,3.4vw,40px);box-shadow:0 50px 120px -50px #000;position:relative}
-.report header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:8px}
-.report header strong{font-weight:500;font-size:18px}
-.report header span{color:var(--dim);font-size:13.5px}
-.tend{display:grid;grid-template-columns:minmax(0,1fr) 120px;gap:20px;padding:20px 0;border-bottom:1px solid var(--line);align-items:center}
+.report{border:1px solid var(--line2);border-radius:20px;background:var(--bg2);padding:clamp(20px,3.2vw,36px);box-shadow:0 60px 120px -60px #000}
+.report header{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:4px}
+.report header strong{font-family:var(--display);font-weight:600;font-size:18px;letter-spacing:-.02em}
+.report header span{font-family:var(--mono);font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);border:1px solid var(--line2);border-radius:99px;padding:3px 10px;white-space:nowrap}
+.tend{display:grid;grid-template-columns:minmax(0,1fr) 116px;gap:20px;padding:20px 0;border-bottom:1px solid var(--line);align-items:center}
 .tend h3{font-size:17px;margin-bottom:6px}
 .tend p{color:var(--muted);font-size:15px;line-height:1.5}
-.tend .ev{display:block;margin-top:8px;font-size:13px;color:var(--dim)}
-.report .vline{margin-top:4px;padding-top:20px;font-family:var(--serif);font-style:italic;font-size:22px;line-height:1.3;color:var(--soft)}
+.tend .ev{display:block;margin-top:8px;font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+.vline{display:flex;gap:12px;align-items:flex-start}
+.vline .vm{margin-top:3px}
+.vline p{font-family:var(--serif);font-style:italic;font-size:22px;line-height:1.3;color:var(--ink)}
+.report .vline{padding-top:20px}
 @media(max-width:900px){.scout{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:480px){.tend{grid-template-columns:minmax(0,1fr) 92px;gap:14px}}
+@media(max-width:480px){.tend{grid-template-columns:minmax(0,1fr) 88px;gap:14px}}
 
 /* your move */
-.final{text-align:center;padding:clamp(100px,13vw,180px) 0 clamp(80px,10vw,140px);overflow:hidden}
-.final::before{content:"";position:absolute;left:50%;top:40%;width:1000px;height:600px;translate:-50% -50%;background:radial-gradient(closest-side,#8b6cff22,transparent);pointer-events:none}
-.final h2{font-size:clamp(46px,7.4vw,96px);letter-spacing:-.045em;position:relative}
-.final .lead{margin:22px auto 48px;position:relative}
-.setup{position:relative;max-width:560px;margin:0 auto;text-align:left;border:1px solid var(--line2);border-radius:24px;background:linear-gradient(180deg,#141826,#0c0f17);padding:clamp(20px,3.4vw,32px);box-shadow:0 60px 140px -50px #000,inset 0 1px 0 #ffffff0d}
-.setup .lb{font-size:14px;font-weight:500;color:var(--soft);margin:22px 0 10px}
-.setup .lb:first-child{margin-top:0}
-.opts{display:grid;gap:8px}
-.opts button{min-height:48px;border-radius:12px;border:1px solid var(--line2);background:#121624;cursor:pointer;font-weight:500;font-size:14.5px;padding:0 6px;transition:border-color .2s,box-shadow .2s,background .2s}
-.opts button[aria-pressed=true]{border-color:var(--violet);background:#8b6cff14;box-shadow:0 0 22px -6px #8b6cffaa}
-.desc{font-size:14px;color:var(--muted);margin-top:10px;min-height:1.5em}
+.final{padding:clamp(100px,12vw,170px) 0 clamp(80px,10vw,130px)}
+.final .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,520px);gap:48px clamp(40px,7vw,110px);align-items:center}
+.final h2{font-size:clamp(56px,8vw,112px);letter-spacing:-.045em;line-height:.92}
+.final .lead{margin-top:22px}
+.final .vline{margin-top:40px;max-width:26em}
+.final .vline p{color:var(--soft)}
+@media(max-width:900px){.final .wrap{grid-template-columns:minmax(0,1fr)}.final .vline{margin-top:28px}}
+.setup{border:1px solid var(--line2);border-radius:22px;background:var(--bg2);padding:clamp(18px,3vw,28px);box-shadow:0 70px 140px -60px #000,inset 0 1px 0 #ffffff0a}
+.setup .vs{border:1px solid var(--line);border-radius:14px;margin-bottom:6px;min-height:56px}
+.setup .lb{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:22px 0 10px}
+.opts{display:grid;gap:6px}
+.opts button{min-height:46px;border-radius:12px;border:1px solid var(--line2);background:none;cursor:pointer;font-weight:500;font-size:14.5px;padding:0 6px;color:var(--soft);transition:border-color .2s,background .2s,color .2s}
+.opts button[aria-pressed=true]{border-color:var(--ink);color:var(--ink);background:#ffffff0a}
+@media(hover:hover){.opts button:hover{border-color:#4a4a54}}
+.desc{font-size:13.5px;color:var(--muted);margin-top:10px;min-height:1.5em}
 .tog{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:22px;padding-top:20px;border-top:1px solid var(--line)}
 .tog strong{display:block;font-weight:500;font-size:15px}
 .tog small{color:var(--muted);font-size:13.5px}
-.sw{flex:none;width:52px;height:30px;border-radius:99px;border:0;background:#2a3144;position:relative;cursor:pointer;transition:background .2s}
-.sw::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .2s var(--ease)}
-.sw[aria-checked=true]{background:var(--violet)}
-.sw[aria-checked=true]::after{transform:translateX(22px)}
-.go{margin-top:26px;display:grid;gap:10px}
+.sw{flex:none;width:50px;height:30px;border-radius:99px;border:0;background:#2a2a31;position:relative;cursor:pointer;transition:background .2s}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .25s var(--ease)}
+.sw[aria-checked=true]{background:var(--you)}
+.sw[aria-checked=true]::after{transform:translateX(20px)}
+.go{margin-top:24px;display:grid;gap:10px}
 .go .btn{width:100%;min-height:54px;font-size:16.5px}
-.go p{text-align:center;font-size:13.5px;color:var(--dim)}
+.go p{text-align:center;font-size:13px;color:var(--dim)}
 
-footer{border-top:1px solid var(--line);padding:36px 0 calc(36px + env(safe-area-inset-bottom,0px));font-size:13.5px;color:var(--dim)}
+footer{border-top:1px solid var(--line);padding:32px 0 calc(32px + env(safe-area-inset-bottom,0px));font-size:13px;color:var(--dim)}
 footer .wrap{display:flex;justify-content:space-between;gap:16px 32px;flex-wrap:wrap;align-items:center}
 footer .fl{display:flex;gap:22px;flex-wrap:wrap}
-footer a{color:var(--muted);transition:color .2s}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+footer a{color:var(--muted);transition:color .2s;padding:10px 0}
+
+/* reveal on scroll */
+.rv{opacity:0;transform:translateY(18px);transition:opacity .8s var(--ease),transform .8s var(--ease)}
+.rv.in{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}.rv{opacity:1;transform:none}}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="arr" viewBox="0 0 20 20"><path d="M4 10h12m-5-5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="knight" viewBox="0 0 32 32"><path d="M9 27h15c0-6-1.5-10-4-13.5L22 9l-2.5-3.5L17 7.5 13 6l-4.5 5.5L7 16l3 1.5 4-3c1 1.2 1 3-.5 4.8C11 22 9.5 24 9 27z" fill="currentColor"/><circle cx="15.2" cy="10.4" r="1.1" fill="#8b6cff"/></symbol>
-  <symbol id="warn" viewBox="0 0 16 16"><path d="M8 1.5l7 12.5H1z" fill="currentColor"/><path d="M8 6v3.6M8 11.4v.1" stroke="#10131b" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="warn" viewBox="0 0 16 16"><path d="M8 1.5l7 12.5H1z" fill="currentColor"/><path d="M8 6v3.6M8 11.4v.1" stroke="#131317" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="play" viewBox="0 0 12 12"><path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/></symbol>
   <symbol id="pause" viewBox="0 0 12 12"><path d="M3 1.5h2.2v9H3zM6.8 1.5H9v9H6.8z" fill="currentColor"/></symbol>
   <symbol id="redo" viewBox="0 0 12 12"><path d="M10 6a4 4 0 11-1.2-2.85M10 1.5v2.5H7.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -286,30 +340,37 @@ footer a{color:var(--muted);transition:color .2s}
 <main id="top">
 <section class="hero">
   <div class="wrap">
-    <h1>Think better at the board, not after it.</h1>
-    <p class="lead">Play GM Dante Voss. He tells you his plan, warns you before you blunder, and checks every word with Stockfish before he says it.</p>
-    <div class="ctas">
-      <a class="btn pri" href="#play">Play Voss <svg><use href="#arr"/></svg></a>
-      <a class="btn ghost" href="#game">Watch a game</a>
+    <div class="top">
+      <h1>Think better at the board, not after it.</h1>
+      <div class="side">
+        <p class="lead">Play GM Dante Voss. He tells you his plan, warns you before you blunder, and checks every word with Stockfish before he says it.</p>
+        <div class="ctas">
+          <a class="btn pri" href="#play">Play Voss <svg><use href="#arr"/></svg></a>
+          <a class="btn ghost" href="#game">Watch a game</a>
+        </div>
+      </div>
     </div>
 
     <div class="demo" id="game">
       <div class="frame">
-        <div class="fbar"><i></i><i></i><i></i><span>Two Knights Defence · you play Black · first five moves</span>
-          <div class="ctl"><button id="pp" aria-label="Pause"><svg><use href="#pause"/></svg></button><button id="rs" aria-label="Restart"><svg><use href="#redo"/></svg>Restart</button></div>
+        <div class="vs">
+          <div class="side"><span class="ym">YOU</span><div><strong>You</strong><small>White</small></div></div>
+          <span class="x">vs</span>
+          <div class="side v"><span class="vm" aria-hidden="true">V</span><div><strong>GM Dante Voss</strong><small>Master · Trash talker</small></div></div>
+          <div class="ctl"><button id="pp" aria-label="Pause"><svg><use href="#pause"/></svg></button><button id="rs" aria-label="Restart"><svg><use href="#redo"/></svg><span>Restart</span></button></div>
         </div>
         <div class="app">
           <aside class="feed" aria-label="Voss's commentary">
-            <div class="who"><span class="av">DV</span><div><strong>GM Dante Voss</strong><small>Ex-elite GM · streamer</small></div><span class="live" id="st">Live</span></div>
+            <div class="hd"><span class="mono" style="color:var(--dim);font-size:11px">Voss, out loud</span><span class="live" id="st">Live</span></div>
             <div class="lines" id="lines" aria-live="polite"></div>
           </aside>
           <div class="center">
-            <div class="bwrap">
-              <div class="pl">Dante Voss <i></i></div>
-              <div id="b0"></div>
-              <div class="pl you">You <i></i></div>
-            </div>
             <div class="capt" id="capt" aria-live="polite"></div>
+            <div class="bwrap">
+              <div class="pl"><span class="vm" aria-hidden="true">V</span>Dante Voss <small>Black</small><em id="thk">Thinking</em></div>
+              <div id="b0"></div>
+              <div class="pl you"><span class="ym">YOU</span>You <small>White</small></div>
+            </div>
             <div class="moves" id="mlist" aria-label="Moves"></div>
           </div>
           <aside class="coach" aria-label="Coaching">
@@ -325,22 +386,22 @@ footer a{color:var(--muted);transition:color .2s}
 
 <section class="sec" id="voss">
   <div class="wrap voss">
-    <div>
-      <div class="kick">Meet your opponent</div>
-      <h2>A grandmaster with opinions.</h2>
-      <div class="portrait"><span class="av">DV</span><div><strong>Dante Voss</strong><small>Ex-elite GM · streamer · your problem now</small></div></div>
+    <div class="rv">
+      <div class="kick"><i></i>Meet your opponent</div>
+      <div class="name"><span class="vm" aria-hidden="true">V</span><h2>Dante Voss</h2></div>
+      <p class="bio">A grandmaster with opinions. Former elite tournament player, now streams and coaches. He wants to win this game, and he'll tell you why your move did or didn't work.</p>
       <ul class="traits">
-        <li>“I want to win this game, and I'll tell you so.”<span>Competitive. Losing a pawn annoys him.</span></li>
-        <li>“Good move. Genuinely. I didn't see it.”<span>Generous with real respect, and specific about why.</span></li>
-        <li>“I predicted Bc5. I was wrong.”<span>Honest. He notices out loud when his predictions fail.</span></li>
+        <li><q>I want to win this game, and I'll tell you so.</q><span>Competitive. Losing a pawn annoys him.</span></li>
+        <li><q>Good move. Genuinely. I didn't see it.</q><span>Generous with real respect, and specific about why.</span></li>
+        <li><q>I predicted Bc5. I was wrong.</q><span>Honest. He notices out loud when his predictions fail.</span></li>
       </ul>
     </div>
-    <div class="dial" aria-label="Trash-talk dial">
-      <div class="top"><h3>Choose how he talks to you</h3><span>After 4…Nxe4 5.Bxf7+</span></div>
+    <div class="dial rv" aria-label="Trash-talk dial">
+      <div class="top"><h3>Choose how he talks to you</h3><span>After 7.Bxd5+ Qxd5</span></div>
       <div class="seg" role="group" aria-label="Trash-talk level" id="tone"></div>
       <div class="row">
-        <div id="b1"></div>
-        <p class="quote" id="quote" aria-live="polite"></p>
+        <div class="bwrap" id="b1"></div>
+        <div class="quote" aria-live="polite"><span class="vm" aria-hidden="true">V</span><p id="quote"></p></div>
       </div>
       <div class="foot"><span>Same move, same analysis. Only the delivery changes.</span><span class="note">Lines written for this page in Voss's voice.</span></div>
     </div>
@@ -349,13 +410,13 @@ footer a{color:var(--muted);transition:color .2s}
 
 <section class="sec rule" id="inspector">
   <div class="wrap">
-    <div class="ihead">
-      <div><div class="kick">The Inspector</div><h2>He writes it down before you move.</h2></div>
+    <div class="ihead rv">
+      <div><div class="kick"><i></i>The Inspector</div><h2>He writes it down before you move.</h2></div>
       <p class="lead">Before your reply, Voss records why he played his move, the reply he fears and the one he hopes for. Stockfish checks each prediction. After the game, you see whether he was right.</p>
     </div>
-    <div class="insp">
+    <div class="insp rv">
       <div class="rec">
-        <dl class="meta"><dt>Recorded</dt><dd>before your reply</dd><dt>After</dt><dd>3…Nf6, when he played 4.Ng5</dd></dl>
+        <dl class="meta"><dt>Recorded</dt><dd>before your reply</dd><dt>After</dt><dd>5…Nxd5, his move</dd></dl>
         <div class="itabs" role="tablist" aria-label="Recorded predictions" id="itabs"></div>
       </div>
       <div class="ishow">
@@ -363,7 +424,7 @@ footer a{color:var(--muted);transition:color .2s}
         <div class="icap" id="icap" aria-live="polite"></div>
       </div>
     </div>
-    <div class="real">
+    <div class="real rv">
       <div class="head"><h3>The same idea, from the app</h3><p>Real Inspector boards from a test game. Arrows stay visible, so it reads the same on a phone.</p></div>
       <div class="strip" tabindex="0" aria-label="Real Inspector boards, scroll sideways"><img src="img/boards.webp" width="2200" height="403" loading="lazy" alt="Seven annotated Inspector boards from the app: why Nc6, the feared Bc4, the hoped Qh5, likely moves, your move graded against the engine, your follow-up and his best reply"></div>
     </div>
@@ -372,31 +433,39 @@ footer a{color:var(--muted);transition:color .2s}
 
 <section class="sec rule" id="scouting">
   <div class="wrap scout">
-    <div>
-      <div class="kick">Scouting report</div>
+    <div class="rv">
+      <div class="kick"><i></i>Scouting report</div>
       <h2>After a few games, he knows you.</h2>
       <p class="lead" style="margin-top:24px">Voss keeps a report on your habits, built from your own games and citing the positions it comes from. Then he plays into it.</p>
     </div>
-    <article class="report" aria-label="Sample scouting report">
+    <article class="report rv" aria-label="Sample scouting report">
       <header><strong>Scouting report</strong><span>Sample · 6 games</span></header>
       <div class="tend">
-        <div><h3>Grabs pawns before checking checks</h3><p>Takes material the first time it's offered, even when a check against your king comes first.</p><span class="ev">Game 6 · 4…Nxe4, answered by 5.Bxf7+</span></div>
+        <div><h3>Takes with check before checking</h3><p>Grabs material when it comes with check, even when the recapture costs more than it wins.</p><span class="ev">Game 6 · 7.Bxd5+, answered by Qxd5</span></div>
         <div id="s1"></div>
       </div>
       <div class="tend">
-        <div><h3>Knows the main lines</h3><p>Plays 4…d5 against Ng5 and 5…Na5 after exd5. Booked up in the Two Knights.</p><span class="ev">Games 2 and 4 · 5…Na5</span></div>
+        <div><h3>Not afraid to sacrifice</h3><p>Found 6.Nxf7 when Voss recaptured on d5 with the knight. Knows the Fried Liver.</p><span class="ev">Games 2 and 4 · 6.Nxf7</span></div>
         <div id="s2"></div>
       </div>
-      <p class="vline">“You know the theory. You don't trust it when a pawn's hanging. So I'll keep hanging pawns.”</p>
+      <div class="vline"><span class="vm" aria-hidden="true">V</span><p>“You'll give me a knight for my king. You won't give a check a second look. Noted.”</p></div>
     </article>
   </div>
 </section>
 
 <section class="final rule" id="play">
   <div class="wrap">
-    <h2>Your move.</h2>
-    <p class="lead">Set up your first game. You'll land in the app with these choices made.</p>
-    <div class="setup">
+    <div class="rv">
+      <h2>Your move.</h2>
+      <p class="lead">Set up your first game. You'll land in the app with these choices made.</p>
+      <div class="vline"><span class="vm" aria-hidden="true">V</span><p id="dare"></p></div>
+    </div>
+    <div class="setup rv">
+      <div class="vs">
+        <div class="side"><span class="ym">YOU</span><div><strong>You</strong><small id="vsSide">White</small></div></div>
+        <span class="x">vs</span>
+        <div class="side v"><span class="vm" aria-hidden="true">V</span><div><strong>GM Dante Voss</strong><small id="vsLvl">GM · Trash talker</small></div></div>
+      </div>
       <div class="lb">Play as</div>
       <div class="opts" id="side" style="grid-template-columns:repeat(3,minmax(0,1fr))"></div>
       <div class="lb">Voss plays like</div>
@@ -422,23 +491,24 @@ footer a{color:var(--muted);transition:color .2s}
 <script>
 {
 const $ = s => document.querySelector(s);
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const COL = {red:'#f0607e', yellow:'#e2c046', green:'#3ccf8e', blue:'#5bb8f0'};
+const COL = {red: '#ff5a3c', yellow: '#f2c94c', green: '#2fbf7f', blue: '#4f8dff', violet: '#8b6cff'};
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
-const AFTER_BXF7 = 'r1bqkb1r/pppp1Bpp/2n5/4p1N1/4n3/8/PPPP1PPP/RNBQK2R';
+/* Positions checked with Stockfish 19, depth 22 */
+const AFTER_NXD5 = 'r1bqkb1r/ppp2ppp/2n5/3np1N1/2B5/8/PPPP1PPP/RNBQK2R';   // 5…Nxd5: Nxf7 +1.0 (top), O-O −0.3
+const AFTER_QXD5 = 'r1b2b1r/ppp2kpp/2n5/3qp3/8/8/PPPP1PPP/RNBQK2R';       // 6.Nxf7 Kxf7 7.Bxd5+ Qxd5: Black about +6
 const TONES = [
-  {n: 'Coach', line: 'I see why you took it. A pawn is a pawn. But f7 is only guarded by your king, and Bxf7+ comes first. Before you grab, ask what checks I have.'},
-  {n: 'Friendly rival', line: 'A free pawn, with my knight on g5? Bxf7+, and your king takes the stairs to e7. Check my checks next time.'},
-  {n: 'Trash talker', line: 'Thank you. I was hoping you\'d take that. Bxf7+, your king goes to e7, and it isn\'t castling this game.'},
-  {n: 'Ruthless', line: 'You took a pawn and handed me your king. Bxf7+, Ke7 is forced, and your rook on h8 just watches. Checks first. Always.'}
+  {n: 'Coach', line: 'You did the hard part. Nxf7 was right, and Qf3+ was waiting. But Bxd5+ trades off the bishop that was hunting my king, and Qxd5 leaves you a piece down. Checks are tempting. Look at what comes back.'},
+  {n: 'Friendly rival', line: 'Brave sacrifice, wrong check. Qxd5, and now I\'m a piece up with my queen in the middle. Qf3+ was right there.'},
+  {n: 'Trash talker', line: 'You gave me a knight to get at my king, then traded off the bishop that was doing it. Qxd5. I\'ll keep the piece, thanks.'},
+  {n: 'Ruthless', line: 'Nxf7 was the brave part. Bxd5+ was the part where you handed the attack back. Qxd5, I\'m a full piece up, and your queen never left d1.'}
 ];
 let tone = 2;
 
 /* ---------- board ---------- */
 class Board {
   constructor(el, {flip = false, fen = START, label = 'Chess board', coords = true} = {}) {
-    this.flip = flip; this.at = {};
-    el.innerHTML = `<div class="bd" role="img" aria-label="${label}"><div class="hl" style="opacity:0"></div><div class="hl b" style="opacity:0"></div><svg viewBox="0 0 8 8"></svg></div>`;
+    this.flip = flip; this.at = {}; this.g = null;
+    el.innerHTML = `<div class="bd" role="img" aria-label="${label}"><div class="hl" style="opacity:0"></div><div class="hl" style="opacity:0"></div><svg viewBox="0 0 8 8"></svg></div>`;
     this.bd = el.firstChild; this.svg = this.bd.querySelector('svg'); this.hls = this.bd.querySelectorAll('.hl');
     if (coords) this.coords();
     this.set(fen);
@@ -446,17 +516,18 @@ class Board {
   xy(sq) { const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1; return this.flip ? [7 - f, r] : [f, 7 - r]; }
   place(n, sq) { const [c, r] = this.xy(sq); n.style.left = c * 12.5 + '%'; n.style.top = r * 12.5 + '%'; }
   coords() {
-    const files = 'abcdefgh', col = k => k % 2 ? '#c3c9dc' : '#6a7792';
+    const files = 'abcdefgh', onLight = '#56617a', onDark = '#e3e7ef';
     for (let k = 0; k < 8; k++) {
+      // bottom row: file k sits on a dark square when k is even; left column: row k from the top is light when k is even
       const a = document.createElement('span'); a.className = 'coord'; a.textContent = this.flip ? files[7 - k] : files[k];
-      a.style.cssText = `left:calc(${(k + 1) * 12.5}% - 9px);bottom:3px;color:${col(k)}`;
+      a.style.cssText = `left:calc(${(k + 1) * 12.5}% - 9px);bottom:3px;color:${k % 2 ? onLight : onDark}`;
       const b = document.createElement('span'); b.className = 'coord'; b.textContent = this.flip ? k + 1 : 8 - k;
-      b.style.cssText = `left:3px;top:calc(${k * 12.5}% + 3px);color:${col(k + 1)}`;
+      b.style.cssText = `left:3px;top:calc(${k * 12.5}% + 3px);color:${k % 2 ? onDark : onLight}`;
       this.bd.append(a, b);
     }
   }
   set(fen) {
-    Object.values(this.at).forEach(n => n.remove()); this.at = {};
+    Object.values(this.at).forEach(n => n.remove()); this.at = {}; this.g = null;
     fen.split(' ')[0].split('/').forEach((row, ri) => { let f = 0; for (const ch of row) {
       if (/\d/.test(ch)) { f += +ch; continue; }
       const sq = 'abcdefgh'[f] + (8 - ri), n = document.createElement('div');
@@ -465,87 +536,95 @@ class Board {
     this.last(); this.shapes();
   }
   move(from, to) {
+    this.unghost();
     const n = this.at[from]; if (!n) return;
     const cap = this.at[to];
     if (cap) { cap.classList.add('gone'); setTimeout(() => cap.remove(), 320); }
-    this.place(n, to); this.at[to] = n; delete this.at[from]; n.classList.remove('ghost');
+    this.place(n, to); this.at[to] = n; delete this.at[from];
     this.last(from, to);
   }
+  ghost(from, to) { const n = this.at[from]; if (!n) return; this.at[to]?.classList.add('under'); this.place(n, to); n.classList.add('ghost'); this.g = [from, to]; }
+  unghost() { if (!this.g) return; const [from, to] = this.g; this.g = null; this.at[to]?.classList.remove('under'); const n = this.at[from]; if (n) { this.place(n, from); n.classList.remove('ghost'); } }
   last(a, b) { [a, b].forEach((sq, k) => { const h = this.hls[k]; if (sq) { this.place(h, sq); h.style.opacity = ''; } else h.style.opacity = 0; }); }
   shapes({arrows = [], rings = []} = {}) {
     const c = sq => this.xy(sq).map(v => v + .5);
-    this.svg.innerHTML = rings.map(([sq, col]) => { const [x, y] = c(sq); return `<circle class="ring" cx="${x}" cy="${y}" r=".43" stroke="${COL[col || 'yellow']}"/>`; }).join('') +
-      arrows.map(([a, b, col]) => {
+    this.svg.innerHTML = rings.map(([sq, col]) => { const [x, y] = c(sq); return `<circle class="ring" cx="${x}" cy="${y}" r=".44" stroke="${COL[col || 'yellow']}"/>`; }).join('') +
+      arrows.map(([a, b, col], i) => {
         const [x1, y1] = c(a), [x2, y2] = c(b), L = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / L, uy = (y2 - y1) / L;
-        const ex = x2 - ux * .4, ey = y2 - uy * .4, hx = x2 - ux * .06, hy = y2 - uy * .06, w = .25;
-        return `<g class="arw" opacity=".88"><line x1="${x1 + ux * .18}" y1="${y1 + uy * .18}" x2="${ex}" y2="${ey}" stroke="${COL[col]}" stroke-width=".19" stroke-linecap="round" pathLength="1"/><polygon points="${hx},${hy} ${ex - uy * w},${ey + ux * w} ${ex + uy * w},${ey - ux * w}" fill="${COL[col]}"/></g>`;
+        const ex = x2 - ux * .36, ey = y2 - uy * .36, hx = x2 - ux * .05, hy = y2 - uy * .05, w = .22, d = i * .12;
+        return `<g class="arw" opacity=".9"><line style="animation-delay:${d}s" x1="${x1 + ux * .2}" y1="${y1 + uy * .2}" x2="${ex}" y2="${ey}" stroke="${COL[col]}" stroke-width=".16" stroke-linecap="round" pathLength="1"/><polygon style="animation-delay:${d + .38}s" points="${hx},${hy} ${ex - uy * w},${ey + ux * w} ${ex + uy * w},${ey - ux * w}" fill="${COL[col]}"/></g>`;
       }).join('');
   }
   badge(t) { this.bd.querySelector('.badge')?.remove(); if (t) { const s = document.createElement('span'); s.className = 'badge'; s.textContent = t; this.bd.append(s); } }
 }
 
-/* ---------- the game demo ---------- */
-const b0 = new Board($('#b0'), {flip: true, label: 'Game board, you play Black'});
-const lines = $('#lines'), capt = $('#capt'), coach = $('#coach'), mlist = $('#mlist'), st = $('#st');
+/* ---------- the game demo: you are White, Voss plays Black at Master level ---------- */
+const b0 = new Board($('#b0'), {label: 'Game board, you play White'});
+const lines = $('#lines'), capt = $('#capt'), coach = $('#coach'), mlist = $('#mlist'), st = $('#st'), thk = $('#thk');
 const card = html => { coach.innerHTML = html; };
-const thinking = (t = 'Voss is thinking…') => { card(`<div class="card"><p class="status">${t}</p></div>`); st.textContent = 'Thinking'; st.classList.add('think'); };
-const yours = (t = 'Your move') => { st.textContent = 'Live'; st.classList.remove('think'); card(`<div class="card"><p class="status you">${t}</p></div>`); };
-const live = () => { st.textContent = 'Live'; st.classList.remove('think'); };
+const setThink = on => { st.textContent = on ? 'Thinking' : 'Live'; st.classList.toggle('think', on); thk.classList.toggle('on', on); };
+const thinking = (t = 'Voss is thinking…') => { setThink(true); card(`<div class="card"><p class="status">${t}</p></div>`); };
+const yours = (t = 'Your move') => { setThink(false); card(`<div class="card"><p class="status you">${t}</p></div>`); };
 const CHK = '<span class="chk"><i></i>Safety check</span>';
-const turnCard = rows => { live(); card(`<div class="card"><div class="cap">YOUR TURN${CHK}</div><ul>${rows.map(([c, h]) => `<li><span>${c === 'x' ? '<svg width="13" height="13" viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12" stroke="#fb5a78" stroke-width="1.6"/></svg>' : `<span class="dot" style="background:${c}"></span>`}</span><span>${h}</span></li>`).join('')}</ul></div>`); };
-const fbCard = (m, cls, t) => card(`<div class="card"><div class="cap">YOUR MOVE ${m}${CHK}</div><p class="fbk ${cls}">${t}</p></div>`);
+const turnCard = rows => { setThink(false); card(`<div class="card"><div class="cap">YOUR TURN${CHK}</div><ul>${rows.map(([c, h]) => `<li><i style="background:${c}"></i><span>${h}</span></li>`).join('')}</ul></div>`); };
+const fbCard = (m, cls, grade, t) => card(`<div class="card"><div class="cap">YOUR MOVE · ${m}${CHK}</div><span class="grade ${cls}">${grade}</span><p class="fbk ${cls}">${t}</p></div>`);
 const say = (m, t) => {
+  lines.querySelectorAll('.ln:not(.me)').forEach(e => e.classList.add('old'));
   const d = document.createElement('div'); d.className = 'ln'; d.innerHTML = `<div class="mv">${m}</div><p>${t}</p>`; lines.append(d); lines.scrollTop = lines.scrollHeight;
-  capt.innerHTML = `<small>Voss · ${m}</small><p>${t}</p>`;
+  capt.innerHTML = `<div class="in"><span class="vm" aria-hidden="true">V</span><div><small>Voss · ${m}</small><p>${t}</p></div></div>`;
 };
 const ask = t => {
   const d = document.createElement('div'); d.className = 'ln me'; d.innerHTML = `<p>${t}</p>`; lines.append(d); lines.scrollTop = lines.scrollHeight;
-  capt.innerHTML = `<small>You asked</small><p style="font-family:Inter;font-style:normal;font-size:16px">${t}</p>`;
+  capt.innerHTML = `<div class="in me"><span class="ym">YOU</span><div><small>You asked</small><p>${t}</p></div></div>`;
 };
 let ml = [];
 const drawMoves = () => { mlist.innerHTML = ml.map((m, k) => (k % 2 === 0 ? `<b>${k / 2 + 1}.</b>` : '') + `<span class="${k === ml.length - 1 ? 'last' : ''}">${m}</span>`).join(''); };
 const mv = (uci, san) => { b0.move(uci.slice(0, 2), uci.slice(2, 4)); ml.push(san); drawMoves(); };
-const unghost = () => { b0.at.e4?.classList.remove('under'); const n = b0.at.f6; if (n) { b0.place(n, 'f6'); n.classList.remove('ghost'); } };
 
 const S = (t, f) => ({t, f});
 const opening = [
-  S(800, () => thinking()),
-  S(1300, () => { mv('e2e4', 'e4'); say('1.e4', 'e4. Let\'s not waste each other\'s time.'); yours(); }),
-  S(1000, () => { mv('e7e5', 'e5'); thinking(); }),
-  S(1100, () => { mv('g1f3', 'Nf3'); yours(); }),
-  S(1000, () => { mv('b8c6', 'Nc6'); thinking(); }),
-  S(1500, () => { mv('f1c4', 'Bc4'); say('3.Bc4', 'Bishop to c4. You know exactly where it\'s looking.');
-    turnCard([['#8a93a8', 'No direct threat: you have a free move.'], ['var(--warn)', '<b>His plan:</b> Ng5, and pressure on f7.'], ['var(--good)', '<b>He\'s afraid of</b> <strong>Bc5</strong>.']]);
-    b0.shapes({arrows: [['f3', 'g5', 'yellow'], ['f8', 'c5', 'green']], rings: [['f7']]}); }),
-  S(4400, () => { b0.shapes(); mv('g8f6', 'Nf6'); fbCard('3…NF6', 'good', 'Good. You hit e4 straight away.'); }),
-  S(1700, () => thinking()),
-  S(1500, () => { mv('f3g5', 'Ng5'); say('4.Ng5', 'Straight at f7. Let\'s find out if you know this one.');
-    turnCard([['x', '<b>Threat:</b> Nxf7, forking your queen and rook.'], ['var(--warn)', '<b>His plan:</b> knight and bishop together on f7.'], ['var(--good)', '<b>He\'s afraid of</b> <strong>d5</strong>.']]);
-    b0.shapes({arrows: [['g5', 'f7', 'red'], ['c4', 'f7', 'red'], ['d7', 'd5', 'green']], rings: [['d8', 'red'], ['h8', 'red']]}); }),
-  S(4800, () => { b0.shapes(); const n = b0.at.f6; b0.at.e4?.classList.add('under'); b0.place(n, 'e4'); n.classList.add('ghost');
-    card(`<div class="card"><div class="cap">SAFETY CHECK</div><p class="warn"><svg><use href="#warn"/></svg>Careful: Nxe4 gives him a strong answer.</p><p class="ans">His answer: <strong>Bxf7+</strong></p><div class="acts wait"><button class="tb" data-c="back">Take back</button><button data-c="play">Play it anyway</button></div></div>`);
-    b0.shapes({arrows: [['c4', 'f7', 'red']], rings: [['e8', 'red']]}); return 'choice'; })
+  S(500, () => yours()),
+  S(700, () => { mv('e2e4', 'e4'); thinking(); }),
+  S(1300, () => { mv('e7e5', 'e5'); say('1…e5', 'e5. Classical. I like you already.'); yours(); }),
+  S(700, () => { mv('g1f3', 'Nf3'); thinking(); }),
+  S(700, () => { mv('b8c6', 'Nc6'); yours(); }),
+  S(700, () => { mv('f1c4', 'Bc4'); thinking(); }),
+  S(1500, () => { mv('g8f6', 'Nf6'); say('3…Nf6', 'Two Knights. Let\'s see if you\'re brave.'); yours(); }),
+  S(1300, () => { mv('f3g5', 'Ng5'); fbCard('4.NG5', 'good', 'GOOD', 'Sharp and sound. Knight and bishop both aim at f7.'); b0.shapes({arrows: [['g5', 'f7', 'violet'], ['c4', 'f7', 'violet']]}); }),
+  S(2200, () => { b0.shapes(); thinking(); }),
+  S(1000, () => { mv('d7d5', 'd5'); say('4…d5', 'd5. I know this one too.'); yours(); }),
+  S(1100, () => { mv('e4d5', 'exd5'); fbCard('5.EXD5', 'good', 'BEST', 'The only move that keeps it level.'); }),
+  S(1500, () => thinking()),
+  S(1300, () => { mv('f6d5', 'Nxd5'); say('5…Nxd5', 'Nxd5. Natural. Come on then.'); }),
+  S(1700, () => { turnCard([[COL.red, '<b>His threat:</b> Qxg5. Your knight on g5 is loose.'], [COL.yellow, '<b>His plan:</b> trade off your attackers and keep the centre.'], [COL.green, '<b>He\'s afraid of</b> <strong>Nxf7</strong>, a knight sacrifice.']]);
+    b0.shapes({arrows: [['d8', 'g5', 'red'], ['g5', 'f7', 'green']], rings: [['g5', 'red']]}); }),
+  S(5600, () => { b0.shapes(); mv('g5f7', 'Nxf7'); fbCard('6.NXF7', 'good', 'BEST', 'That\'s the move he was afraid of. You gave up a knight to drag his king out.'); }),
+  S(2300, () => { say('6.Nxf7', 'You\'d really give me a knight? Fine.'); thinking(); }),
+  S(1300, () => { mv('e8f7', 'Kxf7'); say('6…Kxf7', 'Kxf7. Your move, hero.'); }),
+  S(1500, () => { turnCard([[COL.yellow, '<b>His plan:</b> keep the extra knight and walk his king home.'], [COL.green, '<b>He\'s afraid of</b> <strong>Qf3+</strong>, check on the king and the knight on d5.']]);
+    b0.shapes({arrows: [['d1', 'f3', 'green']], rings: [['f7', 'red'], ['d5', 'yellow']]}); }),
+  S(4600, () => { b0.shapes(); b0.ghost('c4', 'd5');
+    card(`<div class="card"><div class="cap alert">SAFETY CHECK</div><p class="warn"><svg><use href="#warn"/></svg>Careful: Bxd5+ gives him a strong answer.</p><p class="ans">His answer: <strong>Qxd5</strong></p><div class="acts wait"><button class="tb" data-c="back">Take back</button><button data-c="play">Play it anyway</button></div><div class="timer" aria-hidden="true"><i></i></div></div>`);
+    b0.shapes({arrows: [['d8', 'd5', 'red']]}); return 'choice'; })
 ];
 const backLine = [
-  S(1000, () => { unghost(); b0.shapes(); b0.last('f3', 'g5'); ask('Why not Nxe4? It\'s a free pawn.'); thinking('Voss is answering…'); }),
-  S(2000, () => { say('Answer', 'Because Bxf7+ comes first. Your king has to walk to e7, and it never castles. Before you grab, ask what checks I have.'); b0.shapes({arrows: [['c4', 'f7', 'red']]}); yours(); }),
-  S(5200, () => { b0.shapes(); mv('d7d5', 'd5'); fbCard('4…D5', 'good', 'Good. That\'s the move he was afraid of.'); }),
-  S(1800, () => { say('4…d5', 'There it is. Somebody\'s read a book.'); thinking(); }),
-  S(1500, () => { mv('e4d5', 'exd5'); say('5.exd5', 'exd5. Anything else and I\'m the one who\'s worse.');
-    turnCard([['x', '<b>Threat:</b> dxc6, winning your knight.'], ['var(--warn)', '<b>His plan:</b> hold the d5 pawn and keep f7 under fire.'], ['var(--good)', '<b>He\'s afraid of</b> <strong>Na5</strong>.']]);
-    b0.shapes({arrows: [['d5', 'c6', 'red'], ['c6', 'a5', 'green']]}); }),
-  S(4600, () => { b0.shapes(); mv('c6a5', 'Na5'); fbCard('5…NA5', 'good', 'Good. The main line: your knight is safe and hits his bishop.'); b0.shapes({arrows: [['a5', 'c4', 'blue']]}); }),
-  S(1800, () => say('5…Na5', 'Book move. Fine. Now it\'s a real game.')),
-  S(2800, () => end('Five moves in, and you didn\'t take the bait. Now play the rest.'))
+  S(1000, () => { b0.unghost(); b0.shapes(); b0.last('e8', 'f7'); ask('Why not Bxd5+? It\'s check.'); thinking('Voss is answering…'); }),
+  S(2000, () => { say('Answer', 'Because Qxd5 takes back, and then you\'ve spent two pieces on one. Check with the queen instead: Qf3+ hits my king and the knight on d5 at once.'); b0.shapes({arrows: [['d8', 'd5', 'red'], ['d1', 'f3', 'green']]}); yours(); }),
+  S(5600, () => { b0.shapes(); mv('d1f3', 'Qf3+'); fbCard('7.QF3+', 'good', 'BEST', 'The move he was afraid of. His king has to come forward.'); }),
+  S(2000, () => thinking()),
+  S(1400, () => { mv('f7e6', 'Ke6'); say('7…Ke6', 'Ke6. The only good square. I hate this.'); yours(); }),
+  S(1800, () => { mv('b1c3', 'Nc3'); fbCard('8.NC3', 'good', 'BEST', 'The knight on d5 is pinned to his king, and now you hit it a third time.'); b0.shapes({arrows: [['c3', 'd5', 'violet'], ['f3', 'd5', 'violet'], ['c4', 'd5', 'violet']], rings: [['e6', 'red']]}); }),
+  S(2600, () => say('8.Nc3', 'Fried Liver. You\'ve done your homework.')),
+  S(2600, () => end('A piece down and his king on e6. That\'s the game you want. Now play the rest.'))
 ];
 const playLine = [
-  S(800, () => { unghost(); b0.shapes(); mv('f6e4', 'Nxe4'); thinking(); }),
-  S(1300, () => { mv('c4f7', 'Bxf7+'); b0.shapes({rings: [['e8', 'red']]}); say('5.Bxf7+', TONES[tone].line); yours('Your move. There\'s only one.'); }),
-  S(2200, () => { mv('e8e7', 'Ke7'); b0.shapes(); fbCard('4…NXE4', 'bad', 'Blunder. That gave him Bxf7+, and your king can\'t castle now.'); b0.badge('Blunder'); }),
+  S(800, () => { b0.shapes(); mv('c4d5', 'Bxd5+'); thinking(); }),
+  S(1500, () => { mv('d8d5', 'Qxd5'); say('7…Qxd5', TONES[tone].line); }),
+  S(2400, () => { fbCard('7.BXD5+', 'bad', 'BLUNDER', 'That traded off your best attacker. You\'re a piece down for nothing.'); b0.badge('Blunder'); }),
   S(3400, () => { b0.badge(); end('That one hurt. Rematch?'); })
 ];
 let seq = opening, idx = 0, timer = null, paused = false, waiting = false, started = false, autoPick = null;
-function end(t) { live(); card(`<div class="card endc"><p>${t}</p><a class="btn pri" href="#play">Play Voss <svg><use href="#arr"/></svg></a><button class="again" data-c="again">Watch again</button></div>`); seq = []; }
+function end(t) { setThink(false); card(`<div class="card endc"><span class="vm" aria-hidden="true">V</span><p>${t}</p><a class="btn pri" href="#play">Play Voss <svg><use href="#arr"/></svg></a><button class="again" data-c="again">Watch again</button></div>`); seq = []; }
 function step() {
   clearTimeout(timer); if (paused || waiting || idx >= seq.length) return;
   const s = seq[idx++];
@@ -559,7 +638,7 @@ function choose(c) {
 function restart() {
   clearTimeout(timer); clearTimeout(autoPick); waiting = false; paused = false; setPP();
   b0.set(START); b0.badge(); lines.innerHTML = ''; capt.innerHTML = ''; ml = []; drawMoves(); seq = opening; idx = 0;
-  yours('Starting position'); timer = setTimeout(step, 600);
+  yours('Starting position'); timer = setTimeout(step, 500);
 }
 const setPP = () => { $('#pp').innerHTML = `<svg><use href="#${paused ? 'play' : 'pause'}"/></svg>`; $('#pp').setAttribute('aria-label', paused ? 'Play' : 'Pause'); };
 $('#pp').onclick = () => { paused = !paused; setPP(); if (paused) clearTimeout(timer); else step(); };
@@ -568,53 +647,54 @@ coach.addEventListener('click', e => { const b = e.target.closest('[data-c]'); i
 const gameObs = new IntersectionObserver(es => es.forEach(e => {
   if (e.isIntersecting && !started) { started = true; restart(); }
   else if (!e.isIntersecting) clearTimeout(timer);
-  else if (!paused && !waiting && idx < seq.length) timer = setTimeout(step, 600);
-}), {threshold: .3});
+  else if (!paused && !waiting && idx < seq.length) timer = setTimeout(step, 500);
+}), {threshold: .25});
 gameObs.observe($('#game'));
 yours('Starting position');
 
 /* ---------- tone dial ---------- */
-const b1 = new Board($('#b1'), {flip: true, fen: AFTER_BXF7, label: 'After 4…Nxe4 5.Bxf7+'});
-b1.last('c4', 'f7'); b1.shapes({rings: [['e8', 'red']]});
+const b1 = new Board($('#b1'), {fen: AFTER_QXD5, label: 'After 6.Nxf7 Kxf7 7.Bxd5+ Qxd5'});
+b1.last('d8', 'd5'); b1.shapes({rings: [['d5', 'red']]});
 const drawTone = () => {
-  $('#tone').innerHTML = TONES.map((t, k) => `<button aria-pressed="${k === tone}" data-k="${k}">${t.n}</button>`).join('');
-  $('#quote').innerHTML = `<span>“${TONES[tone].line}”</span>`;
+  $('#tone').innerHTML = '<span class="thumb" aria-hidden="true"></span>' + TONES.map((t, k) => `<button aria-pressed="${k === tone}" data-k="${k}">${t.n}</button>`).join('');
+  $('#tone .thumb').style.transform = `translateX(calc(${tone} * (100% + 2px)))`;
+  const q = $('#quote'); q.textContent = `“${TONES[tone].line}”`; q.style.animation = 'none'; void q.offsetWidth; q.style.animation = '';
 };
 $('#tone').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { tone = +b.dataset.k; talk = tone; drawTone(); drawSetup(); } });
 
 /* ---------- inspector ---------- */
-const IFEN = 'r1bqkb1r/pppp1ppp/2n2n2/4p1N1/2B1P3/8/PPPP1PPP/RNBQK2R';
-const b2 = new Board($('#b2'), {flip: true, fen: IFEN, label: 'After 4.Ng5'});
+const b2 = new Board($('#b2'), {fen: AFTER_NXD5, label: 'After 5…Nxd5'});
 const ITABS = [
-  {h: 'Why Ng5', s: 'His reason, in his words', ev: '', c: '#7a63dd', arrows: [['g5', 'f7', 'blue'], ['c4', 'f7', 'blue']], rings: [['f7']],
-   cap: '<strong>Ng5</strong>Knight and bishop both hit f7, and only your king defends it. “d3 is a shade more solid. I want a fight.”', pill: ['ok', 'Engine: about equal either way']},
-  {h: 'Afraid of 4…d5', s: 'The reply that worries him most', ev: '+0.1', c: COL.red, arrows: [['d7', 'd5', 'red']], rings: [['c4'], ['e4']],
-   cap: '<strong style="color:#ff8fa3">d5</strong>Blocks the bishop and hits e4. “If you know this, my knight trip cost me time.”', pill: ['ok', 'Verified: Stockfish\'s top move here']},
-  {h: 'Hoping for 4…Nxe4', s: 'The natural move he wants you to play', ev: '+3.1', c: COL.green, arrows: [['f6', 'e4', 'green'], ['c4', 'f7', 'red']], rings: [['e8', 'red']],
-   cap: '<strong style="color:#6ee7b7">Nxe4</strong>Grabs a pawn, but Bxf7+ comes first and your king walks to e7. “Please take it.”', pill: ['no', 'Verified: a real mistake, about three pawns']},
-  {h: 'You played 4…d5', s: 'Graded against what he wrote', ev: 'Best', c: COL.yellow, arrows: [], rings: [['e4'], ['c4']], you: true,
-   cap: '<strong style="color:#facc15">d5</strong>The move he feared. “Fine. You\'ve done your homework.”', pill: ['ok', 'Matched Stockfish\'s choice']}
+  {h: 'Why <code>Nxd5</code>', s: 'His reason, in his words', ev: '', c: COL.violet, arrows: [['f6', 'd5', 'violet']], rings: [['g5', 'red']],
+   cap: '<strong>Nxd5</strong><q>Natural recapture. The book move is Na5. I\'m betting you won\'t give up a knight.</q>', pill: ['mid', 'Engine prefers Na5. He doesn\'t claim otherwise']},
+  {h: 'Afraid of <code>6.Nxf7</code>', s: 'The reply that worries him most', ev: '+1.0', c: COL.red, arrows: [['g5', 'f7', 'red'], ['c4', 'f7', 'red']], rings: [['e8', 'red']],
+   cap: '<strong style="color:var(--voss2)">Nxf7</strong>A knight for his f-pawn, and his king has to come out. <q>If you see this, I\'m in trouble.</q>', pill: ['ok', 'Verified: Stockfish\'s top move here']},
+  {h: 'Hoping for <code>6.O-O</code>', s: 'The natural move he wants you to play', ev: '−0.3', c: COL.green, arrows: [['e1', 'g1', 'green'], ['d8', 'g5', 'red']], rings: [['g5', 'red']],
+   cap: '<strong style="color:#7ee2b2">O-O</strong>Castling looks safe, but it leaves the knight on g5 hanging to Qxg5. <q>Please castle.</q>', pill: ['no', 'Verified: a real mistake, about 1.3 pawns']},
+  {h: 'You played <code>6.Nxf7</code>', s: 'Graded against what he wrote', ev: 'Best', c: COL.yellow, arrows: [], rings: [['f7', 'yellow']], you: true,
+   cap: '<strong style="color:var(--warn)">Nxf7</strong>The move he feared. <q>Fine. You\'ve done your homework.</q>', pill: ['ok', 'Matched Stockfish\'s choice']}
 ];
 let it = 0;
 $('#itabs').innerHTML = ITABS.map((t, k) => `<button role="tab" id="it${k}" aria-selected="${k === 0}" tabindex="${k ? -1 : 0}"><i style="background:${t.c}"></i><span><strong>${t.h}</strong><small>${t.s}</small></span><em>${t.ev}</em></button>`).join('');
 const showI = k => {
   it = k; ITABS.forEach((_, j) => { const b = $('#it' + j); b.setAttribute('aria-selected', j === k); b.tabIndex = j === k ? 0 : -1; });
   const t = ITABS[k];
-  b2.set(IFEN); if (t.you) b2.move('d7', 'd5'); else b2.last('f3', 'g5');
+  b2.set(AFTER_NXD5); if (t.you) b2.move('g5', 'f7'); else b2.last('f6', 'd5');
   b2.shapes({arrows: t.arrows, rings: t.rings});
-  $('#icap').innerHTML = `<div>${t.cap}</div><span class="pill ${t.pill[0]}">${t.pill[1]}</span>`;
+  $('#icap').innerHTML = `<div>${t.cap}<br><span class="pill ${t.pill[0]}">${t.pill[1]}</span></div>`;
 };
 $('#itabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) showI(+b.id.slice(2)); });
-$('#itabs').addEventListener('keydown', e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const k = (it + (e.key === 'ArrowDown' ? 1 : 3)) % 4; showI(k); $('#it' + k).focus(); } });
+$('#itabs').addEventListener('keydown', e => { if (['ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); const k = (it + (e.key === 'ArrowDown' ? 1 : 3)) % 4; showI(k); $('#it' + k).focus(); } });
 showI(0);
 
 /* ---------- scouting minis ---------- */
-const s1 = new Board($('#s1'), {flip: true, fen: AFTER_BXF7, label: '5.Bxf7+', coords: false}); s1.last('c4', 'f7');
-const s2 = new Board($('#s2'), {flip: true, fen: 'r1bqkb1r/ppp2ppp/5n2/n2Pp1N1/2B5/8/PPPP1PPP/RNBQK2R', label: '5…Na5', coords: false}); s2.last('c6', 'a5'); s2.shapes({arrows: [['a5', 'c4', 'blue']]});
+const s1 = new Board($('#s1'), {fen: AFTER_QXD5, label: '7.Bxd5+ Qxd5', coords: false}); s1.last('d8', 'd5');
+const s2 = new Board($('#s2'), {fen: 'r1bqkb1r/ppp2Npp/2n5/3np3/2B5/8/PPPP1PPP/RNBQK2R', label: '6.Nxf7', coords: false}); s2.last('g5', 'f7'); s2.shapes({rings: [['e8', 'red']]});
 
 /* ---------- your move ---------- */
 const SIDES = [['w', 'White'], ['b', 'Black'], ['r', 'Random']];
 const LV = [['club', 'Club', 'Strong club player: decent moves with real inaccuracies'], ['master', 'Master', 'Master: solid, with the occasional slip'], ['gm', 'GM', 'Human GM: strong, not always the engine move, rare inaccuracies'], ['engine', 'Engine', 'Full engine strength: the top move every time']];
+const DARE = ['Take your time. I\'ll tell you what I\'m afraid of.', 'Bring the Fried Liver. I\'ll bring a plan.', 'You found Nxf7 once. Let\'s see it again.', 'Sit down. I\'ll go easy for about four moves.'];
 let side = 'w', lvl = 'gm', talk = tone, safe = true;
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 function drawSetup() {
@@ -624,6 +704,9 @@ function drawSetup() {
   $('#talk').innerHTML = TONES.map((t, k) => `<button aria-pressed="${k === talk}" data-v="${k}">${t.n}</button>`).join('');
   $('#safe').setAttribute('aria-checked', safe);
   $('#gobtn').href = `/?play=${side}`;
+  $('#vsSide').textContent = SIDES.find(s => s[0] === side)[1];
+  $('#vsLvl').textContent = `${LV.find(l => l[0] === lvl)[1]} · ${TONES[talk].n}`;
+  $('#dare').textContent = `“${DARE[talk]}”`;
 }
 $('#side').onclick = e => { const b = e.target.closest('button'); if (b) { side = b.dataset.v; drawSetup(); } };
 $('#lvl').onclick = e => { const b = e.target.closest('button'); if (b) { lvl = b.dataset.v; drawSetup(); } };
@@ -632,6 +715,9 @@ $('#safe').onclick = () => { safe = !safe; drawSetup(); };
 $('#gobtn').addEventListener('click', () => { keep('outplayed.strength', lvl); keep('outplayed.trash', String(talk)); keep('outplayed.safety', safe ? '1' : '0'); });
 drawTone(); drawSetup();
 
+/* ---------- reveal + nav ---------- */
+const rvObs = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); rvObs.unobserve(e.target); } }), {rootMargin: '0px 0px -8% 0px'});
+document.querySelectorAll('.rv').forEach(el => rvObs.observe(el));
 const nav = $('#nav'), onScroll = () => nav.classList.toggle('scrolled', scrollY > 8);
 addEventListener('scroll', onScroll, {passive: true}); onScroll();
 }
