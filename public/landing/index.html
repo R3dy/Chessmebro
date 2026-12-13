@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OUTPLAYED chess coach</title>
+<meta name="claude:search" content="Marketing landing page for OUTPLAYED, a chess improvement app where you play a grandmaster rival, GM Dante Voss, who coaches you live during the game. Dark, polished SaaS site with a phone mock-up hero, a tabbed product tour of real app screens, annotated teaching boards, a comparison table, pricing tiers and an FAQ.">
+<meta name="description" content="Play a grandmaster who coaches you while you play. Live threat checks, engine-verified teaching and annotated boards that make you think better at the board.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07090e;--bg2:#0c0f16;--panel:#10131b;--panel2:#151926;--line:#1f2533;--line2:#2a3144;--ink:#eef0f6;--muted:#8a93a8;--dim:#5d667b;--violet:#8b6cff;--violet2:#b5a4ff;--cyan:#22d3ee;--good:#34d399;--warn:#fbbf24;--bad:#fb5a78;--r:16px;--max:1200px}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:80px;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+img{max-width:100%;display:block}
+a{color:inherit;text-decoration:none}
+h1,h2,h3{font-family:"Inter Tight",Inter,system-ui,sans-serif;margin:0;letter-spacing:-.025em;line-height:1.05;font-weight:600}
+h1{font-size:clamp(40px,6.4vw,76px);letter-spacing:-.04em}
+h2{font-size:clamp(32px,4.6vw,56px);letter-spacing:-.035em}
+h3{font-size:19px;letter-spacing:-.01em;line-height:1.3}
+p{margin:0}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 max(20px,env(safe-area-inset-left,0px))}
+.lead{color:var(--muted);font-size:clamp(17px,1.6vw,20px);line-height:1.55;max-width:38em}
+.center{text-align:center}.center .lead{margin-inline:auto}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 20px;border-radius:10px;font-weight:600;font-size:15.5px;border:1px solid var(--line2);transition:background .2s,border-color .2s,transform .2s}
+.btn svg{width:16px;height:16px}
+.btn.pri{background:var(--ink);color:#0a0c12;border-color:var(--ink)}
+.btn.pri:hover{background:#fff;transform:translateY(-1px)}
+.btn.ghost:hover{border-color:#4a5370;background:#ffffff08}
+.btn:focus-visible,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--violet2);outline-offset:3px}
+.tag{font-size:13px;color:var(--dim)}
+section{position:relative}
+.band{padding:clamp(72px,10vw,140px) 0}
+.rule{border-top:1px solid var(--line)}
+
+/* nav */
+nav{position:sticky;top:0;z-index:50;background:#07090ecc;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:28px;height:64px}
+.logo{display:flex;align-items:center;gap:10px;font-family:"Inter Tight";font-weight:700;letter-spacing:.02em;font-size:17px}
+.logo svg{width:26px;height:26px}
+.links{display:flex;gap:24px;color:var(--muted);font-size:15px}
+.links a:hover{color:var(--ink)}
+.navr{margin-left:auto;display:flex;gap:10px;align-items:center}
+.navr .btn{min-height:38px;padding:0 14px;font-size:14.5px}
+@media(max-width:860px){.links{display:none}}
+@media(max-width:420px){.navr .ghost{display:none}}
+
+/* hero */
+.hero{padding:clamp(48px,7vw,96px) 0 clamp(56px,8vw,110px);overflow:hidden}
+.hero::before{content:"";position:absolute;inset:-20% -10% auto;height:900px;background:radial-gradient(600px 380px at 72% 30%,#8b6cff2e,transparent 70%),radial-gradient(520px 340px at 90% 70%,#22d3ee1a,transparent 70%);pointer-events:none}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:clamp(32px,5vw,72px);align-items:center;position:relative}
+.pill{display:inline-flex;align-items:center;gap:10px;padding:5px 14px 5px 6px;border:1px solid var(--line2);border-radius:99px;font-size:14px;color:#c9cede;background:#ffffff05;margin-bottom:28px}
+.pill b{background:#8b6cff26;color:var(--violet2);font-weight:600;padding:2px 9px;border-radius:99px;font-size:13px}
+.pill:hover{border-color:#4a5370}
+.hero h1{margin-bottom:24px}
+.hero .lead{margin-bottom:34px}
+.ctas{display:flex;gap:12px;flex-wrap:wrap}
+.under{margin-top:18px;font-size:14px;color:var(--dim)}
+.stage{position:relative;display:flex;justify-content:center;min-height:560px}
+.phone{position:relative;width:min(300px,72vw);aspect-ratio:600/1050;border-radius:44px;padding:10px;background:linear-gradient(160deg,#2a3042,#12151f 40%,#0b0d14);box-shadow:0 0 0 1px #343b52,0 40px 90px -20px #000,0 0 120px -30px #8b6cff66}
+.phone .scr{width:100%;height:100%;border-radius:35px;overflow:hidden;background:#07090e;position:relative}
+.phone .scr img{width:100%;height:auto;position:absolute;top:0;left:0}
+.float{position:absolute;z-index:3;background:#10131bf2;border:1px solid var(--line2);border-radius:18px;padding:16px 18px;box-shadow:0 30px 60px -20px #000c;font-size:14.5px;line-height:1.45}
+.yt{left:-14%;bottom:5%;width:min(340px,86vw);animation:bob 7s ease-in-out infinite}
+.yt .h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.cap{font-weight:700;letter-spacing:.08em;font-size:12.5px;color:var(--violet2)}
+.chk{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
+.chk i{width:15px;height:15px;border-radius:4px;background:#9cc4ff;display:grid;place-items:center}
+.chk i::after{content:"";width:7px;height:4px;border:2px solid #10131b;border-top:0;border-right:0;rotate:-45deg;translate:0 -1px}
+.yt ul{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.yt li{display:grid;grid-template-columns:20px 1fr;gap:8px}
+.yt li span:first-child{display:grid;place-items:center;height:21px}
+.yt b{color:#aeb6c8;font-weight:600}
+.yt strong{color:#fff}
+.yt .warn{color:#ff8fa3;font-weight:600;font-size:16.5px;display:flex;gap:8px;align-items:flex-start;line-height:1.35}
+.yt .warn svg{flex:none;margin-top:2px;color:#ff8fa3}
+.yt .ans{color:var(--muted);margin:6px 0 14px}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.acts span{display:grid;place-items:center;min-height:42px;border-radius:11px;border:1px solid var(--line2);font-weight:600;font-size:14.5px}
+.acts .tb{background:linear-gradient(90deg,#8b6cff,#5b8cff);border:0}
+.dot{width:8px;height:8px;border-radius:50%}
+.vb{right:-8%;top:-3%;display:flex;gap:12px;align-items:center;animation:bob 8s ease-in-out -3s infinite}
+.av{width:40px;height:40px;border-radius:50%;background:conic-gradient(from 200deg,#22d3ee,#8b6cff,#22d3ee);display:grid;place-items:center;font-family:"Inter Tight";font-weight:700;font-size:15px;color:#0a0c12;flex:none}
+.vb small{display:block;color:var(--muted);font-size:12.5px}
+.vb .live{display:inline-flex;align-items:center;gap:6px;color:var(--good);font-size:12.5px;font-weight:600}
+.vb .live::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--good);animation:pulse 2s infinite}
+@keyframes bob{50%{translate:0 -10px}}
+@keyframes pulse{50%{opacity:.3}}
+@media(max-width:900px){.hero .wrap{grid-template-columns:minmax(0,1fr)}.stage{min-height:0;padding:10px 0 40px}.yt{left:0;bottom:-2%}.vb{right:0;top:4%}}
+@media(max-width:520px){.yt{position:relative;left:auto;bottom:auto;margin:-120px auto 0;width:100%}.stage{flex-direction:column;align-items:center}.vb{display:none}}
+
+/* built on */
+.built{border-block:1px solid var(--line);padding:26px 0;overflow:hidden}
+.built p{text-align:center;color:var(--dim);font-size:14px;margin-bottom:16px}
+.marq{display:flex;gap:64px;width:max-content;animation:marq 38s linear infinite}
+.marq span{font-family:"Inter Tight";font-weight:600;font-size:22px;color:#7c849a;white-space:nowrap;letter-spacing:-.01em}
+.mq{mask-image:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 15%,#000 85%,transparent)}
+@keyframes marq{to{translate:-50% 0}}
+
+/* principles */
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(24px,4vw,48px);padding:clamp(56px,7vw,88px) 0}
+.three div{display:grid;grid-template-columns:28px 1fr;gap:4px 14px}
+.three svg{width:22px;height:22px;color:var(--violet2);margin-top:2px;grid-row:span 2}
+.three h3{font-size:17.5px}
+.three p{color:var(--muted);font-size:15.5px}
+@media(max-width:820px){.three{grid-template-columns:minmax(0,1fr)}}
+
+/* tour */
+.tabs{display:flex;gap:4px;padding:5px;border:1px solid var(--line);border-radius:14px;background:var(--bg2);margin:40px auto 28px;width:max-content;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{position:relative;font:500 15px Inter,sans-serif;color:var(--muted);background:none;border:0;padding:0 16px;min-height:42px;border-radius:10px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.tabs button[aria-selected=true]{background:var(--panel2);color:var(--ink)}
+.tabs button i{position:absolute;left:12px;right:12px;bottom:4px;height:2px;border-radius:2px;background:var(--violet);transform-origin:left;transform:scaleX(0)}
+.tabs button[aria-selected=true] i{animation:prog var(--dur,7s) linear forwards}
+.paused .tabs button i{animation:none!important}
+@keyframes prog{to{transform:scaleX(1)}}
+.frame{border:1px solid var(--line2);border-radius:24px;background:linear-gradient(180deg,#121624,#0b0e15);box-shadow:0 50px 120px -40px #000,inset 0 1px 0 #ffffff0d;overflow:hidden}
+.fbar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.fbar i{width:11px;height:11px;border-radius:50%;background:#2a3144}
+.fbar span{margin-left:10px;font-size:13px;color:var(--dim)}
+.panes{display:grid}
+.pane{grid-area:1/1;display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(24px,4vw,56px);align-items:center;padding:clamp(28px,4vw,56px);opacity:0;visibility:hidden;transition:opacity .45s,visibility .45s}
+.pane.on{opacity:1;visibility:visible}
+.pane h3{font-size:clamp(24px,2.6vw,32px);letter-spacing:-.025em;line-height:1.1;margin-bottom:14px}
+.pane p{color:var(--muted);font-size:16.5px}
+.pane ul{margin:20px 0 0;padding:0;list-style:none;display:grid;gap:10px;font-size:15.5px;color:#c9cede}
+.pane li{display:grid;grid-template-columns:18px 1fr;gap:10px}
+.pane li::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--violet);margin:9px 0 0 4px}
+.shot{display:flex;justify-content:center;align-items:center;min-height:440px}
+.shot .phone{width:min(250px,64vw)}
+.shot>img{border-radius:18px;border:1px solid var(--line2);box-shadow:0 30px 70px -25px #000}
+.tourpane-wide{grid-template-columns:minmax(0,1fr)}
+@media(max-width:820px){.pane{grid-template-columns:minmax(0,1fr)}.shot{min-height:0}}
+
+/* loop */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:56px}
+.step{padding:24px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg2);position:relative}
+.step .k{display:inline-block;font-size:13px;font-weight:600;color:var(--violet2);background:#8b6cff1c;border-radius:99px;padding:3px 10px;margin-bottom:16px}
+.step h3{margin-bottom:8px}
+.step p{color:var(--muted);font-size:15px}
+.step:not(:last-child)::after{content:"";position:absolute;right:-17px;top:38px;width:18px;height:1px;background:var(--line2)}
+@media(max-width:960px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}.step::after{display:none}}
+@media(max-width:560px){.steps{grid-template-columns:minmax(0,1fr)}}
+
+/* inspector strip */
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,5vw,80px);align-items:end;margin-bottom:48px}
+@media(max-width:820px){.split{grid-template-columns:minmax(0,1fr)}}
+.strip{overflow-x:auto;scroll-snap-type:x mandatory;border:1px solid var(--line2);border-radius:20px;background:#000;padding:10px;scrollbar-color:#2a3144 transparent}
+.strip img{width:2200px;max-width:none;height:auto;border-radius:10px}
+.stripnav{display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:12px}
+.stripnav div{display:flex;gap:8px}
+.ib{width:44px;height:44px;border-radius:10px;border:1px solid var(--line2);background:var(--bg2);color:var(--ink);cursor:pointer;display:grid;place-items:center}
+.ib:hover{border-color:#4a5370}
+.ib svg{width:18px;height:18px}
+
+/* feature grid */
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:56px}
+.card{border:1px solid var(--line);border-radius:20px;background:var(--bg2);overflow:hidden;display:flex;flex-direction:column;transition:border-color .25s,transform .25s}
+.card:hover{border-color:var(--line2);transform:translateY(-3px)}
+.vis{height:200px;border-bottom:1px solid var(--line);background:radial-gradient(400px 200px at 50% 0,#8b6cff14,transparent),#0a0d14;display:grid;place-items:center;padding:20px;overflow:hidden;position:relative}
+.card .txt{padding:22px 24px 26px}
+.card h3{margin-bottom:8px}
+.card p{color:var(--muted);font-size:15.5px}
+@media(max-width:960px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.grid{grid-template-columns:minmax(0,1fr)}}
+.mini{width:100%;max-width:290px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;font-size:13.5px;line-height:1.45;color:#c9cede}
+.mini .cap{font-size:11.5px;display:block;margin-bottom:6px}
+.bar{height:6px;border-radius:6px;background:#1f2533;margin:6px 0 10px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:6px;background:var(--violet)}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg span{padding:7px 12px;border:1px solid var(--line2);border-radius:9px;font-size:13.5px;font-weight:600;color:#c9cede}
+.seg span.on{border-color:var(--violet);box-shadow:0 0 18px -4px #8b6cff88;color:#fff}
+.wave{display:flex;gap:4px;align-items:center;height:48px}
+.wave i{width:5px;border-radius:3px;background:var(--cyan);animation:wv 1.2s ease-in-out infinite;height:30%}
+@keyframes wv{50%{height:100%}}
+.fen{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:#aeb6c8;background:#07090e;border:1px solid var(--line2);border-radius:10px;padding:12px;word-break:break-all;max-width:290px}
+.fen b{color:var(--good);font-weight:500}
+
+/* compare */
+.tblw{overflow-x:auto;border:1px solid var(--line2);border-radius:20px;background:var(--bg2);margin-top:48px}
+table{width:100%;border-collapse:collapse;font-size:15.5px;min-width:560px}
+th,td{padding:16px 22px;text-align:left;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+th{font-weight:500;color:var(--muted);font-size:14.5px}
+th.us{color:var(--ink)}
+td:not(:first-child),th:not(:first-child){text-align:center;width:150px}
+td.n{color:var(--dim);font-size:14px}
+.ck{width:18px;height:18px;color:var(--violet2);display:inline-block;vertical-align:middle}
+
+/* voice quotes */
+.quotes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:48px}
+.q{border:1px solid var(--line);border-radius:20px;padding:26px;background:var(--bg2);display:flex;flex-direction:column;gap:18px}
+.q blockquote{margin:0;font-family:"Inter Tight";font-size:20px;line-height:1.35;letter-spacing:-.01em;font-weight:500}
+.q footer{margin-top:auto;display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
+.q footer .av{width:30px;height:30px;font-size:11px}
+.q .mode{margin-left:auto;font-size:12.5px;border:1px solid var(--line2);border-radius:99px;padding:2px 10px}
+@media(max-width:900px){.quotes{grid-template-columns:minmax(0,1fr)}}
+
+/* pricing */
+.bill{display:inline-flex;padding:4px;border:1px solid var(--line2);border-radius:12px;background:var(--bg2);margin-top:32px}
+.bill button{font:500 15px Inter,sans-serif;background:none;border:0;color:var(--muted);padding:0 16px;min-height:40px;border-radius:9px;cursor:pointer}
+.bill button[aria-pressed=true]{background:var(--panel2);color:var(--ink)}
+.bill em{font-style:normal;color:var(--good);font-size:13px;margin-left:6px}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:40px;text-align:left}
+.plan{border:1px solid var(--line);border-radius:22px;padding:30px;background:var(--bg2);display:flex;flex-direction:column}
+.plan.hot{border-color:#8b6cff88;background:linear-gradient(180deg,#8b6cff14,transparent 40%),var(--bg2);box-shadow:0 0 80px -30px #8b6cff88}
+.plan .nm{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:17px}
+.plan .nm span{font-size:12.5px;font-weight:600;color:var(--violet2);background:#8b6cff1f;padding:3px 10px;border-radius:99px}
+.price{font-family:"Inter Tight";font-size:48px;font-weight:600;letter-spacing:-.04em;margin:18px 0 2px}
+.price small{font-family:Inter;font-size:15px;color:var(--muted);font-weight:400;letter-spacing:0}
+.plan>p{color:var(--muted);font-size:15px;min-height:48px}
+.plan ul{list-style:none;padding:0;margin:24px 0 28px;display:grid;gap:11px;font-size:15px;color:#c9cede}
+.plan li{display:grid;grid-template-columns:20px 1fr;gap:10px}
+.plan li svg{width:16px;height:16px;color:var(--violet2);margin-top:4px}
+.plan .btn{margin-top:auto;justify-content:center}
+@media(max-width:900px){.plans{grid-template-columns:minmax(0,1fr)}}
+
+/* faq */
+.faq{max-width:780px;margin:48px auto 0}
+details{border-bottom:1px solid var(--line)}
+summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:22px 0;font-weight:500;font-size:17px;min-height:44px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"";width:9px;height:9px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);rotate:45deg;transition:rotate .25s;flex:none;margin-top:-4px}
+details[open] summary::after{rotate:225deg;margin-top:4px}
+details p{color:var(--muted);padding:0 0 22px;max-width:62ch}
+
+/* cta + footer */
+.final{text-align:center;padding:clamp(90px,12vw,160px) 0;overflow:hidden}
+.final::before{content:"";position:absolute;left:50%;top:50%;width:900px;height:500px;translate:-50% -50%;background:radial-gradient(closest-side,#8b6cff26,transparent);pointer-events:none}
+.final h2{font-size:clamp(40px,7vw,88px);letter-spacing:-.045em;margin-bottom:22px;position:relative}
+.final .ctas{justify-content:center;margin-top:34px;position:relative}
+footer.site{border-top:1px solid var(--line);padding:48px 0 calc(40px + env(safe-area-inset-bottom,0px));color:var(--muted);font-size:14.5px}
+footer.site .wrap{display:grid;grid-template-columns:minmax(0,1.4fr) repeat(3,minmax(0,1fr));gap:32px}
+footer.site h4{color:var(--ink);font-size:14px;font-weight:600;margin:0 0 12px}
+footer.site ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+footer.site a:hover{color:var(--ink)}
+.fine{grid-column:1/-1;border-top:1px solid var(--line);padding-top:24px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--dim)}
+@media(max-width:760px){footer.site .wrap{grid-template-columns:repeat(2,minmax(0,1fr))}footer.site .wrap>div:first-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="ck" viewBox="0 0 20 20"><path d="M4.5 10.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="arr" viewBox="0 0 20 20"><path d="M4 10h12m-5-5l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="knight" viewBox="0 0 32 32"><path d="M9 27h15c0-6-1.5-10-4-13.5L22 9l-2.5-3.5L17 7.5 13 6l-4.5 5.5L7 16l3 1.5 4-3c1 1.2 1 3-.5 4.8C11 22 9.5 24 9 27z" fill="currentColor"/><circle cx="15.2" cy="10.4" r="1.1" fill="#07090e"/></symbol>
+</svg>
+
+<nav aria-label="Main">
+  <div class="wrap">
+    <a class="logo" href="#top" aria-label="OUTPLAYED home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#8b6cff"/><use href="#knight" x="2" y="1" width="28" height="28" style="color:#0a0c12"/></svg>
+      OUTPLAYED
+    </a>
+    <div class="links">
+      <a href="#tour">Product</a>
+      <a href="#inspector">Inspector</a>
+      <a href="#compare">Why it works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+    </div>
+    <div class="navr">
+      <a class="btn ghost" href="/settings.html">Sign in</a>
+      <a class="btn pri" href="/">Play Voss</a>
+    </div>
+  </div>
+</nav>
+
+<main id="top">
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <a class="pill" href="#tour"><b>New</b> Live coaching while you play <svg width="14" height="14"><use href="#arr"/></svg></a>
+      <h1>Think better at the board, not after it.</h1>
+      <p class="lead">Play a grandmaster who tells you his plan, warns you before you blunder, and shows you the move he was afraid of. Every word is checked by Stockfish before you see it.</p>
+      <div class="ctas">
+        <a class="btn pri" href="/">Start a game free <svg><use href="#arr"/></svg></a>
+        <a class="btn ghost" href="#tour">See how it works</a>
+      </div>
+      <p class="under">Runs in your phone's browser. Sign in with OpenRouter and bring your own model.</p>
+    </div>
+    <div class="stage" aria-label="OUTPLAYED on a phone: the safety check catches Ke7 before it is played">
+      <div class="phone"><div class="scr"><img src="img/hero.webp" alt="Game screen: Voss has just drawn the arrow for his answer Ng5 on the board" width="600" height="718"></div></div>
+      <div class="float vb">
+        <div class="av">DV</div>
+        <div><strong>GM Dante Voss</strong><small>Ex-elite GM · streamer · your problem now</small><span class="live">Coaching live</span></div>
+      </div>
+      <div class="float yt" aria-label="Safety check card">
+        <div class="h"><span class="cap">SAFETY CHECK</span><span class="chk"><i></i>Safety check</span></div>
+        <p class="warn"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l7 12.5H1z" fill="currentColor"/><path d="M8 6v3.6M8 11.4v.1" stroke="#10131b" stroke-width="1.6" stroke-linecap="round"/></svg>Careful: Ke7 gives him a strong answer.</p>
+        <p class="ans">His answer: <strong>Ng5</strong></p>
+        <div class="acts"><span class="tb">Take back</span><span>Play it anyway</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="built mq" aria-label="Built on">
+  <p>Built on proven chess and AI infrastructure</p>
+  <div class="marq" id="marq"></div>
+</div>
+
+<div class="wrap">
+  <div class="three">
+    <div>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>
+      <h3>Engine-verified, every sentence</h3>
+      <p>Stockfish 19 runs on our server. If Voss says a move hurts you, the engine has already agreed.</p>
+    </div>
+    <div>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <h3>He commits before you move</h3>
+      <p>His plan and predictions are written and timestamped before your reply, so the grading is honest.</p>
+    </div>
+    <div>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>
+      <h3>Made for your phone</h3>
+      <p>Thumb-sized controls, no hover-only tricks, and boards that stay readable on a five-inch screen.</p>
+    </div>
+  </div>
+</div>
+
+<section class="band rule" id="tour">
+  <div class="wrap center">
+    <h2>One game. Five ways to see it clearly.</h2>
+    <p class="lead" style="margin-top:20px">Voss stays quiet when you're fine and speaks up when it matters. No eval bars or centipawns during play, only what a coach beside you would say.</p>
+  </div>
+  <div class="wrap" id="tourbox">
+    <div class="tabs" role="tablist" aria-label="Product tour" id="tabs"></div>
+    <div class="frame">
+      <div class="fbar"><i></i><i></i><i></i><span id="ftitle">outplayed · live game</span></div>
+      <div class="panes" id="panes"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band rule" id="loop">
+  <div class="wrap">
+    <div class="split">
+      <h2>A rival who shows his cards.</h2>
+      <p class="lead">Most coaches explain a game after it's over. Voss writes down what he expects first, then lets the board decide who was right.</p>
+    </div>
+    <div class="steps" id="steps"></div>
+  </div>
+</section>
+
+<section class="band rule" id="inspector">
+  <div class="wrap">
+    <div class="split">
+      <h2>Every move, drawn on the board.</h2>
+      <p class="lead">The Inspector turns each move into annotated boards: why he played it, the move he feared, the reply he hoped for, and what the engine preferred. Arrows and highlights are always visible, so it works the same on a phone.</p>
+    </div>
+    <div class="strip" id="strip" tabindex="0" aria-label="Inspector annotated boards, scroll sideways">
+      <img src="img/boards.webp" width="2200" height="403" alt="Seven annotated Inspector boards: why Nc6, the feared Bc4, the hoped Qh5, likely and engine-expected moves, your move graded good against Nf3, your follow-up f4, and his best reply">
+    </div>
+    <div class="stripnav">
+      <span class="tag">Real Inspector output from a test game.</span>
+      <div>
+        <button class="ib" id="sl" aria-label="Scroll boards left"><svg style="rotate:180deg"><use href="#arr"/></svg></button>
+        <button class="ib" id="sr" aria-label="Scroll boards right"><svg><use href="#arr"/></svg></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band rule" id="features">
+  <div class="wrap center">
+    <h2>Your whole chess loop, rebuilt.</h2>
+    <p class="lead" style="margin-top:20px">From the first move to the scouting report that greets you next time.</p>
+  </div>
+  <div class="wrap">
+    <div class="grid">
+      <article class="card">
+        <div class="vis"><div class="mini"><span class="cap">SCOUTING REPORT</span>Rushes the queen out early in 4 of 6 games. Strong in open middlegames; loses the thread once queens come off.<div class="bar"><i style="width:68%"></i></div><span style="color:var(--dim);font-size:12px">Cites 11 positions from your games</span></div></div>
+        <div class="txt"><h3>He scouts you</h3><p>After every game Voss updates a report on your habits, with evidence from real positions, and plays into your weak spots.</p></div>
+      </article>
+      <article class="card">
+        <div class="vis"><div class="seg"><span>Club</span><span>Master</span><span class="on">GM</span><span>Engine</span></div></div>
+        <div class="txt"><h3>Human strength levels</h3><p>Club, Master, GM or Engine. Below Engine he plays like a person, with real inaccuracies you can punish.</p></div>
+      </article>
+      <article class="card">
+        <div class="vis"><div class="wave" id="wave" aria-hidden="true"></div></div>
+        <div class="txt"><h3>He talks out loud</h3><p>Voss thinks aloud with your browser's voice. Mute him, interrupt him, or replay the last line.</p></div>
+      </article>
+      <article class="card">
+        <div class="vis"><div class="seg"><span>Coach</span><span>Friendly rival</span><span class="on">Trash talker</span><span>Ruthless</span></div></div>
+        <div class="txt"><h3>Trash talk, your setting</h3><p>Pick how much attitude you want. The teaching stays the same; only the tone changes.</p></div>
+      </article>
+      <article class="card">
+        <div class="vis"><div class="fen">r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R <b>w KQkq</b></div></div>
+        <div class="txt"><h3>Start from any position</h3><p>Paste a FEN to drill an opening you keep losing, or replay a position from your club game.</p></div>
+      </article>
+      <article class="card">
+        <div class="vis"><div class="mini"><span class="cap">MODEL</span>anthropic/claude-opus-5.5<div class="bar"><i style="width:100%;background:var(--good)"></i></div><span style="color:var(--good);font-size:12.5px">Signed in with OpenRouter</span></div></div>
+        <div class="txt"><h3>Bring your own model</h3><p>Sign in with OpenRouter in one tap, set your own credit limit, and pick the model that does Voss's talking.</p></div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="band rule" id="compare">
+  <div class="wrap">
+    <div class="split">
+      <h2>Built to teach, not just to evaluate.</h2>
+      <p class="lead">Engines tell you the best move. Puzzle apps train patterns out of context. OUTPLAYED teaches you to read the game you're actually in.</p>
+    </div>
+    <div class="tblw">
+      <table>
+        <thead><tr><th>Capability</th><th class="us">OUTPLAYED</th><th>Analysis engines</th><th>Puzzle trainers</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="band rule" id="voice">
+  <div class="wrap center">
+    <h2>Heard across the board.</h2>
+    <p class="lead" style="margin-top:20px">Voss is a fictional grandmaster with a real engine behind him. A taste of how he talks:</p>
+  </div>
+  <div class="wrap">
+    <div class="quotes" id="quotes"></div>
+    <p class="tag center" style="margin-top:18px">Sample lines written in Voss's voice, not customer reviews.</p>
+  </div>
+</section>
+
+<section class="band rule" id="pricing">
+  <div class="wrap center">
+    <h2>Start free. Upgrade when you're hooked.</h2>
+    <p class="lead" style="margin-top:20px">Every plan gets the same honest, engine-checked coach.</p>
+    <div class="bill" role="group" aria-label="Billing period">
+      <button id="bm" aria-pressed="true">Monthly</button>
+      <button id="by" aria-pressed="false">Yearly <em>2 months free</em></button>
+    </div>
+    <div class="plans" id="plans"></div>
+    <p class="tag" style="margin-top:22px">Sample pricing for illustration.</p>
+  </div>
+</section>
+
+<section class="band rule" id="faq">
+  <div class="wrap center"><h2>Questions, answered.</h2></div>
+  <div class="wrap"><div class="faq" id="faqs"></div></div>
+</section>
+
+<section class="final rule">
+  <div class="wrap">
+    <h2>Get outplayed.<br>Then get better.</h2>
+    <p class="lead" style="margin:0 auto">Your next game starts in one tap. Voss is already thinking about it.</p>
+    <div class="ctas">
+      <a class="btn pri" href="/">Play Voss now <svg><use href="#arr"/></svg></a>
+      <a class="btn ghost" href="#pricing">Compare plans</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <div>
+      <a class="logo" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#8b6cff"/><use href="#knight" x="2" y="1" width="28" height="28" style="color:#0a0c12"/></svg>OUTPLAYED</a>
+      <p style="margin-top:14px;max-width:30ch">A grandmaster rival who coaches you while you play.</p>
+    </div>
+    <div><h4>Product</h4><ul><li><a href="#tour">Live coaching</a></li><li><a href="#inspector">Inspector</a></li><li><a href="#features">Features</a></li><li><a href="#pricing">Pricing</a></li></ul></div>
+    <div><h4>Play</h4><ul><li><a href="/">New game</a></li><li><a href="/settings.html">Settings</a></li><li><a href="/settings.html">Sign in with OpenRouter</a></li></ul></div>
+    <div><h4>Learn</h4><ul><li><a href="#faq">FAQ</a></li><li><a href="#compare">Why it works</a></li><li><a href="#loop">How Voss thinks</a></li></ul></div>
+    <div class="fine"><span>© 2026 OUTPLAYED. GM Dante Voss is a fictional character.</span><span>Chess analysis by Stockfish (GPLv3).</span></div>
+  </div>
+</footer>
+
+<script>
+{
+const $ = s => document.querySelector(s);
+const ck = '<svg class="ck"><use href="#ck"/></svg>';
+
+$('#marq').innerHTML = [...Array(2)].map(() =>
+  ['Stockfish 19','OpenRouter','Claude','OpenAI-compatible APIs','Chessground','Web Speech','Vercel'].map(n => `<span>${n}</span>`).join('')
+).join('');
+
+const tour = [
+  {t:'Your turn', bar:'outplayed · live game', h:'A coach in the corner of your eye.', p:'Before each move, one small card: his threat, his plan and what breaks it, and the move he is afraid you will find.', li:['Hidden when nothing is going on','Plan comes with the condition that refutes it','The "afraid of" move is checked as genuinely strong'], img:'yourturn', w:800, ht:422, wide:true, alt:'Your turn card: no direct threat, his plan to pile up on f7, and he is afraid of Bc5'},
+  {t:'Safety check', bar:'outplayed · safety check', h:'Catch the blunder before it lands.', p:'Turn on Safety check and Voss stops you when a move hands him a strong answer. Take it back, or play it anyway and learn why.', li:['Shows his answer on the board','One tap to take back','Off whenever you want a real game'], img:'safety', w:600, ht:1022, alt:'Safety check warning: Careful, this gives him a strong answer, Ng5'},
+  {t:'Move feedback', bar:'outplayed · move feedback', h:'One sentence. Right when it counts.', p:'After every move you get a single line of feedback in plain words. A blunder is called a blunder, with the reply that punishes it.', li:['No centipawns or depth numbers mid-game','Annotated move list with ?? and ! marks','Voss reacts out loud if you want him to'], img:'feedback', w:600, ht:1022, alt:'Move feedback after 4...Ke7: That gives him a strong answer, Ng5, marked as a blunder'},
+  {t:'Inspector', bar:'outplayed · inspector', h:'The move he hoped you wouldn\'t play.', p:'Open any move after the game. Voss recorded his fears and hopes before your reply, timestamped, and the engine confirmed each one.', li:['Feared move: a real strong move, verified','Hoped-for reply: a real mistake, verified','Squares that matter, circled on the board'], img:'worried', w:600, ht:1024, alt:'Inspector board: the move he hopes you won\'t play, Bc4, with an arrow and the squares that matter circled'},
+  {t:'Strength', bar:'outplayed · new game', h:'A grandmaster, or a sparring partner.', p:'Pick how Voss plays. At Club and Master he makes human inaccuracies, so you get real chances to win and real mistakes to punish.', li:['Club, Master, GM and Engine','Play White, Black or random','Start from any position with a FEN'], img:'strength', w:720, ht:657, wide:true, alt:'New game dialog with colour choice and strength levels Club, Master, GM and Engine'}
+];
+const DUR = 7000;
+$('#tabs').innerHTML = tour.map((x,i) => `<button role="tab" id="tab${i}" aria-controls="pane${i}" aria-selected="${i?'false':'true'}" tabindex="${i?-1:0}">${x.t}<i></i></button>`).join('');
+$('#panes').innerHTML = tour.map((x,i) => `<div class="pane${i?'':' on'}" role="tabpanel" id="pane${i}" aria-labelledby="tab${i}">
+  <div><h3>${x.h}</h3><p>${x.p}</p><ul>${x.li.map(l=>`<li>${l}</li>`).join('')}</ul></div>
+  <div class="shot">${x.wide ? `<img src="img/${x.img}.webp" width="${x.w}" height="${x.ht}" alt="${x.alt}" loading="lazy" style="max-width:${x.img==='strength'?'420px':'520px'};width:100%">`
+    : `<div class="phone"><div class="scr"><img src="img/${x.img}.webp" width="${x.w}" height="${x.ht}" alt="${x.alt}" loading="lazy"></div></div>`}</div>
+</div>`).join('');
+document.documentElement.style.setProperty('--dur', DUR+'ms');
+let cur = 0, timer, box = $('#tourbox');
+const show = (i, focus) => {
+  cur = (i + tour.length) % tour.length;
+  tour.forEach((_,j) => {
+    const b = $('#tab'+j), on = j===cur;
+    b.setAttribute('aria-selected', on); b.tabIndex = on?0:-1;
+    $('#pane'+j).classList.toggle('on', on);
+    if (on) { const i = b.querySelector('i'); i.style.animation='none'; i.offsetWidth; i.style.animation=''; }
+  });
+  $('#ftitle').textContent = tour[cur].bar;
+  const b = $('#tab'+cur); if (focus) b.focus();
+  const tabs = $('#tabs'); tabs.scrollTo({left: b.offsetLeft - tabs.clientWidth/2 + b.clientWidth/2, behavior:'smooth'});
+  restart();
+};
+const restart = () => { clearTimeout(timer); if (!box.classList.contains('paused')) timer = setTimeout(() => show(cur+1), DUR); };
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { box.classList.add('paused'); show(+b.id.slice(3)); } });
+$('#tabs').addEventListener('keydown', e => {
+  if (e.key==='ArrowRight'||e.key==='ArrowLeft') { e.preventDefault(); box.classList.add('paused'); show(cur + (e.key==='ArrowRight'?1:-1), true); }
+});
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) box.classList.add('paused');
+const tourObs = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? restart() : clearTimeout(timer)), {threshold:.3});
+tourObs.observe(box);
+
+const steps = [
+  ['Before you move','He commits','Voss records his plan, the move he fears and the reply he hopes for, with a timestamp.'],
+  ['Engine check','Stockfish verifies','Each prediction is tested. A "feared" move must be strong; a "hoped" reply must be a real mistake.'],
+  ['Your move','You get graded','Your move is measured against what he wrote down, not against hindsight.'],
+  ['After the game','You study it','The Inspector replays every prediction on annotated boards, and the scouting report updates.']
+];
+$('#steps').innerHTML = steps.map(s => `<div class="step"><span class="k">${s[0]}</span><h3>${s[1]}</h3><p>${s[2]}</p></div>`).join('');
+
+const strip = $('#strip');
+$('#sl').onclick = () => strip.scrollBy({left:-strip.clientWidth*.8, behavior:'smooth'});
+$('#sr').onclick = () => strip.scrollBy({left: strip.clientWidth*.8, behavior:'smooth'});
+
+$('#wave').innerHTML = [...Array(22)].map((_,i) => `<i style="animation-delay:${(-i*0.09).toFixed(2)}s;height:${30+((i*37)%60)}%"></i>`).join('');
+
+const rows = [
+  ['Coaching during the game, not only after', 1, 0, 0],
+  ['Predictions recorded before your move', 1, 0, 0],
+  ['Plain-language explanations', 1, 'Rarely', 'Sometimes'],
+  ['Opponent that plays like a human', 1, 0, 'n/a'],
+  ['Scouting report from your own games', 1, 'Limited', 0],
+  ['Works fully on a phone, no hover', 1, 'Varies', 1]
+];
+const cell = v => v===1 ? `<td>${ck}<span class="sr" style="position:absolute;left:-9999px">Yes</span></td>` : v===0 ? '<td class="n">—</td>' : `<td class="n">${v}</td>`;
+$('#tbody').innerHTML = rows.map(r => `<tr><td>${r[0]}</td>${r.slice(1).map(cell).join('')}</tr>`).join('');
+
+const quotes = [
+  ['You castled into it. I wrote that down two moves ago. Check the timestamp.', 'Trash talker'],
+  ['Careful. That knight move gives me Ng5, and you won\'t like Ng5.', 'Friendly rival'],
+  ['Bc4 was the move I was afraid of. Look at f7 and tell me why.', 'Coach']
+];
+$('#quotes').innerHTML = quotes.map(q => `<figure class="q" style="margin:0"><blockquote>“${q[0]}”</blockquote><footer><span class="av">DV</span>GM Dante Voss<span class="mode">${q[1]}</span></footer></figure>`).join('');
+
+const plans = [
+  {n:'Open', m:0, y:0, d:'For trying Voss with your own model.', f:['Unlimited games with your own OpenRouter key','Live coaching and safety check','Club and Master strength','Inspector for your last 5 games'], c:'Start free', pri:false},
+  {n:'Pro', m:12, y:120, d:'Everything, with model usage included.', f:['Model usage included, no key needed','GM and Engine strength','Full Inspector history','Scouting report across all games','Voice and every trash-talk level'], c:'Go Pro', pri:true, badge:'Most popular'},
+  {n:'Coach', m:39, y:390, d:'For coaches and clubs with students.', f:['Everything in Pro for up to 15 students','Share Inspector boards with a link','Student scouting reports in one place','Custom starting positions for lessons'], c:'Start coaching', pri:false}
+];
+let yearly = false;
+const drawPlans = () => {
+  $('#plans').innerHTML = plans.map(p => {
+    const price = p.m===0 ? '$0' : yearly ? '$'+p.y : '$'+p.m;
+    const per = p.m===0 ? 'forever' : yearly ? '/ year' : '/ month';
+    return `<div class="plan${p.pri?' hot':''}"><div class="nm">${p.n}${p.badge?`<span>${p.badge}</span>`:''}</div>
+      <div class="price">${price} <small>${per}</small></div><p>${p.d}</p>
+      <ul>${p.f.map(f=>`<li><svg><use href="#ck"/></svg><span>${f}</span></li>`).join('')}</ul>
+      <a class="btn ${p.pri?'pri':'ghost'}" href="/">${p.c}</a></div>`;
+  }).join('');
+  $('#bm').setAttribute('aria-pressed', !yearly); $('#by').setAttribute('aria-pressed', yearly);
+};
+$('#bm').onclick = () => { yearly = false; drawPlans(); };
+$('#by').onclick = () => { yearly = true; drawPlans(); };
+drawPlans();
+
+const faqs = [
+  ['Is Voss a real grandmaster?', 'No. GM Dante Voss is a fictional persona voiced by a large language model. The chess facts come from Stockfish 19 running on our server, and every sentence Voss says is checked against the board before you see or hear it.'],
+  ['Will it just tell me the best move?', 'No, and that\'s the point. During play you see his threat, his plan and the move he fears, never an engine line. You still have to find the move yourself.'],
+  ['What happens if Voss says something wrong?', 'Predictions that fail the engine check are dropped before they reach you. A "feared" move must be genuinely strong and a "hoped-for" reply must be a real mistake.'],
+  ['Do I need an API key?', 'On the free plan you sign in with OpenRouter in one tap, and usage goes to your own account with whatever credit limit you set. Paid plans include model usage.'],
+  ['Does it work on my phone?', 'Yes. The app was designed phone first: one column, thumb-sized controls, and annotated boards with nothing hidden behind hover.'],
+  ['How strong does Voss play?', 'You choose. Club and Master make human inaccuracies, GM plays strong practical chess, and Engine plays at full strength. He never claims a move he played was the best one.']
+];
+$('#faqs').innerHTML = faqs.map(f => `<details><summary>${f[0]}</summary><p>${f[1]}</p></details>`).join('');
+}
+</script>
+</body>
+</html>
