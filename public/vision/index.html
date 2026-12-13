@@ -99,7 +99,7 @@ img{display:block;max-width:100%}
 /* ---------- portrait fallback + faces ---------- */
 .portrait{background-color:#16120e;background-image:var(--face)}
 .faces{position:relative;overflow:hidden;background:#16120e}
-.faces .face{position:absolute;inset:0;background-size:cover;background-position:50% 24%;opacity:0;transition:opacity .6s var(--ease),transform 1.2s var(--ease);transform:scale(1.04)}
+.faces .face{position:absolute;inset:0;background-size:cover;background-position:63% 18%;opacity:0;transition:opacity .6s var(--ease),transform 1.2s var(--ease);transform:scale(1.04)}
 .faces .face.on{opacity:1;transform:scale(1)}
 .faces .face.on.breathe{animation:breathe 7s ease-in-out infinite}
 @keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.018) translateY(-.4%)}}
@@ -438,6 +438,8 @@ footer nav a{text-decoration:none}
 footer nav a:hover{color:var(--bone)}
 footer p{margin-left:auto}
 @media(max-width:760px){footer p{margin-left:0;width:100%}}
+.msg .pa,.pbar .pa:not(.me){background-size:420%!important;background-position:57% 7%!important}
+.h2h .faces .face{background-size:260%;background-position:58% 2%}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}.reveal{opacity:1;transform:none}}
 </style>
 </head>

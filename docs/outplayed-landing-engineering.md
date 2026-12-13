@@ -9,7 +9,7 @@ The page shows OUTPLAYED as a mature product. For each experience it promises, t
 - Static HTML, CSS and vanilla JS. No framework and no build step beyond the existing `npm run build`, which copies chess.js into `public/vendor/` (used for legal-move dots; the page falls back to its own move table without it).
 - Every chess claim on the page comes from Stockfish 19, run through the repo's own `server/engine.js`. The demo position's full table (all 28 legal moves, each with Black's best reply and the eval) is embedded in `app.js` as `ALL`. The check scripts were run locally; their output is summarised in the appendix.
 - Demo data is fixed and in-page. Nothing reads or writes a real account, game or report, and no API is called.
-- Portraits: `img/voss-{calm,pleased,impressed,think}.jpg`. Voice: `audio/{watched,your-move,kicked,saw-it}.mp3`. If those files are missing, the page draws a stand-in portrait and shows captions without sound.
+- Portraits: `img/voss-{calm,pleased,impressed,think}.jpg`. These were generated with ElevenLabs (gpt-image-2.5-sunburst) on the project owner's account: one base portrait, plus three expression edits of it. Voice: `audio/{watched,your-move,kicked,saw-it}.mp3`, generated with ElevenLabs TTS (eleven_v4, stock voice "Richard Hall"). Before using them commercially, confirm the ElevenLabs plan's commercial-use terms, and consider a custom or designed voice so Voss doesn't share a stock voice. If the files are missing, the page draws a stand-in portrait and shows captions without sound.
 
 ## 1. The match: a rival who is present and reacts
 
