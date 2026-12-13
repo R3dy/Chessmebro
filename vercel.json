@@ -11,5 +11,8 @@
   },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" }
+  ],
+  "redirects": [
+    { "source": "/landing", "destination": "/landing/", "permanent": true }
   ]
 }
