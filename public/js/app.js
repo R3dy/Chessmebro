@@ -871,6 +871,19 @@ async function boot() {
       S.moveChain = S.moveChain.then(() => run(`/api/game/${id}/resume`, {}));
     }
   } catch {}
+  openFromLink();
+}
+
+// /?play=w|b|r (from the landing page) opens the new-game dialog with that colour picked.
+// The landing page also saves strength, trash-talk level and safety check in localStorage.
+function openFromLink() {
+  const params = new URLSearchParams(location.search);
+  const color = params.get('play');
+  if (!color || !['w', 'b', 'r'].includes(color)) return;
+  history.replaceState(null, '', location.pathname);
+  const el = document.querySelector(`input[name="color"][value="${color}"]`);
+  if (el) el.checked = true;
+  if (!$('dlg-new').open) openNewDialog();
 }
 
 window.__outplayed = S; // handy for debugging in the console
