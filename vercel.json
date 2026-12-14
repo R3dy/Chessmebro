@@ -10,10 +10,26 @@
     }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api"
+    }
   ],
   "redirects": [
-    { "source": "/landing", "destination": "/landing/", "permanent": true },
-    { "source": "/vision", "destination": "/vision/", "permanent": false }
+    {
+      "source": "/landing",
+      "destination": "/landing/",
+      "permanent": true
+    },
+    {
+      "source": "/vision",
+      "destination": "/vision/",
+      "permanent": false
+    },
+    {
+      "source": "/launch",
+      "destination": "/launch/",
+      "permanent": false
+    }
   ]
 }

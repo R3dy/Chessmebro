@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>OUTPLAYED · Play a grandmaster. Learn to see like one.</title>
+<meta name="description" content="OUTPLAYED is a chess rival who plays like a human grandmaster and reads the board with you while you play: his threat, what he fears, his plan. Then, game by game, he stops telling you.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0a0b0d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@1,6..72,400;1,6..72,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="pieces.css">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="logo" viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2" fill="#ff5c7a"/><rect x="13" y="2.5" width="8.5" height="8.5" rx="2" fill="#41d99b"/><rect x="2.5" y="13" width="8.5" height="8.5" rx="2" fill="#ffb547"/><rect x="13" y="13" width="8.5" height="8.5" rx="2" fill="#70a7ff"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 2.8v10.4L13 8z" fill="currentColor"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 16 16"><rect x="4" y="1.5" width="8" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7 12.2h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2" fill="currentColor"/></symbol>
+  <symbol id="i-swords" viewBox="0 0 16 16"><path d="M2.5 2.5l7 7M13.5 2.5l-7 7M9 11l2-2 2.5 2.5-2 2zM7 11L5 9l-2.5 2.5 2 2z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 16 16"><path d="M8 1.5l1.6 4.9L14.5 8l-4.9 1.6L8 14.5l-1.6-4.9L1.5 8l4.9-1.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-film" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6.5 6v4l3.5-2z" fill="currentColor"/></symbol>
+  <symbol id="i-book" viewBox="0 0 16 16"><path d="M2.5 3h4.5a1.5 1.5 0 0 1 1.5 1.5V13A1.5 1.5 0 0 0 7 11.5H2.5zM13.5 3H9a1.5 1.5 0 0 0-1.5 1.5V13A1.5 1.5 0 0 1 9 11.5h4.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-receipt" viewBox="0 0 16 16"><path d="M3.5 1.5h9v13l-1.5-1-1.5 1-1.5-1-1.5 1-1.5-1-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.5 5h5M5.5 7.5h5M5.5 10h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-mount" viewBox="0 0 16 16"><path d="M1.5 13.5l4.5-8 3 5 2-3 3.5 6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 10.5l3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 16 16"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 8a5 5 0 0 0 10 0M8 13v2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+</svg>
+
+<header class="nav" id="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><svg><use href="#logo"/></svg>OUTPLAYED</a>
+    <nav class="links" aria-label="Main">
+      <a href="#rivals">Rivals</a>
+      <a href="#loop">How it coaches</a>
+      <a href="#daily">Daily Read</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="right">
+      <a class="btn ghost sm hide-s" href="#get"><svg><use href="#i-phone"/></svg>Get the app</a>
+      <a class="btn sm" href="/">Play free</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+<!-- ===================== HERO ===================== -->
+<section class="hero">
+  <div class="wrap center">
+    <a class="pill" href="#rivals"><span class="new">New</span>Ines Calder joins the roster: the rival who squeezes<svg><use href="#i-arrow"/></svg></a>
+    <h1>Play a grandmaster.<br>Learn to see like one.</h1>
+    <p class="sub">A rival who plays like a human GM and reads the board with you while you play: his threat, what he fears, his plan. Then, game by game, he stops telling you.</p>
+    <div class="ctas">
+      <a class="btn lg" href="/"><svg><use href="#i-play"/></svg>Play Voss free</a>
+      <a class="btn lg ghost" href="#get"><svg><use href="#i-phone"/></svg>Get the app</a>
+    </div>
+    <p class="also">iPhone · Android · Web. No account for your first games.</p>
+  </div>
+
+  <div class="wrap">
+    <div class="tabs" role="tablist" aria-label="Product tour" id="tourTabs">
+      <button role="tab" aria-selected="true" data-t="read">Live read</button>
+      <button role="tab" aria-selected="false" data-t="check">Safety check</button>
+      <button role="tab" aria-selected="false" data-t="fade">Coaching that fades</button>
+      <button role="tab" aria-selected="false" data-t="moment">Moments</button>
+      <button role="tab" aria-selected="false" data-t="duel">Duels</button>
+    </div>
+    <div class="app" id="app">
+      <aside class="side">
+        <div class="win-dots"><i></i><i></i><i></i><b>OUTPLAYED</b></div>
+        <div class="search"><svg><use href="#i-search"/></svg>Search games, moments</div>
+        <div class="navi"><span class="on"><svg><use href="#i-swords"/></svg>Play</span><span><svg><use href="#i-cal"/></svg>Daily Read<em>1</em></span><span><svg><use href="#i-film"/></svg>Moments</span><span><svg><use href="#i-mount"/></svg>The Climb</span></div>
+        <div class="grp">Rivals</div>
+        <div class="riv on"><img src="img/voss-av.jpg" alt=""><span><b>Dante Voss</b><small>Your move · game 15</small></span><i class="dot red"></i></div>
+        <div class="riv"><img src="img/calder-av.jpg" alt=""><span><b>Ines Calder</b><small>New · plays the squeeze</small></span><i class="dot amber"></i></div>
+        <div class="riv"><img src="img/wren-av.jpg" alt=""><span><b>Tobias Wren</b><small>Rematch ready</small></span></div>
+        <div class="riv"><img src="img/vale-av.jpg" alt=""><span><b>Juno Vale</b><small>Chapter 4 · locked</small></span></div>
+        <div class="grp">Your read</div>
+        <div class="habits">
+          <div><span>Threats</span><b class="lv s">Silent</b></div>
+          <div><span>His fears</span><b class="lv a">Asked</b></div>
+          <div><span>His plans</span><b class="lv h">Shown</b></div>
+          <div><span>Safety check</span><b class="lv h">On</b></div>
+        </div>
+        <div class="foot"><svg><use href="#i-gear"/></svg><span>Grandmaster strength</span></div>
+      </aside>
+      <div class="col">
+        <div class="ctabs"><span class="on" id="ctab"><img src="img/voss-av.jpg" alt="">vs Dante Voss · Italian</span><span class="mute">Daily Read</span><span class="mute">+</span></div>
+        <div class="stage">
+          <div class="pbar"><img src="img/voss-av.jpg" alt=""><b id="topName">Dante Voss</b><small id="topSub">Grandmaster strength</small><span class="clock" id="topClock">11:42</span></div>
+          <div id="board"></div>
+          <div class="pbar"><span class="me">YOU</span><b id="botName">You</b><small id="botSub">White</small><span class="clock run" id="botClock">12:08</span></div>
+        </div>
+        <div class="say" id="say"><img src="img/voss-av.jpg" alt=""><span id="sayTxt">“Your f2 pawn looks lonely.”</span></div>
+      </div>
+      <div class="panel" id="panel" aria-live="polite"></div>
+    </div>
+    <div class="status" aria-hidden="true"><span><i class="dot red"></i>Voss is waiting</span><span>Italian · 15+10</span><span class="hide-s">Every sentence engine-checked</span><span class="r">Move 10 · 28 legal moves</span></div>
+  </div>
+</section>
+
+<!-- ===================== RIVALS ===================== -->
+<section class="sec" id="rivals">
+  <div class="wrap center">
+    <h2 class="big">Rivals, not difficulty levels.</h2>
+    <p class="lede">Each rival is a character with a style, a voice and a memory of you. Each one makes a different habit matter. You don’t pick a difficulty. You pick who you want to beat.</p>
+  </div>
+  <div class="wrap">
+    <div class="wires" aria-hidden="true">
+      <img src="img/voss-av.jpg" alt=""><img src="img/calder-av.jpg" alt=""><img src="img/wren-av.jpg" alt=""><img src="img/vale-av.jpg" alt="">
+      <svg viewBox="0 0 800 90" preserveAspectRatio="none"><path d="M100 0C100 60 400 40 400 90M300 0C300 50 400 50 400 90M500 0C500 50 400 50 400 90M700 0C700 60 400 40 400 90" fill="none" stroke="#2c3036" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>
+    </div>
+    <div class="roster">
+      <article class="rc" data-c="red"><img src="img/voss.jpg" alt="Dante Voss, illustrated"><div><div class="rh"><b>Dante Voss</b><span class="tag red">Trains: seeing threats in time</span></div><p class="style">The Showman. Attacks early, talks constantly, and loves it when you reach for h3.</p><q>“Your f2 pawn looks lonely.”</q><div class="rf"><span>vs you <b>6–8–1</b></span><a class="btn sm" href="/">Play</a></div></div></article>
+      <article class="rc" data-c="amber"><img src="img/calder.jpg" alt="Ines Calder, illustrated"><div><div class="rh"><b>Ines Calder</b><span class="tag amber">Trains: reading his plan</span></div><p class="style">The Squeeze. Slow, positional, takes squares away one at a time until you have none.</p><q>“You have plenty of moves. None of them go anywhere.”</q><div class="rf"><span>New this month</span><a class="btn sm ghost" href="#get">Unlock</a></div></div></article>
+      <article class="rc" data-c="green"><img src="img/wren.jpg" alt="Tobias Wren, illustrated"><div><div class="rh"><b>Tobias Wren</b><span class="tag green">Trains: converting a win</span></div><p class="style">The Wall. Defends everything and never resigns. Being a pawn up is where his games start.</p><q>“Winning it is the easy part. Go on, finish it.”</q><div class="rf"><span>vs you <b>2–3–4</b></span><a class="btn sm ghost" href="#get">Rematch</a></div></div></article>
+      <article class="rc" data-c="blue"><img src="img/vale.jpg" alt="Juno Vale, illustrated"><div><div class="rh"><b>Juno Vale</b><span class="tag blue">Trains: calculating under pressure</span></div><p class="style">The Gambiteer. Sacrifices early, makes a mess on purpose, and dares you to count.</p><q>“It’s only a knight. Count it.”</q><div class="rf"><span>Chapter 4 of the Climb</span><a class="btn sm ghost" href="#loop">See the Climb</a></div></div></article>
+    </div>
+    <div class="trio">
+      <div><svg><use href="#i-eye"/></svg><b>Plays like a person</b><p>Pick Club, Master or Grandmaster. Every rival makes human choices at that strength, and none of them ever claims his move was the best one.</p></div>
+      <div><svg><use href="#i-book"/></svg><b>Remembers you</b><p>Rivals keep notes on your habits across games, and build their plans around them. You’ll see the notes after every game.</p></div>
+      <div><svg><use href="#i-mic"/></svg><b>Talks back</b><p>Ask what he wants, why not h3, what he’s afraid of. He answers about this position, in his own voice.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== LOOP ===================== -->
+<section class="sec line" id="loop">
+  <div class="wrap center">
+    <h2 class="big">Your chess loop, coached.</h2>
+    <p class="lede">Play, review, practise, share. Every part of it feeds the read.</p>
+    <div class="ltabs" role="tablist" aria-label="How it coaches" id="loopTabs">
+      <button role="tab" aria-selected="true" data-l="moments"><svg><use href="#i-film"/></svg>Moments</button>
+      <button role="tab" aria-selected="false" data-l="notes"><svg><use href="#i-book"/></svg>His notes on you</button>
+      <button role="tab" aria-selected="false" data-l="daily"><svg><use href="#i-cal"/></svg>Daily Read</button>
+      <button role="tab" aria-selected="false" data-l="reels"><svg><use href="#i-spark"/></svg>Reels</button>
+      <button role="tab" aria-selected="false" data-l="receipts"><svg><use href="#i-receipt"/></svg>Receipts</button>
+      <button role="tab" aria-selected="false" data-l="climb"><svg><use href="#i-mount"/></svg>The Climb</button>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="lpane">
+      <div class="ltext" id="ltext"></div>
+      <div class="lview" id="lview"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== OPENINGS ===================== -->
+<section class="sec line">
+  <div class="wrap center">
+    <h2 class="mid">Plays the openings you play.</h2>
+    <p class="lede">Import your games and every rival meets you in your own repertoire. The read works in any position, not just the ones in a course.</p>
+    <div class="chips">
+      <span>Italian Game</span><span>Ruy Lopez</span><span>Sicilian Najdorf</span><span>Sicilian Alapin</span><span>French Defence</span><span>Caro-Kann</span><span>London System</span><span>Queen’s Gambit</span><span>King’s Indian</span><span>Nimzo-Indian</span><span>Scandinavian</span><span>Vienna Game</span><span>English Opening</span><span>Pirc</span><span>Dutch Stonewall</span><span>Jobava London</span><span>Scotch Game</span><span>Slav Defence</span><span>Grünfeld</span><span>Petroff</span><span class="any">Import from Lichess or Chess.com</span>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== PHONE ===================== -->
+<section class="sec line" id="get">
+  <div class="wrap phone-row">
+    <div>
+      <h2 class="mid left">Ten minutes on the train<br>is a whole lesson.</h2>
+      <p class="lede left">OUTPLAYED is built for the phone first. Every hint is tappable and stays on screen, nothing hides behind a hover, and your game waits for you between stops.</p>
+      <div class="store">
+        <a class="btn lg wide" href="/"><svg><use href="#i-play"/></svg>Play in your browser now</a>
+        <a class="btn lg wide ghost" href="/"><svg><use href="#i-phone"/></svg>Open on your phone</a>
+      </div>
+      <p class="also left">Your games sync between phone and web.</p>
+    </div>
+    <div class="phone" aria-label="OUTPLAYED on a phone">
+      <div class="ph-top"><span>9:41</span><span class="ph-i"></span></div>
+      <div class="ph-head"><img src="img/voss-av.jpg" alt=""><div><b>Dante Voss</b><small>Grandmaster · Italian</small></div><span class="clock">11:42</span></div>
+      <div id="phoneBoard"></div>
+      <div class="ph-read">
+        <div class="rr t"><i></i><span><b>His threat</b>Nxf2. Knight and bishop on f2, one defender.</span></div>
+        <div class="rr f"><i></i><span><b>He fears</b>A rook that guards f2 from the side.</span></div>
+        <div class="rr p"><i></i><span><b>His plan</b>Kh8, then …f5.</span></div>
+      </div>
+      <div class="ph-bar"><span class="on">Game</span><span>Moments</span><span>Rivals</span><span>Climb</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== GRID ===================== -->
+<section class="sec line">
+  <div class="wrap">
+    <h2 class="mid left">Coach-first, end to end.</h2>
+    <p class="lede left">Engines grade you after the game is lost. Puzzle apps drill patterns out of context. OUTPLAYED coaches you inside the game you’re playing.</p>
+    <div class="grid" id="grid"></div>
+  </div>
+</section>
+
+<!-- ===================== VOICE ===================== -->
+<section class="sec line" id="voice">
+  <div class="wrap split2">
+    <h2 class="mid left">He talks a lot.<br>Nothing he says is made up.</h2>
+    <p class="lede left">A language model on its own will invent tactics. Voss can’t. Every line he says is checked against the engine and the board before you see it, and anything that fails is never shown.</p>
+  </div>
+  <div class="wrap quotes" id="quotes"></div>
+</section>
+
+<!-- ===================== COMPARE ===================== -->
+<section class="sec line">
+  <div class="wrap split2">
+    <h2 class="mid left">Built to coach,<br>not to grade.</h2>
+    <p class="lede left">An engine tells you what the best move was. A coach makes you the kind of player who finds it. OUTPLAYED is the second one.</p>
+  </div>
+  <div class="wrap">
+    <div class="table" role="table" aria-label="OUTPLAYED compared with engines and puzzle apps">
+      <div class="tr th" role="row"><span role="columnheader">Capability</span><span role="columnheader">OUTPLAYED</span><span role="columnheader">Engines and puzzle apps</span></div>
+      <div class="tr" role="row"><span role="cell">Coaching during the game, while the move still matters</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">After the game</span></div>
+      <div class="tr" role="row"><span role="cell">His threat, his fear and his plan in plain sentences</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">Eval bar</span></div>
+      <div class="tr" role="row"><span role="cell">Safety check before a blunder is sent</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">—</span></div>
+      <div class="tr" role="row"><span role="cell">Hints that fade as you improve, habit by habit</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">—</span></div>
+      <div class="tr" role="row"><span role="cell">Opponents with a personality and a memory of you</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">Rated bots</span></div>
+      <div class="tr" role="row"><span role="cell">Replay the moments that decided your game</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">Full engine report</span></div>
+      <div class="tr" role="row"><span role="cell">Every claim checked by the engine before you see it</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">Sometimes</span></div>
+      <div class="tr" role="row"><span role="cell">Duels with friends, each with a private coach</span><span role="cell"><svg><use href="#i-check"/></svg></span><span role="cell" class="n">—</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== FAQ ===================== -->
+<section class="sec line" id="faq">
+  <div class="wrap narrow">
+    <h2 class="mid">Frequently asked questions</h2>
+    <div class="faq">
+      <details><summary>What is OUTPLAYED?<svg><use href="#i-chev"/></svg></summary><p>A chess app where you play against rivals who coach you while you play. Under the board, the read shows you his threat, what he’s afraid of and what he wants, in plain sentences. As you start seeing those things yourself, the hints fade.</p></details>
+      <details><summary>Is the coaching a crutch?<svg><use href="#i-chev"/></svg></summary><p>It’s designed not to be. Each habit moves from Shown, to Asked (he asks you first and you answer on the board), to Silent. Hints only come back if your results on that habit slip.</p></details>
+      <details><summary>How strong are the rivals?<svg><use href="#i-chev"/></svg></summary><p>You choose per game: Club, Master or Grandmaster. They play like people at that level, which means they sometimes make human mistakes. Moments will point them out.</p></details>
+      <details><summary>Can I trust what Voss says about the position?<svg><use href="#i-chev"/></svg></summary><p>Every sentence is checked against Stockfish and the board before it reaches you, and anything that fails the check is withheld. Tap any sentence to see its receipt.</p></details>
+      <details><summary>Do I need to be good at chess?<svg><use href="#i-chev"/></svg></summary><p>No. It’s built for improving players who lose games to one-move oversights and want to stop. If you know how the pieces move, you can start.</p></details>
+      <details><summary>Will there be eval bars and numbers?<svg><use href="#i-chev"/></svg></summary><p>Not during a game. You get sentences you can act on. The numbers are there after the game, if you want them.</p></details>
+      <details><summary>Can I play my friends?<svg><use href="#i-chev"/></svg></summary><p>Yes. In a Duel, two friends play each other and each gets a private read tuned to their own habits. Neither of you can see the other’s coach.</p></details>
+      <details><summary>Is it free?<svg><use href="#i-chev"/></svg></summary><p>Playing Dante Voss, the Daily Read and your first Moments are free, and your first games need no account. A membership unlocks every rival, Duels and the full Climb.</p></details>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== CTA ===================== -->
+<section class="sec line final">
+  <div class="wrap center">
+    <svg class="flogo"><use href="#logo"/></svg>
+    <h2 class="big">Get OUTPLAYED</h2>
+    <p class="lede">Your first rival is waiting. He’s already looking at f2.</p>
+    <div class="ctas">
+      <a class="btn lg" href="/"><svg><use href="#i-play"/></svg>Play Voss free</a>
+      <a class="btn lg ghost" href="#get"><svg><use href="#i-phone"/></svg>Get the app</a>
+    </div>
+    <p class="also">iPhone · Android · Web</p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap fcols">
+    <div><a class="brand" href="#top"><svg><use href="#logo"/></svg>OUTPLAYED</a><p>A chess rival who learns your game, and teaches you his.</p></div>
+    <div><b>Product</b><a href="/">Play</a><a href="#rivals">Rivals</a><a href="#daily">Daily Read</a><a href="#loop">The Climb</a></div>
+    <div><b>Learn</b><a href="#loop">How it coaches</a><a href="#voice">Receipts</a><a href="#faq">FAQ</a></div>
+    <div><b>Get it</b><a href="/">Web</a><a href="#get">iPhone</a><a href="#get">Android</a></div>
+  </div>
+  <div class="wrap fbot"><span>All rivals are fictional characters.</span><span>Analysis by Stockfish. Pieces by Colin M.L. Burnett.</span></div>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
