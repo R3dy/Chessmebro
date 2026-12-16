@@ -253,7 +253,8 @@ export class Game {
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
     let spoken = [], words = 0, revisionPending = false, overCeiling = false;
-    const removed = [], checks = [], unchecked = [], dropped = [];
+    const removed = [], unchecked = [], dropped = [];
+    let checks = [];
     let firstSentenceMs = null;
     // A brief reaction asks for one sentence. A later chunk can replace it (#89), and
     // speech_part goes straight to both the live bubble and irreversible browser speech.
@@ -270,7 +271,14 @@ export class Game {
         dropped.push({ sentence: s, reason: 'over the word ceiling' });
         return;
       }
-      const v = verifyText(s, verifyCtx);
+      // A replacement starts a new line. Its discarded draft cannot anchor a claim.
+      const v = verifyText(s, { ...verifyCtx, previous: revisionPending ? undefined : spoken.at(-1) });
+      if (v.ok && revisionPending) {
+        // Keep failures for the withheld list, but never attach a replaced
+        // draft's evidence to the accepted version of the line.
+        checks = checks.filter(c => !c.ok);
+        unchecked.length = 0;
+      }
       checks.push(...v.checked);
       if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); return; }
       if (revisionPending) {
@@ -806,7 +814,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
         // notes on the writing itself are never spoken (issue #89)
         const { text: sentence, meta: selfNote } = selfTalk(raw);
         if (selfNote || !sentence) continue;
-        const v = verifyText(sentence, verifyCtx());
+        const v = verifyText(sentence, { ...verifyCtx(), previous: talk.spoken.at(-1) });
         talk.checks.push(...v.checked);
         if (!v.ok) { talk.removed.push({ sentence, bad: v.bad }); continue; }
         if (v.unchecked.length) talk.unchecked.push({ sentence, claims: v.unchecked });

@@ -112,8 +112,11 @@ function freeChecks(text, { voss, history = [], past, fens = [] }) {
     const type = (m[1] || '').toLowerCase() || null;
     const cl = clauseAt(text, m.index, m.index + m[0].length);
     // whose piece went for free: mine ("I gave you a free pawn") or the player's (the usual)
-    const recipient = /^\s+for\s+(me|you|us|white|black)\b/i.exec(text.slice(m.index + m[0].length))?.[1]
-      || /\b(?:got|gave|handed|won|gifted)\s+(me|you|us|white|black)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1];
+    const deadline = new RegExp(`\\bby\\s+move\\s+(${NW})`, 'i');
+    const tail = text.slice(m.index + m[0].length, cl.end).replace(deadline, '');
+    const recipient = /^\s+for\s+(me|you|us|white|black)\b/i.exec(tail)?.[1]
+      || /\b(?:got|gave|handed|won|gifted)\s+(me|you|us|white|black)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1]
+      || /\b(I|you|white|black)\s+(?:just\s+)?(?:gets?|got|grabs?|grabbed|takes?|took|wins?|won|ate|collects?|collected|pockets?|pocketed)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1];
     const givenAway = /\b(?:I|I've|I\s+have)\s+(?:just\s+)?(?:gave|give|handed|hand|gifted|donated|left|hung|dropped)\b/i.test(cl.text)
       || /\byou\s+(?:just\s+)?(?:got|grabbed|took|won|ate|collected|pocketed)\b/i.test(cl.text);
     const taker = recipient ? owner(recipient, voss) || voss : givenAway ? human : voss;
@@ -122,7 +125,6 @@ function freeChecks(text, { voss, history = [], past, fens = [] }) {
       return { raw: t.raw, num: Number(mm[1]), color: mm[2] ? 'b' : 'w', san: norm(t.token), key: `${mm[1]}${mm[2] ? '...' : '.'}${norm(t.token)}` };
     });
     const verdicts = [];
-    const deadline = new RegExp(`\\bby\\s+move\\s+(${NW})`, 'i');
     const by = deadline.exec(cl.text) || new RegExp(`${deadline.source}\\s*,\\s*$`, 'i').exec(text.slice(0, cl.start));
     const limit = by && numOf(by[1]);
     const caps = captures(history);

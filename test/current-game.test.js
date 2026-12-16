@@ -184,3 +184,50 @@ test('combined visits count both players without changing owned counts', () => {
   check(ctx, 'My one knight visit to f3.', true);
   check(ctx, 'Your two knight visits to f3.', false);
 });
+
+test('recent trades keep the named trader and require the current exchange', () => {
+  const score = 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6';
+  const now = position(score), later = position(score + ' Nxe5');
+  check(now, 'You just traded a bishop for a knight.', true);
+  check(now, 'You just traded a knight for a bishop.', false);
+  check(now, 'I just traded a knight for a bishop.', true);
+  check(now, 'I just traded a bishop for a knight.', false);
+  check(later, 'You just traded a bishop for a knight.', false);
+  check(later, 'You just traded a knight for a bishop.', false);
+  check(later, 'I just traded a bishop for a knight.', false);
+  check(later, 'You traded a bishop for a knight.', true);
+  check(later, 'I traded a knight for a bishop on move four.', true);
+});
+
+test('free material keeps its beneficiary on either side of the deadline', () => {
+  const ctx = position('e4 e5 Nf3 Nc6 Bc4 Nd4 Nxe5 d6', undefined, 'w');
+  check(ctx, 'A free pawn by move four for me.', true);
+  check(ctx, 'A free pawn by move four for you.', false);
+  check(ctx, 'You get a free pawn by move four.', false);
+  check(ctx, 'I get a free pawn by move four.', true);
+  check(ctx, 'By move four, you get a free pawn.', false);
+  check(ctx, 'White gets a free pawn by move four.', true);
+  check(ctx, 'Black gets a free pawn by move four.', false);
+});
+
+test('a historical landing belongs to the anchored piece on the claimed turn', () => {
+  const start = 'On move one your knight went to f3, and ';
+  for (const score of ['Nf3 d5 Nd4 e5 Nb3 Nf6 e3 Be7 d3', 'Nf3 d5 Nd4 e5 Nb3 Nf6 Nd4 Be7 d3']) {
+    const ctx = position(score);
+    check(ctx, start + 'one move later it landed on d4.', true);
+    check(ctx, start + 'two moves later it landed on d4.', false);
+    check(ctx, start + 'three moves later it landed on d4.', score.includes('Nf6 Nd4'));
+    check(ctx, start + 'four moves later it is sitting on d4.', score.includes('Nf6 Nd4'));
+  }
+  const twins = position('Ngf3 Kh7 Nh4 Kh8 Ndf3', '7k/8/8/8/8/8/3N4/K5N1 w - - 0 1');
+  check(twins, start + 'one move later it landed on h4.', true);
+  check(twins, start + 'two moves later it landed on f3.', false);
+});
+
+test('the recapture may name a source, a destination, or both', () => {
+  const ctx = position('Nxe3', '6k1/8/8/5n2/8/4P3/1P6/2B4K b - - 0 1');
+  for (const [squares, ok] of [['from c1', true], ['from d2', false], ['from c1 on e3', true],
+    ['from c1 on d4', false], ['on e3 from c1', true], ['on e3 from d2', false]]) {
+    check(ctx, 'If you recapture ' + squares + ', your b2 pawn loses its last guard.', ok);
+  }
+});
