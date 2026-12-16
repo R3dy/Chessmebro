@@ -124,6 +124,68 @@ test('safety check: a move that leaves a piece en prise is searched again even w
   } finally { s.restore(); }
 });
 
+// A slow engine (issue #85: a busy serverless CPU). Each search reaches the depth its time cap allows at `msPerPly`
+// milliseconds a ply, and its verdict is `score(fen, depth)`.
+function slowEngine(msPerPly, score) {
+  return (fen) => (opts) => {
+    const depth = Math.floor((opts.maxTime ?? opts.movetime) / msPerPly);
+    const [pv, cp] = score(fen, depth);
+    return { fen, lines: [{ multipv: 1, depth, pv, score: { cp, mate: null } }], depth };
+  };
+}
+function scriptedSlow(engine) {
+  const calls = [];
+  const orig = engines.helper.analyze;
+  engines.helper.analyze = (fen, opts) => { calls.push({ fen, opts }); const p = Promise.resolve(engine(fen)(opts)); p.stop = () => {}; return p; };
+  return { calls, restore: () => { engines.helper.analyze = orig; } };
+}
+
+test('safety check (#85): a near verdict from a confirmation that ran out of time is searched again, then warned', async () => {
+  const fen = pos(LINE.slice(0, 7));
+  const after = pos([...LINE.slice(0, 7), 'Nxe4']);
+  // So slow that no search reaches its depth floor, even with twice the time; every search says +1.30 after 4...Nxe4
+  // (a drop of 120 from +0.10: quiet, but near the line). Before the fix this came back {warn:false, recheck:"near"}.
+  const s = scriptedSlow(slowEngine(200, (f) => (f === after ? [['c4f7', 'e8e7'], 130] : [['d7d5'], -10])));
+  try {
+    const r = await safetyCheck({ fen, from: 'f6', to: 'e4', baseCp: 10, threat: null });
+    assert.equal(r.warn, true, JSON.stringify(r));
+    assert.equal(r.recheck, 'near');
+    assert.equal(r.outOfTime, true);
+    assert.equal(r.reply.san, 'Bxf7+');
+    assert.match(r.sentence, /pawn on f7 hanging/);
+    const twice = (o) => ({ multipv: 1, ...o, movetime: o.movetime * 2, maxTime: o.maxTime * 2 });
+    assert.deepEqual(s.calls.map((c) => [c.fen, c.opts]), [[after, { multipv: 1, ...SEARCH.safety }],
+      [after, { multipv: 1, ...SEARCH.confirm }], [fen, { multipv: 1, ...SEARCH.base }], [after, twice(SEARCH.confirm)], [fen, twice(SEARCH.base)]]);
+  } finally { s.restore(); }
+});
+
+test('safety check (#85): when the longer look reaches its depth, its verdict stands', async () => {
+  const fen = pos(LINE.slice(0, 7));
+  const after = pos([...LINE.slice(0, 7), 'Nxe4']);
+  // 70 ms a ply: the confirmation (1000 ms cap) stops at depth 14, short of its floor of 18; with twice the time it
+  // reaches it. Deep, the move is either really bad (+2.50: warned, not as a timeout) or really fine (+0.30: quiet).
+  for (const [deepCp, warn] of [[250, true], [30, false]]) {
+    const s = scriptedSlow(slowEngine(70, (f, d) => (f === after ? [['c4f7', 'e8e7'], d >= SEARCH.confirm.minDepth ? deepCp : 130] : [['d7d5'], -10])));
+    try {
+      const r = await safetyCheck({ fen, from: 'f6', to: 'e4', baseCp: 10, threat: null });
+      assert.equal(r.warn, warn, `deep ${deepCp}: ${JSON.stringify(r)}`);
+      assert.equal(r.outOfTime, undefined);
+      assert.equal(s.calls.length, 5, 'the short confirmation was searched again');
+    } finally { s.restore(); }
+  }
+});
+
+test('safety check (#85): a clearly sound move is not warned because a search ran out of time', async () => {
+  const fen = pos(LINE.slice(0, 7));
+  const after = pos([...LINE.slice(0, 7), 'd5']);
+  const s = scriptedSlow(slowEngine(200, (f) => (f === after ? [['e4d5', 'c6a5'], 15] : [['d7d5'], -10])));
+  try {
+    const r = await safetyCheck({ fen, from: 'd7', to: 'd5', baseCp: 10, threat: null });
+    assert.equal(r.warn, false);
+    assert.equal(s.calls.length, 1);
+  } finally { s.restore(); }
+});
+
 // The two cases from the landing page, on the real lite engine, several runs each.
 test('lite engine: after 3.Bc4 the Read says "No direct threat" in every run', { timeout: 60_000 }, async () => {
   const before = pos(LINE.slice(0, 4)), fen = pos(LINE.slice(0, 5));

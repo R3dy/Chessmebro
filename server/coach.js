@@ -109,6 +109,11 @@ export const SEARCH = STATELESS ? {
   confirm: { movetime: 600 },
   base: { movetime: 300 },
 };
+// A depth-floored search that stopped at its time cap before reaching its floor (or returned nothing): its verdict is
+// a shallow one. Plain movetime searches (locally) have no floor and always count as complete.
+const ranOutOfTime = (res, o) => !res?.lines?.[0] || (o.minDepth != null && (res.depth ?? res.lines[0].depth ?? 0) < o.minDepth);
+// The same search with twice the time (and twice the cap).
+const longer = (o) => ({ ...o, movetime: o.movetime * 2, ...(o.maxTime ? { maxTime: o.maxTime * 2 } : {}) });
 // Voss ahead by at least this much (his side): a warning about a mate first checks that the mate is not already forced.
 const RECHECK_LOST_CP = 200;
 // Within 90 cp of the 150 cp warning line (and not in a game already decided either way).
@@ -158,12 +163,22 @@ export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) 
   // short of the line (lite network: 4...Nxe4 is +2.0 after the move at depth 18, and the position before it +0.1 deep
   // but +0.6 in a 250 ms multipv search). The larger drop counts.
   const recheck = v.warn ? null : nearWarn(v) ? 'near' : leavesPieceEnPrise(fen, fenAfter, mv) ? 'en prise' : null;
+  // On a busy CPU the confirmation can hit its time cap before its depth floor (Arbiter's live smoke of 21b9bb5, load
+  // 3.5-5.5: 4...Nxe4 came back {warn:false, recheck:"near"} once in 10). A quiet verdict from a search that ran out of
+  // time is not trusted: it is searched once more with twice the time, and if that also runs out while the verdict is
+  // still near the line, the warning is given. A near miss under load costs a slower check, never a missed blunder.
+  let outOfTime = false;
   if (recheck) {
-    const res = await engines.helper.analyze(fenAfter, { multipv: 1, ...SEARCH.confirm });
-    const before = await engines.helper.analyze(fen, { multipv: 1, ...SEARCH.base });
-    const b = before?.lines?.[0] ? -scoreCp(before.lines[0].score) : baseCp;
-    const again = judge(res, isForcedMateCp(b) ? baseCp : Math.min(baseCp, b));
-    if (again?.warn) v = again;
+    const confirm = async (c, bs) => {
+      const res = await engines.helper.analyze(fenAfter, { multipv: 1, ...c });
+      const before = await engines.helper.analyze(fen, { multipv: 1, ...bs });
+      const b = before?.lines?.[0] ? -scoreCp(before.lines[0].score) : baseCp;
+      return { again: judge(res, isForcedMateCp(b) ? baseCp : Math.min(baseCp, b)), short: ranOutOfTime(res, c) || ranOutOfTime(before, bs) };
+    };
+    let c = await confirm(SEARCH.confirm, SEARCH.base);
+    if (!c.again?.warn && c.short) c = await confirm(longer(SEARCH.confirm), longer(SEARCH.base));
+    if (c.again?.warn) v = c.again;
+    else if (c.short && nearWarn(c.again || v)) { v = { ...(c.again || v), warn: true }; outOfTime = true; }
   }
   if (!v.warn) return { warn: false, ...(recheck ? { recheck } : {}) };
   // "Allows mate" from a position that is already mate against the player breaks the rule above, but a short baseline
@@ -172,7 +187,9 @@ export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) 
   // is already ahead, measure the position before the move again, deeper, before warning about a mate. If Voss already
   // mates there, every move allows it: stay quiet. Not when he is not ahead: a hidden forced mate is unlikely there, and
   // the second search would delay the commonest warning ("allows checkmate in one") by up to a second.
-  if (v.allowsMate && baseCp >= RECHECK_LOST_CP) {
+  // A warning given because the searches ran out of time is checked the same way: a slow search in a lost position
+  // may not have found the mate that makes every move lose.
+  if ((v.allowsMate || outOfTime) && baseCp >= RECHECK_LOST_CP) {
     const before = await engines.helper.analyze(fen, { multipv: 1, ...SEARCH.confirm });
     const l0 = before?.lines?.[0];
     if (l0 && isForcedMateCp(-scoreCp(l0.score))) return { warn: false, alreadyLost: true };
@@ -191,7 +208,7 @@ export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) 
   else if (first.captured && desc.materialSwing > 0) sentence = `Careful: this leaves your ${B.NAMES[first.captured]} on ${first.to} hanging.`;
   else if (desc.materialSwing > 0) sentence = 'Careful: this loses material.';
   else sentence = 'Careful: this gives him a strong answer.';
-  return { warn: true, sentence, reply, move: mv.san, ...(recheck ? { recheck } : {}) };
+  return { warn: true, sentence, reply, move: mv.san, ...(recheck ? { recheck } : {}), ...(outOfTime ? { outOfTime: true } : {}) };
 }
 
 // One plain sentence on the move just played. `a` is the human-move analysis record.
