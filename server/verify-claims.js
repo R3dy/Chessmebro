@@ -293,6 +293,10 @@ function isPassed(board, sq, color) {
   return !Object.entries(board).some(([s, p]) => p.type === 'p' && p.color !== color && Math.abs(s.charCodeAt(0) - f) <= 1
     && (color === 'w' ? Number(s[1]) > r : Number(s[1]) < r));
 }
+// "on/at <square>" after the passer phrase, with up to two plain words between (no punctuation, and no word that
+// starts another noun phrase, so "a passed pawn and your rook on c3" does not read c3 as the pawn's square)
+const PASSER_ON = /^(?:\s+(?!(?:and|or|but|while|with|against|versus|vs|your|my|his|her|their|the|a|an|this|that|king|queen|rook|bishop|knight|pawns?)\b)[a-z']+){0,2}\s+(?:on|at)\s+([a-h][1-8])\b/i;
+const PIECE_ON_BEFORE = /\b(?:king|queen|rook|bishop|knight)(?:'s|\s+(?:is|stands|sits|sitting|standing|now|still|stuck|left|alone|only)){0,2}\s+(?:on|at)\s+$/i;
 function passedChecks(text, voss, pos) {
   const out = [];
   for (const m of text.matchAll(/\b(?:(my|your|his|their|this|that|the|a)\s+)?(?:new\s+|own\s+|little\s+)?(?:([a-h])-)?(?:passed\s+pawn|passer)\b/gi)) {
@@ -300,13 +304,17 @@ function passedChecks(text, voss, pos) {
     const owner = ownerColor(m[1], voss);
     // the pawn meant: a file named, a pawn move named in the sentence ("d5, and this passed pawn"), or any of that side
     // a square right after the phrase names it ("a passed pawn on b7", issue #43) and beats a move named earlier
-    const onSq = /^\s+(?:on|at)\s+([a-h][1-8])\b/i.exec(text.slice(m.index + m[0].length))?.[1]?.toLowerCase();
-    const pawnMove = onSq ? null : extractSanTokens(text.slice(0, m.index)).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)).at(-1);
+    // and a verb or two may stand between ("a passed pawn sitting on g2", "my passed pawn now sits on g2", issue #62)
+    const onM = PASSER_ON.exec(text.slice(m.index + m[0].length));
+    const onSq = onM?.[1]?.toLowerCase();
+    // an earlier square that some piece stands on ("your king is on d4, but I have a passed pawn") names no pawn
+    const pawnMove = onSq ? null : extractSanTokens(text.slice(0, m.index)).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)
+      && !PIECE_ON_BEFORE.test(text.slice(Math.max(0, t.index - 30), t.index))).at(-1);
     const sqHint = onSq || (pawnMove ? /([a-h][1-8])/.exec(pawnMove.token.replace(/^[a-h]x/, ''))?.[1] : null);
     // "that cheeky passed pawn is gone": the pawn may have been taken by the move, so the position before counts too
     const ok = [...pos.current, ...(pos.before ? [pos.before] : [])].some((b) => Object.entries(b).some(([sq, p]) => p.type === 'p' && (!owner || p.color === owner)
       && (!m[2] || sq[0] === m[2].toLowerCase()) && (!sqHint || sq === sqHint) && isPassed(b, sq, p.color)));
-    const end = m.index + m[0].length + (onSq ? /^\s+(?:on|at)\s+[a-h][1-8]/i.exec(text.slice(m.index + m[0].length))[0].length : 0);
+    const end = m.index + m[0].length + (onSq ? onM[0].length : 0);
     out.push({ token: text.slice(m.index, end).trim(), ok, via: ok ? 'pawns on the board' : null, span: [m.index, end] });
   }
   return out;

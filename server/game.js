@@ -173,21 +173,25 @@ export class Game {
 
   // ---------------- speech ----------------
   // Streams a spoken line sentence by sentence; each sentence is fact-checked before it is emitted.
-  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null }) {
+  // `wordBudget`: sentences that would take the line past it are not spoken (the first sentence always is).
+  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null, wordBudget = null }) {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
     const spoken = [], removed = [], checks = [], unchecked = [];
-    let firstSentenceMs = null;
+    let firstSentenceMs = null, words = 0, overBudget = 0;
     const flush = (final) => {
       const { ready, rest } = takeSentences(buffer, final);
       buffer = rest;
       for (const s of ready) {
+        const n = P.countWords(s);
+        if (wordBudget && (overBudget || (spoken.length && words + n > wordBudget))) { overBudget++; continue; }
         const v = verifyText(s, verifyCtx);
         checks.push(...v.checked);
         if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); continue; }
         if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
         if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
+        words += n;
         spoken.push(s);
         emit({ type: 'speech_part', id, kind, ply, text: s });
       }
@@ -207,6 +211,7 @@ export class Game {
     // receipts survive a reload; nothing of it is shown or put in a prompt (they read only lines with text).
     const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed, unchecked }, meta })
       : removed.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', withheld: true, verification: { checks, removed, unchecked }, meta }) : null;
+    if (overBudget && meta) meta = { ...meta, sentencesOverBudget: overBudget };
     emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed, unchecked }, meta, firstSentenceMs, error });
     return { id, text, meta, firstSentenceMs, error, entry };
   }
@@ -320,7 +325,7 @@ export class Game {
 
       // 2) immediate spoken reaction (runs while the deliberation is prepared)
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
-        : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
+        : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction, wordBudget: P.reactionWordBudget(a.significance.level),
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
             past: pastRefs(earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
@@ -477,7 +482,7 @@ export class Game {
       '## NOW',
       `Your opponent just played ${a.label}.`,
       P.recentOpeners(r),
-      `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}.`,
+      `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}, ${P.reactionWordBudget(a.significance.level)} words at most.`,
       '## VERIFIED FACTS ABOUT THEIR MOVE',
       P.humanMoveBlock(a),
       '## FACTS (computed from the board after their move)',

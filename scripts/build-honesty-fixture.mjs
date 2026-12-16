@@ -29,9 +29,11 @@ const files = {
   catfish: (p) => path.join(REG, '../../catfish/phone-3d6739b/data/games', p + '.json'),
   live2: (p) => path.join(LIVE2, p + '.json'),
   live3: (p) => path.join(LIVE3, p + '.json'),
+  live4: (p) => path.join(LIVE4, p + '.json'),
 };
 const LIVE2 = path.join(REG, '../../burrfish/honesty-c64b42f/data/games');
 const LIVE3 = path.join(REG, '../../sockeye/honesty-6f28db3/data/games');
+const LIVE4 = path.join(REG, '../../mooneye/openrouter-e64ff80/data/games');
 // the profile the app would build for `rec`: earlier games, plus the game itself once it has moves (review)
 function profileFor(rec, includeSelf) {
   for (const f of fs.readdirSync(path.join(DATA, 'games'))) fs.unlinkSync(path.join(DATA, 'games', f));
@@ -165,6 +167,7 @@ const LINES = [
   ['6f28db3-g4-knight-out-of-the-pin', 'live3', 'g_20261216091448_96f20c28', 'move', 52, /Knight out of the pin/, false, 'no pin: Bf4 blocks the f-file between Rf1 and Rf8'],
   ['true-6f28db3-g2-passed-pawn-b7', 'live3', 'g_20261216090126_39724467', 'move', 70, /passed pawn on b7/, true, 'after Qxb2 White has d4 f2 h3 only: b7 is passed (#43)'],
   ['true-6f28db3-g2-still-a-piece-down', 'live3', 'g_20261216090126_39724467', 'reaction', 19, /still a piece down/, true, 'down a bishop for a pawn: "a piece down" (borderline)'],
+  ['true-e64ff80-g2-passed-pawn-sitting-on-g2', 'live4', 'g_20261216140558_4105560b', 'gameover', null, /passed pawn sitting on g2/, true, 'White has only the king: g2 is passed; "f4" earlier is the king\'s square (#62)'],
   ['false-f8-rook-staring-f2', 'corpus', 'baseline/g_20261216022930_9d0d2b51', 'move', 16, /my rook on f8 is already staring at f2/, false, 'the f6 knight stands between the f8 rook and f2'],
 ];
 
@@ -198,6 +201,8 @@ const ctxG4R = ctxFor(load('live2', 'g_20261216081202_4e054a0b'), 'review');
 const ctxG4A = ctxFor(load('live2', 'g_20261216080907_88da6ee3'), 'intro');
 const ctxR37 = ctxFor(load('catfish', 'g_20261216073013_ffdf50e1'), 'reaction', 37);
 const ctxNB4 = ctxFor(load('corpus', 'nerite/g_20261216025722_868c2fdd'), 'move', 4);
+const ctxM106 = ctxFor(load('live4', 'g_20261216140558_4105560b'), 'move', 106);
+const ctxG120 = ctxFor(load('live4', 'g_20261216140558_4105560b'), 'gameover');
 const PROBES = [
   ['N58', ctxN58, "Your knight won't get to hit this bishop from f4.", false, 'Nf4 would hit g6'],
   ['N58', ctxN58, "Your bishop doesn't attack my pawn on d5.", false, 'Bg2-f3-e4-d5 is open'],
@@ -258,6 +263,12 @@ const PROBES = [
   ['G4A', ctxG4A, 'In game 3, 8.Nd4 handed me a knight.', true, 'evidence: I took it with 8...cxd4'],
   ['G4A', ctxG4A, 'In game 2, 8.Nd5 handed me a knight.', false, 'evidence: I did not take it'],
   ['G4A', ctxG4A, 'In game 1, 16.Qd1 handed me your queen.', false, 'evidence: I did not take it'],
+  // #62: a word between "passed pawn" and its square, and a king's square named earlier in the sentence
+  ['M106', ctxM106, 'Your king is on d4, but I have a passed pawn sitting on a5.', true, 'after 53...a5 White has no pawns: a5 is passed'],
+  ['M106', ctxM106, 'Your king is on d4, but I have a passed pawn sitting on b5.', false, 'no pawn on b5'],
+  ['M106', ctxM106, 'Your king is on d4, but I have a passed pawn.', true, 'd4 is the king\'s square, not the pawn meant'],
+  ['G120', ctxG120, 'Your king is on f4 and my passed pawn now sits on g2.', true, 'g2 is passed'],
+  ['G120', ctxG120, 'Your king is on f4 and my passed pawn now sits on g3.', false, 'no pawn on g3'],
 ];
 PROBES.forEach(([name, ctx, s, truth, why], i) => cases.push({ id: `probe-${String(i + 1).padStart(2, '0')}`, source: `probe ${name}`, kind: 'probe', sentence: s, truth, why, ctx }));
 
