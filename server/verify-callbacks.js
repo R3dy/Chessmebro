@@ -294,6 +294,28 @@ function clauseOf(text, span) {
   return { text: text.slice(a, b), start: a, end: b };
 }
 
+// A bishop can return to the back rank without returning home. Check the
+// two actual squares on each counted turn, and require both pieces to exist.
+function pairCondition(text, kind) {
+  const named = new RegExp('\\b' + kind + 's\\b', 'i').exec(text);
+  if (!named) return null;
+  const state = text.slice(named.index + named[0].length).trimStart()
+    .replace(/^(?:(?:are|were|both|still|already|sitting|standing)\s+)+/i, '');
+  if (/^(?:off|on) (?:the |their )?back[ -]rank\b/i.test(state)) {
+    const on = /^on\b/i.test(state);
+    return (x, sq) => (sq[1] === (x.color === 'w' ? '1' : '8')) === on;
+  }
+  if (/^(?:away from home|away from (?:their |the )?(?:starting|home) squares|developed|off (?:their |the )?(?:starting|home) squares)\b/i.test(state)) {
+    return (x, sq) => !x.home.some((p) => p.slice(1) === sq);
+  }
+  const at = /^on ([a-h][1-8]) and ([a-h][1-8])\b/i.exec(state);
+  if (at) return (x, sq) => sq === at[1].toLowerCase() || sq === at[2].toLowerCase();
+  if (/^(?:(?:at )?home|napping|asleep|sleeping|undeveloped|not (?:yet )?developed|on (?:their |the )?(?:starting|home) squares)\b/i.test(state)) {
+    return (x, sq) => x.home.some((p) => p.slice(1) === sq);
+  }
+  return () => false; // an unsupported qualifier cannot substantiate an exact count
+}
+
 // A development-tag subtotal describes graded mistakes. A count with board
 // conditions, or explicitly across games, needs the moves behind every tag.
 const REPEATED = /\bsame\s+(piece|knight|bishop|queen|king|rook|pawn)\b|\b(?:mov\w*|hop\w*|push\w*)\s+(?:it|(?:a|the|that|your)\s+(piece|knight|bishop|queen|king|rook|pawn))\s+(?:again|twice)\b/i;
@@ -304,17 +326,16 @@ function boardRepeats(text, facts) {
   // own subtotal. An explicit board condition always overrides that subtotal.
   if (facts.liveTags?.includes('development_issue') && !/\b(?:games|bishops?|knights?|home|undeveloped|napping|asleep|sleeping|unmoved|[NB]?[bcfg][18])\b/i.test(text)) return null;
   const piece = m[1] || m[2];
-  const squares = [...text.matchAll(/\b[NB]?([a-h][18])\b/gi)].map((x) => x[1].toLowerCase());
-  const bishops = /\bbishops\b/i.test(text);
-  const knights = /\bknights\b/i.test(text);
+  // A pair with explicit coordinates is checked against its actual squares
+  // below. Keep the separate shorthand for home pieces ("Bc1 and Bf1 nap").
+  const homeText = text.replace(/\b(?:bishops|knights) on [a-h][1-8] and [a-h][1-8]\b/gi, '');
+  const squares = [...homeText.matchAll(/\b[NB]?([a-h][18])\b/gi)].map((x) => x[1].toLowerCase());
+  const conditions = ['bishop', 'knight'].map((kind) => [kind, pairCondition(text, kind)]).filter(([, test]) => test);
   const wrongOwner = /\b(?:I(?:'ve| have)? (?:moved|pushed|played)|my (?:same |two |both )?(?:piece|knight|bishop|rook|queen|pawn)s?)\b/i.test(text);
-  const developed = /\b(?:already\s+|both\s+)?developed\b/i.test(text) && !/\b(?:not|never)\s+(?:yet\s+)?developed\b/i.test(text);
-  const pair = (x, kind) => developed ? x.developed.includes(kind)
-    : x.home.filter((p) => pieceOf(p) === kind).length === 2;
   const matches = facts.repeats.turns.filter((x) => (!piece || piece.toLowerCase() === 'piece' || x.piece === piece.toLowerCase())
     && squares.every((sq) => x.home.some((p) => p.slice(1) === sq))
-    && (!bishops || pair(x, 'bishop')) && (!knights || pair(x, 'knight')));
-  const opening = /\b(?:opening|early|undeveloped|napping|asleep|home)\b/i.test(text) && !developed;
+    && conditions.every(([kind, test]) => x.minors[kind].length === 2 && x.minors[kind].every((sq) => test(x, sq))));
+  const opening = /\b(?:opening|early|undeveloped|napping|asleep|home)\b/i.test(text) && !/\b(?:away from|off)\b/i.test(text);
   const events = matches.filter((x) => x.repeated && (!opening || (x.ply <= 24 && x.quiet && x.home.length >= 2)));
   const uncertain = (scope, total = false) => wrongOwner || facts.repeats.gaps.some((gap) => scope(gap) && (total || !opening || gap.ply <= 24));
   return { tag: 'repeat_move', instances: events.filter((x) => !x.live), live: events.some((x) => x.live),
@@ -856,11 +877,17 @@ function outcomeChecks(text, toks, facts) {
     && (!actorPiece || pieceOf(move.san) === actorPiece) && (!taker || pieceOf(move.san) === taker[2].toLowerCase());
   // A trade needn't be a mistake. Read the victim from the board before
   // the capture. A named lead-in move also pins down the original occupant.
-  if (took && !escape && ((!first && !delayed) || anchor)) {
+  if (took && !escape && (!delayed || anchor)) {
     const ok = owners && facts.captures.some((c) => {
       const g = games.find((game) => game.id === c.gameId);
       if (!g || c.human !== humanTook || (sq && sq !== c.square) || (victim && victim !== c.victim) || !matchesCapture(c.move)) return false;
-      if (!anchor) return true;
+      if (!anchor) {
+        if (!first) return true;
+        // Without a numbered lead-in, an immediate recapture still has a
+        // concrete start: the victim just moved onto the capture square.
+        const previous = [...g.moves.values()].find((m) => m.ply === c.move.ply - 1);
+        return previous && previous.human !== c.human && destOf(previous.san) === c.square;
+      }
       const start = g.moves.get(anchor.key);
       if (!start || start.human === humanTook) return false;
       const { capture } = hangingOutcome([...g.moves.values()], start.ply, c.square);
@@ -868,7 +895,9 @@ function outcomeChecks(text, toks, facts) {
       const turns = (capture.ply - start.ply - 1) / 2;
       return (!delay || turns === distance) && (!first || turns === 0) && (!delayed || turns > 0);
     });
-    return [{ token: took[0], ok, via: ok ? 'earlier game record' : null, span: [took.index, took.index + took[0].length], kind: 'earlier position' }];
+    // A move can also hang a stationary piece. In that case the tag
+    // below identifies the opportunity and its actual recorded reply.
+    if (ok || !first || anchor) return [{ token: took[0], ok, via: ok ? 'earlier game record' : null, span: [took.index, took.index + took[0].length], kind: 'earlier position' }];
   }
   const candidates = facts.habits.filter((h) => ['hung_piece', 'dropped_pawn'].includes(h.tag))
     .flatMap((h) => h.instances).filter((x) => games.some((g) => g.id === x.gameId) && (!anchor || norm(x.label) === anchor.key))
@@ -885,7 +914,7 @@ function outcomeChecks(text, toks, facts) {
     }
     if (took && (!capture || (!escape && first && !immediate) || (delayed && immediate))) return false;
     if (delay && capture?.ply !== x.ply + 1 + 2 * distance) return false;
-    if ((withMove || taker) && (!capture || !matchesCapture(capture))) return false;
+    if ((took || withMove || taker) && (!capture || !matchesCapture(capture))) return false;
     return true;
   });
   const m = contrast || escape || took;
@@ -899,14 +928,20 @@ function placementChecks(text, toks, facts) {
     if (!when || t.where?.current) continue;
     const games = t.where?.games || namedGames(facts, text, text);
     if (!games) continue;
-    const claim = /^[,\s]+(my|your) (pawn|knight|bishop|rook|queen|king) (?:is |was |stands |stood |sits |sat )?(?:still )?(?:on|at) ([a-h][1-8])\b/i.exec(text.slice(t.end));
-    if (!claim) continue;
+    // Follow only adjacent placements connected to this time reference.
+    // A new "after ...", game reference or change of topic ends the chain.
+    const placement = /[,\s]+(?:(?:and|but|while)\s+)?((my|your) (pawn|knight|bishop|rook|queen|king) (?:(?:is|was|stands|stood|sits|sat) )?(?:still )?(?:(?:sitting|standing) )?(?:on|at) ([a-h][1-8])\b)/iy;
+    placement.lastIndex = t.end;
     const g = games.length === 1 && games[0];
-    const board = g && positionAt(g, t.key, /^after$/i.test(when[1]));
-    const p = board && board.get(claim[3].toLowerCase());
-    const ok = !!p && ['w', 'b'].includes(g.humanColor) && (p.color === g.humanColor) === /^your$/i.test(claim[1])
-      && pieceOf(p.type.toUpperCase()) === claim[2].toLowerCase();
-    out.push({ token: claim[0].trim(), ok, via: ok ? 'earlier game record' : null, span: [t.end, t.end + claim[0].length], kind: 'earlier position' });
+    let claim, board;
+    while ((claim = placement.exec(text))) {
+      if (board === undefined) board = g && positionAt(g, t.key, /^after$/i.test(when[1]));
+      const p = board && board.get(claim[4].toLowerCase());
+      const ok = !!p && ['w', 'b'].includes(g.humanColor) && (p.color === g.humanColor) === /^your$/i.test(claim[2])
+        && pieceOf(p.type.toUpperCase()) === claim[3].toLowerCase();
+      out.push({ token: claim[1], ok, via: ok ? 'earlier game record' : null,
+        span: [placement.lastIndex - claim[1].length, placement.lastIndex], kind: 'earlier position' });
+    }
   }
   return out;
 }

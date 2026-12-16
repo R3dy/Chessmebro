@@ -5,10 +5,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
 import { compact, history } from '../public/js/store.js';
-import { callbackFacts, callbacksText } from '../server/callbacks.js';
-import { lineContext, reverifyLine } from '../server/saved-lines.js';
-import { verifyText } from '../server/verify.js';
-import { buildProfile } from '../server/profile.js';
+
+process.env.OUTPLAYED_STATELESS = '1';
+const { runWithContext } = await import('../server/runtime.js');
+const { Game, deps } = await import('../server/game.js');
+const { callbackFacts, callbacksText } = await import('../server/callbacks.js');
+const { lineContext, reverifyLine } = await import('../server/saved-lines.js');
+const { verifyText } = await import('../server/verify.js');
+const { buildProfile } = await import('../server/profile.js');
 
 function game(num, sans, hangs = {}, fen, humanColor = 'w') {
   const c = new Chess(fen);
@@ -219,4 +223,87 @@ test('earlier placement is specific to the named game, ply and owner', () => {
   delete old.humanMoves[0].reply;
   delete old.humanMoves[1].fenBefore;
   expect(context(browser(old), games[5]), [], [line]);
+});
+
+// Stream through the real intro context, then recheck the original sentence as
+// a saved line. Both paths must have evidence for every individual assertion.
+async function checkSpeech(t, prior, yes, no, current = game(20, '')) {
+  await runWithContext({ games: new Map(prior.map((g) => [g.id, g])), saved: new Set() }, async () => {
+    const g = new Game({ ...current, status: 'active', moves: [], humanMoves: [], transcript: [] });
+    const intro = g.introSpeech();
+    const ctx = context(prior, current);
+    let text;
+    const stub = t.mock.method(deps, 'llmStream', async (role, opts, { onText }) => {
+      onText(text);
+      return { text, meta: {} };
+    });
+    for (text of [...yes, ...no]) {
+      const show = yes.includes(text);
+      const parts = [];
+      const result = await g.speak({ ...intro, ply: 0, emit(e) { if (e.type === 'speech_part') parts.push(e.text); } });
+      assert.equal(parts.join(' '), show ? text : '', text);
+      assert.equal(result.text, show ? text : '', text);
+      const saved = reverifyLine({ text }, ctx);
+      assert.equal(saved.text, result.text, text);
+      for (const v of [saved.verification, result.entry.verification]) {
+        const evidence = v.checks.filter((c) => ['count', 'earlier position'].includes(c.kind));
+        assert.ok(evidence.length, text);
+        assert.equal(evidence.every((c) => c.ok), show, text);
+        if (text.includes(' and my pawn') || text.includes(' and after ')) {
+          assert.deepEqual(evidence.map((c) => c.ok), [true, show], text);
+        }
+      }
+    }
+    stub.mock.restore();
+  });
+}
+
+for (const [format, prior] of [['full', (g) => [g]], ['compact', (g) => browser(g)]]) {
+  test(format + ': count conditions distinguish home squares from the back rank', async (t) => {
+    const home = game(1, 'e4 e5 Nf3 Nc6 Ng5 h6 Nf3 Nf6 Ng5');
+    const line = 'Last game you moved the same knight four times with both bishops ';
+    await checkSpeech(t, prior(home), [line + 'home.', line + 'on the back rank.'],
+      [line + 'off the back rank.', line + 'away from home.', line + 'already developed.', line + 'pinned.']);
+    const away = game(1, 'e4 e5 d4 d6 Bc4 Nc6 Bg5 Nf6 Nf3 Be7 Nh4');
+    const twice = line.replace('four times', 'twice');
+    await checkSpeech(t, prior(away), [twice + 'off the back rank.', twice + 'away from home.'], [twice + 'at home.']);
+    // One bishop returned to d1, which is on the back rank but isn't its home square.
+    const back = game(1, 'e4 e5 d4 d6 Bc4 Nc6 Bg5 Nf6 Qd2 Be7 Be2 O-O Bd1 a6 Nf3 b6 Nh4');
+    await checkSpeech(t, prior(back), [twice + 'away from home.', twice + 'on d1 and g5.'], [twice + 'home.', twice + 'off the back rank.']);
+  });
+
+  test(format + ': verify the named capturer and whether the reply was immediate', async (t) => {
+    const trade = game(1, 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6');
+    const recapture = 'Last game I immediately took your bishop on c6 with my pawn.';
+    await checkSpeech(t, prior(trade), [recapture], [recapture.replace('pawn', 'knight'), recapture.replace('immediately', 'eventually')]);
+    const pawn = 'Last game my pawn eventually took your knight on g5.';
+    const knight = 'Last game my knight immediately took your knight on e4.';
+    await checkSpeech(t, prior(delayed), [pawn], [pawn.replace('pawn', 'bishop'), pawn.replace('eventually', 'immediately')]);
+    await checkSpeech(t, prior(ne4), [knight], [knight.replace('my knight', 'my bishop')]);
+    const missing = structuredClone(prior(trade));
+    if (missing[0].compact) delete missing[0].humanMoves[3].reply;
+    else missing[0].moves.pop();
+    await checkSpeech(t, missing, ['Last game after 4.Bxc6 your bishop was on c6.'], [recapture]);
+  });
+
+  test(format + ': each placement uses the position at its own time reference', async (t) => {
+    const g = game(5, 'e4 e5 h4 d5 d3 Nc6');
+    const start = 'In game five after 2.h4 your pawn is still on e4';
+    const sitting = 'In game five after 2.h4 your pawn was still sitting on e4.';
+    await checkSpeech(t, prior(g), [sitting, start + ' and my pawn was on d7.', start + ' and after 2...d5 my pawn was on d5.'],
+      [sitting.replace('e4', 'd5'), start + ' and my pawn was on d5.', start + ' and after 2...d5 my pawn was on d7.']);
+  });
+}
+
+test('legacy placement evidence is valid only up to the missing move', async (t) => {
+  const { games } = JSON.parse(readFileSync(new URL('./fixtures/stateless-8409103-games.json', import.meta.url)));
+  const prior = games.slice(0, 5);
+  const sitting = 'In game five after 2.h4 your pawn was still sitting on e4.';
+  const compound = 'In game five after 2.h4 your pawn is still on e4 and my pawn was on d5.';
+  await checkSpeech(t, prior, [sitting, compound.replace('d5', 'd7')], [sitting.replace('e4', 'd5'), compound], games[5]);
+  delete prior[4].humanMoves[1].fenBefore;
+  await checkSpeech(t, browser(...prior), [], [sitting, sitting.replace('e4', 'd5')], games[5]);
+  const old = compact(delayed);
+  delete old.humanMoves[8].reply;
+  await checkSpeech(t, browser(old), [immediate], ['Last game my pawn eventually took your knight on g5.', walk]);
 });

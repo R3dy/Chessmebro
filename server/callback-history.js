@@ -104,9 +104,9 @@ export function historyEvents(g, num, ago, moves, cutoff, live) {
     ids.delete(from);
     ids.set(to, id);
     const home = HOME[color].filter((p) => own(p.slice(1)) === pieceOfSan(p));
-    const developed = ['bishop', 'knight'].filter((kind) => !home.some((p) => pieceOfSan(p) === kind)
-      && Object.keys(board).filter((sq) => own(sq) === kind).length === 2);
-    turns.push({ gameId: g.id, num, ago, ply: m.ply, label: m.label, piece, pieces: [piece], home, developed,
+    const minors = { bishop: [], knight: [] };
+    for (const sq of Object.keys(board)) minors[own(sq)]?.push(sq);
+    turns.push({ gameId: g.id, num, ago, ply: m.ply, label: m.label, piece, pieces: [piece], home, minors,
       id, repeated: id !== m.ply, color, live: m.ply === cutoff, quiet: !/x/.test(m.san) });
   }
   if (live && last < cutoff) missing(last + 1);
