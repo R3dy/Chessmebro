@@ -40,25 +40,40 @@ function dumpPrompt(role, req) {
   } catch (e) { console.warn('[debug] could not write prompt dump:', e.message); } // e.g. a read-only serverless disk
 }
 
+// Optional per-call log for latency/cost measurement (OUTPLAYED_LLM_LOG=path): one JSON line per call, by kind.
+function logCall(role, req, r, err, t0) {
+  const file = process.env.OUTPLAYED_LLM_LOG;
+  if (!file) return;
+  try {
+    fs.appendFileSync(file, JSON.stringify({ at: new Date(t0).toISOString(), kind: req.kind || role, role, promptChars: (req.prompt || '').length,
+      systemChars: (req.system || '').length, wallMs: Date.now() - t0, error: err?.message, ...(r?.meta || {}) }) + '\n');
+  } catch (e) { console.warn('[llm log]', e.message); }
+}
+
 async function call(role, req, opts) {
   dumpPrompt(role, req);
   if (!isConfigured()) throw new LlmNotConfigured('No inference provider configured — open Settings.');
   const cfg = cfgFor(role);
   const p = impl[cfg.provider];
   if (!p) throw new Error(`Unknown provider ${cfg.provider}`);
-  return p.complete(cfg, { ...req, effort: req.effort || cfg.effort }, opts);
+  const t0 = Date.now();
+  try {
+    const r = await p.complete(cfg, { ...req, effort: req.effort || cfg.effort }, opts);
+    logCall(role, req, r, null, t0);
+    return r;
+  } catch (e) { logCall(role, req, null, e, t0); throw e; }
 }
 
 // onPartial(accumulatedJsonText) lets callers act on fields as soon as they stream in.
-export async function llmJson(role, { system, prompt, schema, maxTokens, effort }, { signal, onPartial } = {}) {
+export async function llmJson(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onPartial } = {}) {
   let acc = '';
   const onText = onPartial ? (d) => { acc += d; try { onPartial(acc); } catch (e) { console.error('[onPartial]', e); } } : undefined;
-  const r = await call(role, { system, prompt, schema, maxTokens, effort }, { signal, onText });
+  const r = await call(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onText });
   return { data: extractJson(r.text), meta: r.meta };
 }
 
-export async function llmStream(role, { system, prompt, maxTokens, effort }, { signal, onText } = {}) {
-  return call(role, { system, prompt, maxTokens, effort }, { signal, onText });
+export async function llmStream(role, { system, prompt, maxTokens, effort, kind }, { signal, onText } = {}) {
+  return call(role, { system, prompt, maxTokens, effort, kind }, { signal, onText });
 }
 
 export async function testConnection() {

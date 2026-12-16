@@ -135,7 +135,7 @@ export class Game {
     };
     let meta = null, error = null;
     try {
-      const r = await llmStream(role, { system, prompt, maxTokens: 1200 }, {
+      const r = await llmStream(role, { system, prompt, maxTokens: 1200, kind }, {
         signal: this.abort.signal,
         onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
       });
@@ -471,6 +471,7 @@ export class Game {
 
     emit({ type: 'thinking', stage: 'llm' });
     const tl = Date.now();
+    lat.llmStartMs = tl - t0;
     const fenBefore = fen;
     const issues = [];
     let out = null, err = null, early = null, m = null, decision = null, read = null;
@@ -585,10 +586,11 @@ export class Game {
       if (c) feedCommentary(c.text, false);
     };
     try {
-      out = await deps.llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000 }, { signal: this.abort.signal, onPartial });
+      out = await deps.llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial });
     } catch (e) { err = e.message; }
     if (this.abort.signal.aborted) return null;
     lat.deliberationMs = Date.now() - tl;
+    if (out?.meta) Object.assign(lat, { deliberationTtftMs: out.meta.ttftMs, deliberationOutTokens: out.meta.outputTokens });
 
     // ---- validate the decision against verified facts ----
     const d = out?.data || null;
@@ -822,7 +824,7 @@ export class Game {
       `Valid ply numbers: 1-${r.moves.length}. Their moves are on plies: ${hm.map((h) => h.ply).join(', ')}.`,
     ].join('\n');
     let out, err;
-    try { out = await llmJson('deep', { system: SYSTEM.review, prompt, schema: REVIEW_SCHEMA, maxTokens: 6000 }, { signal: this.abort.signal }); } catch (e) { err = e.message; }
+    try { out = await llmJson('deep', { system: SYSTEM.review, prompt, schema: REVIEW_SCHEMA, maxTokens: 6000, kind: 'review' }, { signal: this.abort.signal }); } catch (e) { err = e.message; }
     if (this.abort.signal.aborted) return;
     if (!out) { r.review = { error: err }; this.save(); emit({ type: 'review', review: r.review }); return; }
     const valid = new Set(r.moves.map((m) => m.ply));

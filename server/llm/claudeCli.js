@@ -68,7 +68,8 @@ export async function complete(cfg, req, { onText, signal } = {}) {
       resolve({
         text: out,
         meta: { provider: 'claude-cli', model: answeringModel(result.modelUsage, cfg.model), ttftMs: ttft, totalMs: Date.now() - t0,
-          apiMs: result.duration_api_ms, turns: result.num_turns, schemaRetries: schemaRetries.length ? schemaRetries : undefined, inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens },
+          apiMs: result.duration_api_ms, turns: result.num_turns, schemaRetries: schemaRetries.length ? schemaRetries : undefined, inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens,
+          cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens, timeToRequestMs: result.time_to_request_ms, costUsd: result.total_cost_usd },
       });
     });
     p.stdin.end(req.prompt);
