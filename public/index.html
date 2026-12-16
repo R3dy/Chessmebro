@@ -39,7 +39,7 @@
         <div class="rival-sub">Ex-elite GM · streamer · your problem now</div>
         <div class="mood"><span class="mood-dot" id="mood-dot"></span><span id="mood">Waiting for you</span></div>
         <div class="wave" id="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-        <div class="caption" id="caption"></div>
+        <div class="caption" id="caption" role="button" tabindex="0" aria-label="Voss&#39;s last sentence: tap to see what was checked"></div>
       </div>
 
       <div class="card controls-card">
@@ -86,19 +86,26 @@
         <span class="pname">You</span><span class="pcolor" id="human-color"></span><span class="material" id="mat-bottom"></span>
         <span class="last-class" id="last-class"></span>
       </div>
-      <div class="card coach-card" id="coach" hidden aria-live="polite">
-        <div class="coach-head">
-          <span class="coach-title" id="coach-title">Your turn</span>
-          <label class="coach-toggle"><input type="checkbox" id="safety-on" checked> Safety check</label>
+      <div class="card coach-card" id="coach" hidden>
+        <div class="read-lenses" id="read-lenses" role="group" aria-label="The read: tap a colour">
+          <button type="button" data-lens="threat" class="lens threat" aria-pressed="true"><i></i><span class="ln">His threat</span><span class="ls"></span></button>
+          <button type="button" data-lens="fear" class="lens fear" aria-pressed="false"><i></i><span class="ln">He fears</span><span class="ls"></span></button>
+          <button type="button" data-lens="plan" class="lens plan" aria-pressed="false"><i></i><span class="ln">His plan</span><span class="ls"></span></button>
+          <button type="button" data-lens="you" class="lens you" aria-pressed="false"><i></i><span class="ln">You</span><span class="ls"></span></button>
         </div>
-        <div class="coach-body" id="coach-body"></div>
+        <div class="readout" id="readout" aria-live="polite">
+          <div class="rd-cap"><b id="coach-title"><i></i><span>His threat</span></b><span id="coach-src"></span></div>
+          <div class="coach-body" id="coach-body"></div>
+          <label class="coach-toggle" id="safety-wrap" hidden><input type="checkbox" id="safety-on" checked> Safety check: the engine looks at each move before it is sent</label>
+        </div>
       </div>
-      <div class="card moves-card"><div class="moves" id="moves"></div></div>
+      <div class="card moves-card"><div class="moves" id="moves"></div><div class="move-note" id="move-note" hidden></div></div>
     </section>
 
     <section class="talk-panel card">
       <div class="talk-head">
         <span>Live commentary</span>
+        <button type="button" class="withheld" id="withheld">0 withheld</button>
         <label class="lessons-toggle"><input type="checkbox" id="show-lessons" checked> lessons</label>
       </div>
       <div class="transcript" id="transcript">
@@ -163,6 +170,13 @@
         <button value="go" class="btn primary" id="new-go">Let's play</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="dlg-receipt" class="dlg wide sheet" aria-labelledby="receipt-title">
+    <div class="dlg-scroll">
+      <div class="report-head"><h2 id="receipt-title">What was checked</h2><div><button class="btn ghost" id="receipt-close">Close</button></div></div>
+      <div id="receipt-body"></div>
+    </div>
   </dialog>
 
   <dialog id="dlg-promo" class="dlg small">

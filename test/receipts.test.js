@@ -1,0 +1,47 @@
+// Player-facing receipts (VISION v1 line 6): the browser maps the server's per-line verification records back to
+// the sentence each claim came from. These tests pin that mapping so nothing is ever shown as checked wrongly.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { splitSentences as serverSplit, scrubText } from '../server/verify.js';
+import { splitSentences, assignChecks, claimKind, tally } from '../public/js/receipt-checks.js';
+
+test('the browser splits sentences exactly like the server', () => {
+  for (const t of [
+    'After 12...Rd8 I am fine. You played 1.e4! Why not Nf3? Fine…',
+    'Nxe4, and that pawn comes home with me. If your knight helps itself to e5, I\'ve got d5 ready.',
+    'One sentence without a stop',
+    '"Quoted." Then more.',
+  ]) assert.deepEqual(splitSentences(t), serverSplit(t));
+});
+
+test('each check is given back to the sentence that made it; failing checks go to the withheld sentence', () => {
+  const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
+  // ("played e4" is not a checked move token on the server, so that sentence carries no check)
+  const text = 'You played e4. I like Nf6 here. Then Qxh7 wins. Nice weather.';
+  const sc = scrubText(text, { fens: [fen], lines: [], history: [{ label: '1.e4', san: 'e4', num: 1, color: 'w' }] });
+  const shown = splitSentences(sc.text);
+  assert.equal(sc.removed.length, 1);
+  const { shown: per, withheld } = assignChecks(shown, { checks: sc.checks, removed: sc.removed });
+  assert.deepEqual(per.map((cs) => cs.map((c) => c.token)), [[], ['Nf6'], []]);
+  assert.ok(per.flat().every((c) => c.ok), 'a shown sentence never carries a failing check');
+  assert.deepEqual(withheld[0].map((c) => [c.token, c.ok]), [['Qxh7', false]]);
+});
+
+test('a token repeated across sentences is assigned in order', () => {
+  const v = { checks: [{ token: 'Nf3', ok: true, via: 'legal' }, { token: 'Nf3', ok: true, via: 'history' }], removed: [] };
+  const { shown } = assignChecks(['Nf3 is fine.', 'Later Nf3 again.'], v);
+  assert.deepEqual(shown.map((x) => x.length), [1, 1]);
+});
+
+test('claim kinds and per-game tally', () => {
+  assert.equal(claimKind({ token: 'Nxe5', via: 'legal' }), 'move');
+  assert.equal(claimKind({ token: 'a piece down', via: 'material on the board' }), 'material');
+  assert.equal(claimKind({ token: 'your knight hits my bishop', via: 'attacks on the board' }), 'relation');
+  assert.equal(claimKind({ token: 'Qxh7', ok: false, via: null }), 'move');
+  const receipts = new Map([
+    ['a', { verification: { checks: [{ ok: true }, { ok: true }, { ok: false }], removed: [{ sentence: 'x', bad: ['Qxh7'] }] } }],
+    ['b', { verification: null }],
+    ['c', { verification: { checks: [], removed: [{ sentence: 'y', bad: ['a1', 'b2'] }] } }],
+  ]);
+  assert.deepEqual(tally(receipts), { checked: 2, withheldSentences: 2, withheldClaims: 3 });
+});

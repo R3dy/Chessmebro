@@ -13,6 +13,11 @@ export const BRUSHES = {
   violet: { key: 'tv', color: '#a78bfa', opacity: 0.9, lineWidth: 11 },
   grey: { key: 'tgr', color: '#e2e8f0', opacity: 0.55, lineWidth: 9 },
   paleBlue: { key: 'tpb', color: '#38bdf8', opacity: 0.6, lineWidth: 9 },
+  // the Read's colours (threat / fear / plan / you), same as the live board
+  threat: { key: 'trt', color: '#ff5c7a', opacity: 0.95, lineWidth: 12 },
+  fear: { key: 'trf', color: '#41d99b', opacity: 0.95, lineWidth: 12 },
+  plan: { key: 'trp', color: '#ffb547', opacity: 0.9, lineWidth: 11 },
+  you: { key: 'try', color: '#70a7ff', opacity: 0.95, lineWidth: 12 },
 };
 
 function resolve(fen, san) {

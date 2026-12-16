@@ -14,7 +14,7 @@ export const squaresIn = (text) => [...new Set(String(text ?? '').match(/(?<![a-
 const orient = (S) => (S?.game?.humanColor === 'b' ? 'black' : 'white');
 const legend = (items) => `<div class="legend">${items.filter(Boolean).map(([b, t]) => `<span><i class="sw ${b}"></i>${esc(t)}</span>`).join('')}</div>`;
 // An annotated board: arrows and rings are drawn permanently (mounted by teachboard.js), so nothing needs hover.
-function teachBoard({ fen, orientation, arrows = [], circles = [], last, caption = '', keys = [], tone = '' }) {
+export function teachBoard({ fen, orientation, arrows = [], circles = [], last, caption = '', keys = [], tone = '' }) {
   if (!fen) return '';
   const spec = { fen, orientation, arrows: arrows.filter((a) => a?.san), circles, last };
   return `<figure class="teach-board ${tone}"><div class="tb" data-board="${esc(JSON.stringify(spec))}"></div>
