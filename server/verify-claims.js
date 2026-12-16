@@ -19,6 +19,7 @@
 import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { extractSanTokens } from './chess/motifs.js';
+import { earlierStood, earlierTook } from './verify-callbacks.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
 const SQ = '[a-h][1-8]';
@@ -436,8 +437,10 @@ function captureChecks(text, voss, history, past, pos) {
   const out = [];
   if (!voss) return out;
   const human = other(voss);
-  const isPast = PAST_GAME_RE.test(text) || !history?.length;
+  const pastText = PAST_GAME_RE.test(text) || !history?.length;
   for (const re of CAPTURE_RES) for (const m of text.matchAll(re)) {
+    // "you hand me a bishop on the exact square you parked it twice last game": present tense, this game's move
+    const isPast = pastText && !(history?.length && /^(?:hand|hands|handing|give|gives|giving|gift|gifts|gifting|donate|donates|donating|present|presents|serves\s+up)\b/i.test(m[0]));
     if (/\b(?:if|would|could|almost|nearly|wanted|tried|trying|hoping|offer(?:ed|ing)?|not|n't|never)\b[^,;.]{0,25}$/i.test(text.slice(Math.max(0, m.index - 30), m.index))) continue;
     // the clause the claim is in: cited moves there are the ones it is about
     const starts = [...text.slice(0, m.index).matchAll(/[;:]|\bbut\b/gi)].map((x) => x.index + x[0].length);
@@ -450,7 +453,10 @@ function captureChecks(text, voss, history, past, pos) {
     }).filter((l) => l.color === human);
     const type = (m[1] || '').toLowerCase();
     let ok = null;
-    if (isPast) {
+    // the earlier game's own record (callback facts): did my reply take that piece
+    const fromFacts = isPast && past?.callbacks ? labels.map((l) => earlierTook(past.callbacks, l.raw, type, clause, text)).filter((v) => v !== null) : [];
+    if (fromFacts.length) ok = fromFacts.every(Boolean);
+    else if (isPast) {
       if (!past?.text) continue;
       // "in game 2, 8.Nd5": the evidence entry of that game; without a game number every entry for the move must agree
       const gameNo = (at) => { const g = [...clause.slice(0, at).matchAll(/\bgame\s+(\d+|one|two|three|four|five|six)\b/gi)].at(-1); return g ? (WORDNUM[g[1].toLowerCase()] ?? Number(g[1])) : null; };
@@ -471,6 +477,10 @@ function captureChecks(text, voss, history, past, pos) {
         ok = took ? true : notTook ? false : null;
       }
     } else {
+      // only moves of this game: "you hand me a bishop ... last game, 4.Bh6 and 8.Bh6" names earlier ones as well
+      if (labels.some((l) => history.some((h) => h.num === l.num && h.color === l.color && h.san === l.san))) {
+        for (let i = labels.length - 1; i >= 0; i--) if (!history.some((h) => h.num === labels[i].num && h.color === labels[i].color && h.san === labels[i].san)) labels.splice(i, 1);
+      } else labels.length = 0;
       const traced = labels.map((l) => {
         const i = history.findIndex((h) => h.num === l.num && h.color === l.color && h.san === l.san);
         if (i < 0 || !history[i].uci) return null;
@@ -627,13 +637,15 @@ function materialListChecks(text, voss, pos, fens, lines) {
 const PAST_GAME_RE = /\b(?:last|previous|earlier|other)\s+(?:game|time|round|match)\b|\bgame\s+(?:one|two|three|\d)\b/i;
 function pastGameChecks(text, voss, past) {
   const out = [];
-  if (!past?.text || !PAST_GAME_RE.test(text)) return out;
+  if (!(past?.text || past?.callbacks) || !PAST_GAME_RE.test(text)) return out;
   const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
   // only the clauses that talk about the earlier game: "that pawn on h6 just takes it, and that's ... last game"
   const clauses = text.split(/[,;:—–]|\s+-\s+/).filter((c) => PAST_GAME_RE.test(c));
-  for (const np of clauses.flatMap((c) => nounPhrases(c, voss))) {
+  for (const c of clauses) for (const np of nounPhrases(c, voss)) {
     if (!np.type || !np.sq) continue;
-    const ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
+    let ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
+    // the earlier game's own moves (callback facts): "last game you ... dropped your bishop on a6"
+    if (!ok && past.callbacks) ok = !!earlierStood(past.callbacks, { type: np.type, sq: np.sq, side: np.color ? (np.color === voss ? 'voss' : 'human') : null }, c, text);
     out.push({ token: np.text, ok, via: ok ? 'earlier game record' : null });
   }
   return out;

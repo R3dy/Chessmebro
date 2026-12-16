@@ -92,3 +92,15 @@ test('bubbles split into rows only when long: 3+ sentences or over 20 words', as
   assert.equal(bubbleRows(splitSentences('Not Ne5, huh? Fine, that bishop finally sees daylight. Solid choice.')), true);
   assert.equal(bubbleRows(splitSentences('Ugh, Nbd2, the one I did not want, because it is quiet, flexible, and does not hang anything I can grab right now, sadly.')), true);
 });
+
+// Arbiter (6c04da2, game 12 intro): a passed "which game" check was labelled "Attack / defence / check", and the same
+// words ("including 5.Bh6 last game") were also listed under "Not checked".
+test('a callback check is labelled as one and its words are not also "not checked"', async () => {
+  const { notChecked } = await import('../public/js/receipt-checks.js');
+  const s = "Game twelve, and you've left a piece en prise in every single one of our eleven games, including 5.Bh6 last game, which I happily took with 5...Nxh6.";
+  const which = { token: '5.Bh6 … last game', ok: true, via: 'earlier game record (game 11, last game)', span: [s.indexOf('5.Bh6'), s.indexOf('last game') + 9], kind: 'which game' };
+  assert.equal(claimKind(which), 'callback');
+  assert.equal(claimKind({ token: 'the eighth queen', ok: false, via: null, span: [0, 1], kind: 'count' }), 'callback');
+  const items = notChecked(s, [{ token: '5.Bh6', ok: true, via: 'earlier game record' }, which], []).map((x) => x.text);
+  assert.ok(!items.some((t) => /last game/.test(t)), JSON.stringify(items));
+});

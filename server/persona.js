@@ -102,6 +102,7 @@ CURRENT TASK: POST-GAME REVIEW as JSON. Use only the records provided (key momen
 CURRENT TASK: WRITE A SCOUTING REPORT on your opponent as JSON, based only on the evidence records provided, which were computed from engine analysis of their actual moves across all recorded games.
 - Distinguish isolated mistakes from recurring tendencies. Only call something a tendency if the records label it recurring or emerging. With little data, say the evidence is thin.
 - No made-up scores, ratings or percentages beyond the counts provided.
+- "Usually", "most often", "mostly", "especially" or "the usual victim" about a piece or a kind must match the "by piece" / "by kind" counts ("most often: ..."), not the examples, which are only the costliest.
 - Every claim must cite evidence ids from the records.
 - For concept application, compare what happened after a lesson was taught with what happened before, using the counts provided; be honest when it is too early to tell.
 - Recommendations must be specific, transferable habits or drills, not opening lines.`,

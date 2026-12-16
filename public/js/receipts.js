@@ -12,7 +12,7 @@ export { splitSentences, tally } from './receipt-checks.js';
 const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAMES = { p: 'pawns', n: 'knights', b: 'bishops', r: 'rooks', q: 'queens' };
 
-const KIND_LABEL = { move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation' };
+const KIND_LABEL = { move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation', callback: 'Earlier games' };
 
 // ---------------- positions and lines behind a line of speech ----------------
 // fen after each ply (index 0 = start position), replayed from the moves the browser has.
@@ -75,10 +75,12 @@ function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
   const san = norm(String(c.token).replace(/^\d+\.(\.\.)?/, ''));
   if (!c.ok) {
+    if (kind === 'callback') return 'Does not match the record of your earlier games.';
     return kind === 'move' ? `Not legal in ${ctx.positions.map((p) => p.name).join(' or ')}, not in any engine line he was given, and not a move played in this game.`
       : kind === 'material' ? `Does not match the material on the board in ${ctx.positions.map((p) => p.name).join(' or ')}.`
         : `The board in ${ctx.positions.map((p) => p.name).join(' or ')} does not show that.`;
   }
+  if (kind === 'callback') return `Matches the record of your earlier games${c.via ? ` (${esc(c.via)})` : ''}.`;
   if (c.via === 'legal') {
     const p = ctx.positions.find((x) => legalIn(x.fen, san));
     return p ? { text: `A legal move in ${p.name}.`, board: { fen: p.fen, san } } : 'A legal move in the position he was talking about.';

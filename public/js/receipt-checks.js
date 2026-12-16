@@ -19,7 +19,11 @@ export function splitSentences(text) {
   return out.filter(Boolean);
 }
 
+// Checks of what he says about earlier games (server/verify-callbacks.js) carry a kind of their own (Arbiter, 6c04da2:
+// a passed "5.Bh6 … last game" was labelled "Attack / defence / check").
+const CALLBACK_KINDS = ['which game', 'count', 'earlier position', 'which piece'];
 export function claimKind(c) {
+  if (CALLBACK_KINDS.includes(c.kind)) return 'callback';
   if (['legal', 'line', 'history', 'earlier game record', 'piece stands there'].includes(c.via)) return 'move';
   if (c.via === 'material on the board') return 'material';
   if (['attacks on the board', 'defenders on the board', 'pin on the board', 'pawns on the board'].includes(c.via)) return 'relation';
@@ -38,7 +42,9 @@ export function locate(sentence, c) {
   const s = String(sentence || ''), low = s.toLowerCase();
   if (Array.isArray(c.span) && c.span[1] <= s.length) {
     const ph = phraseOf(c).toLowerCase();
-    if (!ph || low.slice(c.span[0], c.span[1]).includes(ph)) return [c.span[0], c.span[1]];
+    // "5.Bh6 … last game": each part lies inside the span (the words between were read too)
+    const inSpan = low.slice(c.span[0], c.span[1]);
+    if (!ph || ph.split(/\s*…\s*/).filter(Boolean).every((p) => inSpan.includes(p))) return [c.span[0], c.span[1]];
     return null;
   }
   const t = String(c.token || '').trim();

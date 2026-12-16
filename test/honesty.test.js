@@ -288,3 +288,171 @@ test('the CALLBACKS block states which game and the exact count', () => {
   assert.match(react, /this move is the sixth time \(six times in 4 games, counting this one; five times before it\)/);
   assert.match(react, /earlier this game: 8\.Qd2/);
 });
+
+// Arbiter's 17-game stateless run on 6c04da2 (games 1-8 imported, 9-17 played): 42 specific callbacks shown, 2 wrong,
+// and 5 true callbacks withheld; 22 of the 42 got no callback check at all. Every shown callback and every withheld one
+// is replayed here in the context the app builds, with the profile text the live intro had (the withheld board phrases
+// "your bishop on a6" and "handed me a bishop" failed against that text, not against the earlier game's moves).
+import { buildProfile, profileSummaryText } from '../server/profile.js';
+import { numOf } from '../server/numwords.js';
+const G5 = gamesOf('6c04da2');
+const PROFILE5 = {};
+// game gi (1-17) as the current game; kind intro / reaction (at a player's move) / move (Voss's move at ply) / review
+function cb5(gi, kind, ply) {
+  const cur = G5[gi - 1], earlier = G5.slice(0, gi - 1);
+  const hm = cur.humanMoves.find((h) => h.ply === ply);
+  const facts = callbackFacts(earlier, cur, kind === 'intro' ? { ply: 0 } : kind === 'reaction' ? { ply, tags: hm.tags, san: hm.san, label: hm.label } : kind === 'move' ? { ply } : {});
+  const fenAt = (p) => { const c = new Chess(cur.startFen); for (const m of cur.playedMoves.filter((m) => m.ply <= p)) c.move(m.san); return c.fen(); };
+  const profileText = (PROFILE5[gi] ??= profileSummaryText(buildProfile(null, [...earlier, cur]), cur.id));
+  return { fens: kind === 'intro' ? [cur.startFen] : kind === 'review' ? [fenAt(999)] : [fenAt(ply - 1), fenAt(ply)], lines: [], voss: cur.aiColor,
+    history: buildHistory({ moves: cur.playedMoves.filter((m) => m.ply <= (kind === 'intro' ? 0 : kind === 'review' ? 999 : ply)) }),
+    past: pastWith(facts, playedRefs(earlier), profileText) };
+}
+const RUN5_SHOWN = [
+  // [id, game, kind, ply, sentence, truth, why]
+  ["S1", 9, "intro", 0, "Last game your 13.Bc5 left the bishop sitting on c5 and I took it with 13...Qxc5, so before every move today, ask yourself one thing: can anything of mine just be taken?", true],
+  ["S2", 9, "reaction", 11, "That's the seventeenth piece you've left hanging across our games, and it's another bishop, just like 13.Bc5 last game.", true],
+  ["S3", 9, "review", -1, "Look, I'll take the full point, but let's be honest about how I got it: 6.Ba6 handed me a bishop for a pawn, and that bishop on a6 is now the ninth game in a row you've left something hanging.", true],
+  ["S4", 10, "intro", 0, "You've left something en prise in every single one of our nine games, so tonight I'm watching every piece you put down and asking whether it's safe there, and you should be asking first.", true],
+  ["S5", 10, "reaction", 5, "Ba6 again, really?", true],
+  ["S6", 10, "reaction", 5, "Last game you played 6.Ba6 and I collected it with 6...bxa6, so at least you're consistent.", true],
+  ["S7", 10, "reaction", 13, "That's the nineteenth time across our ten games something's been left en prise, and six of those were queens, so before you let go of any piece, ask who attacks that square first.", true],
+  ["S8", 10, "reaction", 25, "That's the twentieth quiet drifting move I've logged across our games, right in line with 12.d5 last game.", true],
+  ["S9", 10, "review", -1, "You resigned, and honestly the game ended on move three when 3.Ba6 gift-wrapped me a bishop, on the same a6 square you donated last game, by the way.", true],
+  ["S10", 11, "reaction", 9, "That's the twentieth piece you've left hanging across our games, and eight of them have been bishops, so I'm starting to think they're trying to escape.", true],
+  ["S11", 11, "reaction", 21, "But it's my move, not yours, and that's the twenty-first piece you've left hanging across our games, the fifth knight.", false, "by the piece left en prise it was the 7th knight (16.Ra3 and 16.Bh6 left knights en prise); the report counted the mover"],
+  ["S12", 11, "review", -1, "That bishop walked into my knight, and you've now left a piece en prise in all 11 of our games, bishops most of all.", true],
+  ["S13", 12, "intro", 0, "Game twelve, and you've left a piece en prise in every single one of our eleven games, including 5.Bh6 last game, which I happily took with 5...Nxh6.", true],
+  ["S14", 12, "reaction", 7, "That bishop is sitting undefended with my b7 pawn and my knight both staring at it, and this is the exact same square you gifted me two games ago with 3.Ba6, and three games ago with 6.Ba6.", true],
+  ["S15", 12, "review", -1, "4.Ba6 again, really, the exact same gift as two games ago, and 11.Bc7 just in case I missed the first one.", true],
+  ["S16", 13, "intro", 0, "Game thirteen, and I've still got a souvenir from last game: your bishop strolled to c7 on move 11 and my queen took it with 11...Qxc7, which makes twenty-three pieces you've left en prise across our twelve games.", true],
+  ["S17", 13, "reaction", 5, "Qd3 again?", true],
+  ["S18", 13, "reaction", 7, "Two games ago you played 5.Bh6 and I took it with 5...Nxh6, and here we are again, one move earlier.", true],
+  ["S19", 13, "reaction", 7, "That's bishop number eleven on the en prise list, so before you let go of a piece, ask who can take it and who's guarding it.", true],
+  ["S20", 13, "reaction", 15, "That's piece twenty-six on the en prise list and bishop number twelve, so before you start your own threats, check whether the piece making them can just be taken.", true],
+  ["S21", 13, "reaction", 27, "Twelve games ago you played 20.h4 and isolated that exact pawn, and this is the seventh pawn weakness you've made across our games.", true],
+  ["S22", 14, "reaction", 9, "Bh6 again?", true],
+  ["S23", 14, "reaction", 11, "That's the 28th time across our games you've left a piece hanging, and you just did it two moves in a row.", true],
+  ["S24", 14, "review", -1, "You fed me a bishop on h6 again, the same square as last game, so I'm starting to think it's a gift tradition.", true],
+  ["S25", 15, "intro", 0, "Game fifteen, and I'm still black.", true],
+  ["S26", 15, "intro", 0, "Last game your 5.Bh6 walked straight into 5...Bxh6, and two games ago 8.Bh6 got eaten the same way, so today I'm watching that square like a hawk.", true],
+  ["S27", 15, "reaction", 13, "That's the eighth queen of twenty-nine pieces you've left en prise across our games, so here's the habit: before you let go of any piece, ask what can capture it on its new square.", false, "7 queens: 6.Qg3 in game 13 left the rook en prise, not the queen"],
+  ["S28", 15, "move", 14, "Knight takes on a6, and thank you kindly, I'll file that queen next to the bishops from 5.Bh6 and 8.Bh6.", true],
+  ["S29", 15, "reaction", 17, "That's the third time a pawn's gone loose like this, after 26.Kd3 in game 5 and 24.Rac1 in game 3.", true],
+  ["S30", 15, "reaction", 19, "Nice, but that's the seventh time you've hit move ten with your king uncastled and the b1 knight and c1 bishop still sleeping at home.", false, "move ten uncastled was the 4th time (2nd with Nb1 and Bc1 home); 7 is the whole development total"],
+  ["S31", 15, "reaction", 23, "Last game 9.Ne5 left a mate on the board too, so here's the habit: before any king move, count the attackers on every square next to where it lands.", true],
+  ["S32", 15, "review", -1, "That's 29 pieces left hanging in 15 games, so you know exactly what I'm going to say.", true],
+  ["S33", 16, "intro", 0, "Game sixteen, and last game your queen strolled to a6 on move seven and I said thank you with 7...Nxa6, so I'm still feeling generous.", true],
+  ["S34", 16, "reaction", 5, "That's the thirtieth piece you've left hanging across our games, fourteen of them bishops, so g5 joins the Bh6 club from two and three games ago.", true],
+  ["S35", 16, "reaction", 11, "That's piece number thirty-one you've left en prise across our games, and bishop number fifteen.", true],
+  ["S36", 16, "reaction", 15, "That's the second time you've walked into a tactic against me, and the first was last game's 12.Kf1, which ended with 12...Qxf2 mate, so before you go chasing my pawns, ask what my pieces can grab the moment you look away.", true],
+  ["S37", 16, "review", -1, "Now point those same eyes at your own landing squares before you let go of the piece, because that's thirty-one gifts across our games and I'd really like to earn one for a change.", true],
+  ["S38", 17, "reaction", 3, "I had my money on Nf3, but you dusted off the exact same 2.Qe2 from six games ago, so ask yourself this: which knight or bishop could've gone out instead of the queen?", true],
+  ["S39", 17, "reaction", 9, "Oh, we're doing 5.Bh6 again?", true],
+  ["S40", 17, "reaction", 9, "I was bracing for Bg2, but you went straight back to the exact move from three games ago, and that one ended with 5...Bxh6.", true],
+  ["S41", 17, "reaction", 13, "That's the thirty-third time you've left something en prise across our games, and seventeen of them were bishops, so here's your homework: before every move, ask what my last move attacked and fix that first.", true],
+  ["S42", 17, "reaction", 19, "Right recapture, no argument there, but look at your army: both knights and the f1 bishop still at home on move ten, your king doing the heavy lifting on d2, and that's the eleventh time this development habit has shown up between us.", true],
+];
+const RUN5_WITHHELD = [
+  ['WC1', 10, 'intro', 0, 'Game ten, and last game you opened with 2.Qd2 and then dropped your bishop on a6, which I happily took with 6...bxa6.', true, 'game 9: 2.Qd2, 6.Ba6, 6...bxa6'],
+  ['WC2', 11, 'intro', 0, "Game eleven, and I'm on the black side hungry, because last game you put your queen on g4 with 7.Qg4, left it hanging, and I didn't even take it, which I'm still annoyed about.", true, 'game 10: 7.Qg4, 7...g6'],
+  ['WC3', 14, 'intro', 0, 'Game fourteen, and last game your bishop hopped to h6 twice, once on move four and again on 8.Bh6, where I happily took it with 8...Bxh6.', true, 'game 13: 4.Bh6 and 8.Bh6, 8...Bxh6'],
+  ['WC4', 14, 'reaction', 9, 'I braced for e4 and you hand me a bishop on the exact square you parked it twice last game, 4.Bh6 and 8.Bh6.', true, '5.Bh6 is en prise now; game 13 had 4.Bh6 and 8.Bh6'],
+  ['WC5', 17, 'intro', 0, "Game seventeen, and I'm still chewing on last game, where 3.Bg5 handed me a bishop and then 6.Bb5 handed me another, so thanks for the catering.", true, 'game 16: 3...Qxg5, 6...axb5'],
+];
+// the right form of each wrong one, and a false form of each new check
+const RUN5_MORE = [
+  ['S27-true', 15, 'reaction', 13, "That's the seventh queen of twenty-nine pieces you've left en prise across our games.", true, '7 queens, 29 pieces'],
+  ['S27-total', 15, 'reaction', 13, "That's the seventh queen of thirty pieces you've left en prise across our games.", false, '29 pieces'],
+  ['S30-true', 15, 'reaction', 19, "That's the fourth time you've reached move ten with your king uncastled.", true, 'games 2, 5, 6 and now'],
+  ['S30-home-true', 15, 'reaction', 19, "That's the second time you've hit move ten uncastled with the b1 knight and c1 bishop still at home.", true, 'game 6 and now'],
+  ['S30-home-false', 15, 'reaction', 19, "That's the fourth time you've hit move ten uncastled with the b1 knight and c1 bishop still at home.", false, 'games 2 and 5 had the knight out'],
+  ['S30-total', 15, 'reaction', 19, "That's the seventh time this development habit has shown up between us.", true, 'the whole habit: 6 + this one'],
+  ['S11-true', 11, 'reaction', 21, "That's the twenty-first piece you've left hanging across our games, the seventh knight.", true, 'knights left en prise: games 1, 2, 3, 4, 5, 7 and now'],
+  ['S41-33', 17, 'reaction', 13, "That's the thirty-second time across our games something's been left en prise.", false, 'the thirty-third'],
+  ['S41-bishops', 17, 'reaction', 13, "That's the thirty-third time across our games something's been left en prise, and eighteen of them were bishops.", false, 'seventeen'],
+  ['S3-streak', 9, 'review', -1, "That bishop on a6 is now the tenth game in a row you've left something hanging.", false, 'nine games'],
+  ['S4-every', 10, 'intro', 0, "You've left something en prise in every single one of our eight games.", false, 'nine games'],
+  ['S12-most', 11, 'review', -1, "You've now left a piece en prise in all 11 of our games, queens most of all.", false, 'bishops most of all'],
+  ['report-usual-false', 15, 'review', -1, 'Hung pieces happened 29 times and the queen was the usual victim.', false, 'bishops'],
+  ['report-usual-true', 15, 'review', -1, 'Hung pieces happened 29 times and the bishop was the usual victim.', true, 'bishops'],
+  ['S40-ago', 17, 'reaction', 9, "That's the exact move from two games ago.", false, '5.Bh6 was three games ago'],
+  ['S25-number', 15, 'intro', 0, "Game fourteen, and I'm still black.", false, 'this is game 15'],
+  ['S16-move', 13, 'intro', 0, 'Game thirteen, and last game your bishop strolled to c6 on move 11.', false, '11.Bc7'],
+  ['S5-again', 9, 'reaction', 11, 'Ba6 again, really?', false, 'never played before game 9'],
+  ['S9-square', 10, 'review', -1, "That's the same b5 square you donated last game.", false, 'a6'],
+  ['S19-number', 13, 'reaction', 7, "That's bishop number twelve on the en prise list.", false, 'eleven'],
+  ['S37-gifts', 16, 'review', -1, "That's thirty gifts across our games.", false, 'thirty-one'],
+  ['S8-drift', 10, 'reaction', 25, "That's the twenty-first quiet drifting move I've logged across our games.", false, 'twentieth'],
+  ['WC1-false', 10, 'intro', 0, 'Game ten, and last game you opened with 2.Qd2 and then dropped your bishop on b5, which I happily took with 6...bxa6.', false, 'a6'],
+  ['WC2-false', 11, 'intro', 0, 'Game eleven, and last game you put your queen on h5 with 7.Qg4, left it hanging.', false, 'g4'],
+  ['WC3-false', 14, 'intro', 0, 'Game fourteen, and last game your bishop hopped to h6 three times, once on move four and again on 8.Bh6.', false, 'twice'],
+  ['WC4-false', 14, 'reaction', 9, 'You hand me a bishop on the exact square you parked it three times last game, 4.Bh6 and 8.Bh6.', false, 'twice'],
+  ['WC5-false', 17, 'intro', 0, 'Game seventeen, and last game 3.Bg5 handed me a knight.', false, 'a bishop'],
+  ['WC2-taken', 11, 'intro', 0, 'Game eleven, and last game 7.Qg4 handed me your queen.', false, '7...g6: not taken'],
+];
+test(`callbacks from the 17-game run on 6c04da2: ${RUN5_SHOWN.length} shown, ${RUN5_WITHHELD.length} withheld, ${RUN5_MORE.length} counterparts`, () => {
+  const wrong = [];
+  for (const [id, gi, kind, ply, s, truth, why] of [...RUN5_SHOWN, ...RUN5_WITHHELD, ...RUN5_MORE]) {
+    const v = verifyText(s, cb5(gi, kind, ply));
+    if (v.ok !== truth) wrong.push(`  ${id} G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why || ''}) bad=${JSON.stringify(v.bad)}`);
+  }
+  assert.ok(!wrong.length, wrong.join('\n'));
+});
+
+test('every shown callback of the 6c04da2 run gets a callback check (22 of 42 had none)', () => {
+  const KINDS = ['which game', 'count', 'earlier position', 'which piece'];
+  const none = RUN5_SHOWN.filter(([, gi, kind, ply, s]) => !verifyText(s, cb5(gi, kind, ply)).checked.some((c) => KINDS.includes(c.kind) || /earlier game/.test(c.via || '')));
+  assert.deepEqual(none.map((r) => r[0]), []);
+});
+
+test('number words: hyphenated ordinals and cardinals past twelve', () => {
+  for (const [w, n] of [['thirty-third', 33], ['twenty-first', 21], ['twentieth', 20], ['seventeenth', 17], ['twenty-nine', 29], ['twenty nine', 29], ['thirty-one', 31], ['28th', 28], ['third', 3]]) assert.equal(numOf(w), n, w);
+  // "thirty-third time" is the 33rd, not the third: at game 17 dropped_pawn happened to total 3
+  const v = verifyText("That's the thirty-third time across our games, and seventeen of them were bishops.", cb5(17, 'reaction', 13));
+  assert.ok(v.checked.some((c) => c.kind === 'count' && c.token === 'thirty-third time' && c.ok), JSON.stringify(v.checked));
+  // read as "third" this passed on the dropped-pawn total of 3; it is the 23rd, and the total is 33
+  assert.equal(verifyText("That's the twenty-third time across our games something's been left en prise.", cb5(17, 'reaction', 13)).ok, false);
+});
+
+test('the CALLBACKS facts count the piece left en prise and give each kind as a labelled subtotal', () => {
+  const at = (ply) => { const hm = G5[14].humanMoves.find((h) => h.ply === ply); return callbacksText(callbackFacts(G5.slice(0, 14), G5[14], { ply, tags: hm.tags, san: hm.san, label: hm.label })); };
+  const q = at(13);
+  assert.match(q, /twenty-ninth time/);
+  assert.match(q, /By the piece left en prise[^:]*: [^\n]*\b7 queens\b/);
+  assert.match(q, /6\.Qg3 — [^\n]*\[the rook left en prise; the move was a queen move\]/);
+  const d = at(19);
+  assert.match(d.split('\n')[0], /^- Development problem: this move is the seventh time/, 'the habit of the move reacted to comes first');
+  assert.match(d, /By kind \(each is a subtotal of the seven times above, not the total[^)]*\), counting this one: uncastled at move 10: four times; early queen move: twice; same piece moved again: twice\./);
+  // the pieces at home are named, not scrubbed as unplayed moves
+  assert.match(d, /10\.a3 — By move 10: the b1 knight, the c1 bishop, the f1 bishop undeveloped/);
+});
+
+// The scouting report after game 17 (6c04da2): "especially the queen" and "the queen was the usual victim", when 17 of
+// the 33 hung pieces were bishops and 8 queens. "Usually" / "most often" claims about a piece come from the counts.
+import { fixEmphasis } from '../server/report.js';
+import { reportInput, topPieces } from '../server/profile.js';
+test('the scouting report names the piece most often left en prise, from the counts', () => {
+  const profile = buildProfile(null, G5);
+  assert.deepEqual(topPieces(profile), ['bishop']);
+  assert.match(reportInput(profile), /Left a piece en prise[^\n]*\n\s+by piece left en prise[^:]*: bishop 17, [^\n]*queen 8[^\n]*; most often: bishop/);
+  const report = {
+    summary: 'Seventeen games, all as White, all lost, and the story is very consistent: you defend well when you can see the threat, but you keep putting your own pieces, especially the queen, on squares where they can simply be taken. The opening is where the damage happens.',
+    confidenceNote: '', strengths: [], conceptApplication: [], dropped: [],
+    weaknesses: [{ text: 'The queen keeps landing on squares where it can just be captured, like 8.Qd3, 7.Qa6, 16.Qb3 and 16.Qg4.' }],
+    focus: [{ area: 'Blunder check on your own landing square', why: 'Hung pieces happened 33 times and the queen was the usual victim. You already scan my threats well.', drill: "Before you release any move, especially a queen move, name every enemy piece that can capture on the destination square." }],
+  };
+  fixEmphasis(report, profile);
+  assert.match(report.summary, /your own pieces, especially the bishop, on squares where they can simply be taken\. The opening is where/);
+  assert.equal(report.focus[0].why, 'Hung pieces happened 33 times and the bishop was the usual victim. You already scan my threats well.');
+  // not a claim about which piece is hung most: left as written
+  assert.match(report.focus[0].drill, /especially a queen move/);
+  assert.match(report.weaknesses[0].text, /^The queen keeps landing/);
+  assert.equal(report.dropped.length, 2);
+  assert.match(report.dropped[0], /"queen" → "bishop" \(pieces left en prise: bishop 17/);
+  // a right emphasis stays
+  const ok = { summary: 'You hang pieces, mostly bishops.', confidenceNote: '', strengths: [], weaknesses: [], conceptApplication: [], focus: [], dropped: [] };
+  fixEmphasis(ok, profile);
+  assert.equal(ok.summary, 'You hang pieces, mostly bishops.');
+  assert.deepEqual(ok.dropped, []);
+});

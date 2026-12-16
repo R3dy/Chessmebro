@@ -5,6 +5,7 @@ import { TAG_INFO, CATEGORY_LABEL } from './chess/analysis.js';
 import { SAN_RE } from './chess/motifs.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
+import { piecesOfTag, pieceOfSan, subtypeOf } from './habit-kinds.js';
 
 const LESSON_TO_EVIDENCE = {
   tactics: ['tactical_oversights'], threat_awareness: ['missed_threats'], calculation: ['calculation'], development: ['development'],
@@ -65,6 +66,8 @@ function outcomeText(t, hm, moves, played) {
   if (played && t.tag === 'missed_tactic' && (m = /^Missed \S+ \(([^)]*)\) — played (.*) instead$/.exec(d))) return `Missed a stronger move (${m[1]}) — played ${m[2]} instead`;
   if (played && t.tag === 'parried_threat' && (m = /^(.*?) dealt with my threat of \S+$/.exec(d))) return `${m[1]} dealt with my threat`;
   if (played && t.tag === 'allowed_mate' && (m = /^(.*?) allowed a forced mate/.exec(d))) return `${m[1]} allowed a forced mate`;
+  // "By move 10: Nb1, Bc1 undeveloped": pieces at home, not moves, so the scrub below must not drop them
+  if (played && t.tag === 'development_issue') return d.replace(/\b([NB])([a-h][18])\b(?=[^:]*(?:undeveloped|still at home))/g, (m, p, sq) => `the ${sq} ${p === 'N' ? 'knight' : 'bishop'}`);
   if (played) return d.replace(/ cp worse than \S+?(\)?)$/, " cp worse than the engine's choice$1");
   return d;
 }
@@ -81,8 +84,8 @@ export function scrubUnplayed(text, played) {
   });
 }
 
-export function buildProfile(excludeId = null) {
-  const all = listGames();
+// all: the games to build it from (default: every stored game).
+export function buildProfile(excludeId = null, all = listGames()) {
   const nums = gameNumbers(all);
   const games = all.filter((g) => g.humanMoves?.length && g.id !== excludeId);
   const evidence = [];
@@ -96,7 +99,9 @@ export function buildProfile(excludeId = null) {
     const push = (hm, t) => {
       const info = TAG_INFO[t.tag] || {};
       const e = { id: `G${n}-${hm.ply}-${t.tag}`, gameId: g.id, game: n, date, ply: hm.ply, label: hm.label, san: hm.san, best: hm.bestSan,
-        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: outcomeDetail(t, hm, recordedMoves(g), played), fen: hm.fenBefore, at: hm.at };
+        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: outcomeDetail(t, hm, recordedMoves(g), played), fen: hm.fenBefore, at: hm.at,
+        // the pieces it is about (for a hung piece, each piece left en prise) and its kind, for "usually" and "most often"
+        pieces: hm.san ? piecesOfTag(t, hm, recordedMoves(g).find((m) => m.ply === hm.ply + 1)) : [], kind: subtypeOf(t) };
       evidence.push(e);
       const bucket = info.polarity > 0 ? gs.positives : gs.negatives;
       bucket[info.category] = (bucket[info.category] || 0) + 1;
@@ -114,7 +119,12 @@ export function buildProfile(excludeId = null) {
     const t = (byTag[e.tag] ||= { tag: e.tag, label: e.tagLabel, category: e.category, polarity: e.polarity, count: 0, games: new Set(), examples: [] });
     t.count++; t.games.add(e.game); t.examples.push(e);
   }
+  // counts by piece and by kind (Arbiter, 6c04da2: the report called the queen "the usual victim" of 33 hung pieces when
+  // 17 were bishops and 7 queens; the examples it was shown are the costliest, which are queens)
+  const countBy = (list, f) => Object.entries(list.reduce((o, e) => { for (const k of f(e)) o[k] = (o[k] || 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1]);
   const tags = Object.values(byTag).map((t) => ({ ...t, games: t.games.size, pattern: patternLabel(t.count, t.games.size),
+    byPiece: countBy(t.examples, (e) => (e.pieces?.length ? e.pieces : e.san ? [pieceOfSan(e.san)] : [])),
+    byKind: countBy(t.examples, (e) => (e.kind ? [e.kind] : [])),
     examples: t.examples.sort((a, b) => b.cpLoss - a.cpLoss).slice(0, 4) }));
   tags.sort((a, b) => b.count - a.count);
 
@@ -201,10 +211,22 @@ export function reportInput(profile) {
   lines.push('\nEvidence by tag (pattern labels are computed: recurring = 3+ times across 2+ games):');
   for (const t of profile.tags) {
     lines.push(`- [${t.polarity > 0 ? 'STRENGTH' : 'WEAKNESS'}] ${t.label} (${CATEGORY_LABEL[t.category]}): ${t.count}x in ${t.games} game(s) -> ${t.pattern}`);
+    if (t.byPiece?.length && t.count >= 3) lines.push(`    by ${t.tag === 'hung_piece' ? 'piece left en prise (a move can leave two)' : 'piece moved'}: ${t.byPiece.map(([p, n]) => `${p} ${n}`).join(', ')}; most often: ${mostOften(t.byPiece)}`);
+    if (t.byKind?.length && t.count >= 3) lines.push(`    by kind: ${t.byKind.map(([k, n]) => `${k} ${n}`).join(', ')}; most often: ${mostOften(t.byKind)}`);
     for (const e of t.examples) lines.push(`    ${e.id}: game ${e.game}, ${e.label} — ${e.detail}${e.best && e.best !== e.san ? ` (engine preferred ${e.best})` : ''}`);
   }
   lines.push('\nLessons taught and what happened after (same category):');
   if (!profile.followUps.length) lines.push('- none yet');
   for (const f of profile.followUps) lines.push(`- ${f.lessonId} "${f.concept}" [${f.category}] taught ${f.taughtIn}: before = ${f.mistakesBefore} mistakes / ${f.goodBefore} good signs in ${f.movesBefore} moves; after = ${f.mistakesAfter} mistakes / ${f.goodAfter} good signs in ${f.movesAfter} moves. Evidence after: ${f.evidenceAfter.join(', ') || 'none'}`);
   return lines.join('\n');
+}
+
+// "bishop", or "bishop and knight" on a tie
+const mostOften = (counts) => counts.filter(([, n]) => n === counts[0][1]).map(([k]) => k).join(' and ');
+
+// The piece a hung-piece tag (or another tag) was about most often, from the profile's counts: [piece, ...ties].
+export function topPieces(profile, tag = 'hung_piece') {
+  const t = profile.tags.find((x) => x.tag === tag);
+  if (!t?.byPiece?.length) return [];
+  return t.byPiece.filter(([, n]) => n === t.byPiece[0][1]).map(([p]) => p);
 }

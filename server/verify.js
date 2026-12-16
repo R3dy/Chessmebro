@@ -8,6 +8,7 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { verifyClaims } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks } from './verify-callbacks.js';
+import { NW, OW } from './numwords.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
@@ -95,6 +96,9 @@ const CLAIM_WORDS = [
   ['material', /\b(?:up|down|ahead|behind)\s+(?:a|an|one|two|three|four|five|six|seven|eight|nine|\d+)\s+(?:pawns?|pieces?|knights?|bishops?|rooks?|queens?|points?|exchange)\b|\b(?:pawns?|pieces?|exchange|queen|rook)\s+(?:up|down)\b/gi],
   ['mate', /\b(?:mate|checkmate|mating)\b/gi],
   ['best move', /\b(?:best|strongest|only|top)\s+(?:move|choice|reply|response|option|answer)\b/gi],
+  // what is said about earlier games: a game named from them, a running count, a run of games (verify-callbacks.js
+  // checks the forms it parses; any other is listed, not passed silently)
+  ['earlier game', new RegExp(`\\b(?:last|previous|prior)\\s+game\\b|\\b(?:${NW})\\s+games?\\s+ago\\b|\\bgame\\s+before\\s+(?:last|that)\\b|(?:${OW})(?<!first)\\s+(?:time|game\\s+in\\s+a\\s+row)\\b|\\bgames\\s+in\\s+a\\s+row\\b|\\b(?:across|in|over|from)\\s+(?:all\\s+)?(?:of\\s+)?our\\s+(?:(?:${NW})\\s+)?games\\b|\\bbetween\\s+us\\b|\\b(?:piece|pawn|knight|bishop|rook|queen)\\s+number\\s+(?:${NW})|\\bevery\\s+(?:single\\s+)?(?:one\\s+of\\s+our\\s+)?games?\\b`, 'gi')],
   ['evaluation', /\b(?:winning|losing|lost|better|worse|equal|level)\b(?!\s+(?:its|his|her|their|a|an|the|some|my|your|our|yet|job|move|moves|square|piece|pieces|than|to|with|of|on))/gi],
 ];
 function uncheckedClaims(text, checked, extra = []) {
@@ -110,9 +114,15 @@ function uncheckedClaims(text, checked, extra = []) {
     spans.push([a, (b < 0 ? a + parts[0].length : b + lastPart.length)]);
   }
   const covered = (i, j) => spans.some(([a, b]) => i >= a && j <= b);
+  // an earlier-game phrase in the same clause as a callback check is part of what that check read ("the seventeenth
+  // piece you've left hanging across our games")
+  const cbSpans = checked.filter((c) => c.span && ['count', 'which game', 'earlier position'].includes(c.kind)).map((c) => c.span);
+  const clause = (i) => { const a = Math.max(0, ...[...t.slice(0, i).matchAll(/[,;:—–]/g)].map((x) => x.index + 1)); const e = t.slice(i).search(/[,;:—–]/); return [a, e < 0 ? t.length : i + e]; };
+  const inCbClause = (i) => { const [a, b] = clause(i); return cbSpans.some(([x, y]) => x < b && y > a); };
   const out = [...extra];
   for (const [kind, re] of CLAIM_WORDS) for (const m of t.matchAll(re)) {
     if (covered(m.index, m.index + m[0].length)) continue;
+    if (kind === 'earlier game' && inCbClause(m.index)) continue;
     if (out.some((u) => u.text.toLowerCase().includes(m[0].toLowerCase()))) continue;
     out.push({ text: m[0], kind });
   }
