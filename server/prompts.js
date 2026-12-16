@@ -73,7 +73,7 @@ export function humanMoveBlock(a) {
   if (a.attacksNow.length) lines.push(`Their moved piece now attacks: ${a.attacksNow.join(', ')}.`);
   if (a.humanThreat) lines.push(`Intention probe (null-move engine check): if they could move again right now, they would play ${a.humanThreat.san}${a.humanThreat.gain >= 80 ? `, which would gain about ${(a.humanThreat.gain / 100).toFixed(1)} pawns` : ' (no big threat)'}.`);
   if (a.aiReply) lines.push(`Your best reply per engine: ${a.aiReply.san}; line ${a.aiReply.line}${a.aiReply.notes?.length ? ` (${a.aiReply.notes.join('; ')})` : ''}.`);
-  if (a.aiThreatBefore) lines.push(`Before their move you were threatening ${a.aiThreatBefore.san} (worth ~${(a.aiThreatBefore.gain / 100).toFixed(1)}). ${a.tags.some((t) => t.tag === 'missed_threat') ? 'They IGNORED it.' : a.tags.some((t) => t.tag === 'parried_threat') ? 'They dealt with it.' : ''}`);
+  if (a.aiThreatBefore) lines.push(`Before their move you were threatening ${a.aiThreatBefore.san} (worth ~${(a.aiThreatBefore.gain / 100).toFixed(1)}). ${a.tags.some((t) => t.tag === 'missed_threat') ? 'They IGNORED it.' : a.tags.some((t) => t.tag === 'parried_threat') ? 'They dealt with it.' : a.aiReply?.uci === a.aiThreatBefore.uci ? `It is still on: ${a.aiThreatBefore.san} is still your best reply.` : ''}`);
   const tg = a.tags.map((t) => `${t.label}: ${t.detail}`);
   if (tg.length) lines.push(`Evidence tags recorded: ${tg.join(' | ')}`);
   return lines.join('\n');
