@@ -15,7 +15,8 @@ const META = [
   /\b(?:first|second|rough|final|new)\s+(?:draft|attempt at (?:the|this) line)\b|\b(?:final|revised) (?:answer|version)\b/i,
   /\banchored to (?:a )?(?:the )?facts?\b|\b(?:facts|significance) block\b|\bthe prompt\b|\bin character\b/i,
 ];
-const RESTART = /^(?:final(?: line| version| answer)?|revised(?: line| version)?|revision|better|take two|try again|again|rewrite|redo)\s*[:—–-]\s*/i;
+// A hyphen can introduce quoted speech (Final-“My turn.”) or separate words with space, but can also join a compound (Better-developed).
+const RESTART = /^(?:final(?: line| version| answer)?|revised(?: line| version)?|revision|better|take two|try again|again|rewrite|redo)(?:\s*[:—–]|\s+-|-(?=[\s"“]|$))\s*/i;
 
 function unquote(text) {
   const q = /^["“]([^"“”]+)["”]([.!?…]?)$/.exec(text);

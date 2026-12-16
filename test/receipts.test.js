@@ -12,7 +12,9 @@ test('the browser splits sentences exactly like the server', () => {
     'Nxe4, and that pawn comes home with me. If your knight helps itself to e5, I\'ve got d5 ready.',
     'One sentence without a stop',
     '"Quoted." Then more.',
+    '“Don’t open the file.” My turn.',
   ]) assert.deepEqual(splitSentences(t), serverSplit(t));
+  assert.deepEqual(splitSentences('“Don’t open the file.” My turn.'), ['“Don’t open the file.”', 'My turn.']);
 });
 
 test('each check is given back to the sentence that made it; failing checks go to the withheld sentence', () => {

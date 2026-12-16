@@ -102,7 +102,7 @@ test('issue #89: self-commentary is never spoken, and the revision replaces the 
   assert.equal(events.at(-1).text, r.text, 'the final text replaces the draft on screen');
   // a revision label: the label goes, the new version replaces the old
   stub([{ text: 'You trade your bishop, fine. Final: Saw it coming, and the bishop pair is mine. ' }]);
-  const r2 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: () => {}, verifyCtx: ctx });
+  const r2 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: () => {}, verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('brief') });
   assert.equal(r2.text, 'Saw it coming, and the bishop pair is mine.');
   // a note at the end, with no revision after it: the line stands, the note goes
   stub([{ text: 'Saw it coming, and the bishop pair is mine. Too long, should trim it under 12 words. ' }]);
@@ -151,6 +151,104 @@ test('a rejected revision keeps the verified brief line until another sentence p
     assert.equal(!!r.meta.fallback, expected === 'Noted.');
     assert.equal(r.dropped.some((d) => d.sentence === 'Bold move.'), expected === 'My turn.');
     if (chunks.join('').includes('Qxh7')) assert.deepEqual(r.entry.verification.removed.map((v) => v.sentence), ['Qxh7 is mate.']);
+  }
+});
+
+test('a curly-quoted instruction ends before the verified brief revision, even across chunks', async () => {
+  for (const quoted of [['“Don’t open with move?” '], ['“Don’t open with move?', '”', ' ']]) {
+    const { g, ctx } = setup();
+    stub([{ chunks: ['Bold move. ', 'Brief, ≤12 words. ', ...quoted, 'My turn.'] }]);
+    const events = [];
+    const r = await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('brief') });
+    assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), ['My turn.']);
+    assert.equal(events.at(-1).text, 'My turn.');
+    assert.equal(r.entry.text, 'My turn.');
+    assert.deepEqual(r.dropped.filter((d) => d.reason === 'self-commentary').map((d) => d.sentence),
+      ['Brief, ≤12 words.', '“Don’t open with move?”']);
+  }
+});
+
+test('quoted chess sentences stream and verify separately, including a complete quote at the token limit', async () => {
+  const { g, ctx } = setup();
+  const parts = [];
+  let early;
+  deps.llmStream = async (role, opts, { onText }) => {
+    onText('“Don’t open the file.” ');
+    early = parts.slice();
+    onText('“Qxh7 is mate.” ');
+    onText('“My turn.”');
+    return { meta: { truncated: true } };
+  };
+  const r = await g.speak({ kind: 'reaction', ply: 1, emit: (e) => { if (e.type === 'speech_part') parts.push(e.text); },
+    verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('normal') });
+  assert.deepEqual(early, ['Don’t open the file.']);
+  assert.deepEqual(parts, ['Don’t open the file.', 'My turn.']);
+  assert.equal(r.entry.text, parts.join(' '));
+  assert.deepEqual(r.entry.verification.removed.map((v) => v.sentence), ['Qxh7 is mate.']);
+});
+
+test('a hyphen inside a word is not a rewrite delimiter', () => {
+  for (const label of ['Final', 'Revised', 'Revision', 'Better', 'Take two', 'Try again', 'Again', 'Rewrite', 'Redo']) {
+    const compound = label + '-developed pieces control the center.';
+    assert.deepEqual(selfTalk(compound), { text: compound, meta: false, restart: false });
+    for (const delimiter of [': ', '—', '–', ' - ']) {
+      assert.deepEqual(selfTalk(label + delimiter + 'My turn.'), { text: 'My turn.', meta: false, restart: true });
+    }
+  }
+});
+
+test('normal and major reactions preserve hyphenated advice but stop at real rewrite labels', async () => {
+  const advice = ['Take your time.', 'Better-developed pieces control the center.', 'Try Nc3.'];
+  for (const level of ['normal', 'major']) {
+    for (const [middle, expected] of [
+      [[advice[1]], advice],
+      [['Better', '-', 'developed pieces control the center.'], advice],
+      [['Final', ': My turn.'], [advice[0]]],
+      [['Take two', '—My turn.'], [advice[0]]],
+      [['Better', '-', ' My turn.'], [advice[0]]],
+    ]) {
+      const { g, ctx } = setup();
+      stub([{ chunks: [advice[0] + ' ', ...middle, ' ' + advice[2]] }]);
+      const events = [];
+      await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling(level) });
+      assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), expected);
+      assert.equal(events.at(-1).text, expected.join(' '));
+      assert.deepEqual(g.rec.transcript.map((t) => t.text), [expected.join(' ')]);
+    }
+  }
+});
+
+test('a hyphen immediately before a quoted revision is a delimiter even across chunks', async () => {
+  for (const level of ['brief', 'normal', 'major']) {
+    for (const quoted of ['“My turn.”', '"My turn."']) {
+      const { g, ctx } = setup();
+      stub([{ chunks: ['Bold move. ', 'Final', '-', quoted] }]);
+      const events = [];
+      await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling(level) });
+      const expected = level === 'brief' ? 'My turn.' : 'Bold move.';
+      assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), [expected]);
+      assert.equal(events.at(-1).text, expected);
+      assert.deepEqual(g.rec.transcript.map((t) => t.text), [expected]);
+    }
+  }
+});
+
+test('a late rewrite cannot replace or repeat already streamed reaction sentences', async () => {
+  for (const level of ['normal', 'major']) {
+    for (const rewrite of [
+      ["That's awkward wording. ", 'My turn. ', 'Try again: Something else.'],
+      ['Final: Bold move. ', 'Take two: My turn.'],
+    ]) {
+      const { g, ctx } = setup();
+      stub([{ chunks: ['Bold move. ', 'I like it. ', ...rewrite] }]);
+      const events = [];
+      const r = await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling(level) });
+      const parts = events.filter((e) => e.type === 'speech_part').map((e) => e.text);
+      assert.deepEqual(parts, ['Bold move.', 'I like it.']);
+      assert.equal(events.at(-1).text, parts.join(' '));
+      assert.deepEqual(g.rec.transcript.map((t) => t.text), [parts.join(' ')]);
+      assert.deepEqual(r.dropped.map((d) => d.sentence), rewrite.map((s) => s.trim()));
+    }
   }
 });
 

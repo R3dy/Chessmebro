@@ -245,7 +245,7 @@ export class Game {
   // are dropped whole (the first sentence is always spoken), and so is an unfinished last sentence when the reply hit
   // max_tokens; nothing is cut mid-sentence. Dropped sentences are saved on the line (`dropped`) with the reason.
   // Self-commentary (issue #89: "That's awkward wording.", "Let me craft better, 12 words or fewer: ...") is never
-  // spoken; when the model wrote a draft, judged it and wrote it again, the final version replaces the draft.
+  // spoken. A brief reaction can be revised before emission. Longer reactions keep what the player already heard.
   // A reply with nothing to say (issue #88: a model that always thinks spent max_tokens on reasoning) is asked again
   // once with twice the tokens; if that is empty too, `fallback` (a short line built from the engine's grade) is said.
   async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null, wordCeiling = null, maxTokens = P.SPOKEN_MAX_TOKENS, fallback = null }) {
@@ -289,6 +289,12 @@ export class Game {
         const { text: s, meta: isMeta, restart } = selfTalk(raw);
         if ((isMeta || restart) && spoken.length) revisionPending = true;
         if (isMeta) { dropped.push({ sentence: raw, reason: 'self-commentary' }); continue; }
+        // The browser may already be speaking this reaction. Once a rewrite starts, its
+        // remaining sentences belong to the new version, not to the line we sent.
+        if (revisionPending && kind === 'reaction' && !brief) {
+          dropped.push({ sentence: raw, reason: 'revision after speech started' });
+          continue;
+        }
         if (s) say(s);
       }
     };
@@ -299,12 +305,12 @@ export class Game {
       try {
         const r = await deps.llmStream(role, { system, prompt, cachePrefix, maxTokens: attempts === 1 ? maxTokens : 2 * maxTokens, kind }, {
           signal: this.abort.signal, prepared: attempts === 1 ? prepared : null,
-          onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
+          onText: (d) => { buffer += d; if (/[.!?…]["”')\]]?\s/.test(buffer)) flush(false); },
         });
         meta = r.meta;
         error = null;
         // the reply ran out of tokens mid-sentence: that sentence is not spoken
-        if (meta?.truncated && buffer.trim() && !/[.!?…]["')\]]?\s*$/.test(buffer)) {
+        if (meta?.truncated && buffer.trim() && !/[.!?…]["”')\]]?\s*$/.test(buffer)) {
           const { ready, rest } = takeSentences(buffer, false);
           buffer = ready.join(' ');
           if (buffer) buffer += ' ';

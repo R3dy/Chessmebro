@@ -6,7 +6,7 @@ const MATERIAL_RE = /\b(?:pawn|piece|exchange|knight|bishop|rook|queen|material|
 // Same splitting rule as the server (server/verify.js splitSentences): never breaks "12...Rd8" or "1.e4".
 export function splitSentences(text) {
   const out = [];
-  const re = /([.!?…]+["')\]]?)(\s+)/g;
+  const re = /([.!?…]+["”')\]]?)(\s+)/g;
   let last = 0, m;
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
