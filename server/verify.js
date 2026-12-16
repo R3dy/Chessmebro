@@ -6,6 +6,7 @@ import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { verifyClaims } from './verify-claims.js';
+import { verifyEngineClaims } from './verify-engine.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
@@ -22,7 +23,7 @@ export function buildHistory(rec) {
 }
 
 // past: move references taken from recorded evidence of earlier games ({ labels, sans } sets).
-export function verifyText(text, { fens = [], lines = [], history = [], past = null, voss = null }) {
+export function verifyText(text, { fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
   const legal = new Set();
   for (const f of fens) {
     try { for (const m of new Chess(f).moves()) legal.add(norm(m)); } catch {}
@@ -58,7 +59,43 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
   checked.push(...rel.checked); bad.push(...rel.bad);
   const more = verifyClaims(text, { fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
-  return { checked, bad, ok: bad.length === 0 };
+  const eng = verifyEngineClaims(text, { engine, voss });
+  checked.push(...eng.checked); bad.push(...eng.bad);
+  return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, eng.unchecked) };
+}
+
+// Claim words that no check covered (issue #34): the receipts must not call a sentence "all passed" when its
+// attack, pin, material, best-move or evaluation claim was never parsed. Each is { text, kind, why? }.
+const CLAIM_WORDS = [
+  ['attack', /\b(?:attack(?:s|ed|ing)?|hit(?:s|ting)?|eye(?:s|ing)?|star(?:e|es|ing)\s+(?:at|down|right\s+back)|look(?:s|ing)?\s+at|aim(?:s|ing)?\s+at|target(?:s|ing)?|threat(?:en|ens|ening)?)\b/gi],
+  ['defence', /\b(?:defend(?:s|ed|ing)?|guard(?:s|ed|ing)?|protect(?:s|ed|ing)?|cover(?:s|ed|ing)?|backup|undefended|unprotected)\b/gi],
+  ['pin / fork / skewer', /\b(?:pin(?:s|ned|ning)?|fork(?:s|ed|ing)?|skewer(?:s|ed|ing)?|discovered)\b/gi],
+  ['hanging', /\b(?:hang(?:s|ing)?|en\s+prise|loose|trapped)\b/gi],
+  ['material', /\b(?:up|down|ahead|behind)\s+(?:a|an|one|two|three|four|five|six|seven|eight|nine|\d+)\s+(?:pawns?|pieces?|knights?|bishops?|rooks?|queens?|points?|exchange)\b|\b(?:pawns?|pieces?|exchange|queen|rook)\s+(?:up|down)\b/gi],
+  ['mate', /\b(?:mate|checkmate|mating)\b/gi],
+  ['best move', /\b(?:best|strongest|only|top)\s+(?:move|choice|reply|response|option|answer)\b/gi],
+  ['evaluation', /\b(?:winning|losing|lost|better|worse|equal|level)\b(?!\s+(?:its|his|her|their|a|an|the|some|my|your|our|yet|job|move|moves|square|piece|pieces|than|to|with|of|on))/gi],
+];
+function uncheckedClaims(text, checked, extra = []) {
+  const t = String(text).replace(/[’]/g, "'"), low = t.toLowerCase();
+  // where each checked token sits ("your knight … with zero backup" covers everything between its parts)
+  const spans = [];
+  for (const c of checked) {
+    if (c.span) { spans.push(c.span); continue; }
+    const parts = String(c.token).toLowerCase().split(/\s*…\s*/).filter(Boolean);
+    const a = low.indexOf(parts[0]);
+    if (a < 0) continue;
+    const lastPart = parts.at(-1), b = low.indexOf(lastPart, a);
+    spans.push([a, (b < 0 ? a + parts[0].length : b + lastPart.length)]);
+  }
+  const covered = (i, j) => spans.some(([a, b]) => i >= a && j <= b);
+  const out = [...extra];
+  for (const [kind, re] of CLAIM_WORDS) for (const m of t.matchAll(re)) {
+    if (covered(m.index, m.index + m[0].length)) continue;
+    if (out.some((u) => u.text.toLowerCase().includes(m[0].toLowerCase()))) continue;
+    out.push({ text: m[0], kind });
+  }
+  return out;
 }
 
 // Split into sentences without breaking "12...Rd8" or "1.e4".
@@ -83,13 +120,13 @@ export function splitSentences(text) {
 
 // Remove sentences that contain unverifiable move claims.
 export function scrubText(text, ctx) {
-  const kept = [], removed = [], checks = [];
+  const kept = [], removed = [], checks = [], unchecked = [];
   for (const s of splitSentences(text)) {
     const v = verifyText(s, ctx);
     checks.push(...v.checked);
-    if (v.ok) kept.push(s); else removed.push({ sentence: s, bad: v.bad });
+    if (v.ok) { kept.push(s); if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked }); } else removed.push({ sentence: s, bad: v.bad });
   }
-  return { text: kept.join(' '), removed, checks };
+  return { text: kept.join(' '), removed, checks, unchecked };
 }
 
 // Split a growing buffer into complete sentences; `rest` is the untouched tail (whitespace preserved).

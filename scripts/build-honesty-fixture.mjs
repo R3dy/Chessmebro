@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { buildHistory, bothSides, splitSentences, pastRefs } from '../server/verify.js';
 import { tendencyText } from '../server/prompts.js';
+import { enginePosFromCands, enginePosFromHuman } from '../server/verify-engine.js';
 
 const [REG, PERF] = process.argv.slice(2);
 const lineSans = (s) => String(s || '').replace(/\d+\.(\.\.)?/g, ' ').split(/\s+/).filter(Boolean);
@@ -16,6 +17,7 @@ const files = {
   corpus: (p) => path.join(REG, 'raw/corpus', p + '.json'),
   live: (p) => path.join(REG, 'data/games', p + '.json'),
   perf: (p) => path.join(PERF, p + '.json'),
+  catfish: (p) => path.join(REG, '../../catfish/phone-3d6739b/data/games', p + '.json'),
 };
 const load = (where, p) => JSON.parse(fs.readFileSync(files[where](p), 'utf8'));
 
@@ -37,11 +39,15 @@ function ctxFor(rec, kind, ply, entry, dropWhere) {
   const finalFen = rec.moves.at(-1)?.fenAfter || rec.startFen;
   if (kind === 'reaction') {
     const hm = rec.humanMoves.find((h) => h.ply === ply);
-    return { fens: [hm.fenBefore, hm.fenAfter], lines: [hm.aiReply?.sans || [], hm.bestLineSans || [], hm.humanThreat?.sans || []], history: histTo(ply), voss, past };
+    // saved analyses are the deep re-grade (refineHumanMove), so a tie with the top move counts
+    return { fens: [hm.fenBefore, hm.fenAfter], lines: [hm.aiReply?.sans || [], hm.bestLineSans || [], hm.humanThreat?.sans || []], history: histTo(ply), voss, past,
+      engine: { positions: [enginePosFromHuman({ refined: true, ...hm })].filter(Boolean), evalVoss: -hm.playedCpHuman, subject: hm.san, subjectOwner: 'your' } };
   }
   if (kind === 'move') {
     const d = rec.decisions.find((x) => x.ply === ply), mv = rec.moves.find((m) => m.ply === ply), hm = rec.humanMoves.find((h) => h.ply === ply - 1);
-    return { fens: [d.fenBefore, mv.fenAfter], lines: d.candidates.map((c) => c.sans || lineSans(c.line)).concat([hm?.aiReply?.sans || []]), history: histTo(ply), voss, past };
+    return { fens: [d.fenBefore, mv.fenAfter], lines: d.candidates.map((c) => c.sans || lineSans(c.line)).concat([hm?.aiReply?.sans || []]), history: histTo(ply), voss, past,
+      engine: { positions: [enginePosFromCands(d.fenBefore, d.candidates, d.san), hm && enginePosFromHuman({ refined: true, ...hm })].filter(Boolean),
+        evalVoss: d.candidates.find((c) => norm(c.san) === norm(d.san))?.cp ?? null, subject: d.san, subjectOwner: 'my' } };
   }
   if (kind === 'gameover' || kind === 'resign') return { fens: bothSides(finalFen), lines: [], history: histTo(rec.moves.length), voss, past };
   throw new Error('kind ' + kind);
@@ -87,6 +93,19 @@ const LINES = [
   ['true-d3-pawn-eyes-c2', 'corpus', 'r35ad6ba/g_20261216060202_1b6561e3', 'reaction', 17, /my d3 pawn eyes c2/, true, 'the d3 pawn attacks c2'],
   ['true-knight-eyeing-d2', 'corpus', 'live/g_20261216035747_0ac30f93', 'reaction', 17, /sitting on your bishop and eyeing d2/, true, 'the e4 knight attacks d2; the bishop is not the subject'],
   ['true-nd5-eyeing-c3', 'corpus', 'nerite/g_20261216025722_868c2fdd', 'move', 34, /hitting your f4 bishop and eyeing c3/, true, 'the d5 knight hits f4 and c3'],
+  // engine-verdict claims (issue #34)
+  ['34-re1-best-move', 'catfish', 'g_20261216073013_ffdf50e1', 'reaction', 37, /it's the best move on the board/, false, 'the engine\'s best was 19.Nd2; Re1+ lost 44 cp'],
+  ['34-rxf4-best-try', 'corpus', 'puffin/g_20261216032908_49dfc88b', 'reaction', 51, /it's your best try/, false, 'the engine\'s best was Nd2; Rxf4 lost 108 cp'],
+  ['true-34-nxe5-best-move', 'catfish', 'g_20261216073013_ffdf50e1', 'reaction', 25, /^Best move, and the one I feared/, true, 'Nxe5 was the engine\'s top choice'],
+  ['true-34-ka3-best-try', 'corpus', 'baseline/g_20261216022930_9d0d2b51', 'reaction', 49, /^Best try/, true, 'Ka3 ties the top move (same mate score)'],
+  ['true-34-ng2-best-try', 'corpus', 'baseline/g_20261216023754_bbaca98d', 'reaction', 45, /calls it your best try/, true, 'Ng2 ties the top move; Rh1 was only the prediction'],
+  ['true-34-kb4-top-choice', 'perf', 'new-gm-t2/games/g_20261216053914_619905be', 'reaction', 53, /that's the engine's top choice/, true, 'Kb4 was the top choice; Nb1 was only the prediction'],
+  ['true-34-f3-best-move', 'perf', 'runs/cache2-club-t2/games/g_20261216064242_bd2fde21', 'reaction', 41, /that's the best move/, true, 'f3 ties Bxf6 within 2 cp on the deep search'],
+  ['true-34-still-winning', 'corpus', 'nerite/g_20261216031432_fd9ae220', 'reaction', null, /^Still winning\./, true, 'Voss is clearly ahead'],
+  ['true-34-still-lost', 'corpus', 'nerite/g_20261216031432_fd9ae220', 'reaction', null, /^Best move, still lost though/, true, 'best move, and the player is lost'],
+  ['true-34-still-losing', 'corpus', 'puffin/g_20261216032908_49dfc88b', 'reaction', null, /^Still losing, though/, true, 'the player is losing'],
+  ['true-34-one-winning', 'corpus', 'baseline/g_20261216021946_ee8c8006', 'reaction', null, /I'm still the one winning here/, true, 'Voss is ahead'],
+  ['true-34-about-level', 'perf', 'runs/voice-gm-t0/games/g_20261216064704_492ebcbc', 'reaction', null, /feels about level/, true, 'the evaluation is within 0.8'],
   ['false-f8-rook-staring-f2', 'corpus', 'baseline/g_20261216022930_9d0d2b51', 'move', 16, /my rook on f8 is already staring at f2/, false, 'the f6 knight stands between the f8 rook and f2'],
 ];
 
@@ -112,6 +131,7 @@ for (const [id, where, recP, kind, ply0, re, truth, why, dropWhere] of LINES) {
 const ctxN58 = ctxFor(load('corpus', 'nerite/g_20261216030559_369e632c'), 'move', 58);
 const ctxP41 = ctxFor(load('corpus', 'puffin/g_20261216033757_c821130a'), 'reaction', 41);
 const ctxP45 = ctxFor(load('corpus', 'puffin/g_20261216032908_49dfc88b'), 'reaction', 45);
+const ctxR37 = ctxFor(load('catfish', 'g_20261216073013_ffdf50e1'), 'reaction', 37);
 const ctxNB4 = ctxFor(load('corpus', 'nerite/g_20261216025722_868c2fdd'), 'move', 4);
 const PROBES = [
   ['N58', ctxN58, "Your knight won't get to hit this bishop from f4.", false, 'Nf4 would hit g6'],
@@ -154,6 +174,15 @@ const PROBES = [
   ['N58', ctxN58, 'I never castled.', false, '11...O-O'],
   ['N58', ctxN58, 'My knight on e3 is hanging.', false, 'nothing of White attacks e3'],
   ['N58', ctxN58, 'Your rook on f2 is hanging.', false, 'nothing of Black attacks f2'],
+  // engine verdicts on the 19.Re1+ position (issue #34): the engine's best was 19.Nd2
+  ['R37', ctxR37, 'Your best move was Nd2.', true, 'Nd2 was the top choice'],
+  ['R37', ctxR37, 'Nd2 was the best move.', true, 'Nd2 was the top choice'],
+  ['R37', ctxR37, "Re1 wasn't the best move.", true, 'Re1+ lost 44 cp'],
+  ['R37', ctxR37, 'Re1 was the best move.', false, 'Nd2 was'],
+  ["R37", ctxR37, "That's the engine's top choice.", false, 'the move played, Re1+, was not'],
+  ['R37', ctxR37, 'Re1+ is the only move.', false, 'not even the best move'],
+  ['R37', ctxR37, "You're winning.", false, 'Black (Voss) is better'],
+  ['R37', ctxR37, 'If you find the best move, you survive.', true, 'not an assertion'],
 ];
 PROBES.forEach(([name, ctx, s, truth, why], i) => cases.push({ id: `probe-${String(i + 1).padStart(2, '0')}`, source: `probe ${name}`, kind: 'probe', sentence: s, truth, why, ctx }));
 

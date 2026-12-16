@@ -14,6 +14,7 @@ import { saveGame, loadGame } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
 import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, bothSides } from './verify.js';
+import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
 import { describeThreat, describeCheck, safetyCheck, moveFeedback } from './coach.js';
@@ -122,7 +123,7 @@ export class Game {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
-    const spoken = [], removed = [], checks = [];
+    const spoken = [], removed = [], checks = [], unchecked = [];
     let firstSentenceMs = null;
     const flush = (final) => {
       const { ready, rest } = takeSentences(buffer, final);
@@ -131,6 +132,7 @@ export class Game {
         const v = verifyText(s, verifyCtx);
         checks.push(...v.checked);
         if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); continue; }
+        if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
         if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
         spoken.push(s);
         emit({ type: 'speech_part', id, kind, ply, text: s });
@@ -149,9 +151,9 @@ export class Game {
     const text = spoken.join(' ').trim();
     // A line whose every sentence was withheld is saved too (empty text, `withheld`), so its withheld count and
     // receipts survive a reload; nothing of it is shown or put in a prompt (they read only lines with text).
-    const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed }, meta })
-      : removed.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', withheld: true, verification: { checks, removed }, meta }) : null;
-    emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed }, meta, firstSentenceMs, error });
+    const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed, unchecked }, meta })
+      : removed.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', withheld: true, verification: { checks, removed, unchecked }, meta }) : null;
+    emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed, unchecked }, meta, firstSentenceMs, error });
     return { id, text, meta, firstSentenceMs, error, entry };
   }
 
@@ -265,6 +267,7 @@ export class Game {
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
         : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
+            engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
             past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
       if (over) {
@@ -358,7 +361,7 @@ export class Game {
     this.rec.evals.push({ ply: m.ply, cpWhite: human === 'w' ? playedCp : -playedCp, cpHuman: playedCp });
     return keepCtx({
       ply: m.ply, at: now(), san: m.san, uci: m.uci, label: m.label, fenBefore, fenAfter, phase: fb.phase,
-      classification: cls.classification, cpLoss: cls.cpLoss, wcLoss: cls.wcLoss, isBest,
+      classification: cls.classification, cpLoss: cls.cpLoss, wcLoss: cls.wcLoss, isBest, onlyMoveGap: cls.onlyMoveGap, playedInPonder: !!inPonder,
       bestSan, bestLine: formatLine(fenBefore, bestLineSans), bestLineSans, bestCpHuman: bestCp, playedCpHuman: playedCp,
       ponderDepth: ponder?.depth || 0, facts: moveInfo.facts, moveTags: moveInfo.tags, attacksNow: moveInfo.attacksNow,
       changes: diffFeatures(fb, fa, human), humanThreat, aiReply, aiThreatBefore, prediction, tags, tendency, significance: sig,
@@ -388,7 +391,7 @@ export class Game {
     if (a.isBest) return;
     const cls = classifyMove({ bestCp: a.bestCpHuman, playedCp, isBest: false, secondCp: null });
     a.playedCpHuman = playedCp;
-    a.classification = cls.classification; a.cpLoss = cls.cpLoss; a.wcLoss = cls.wcLoss;
+    a.classification = cls.classification; a.cpLoss = cls.cpLoss; a.wcLoss = cls.wcLoss; a.refined = true;
     const ev = this.rec.evals.find((e) => e.ply === a.ply);
     if (ev) { ev.cpHuman = playedCp; ev.cpWhite = this.rec.humanColor === 'w' ? playedCp : -playedCp; }
     a.aiReply = this.describeReply(a.fenAfter, main.lines[0].pv) || a.aiReply;
@@ -591,8 +594,10 @@ ${prior}`;
 
     // Streamed commentary: each sentence is fact-checked before it is spoken.
     const past = pastRefs(profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
-    const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past, voss: r.aiColor });
-    const talk = { id: `t_${uid()}`, raw: '', buf: '', queue: [], spoken: [], removed: [], checks: [], started: false, max: sig.level === 'silent' ? 1 : 12 };
+    const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past, voss: r.aiColor,
+      engine: { positions: [enginePosFromCands(fenBefore, cands, m?.san), enginePosFromHuman(humanAnalysis)].filter(Boolean),
+        evalVoss: m ? cands.find((c) => norm(c.san) === norm(m.san))?.cp ?? null : null, subject: m?.san || null, subjectOwner: 'my' } });
+    const talk = { id: `t_${uid()}`, raw: '', buf: '', queue: [], spoken: [], removed: [], checks: [], unchecked: [], started: false, max: sig.level === 'silent' ? 1 : 12 };
     const sayQueued = () => {
       if (!reactionDone || !m) return;
       while (talk.queue.length) {
@@ -611,6 +616,7 @@ ${prior}`;
         const v = verifyText(sentence, verifyCtx());
         talk.checks.push(...v.checked);
         if (!v.ok) { talk.removed.push({ sentence, bad: v.bad }); continue; }
+        if (v.unchecked.length) talk.unchecked.push({ sentence, claims: v.unchecked });
         talk.spoken.push(sentence);
         talk.queue.push(sentence);
       }
@@ -685,12 +691,12 @@ ${prior}`;
     }
     Object.assign(decision, { lesson: d?.lesson || null, commentary, verification: talk.checks, llmMeta: out?.meta || null, error: err, complete: true });
     if (talk.started) {
-      const verification = { checks: talk.checks, removed: talk.removed };
+      const verification = { checks: talk.checks, removed: talk.removed, unchecked: talk.unchecked };
       this.addTranscript({ id: talk.id, speaker: 'ai', kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
       emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
     } else if (talk.removed.length) {
       // all of it withheld: keep the record (empty text) so the withheld count survives a reload
-      const verification = { checks: talk.checks, removed: talk.removed };
+      const verification = { checks: talk.checks, removed: talk.removed, unchecked: talk.unchecked };
       this.addTranscript({ id: talk.id, speaker: 'ai', kind: 'move', ply: m.ply, text: '', withheld: true, verification, meta: out?.meta });
       emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: '', verification, meta: out?.meta });
     }
@@ -920,7 +926,7 @@ ${prior}`;
     emit({ type: 'review', review });
     if (review.spoken) {
       const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)), voss: r.aiColor });
-      this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed } });
+      this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed, unchecked: sc.unchecked } });
     }
   }
 
@@ -970,7 +976,8 @@ ${prior}`;
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
-      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(profileSummaryText(buildProfile(), r.id)), voss: r.aiColor } });
+      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
+        engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(r.humanMoves.at(-1))].filter(Boolean), evalVoss: null, subject: null } } });
     if (res?.entry) res.entry.engineChecks = checks;
     this.save();
   }

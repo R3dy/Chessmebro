@@ -1,0 +1,136 @@
+// Engine-verdict claims (issue #34): "Re1 check ... it's the best move on the board", "your best move was Nd2",
+// "the only move", "the engine's top choice", and evaluation claims ("I'm winning", "you're lost", "it's equal").
+// They are checked against the engine data the caller puts in the verify context:
+//   engine: {
+//     positions: [{ fen, top: [san], played: san|null, only: true|false|null }],  // `top`: the engine's best move(s)
+//     evalVoss: cp|null,        // engine evaluation of the position now, from Voss's side
+//     subject: san|null,        // the move a "best move" claim with no move named is about (the move just played)
+//     subjectOwner: 'your'|'my' // whose move that is, from Voss's side
+//   }
+// A claim whose move or side cannot be pinned down is not checked; it is listed as unchecked instead.
+import { Chess } from 'chess.js';
+import { extractSanTokens } from './chess/motifs.js';
+
+const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
+
+// Engine verdicts for the verify context. From Voss's candidate list (one search: moves within 10 cp of the top count
+// as best) ...
+export function enginePosFromCands(fen, cands, played) {
+  if (!fen || !cands?.length) return null;
+  const sorted = [...cands].filter((c) => typeof c.cp === 'number').sort((a, b) => b.cp - a.cp);
+  if (!sorted.length) return null;
+  const top = sorted.filter((c) => c.cp >= sorted[0].cp - 10).map((c) => c.san);
+  return { fen, top, played: played || null, only: sorted.length > 1 ? sorted[0].cp - sorted[1].cp >= 100 : null };
+}
+// ... and from the analysis of the player's move: the engine's top choice, plus the move played when it is the top
+// choice or ties with it (within 10 cp) on a comparable search: the ponder search itself, the deep re-grade, or two
+// equal mate scores. A quick 300 ms look is not compared with the deep ponder line (19.Re1+, issue #34).
+export function enginePosFromHuman(a) {
+  if (!a?.fenBefore || !a.bestSan) return null;
+  const bothMate = a.bestCpHuman <= -9000 && a.playedCpHuman <= -9000;
+  const tie = a.cpLoss <= 10 && (a.playedInPonder || a.refined || bothMate);
+  return { fen: a.fenBefore, top: [a.bestSan, ...((a.isBest || tie) && norm(a.san) !== norm(a.bestSan) ? [a.san] : [])], played: a.san,
+    only: typeof a.onlyMoveGap === 'number' ? a.onlyMoveGap >= 0.1 : null };
+}
+
+// "the best move", "your strongest reply", "the engine's top choice", "the only move", "Best move,"
+const BEST_RE = /\b(?:(?:the|your|my|his|their|its|a|our)\s+)?(?:(?:very|single|clear|objectively|engine's|computer's|stockfish's)\s+)*(best|strongest|top|only|first[- ]choice)\s+(?:engine\s+)?(move|choice|reply|response|option|answer|try|defen[cs]e)\b(?!s)/gi;
+const SKIP_BEFORE = /\b(?:if|whether|find|look(?:ing)?\s+for|search(?:ing)?\s+for|what(?:'s|\s+is|\s+was)?|which|try(?:ing)?\s+to|need(?:ed|s)?\s+to|hunt(?:ing)?\s+for)\s+(?:\S+\s+){0,2}$/i;
+const NEG_BEFORE = /(?:\bnot|n't|\bnever|\bhardly|\bfar\s+from)\s+(?:\S+\s+){0,2}$/i;
+
+function legalIn(fen, san) {
+  try { return new Chess(fen).moves().some((m) => norm(m) === norm(san)); } catch { return false; }
+}
+
+function bestClaims(text, engine) {
+  const out = [], unchecked = [];
+  // moves named in the sentence, with where they are (pawn moves look like squares: kept only if legal somewhere)
+  let from = 0;
+  const tokens = extractSanTokens(text).map((t) => { const at = text.indexOf(t.raw, from); from = at + t.raw.length; return { ...t, at }; })
+    .filter((t) => !t.bareSquare || engine.positions.some((p) => legalIn(p.fen, t.token)));
+  for (const m of text.matchAll(BEST_RE)) {
+    const lead = text.slice(0, m.index);
+    if (SKIP_BEFORE.test(lead) || /\?\s*$/.test(text)) { unchecked.push({ text: m[0], kind: 'best move', why: 'not an assertion' }); continue; }
+    const kind = /only/i.test(m[1]) ? 'only' : 'best';
+    // the move the claim is about: "best move was Nd2" / "best move: Nd2"; "it's / that's the best move" and a
+    // sentence that opens with "Best move," are about the move just played; otherwise a move named earlier
+    const after = /^\s*(?:(?:was|is|would\s+(?:have\s+)?been|here\s+(?:was|is))\s+|[:,—–-]\s*)(?:\d+\.(?:\.\.)?)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?)[+#]?\b/.exec(text.slice(m.index + m[0].length));
+    const before = tokens.filter((t) => t.at >= 0 && t.at < m.index).at(-1);
+    const pronoun = /\b(?:it|that|this)(?:'s|\s+is|\s+was)\s+(?:also\s+|really\s+|actually\s+|easily\s+|not\s+|even\s+)?$|\bcall(?:s|ed|ing)?\s+it\s+$|\b(?:found|finding|played|playing)\s+$/i.test(lead);
+    const opens = /^\s*$|[:;—–]\s*$/.test(lead);
+    // the move just played is the subject only when the possessive fits it ("your best move" in a reaction is the
+    // player's move; "my best move" there is not)
+    const owner = /^(my|our|your|his|their)\b/i.exec(m[0])?.[1]?.toLowerCase();
+    const subject = engine.subject && (!owner || owner === engine.subjectOwner) ? engine.subject : null;
+    let san = after?.[1] || ((pronoun || opens) && subject) || before?.token || (!tokens.length && subject) || null;
+    if (!san) { unchecked.push({ text: m[0], kind: 'best move', why: 'no move named' }); continue; }
+    const where = engine.positions.filter((p) => p.top?.length && legalIn(p.fen, san));
+    if (!where.length) { unchecked.push({ text: `${san} … ${m[0]}`, kind: 'best move', why: 'no engine verdict for that position' }); continue; }
+    const neg = NEG_BEFORE.test(lead.slice(-30));
+    const isBest = where.some((p) => p.top.some((t) => norm(t) === norm(san)) && (kind !== 'only' || p.only !== false));
+    const ok = neg ? !isBest : isBest;
+    out.push({ token: `${san}: ${neg ? 'not ' : ''}${m[0].trim()}`.replace(/\s+/g, ' '), ok, via: ok ? 'engine verdict' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return { out, unchecked };
+}
+
+// ---- evaluation claims ------------------------------------------------------------------------
+const SIDE = "(i|i'm|i\\s+am|we|we're|you|you're|you\\s+are|white|black)";
+const EVAL_RE = new RegExp(`\\b${SIDE}(?:'s|\\s+is|\\s+are|\\s+am)?\\s+((?:not\\s+|still\\s+|now\\s+|clearly\\s+|completely\\s+|totally\\s+|just\\s+|already\\s+|so\\s+|basically\\s+|objectively\\s+|the\\s+one\\s+)*)(winning|losing|lost|better|worse)\\b(?!\\s+(?:a|an|the|my|your|his|that|this|material|on|by|move|moves|piece|pieces|pawn|pawns|exchange|trade|game|games|it|one|line|plan|square))`, 'gi');
+const EQUAL_RE = /\b(?:it's|it\s+is|this\s+is|that's|the\s+position(?:'s|\s+is|\s+feels|\s+looks)|we're|we\s+are|things\s+are|everything's|everything\s+is)\s+((?:not\s+|still\s+|now\s+|dead\s+|basically\s+|roughly\s+|about\s+|completely\s+|just\s+)*)(equal|level|even)\b(?!\s+(?:if|though|when|more|less|worse|better))/gi;
+// "Still losing." / "Best move, still lost though." / "Still winning.": no subject; in Voss's mouth winning is him,
+// losing / lost is the player
+const BARE_RE = /(?:^|[,;:—–]\s*|\band\s+)(?:still|now|clearly|completely|just)\s+(winning|losing|lost)\b(?!\s+(?:a|an|the|my|your|his|its|that|this|material|on|by|some|any))/gi;
+const HYPO = /\b(?:if|when|whenever|once|unless|until|while|even\s+if|as\s+if|like)\s+(?:\S+\s+){0,2}$/i;
+
+function evalClaims(text, engine, voss) {
+  const out = [], unchecked = [];
+  const cp = engine.evalVoss;
+  const sideCp = (w) => {
+    const s = w.toLowerCase();
+    if (/^(i|i'm|i\s+am|we|we're)$/.test(s)) return cp;
+    if (/^you/.test(s)) return -cp;
+    if (!voss) return null;
+    return (s === 'white') === (voss === 'w') ? cp : -cp;
+  };
+  for (const m of text.matchAll(EVAL_RE)) {
+    if (HYPO.test(text.slice(0, m.index))) continue;
+    if (cp == null) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'no engine evaluation in context' }); continue; }
+    const v = sideCp(m[1]);
+    if (v == null) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'side unclear' }); continue; }
+    const word = m[3].toLowerCase(), neg = /\bnot\b/i.test(m[2]);
+    const holds = { winning: v >= 150, better: v >= 40, losing: v <= -150, lost: v <= -300, worse: v <= -40 }[word];
+    const ok = neg ? !holds : holds;
+    out.push({ token: m[0].trim(), ok, via: ok ? 'engine evaluation' : null, span: [m.index, m.index + m[0].length] });
+  }
+  for (const m of text.matchAll(BARE_RE)) {
+    if (HYPO.test(text.slice(0, m.index))) continue;
+    if (cp == null) { unchecked.push({ text: m[0].replace(/^[,;:—–\s]+/, ''), kind: 'evaluation', why: 'no engine evaluation in context' }); continue; }
+    const word = m[1].toLowerCase();
+    const holds = word === 'winning' ? cp >= 150 : word === 'losing' ? -cp <= -150 : -cp <= -300;
+    out.push({ token: m[0].replace(/^[,;:—–\s]+/, '').trim(), ok: holds, via: holds ? 'engine evaluation' : null, span: [m.index, m.index + m[0].length] });
+  }
+  for (const m of text.matchAll(EQUAL_RE)) {
+    if (HYPO.test(text.slice(0, m.index))) continue;
+    if (cp == null) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'no engine evaluation in context' }); continue; }
+    const holds = Math.abs(cp) <= 80, neg = /\bnot\b/i.test(m[1]);
+    const ok = neg ? !holds : holds;
+    out.push({ token: m[0].trim(), ok, via: ok ? 'engine evaluation' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return { out, unchecked };
+}
+
+export function verifyEngineClaims(sentence, { engine = null, voss = null } = {}) {
+  const text = String(sentence).replace(/[’]/g, "'");
+  const checked = [], bad = [], unchecked = [];
+  if (!engine) {
+    for (const m of text.matchAll(BEST_RE)) unchecked.push({ text: m[0], kind: 'best move', why: 'no engine verdict in context' });
+    for (const m of [...text.matchAll(EVAL_RE), ...text.matchAll(EQUAL_RE), ...text.matchAll(BARE_RE)]) unchecked.push({ text: m[0].trim(), kind: 'evaluation', why: 'no engine evaluation in context' });
+    return { checked, bad, unchecked };
+  }
+  engine = { ...engine, positions: (engine.positions || []).filter(Boolean) };
+  const b = bestClaims(text, engine), e = evalClaims(text, engine, voss);
+  for (const r of [...b.out, ...e.out]) { checked.push(r); if (!r.ok) bad.push(r.token); }
+  unchecked.push(...b.unchecked, ...e.unchecked);
+  return { checked, bad, unchecked };
+}
