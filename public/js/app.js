@@ -4,7 +4,8 @@ import { Chess } from '/vendor/chess.js/chess.js';
 import { streamEvents, getJson, postJson, setStatelessHooks } from './api.js';
 import * as store from './store.js';
 import { Voice } from './voice.js';
-import { renderInspector, renderReview, renderReport, esc } from './views.js';
+import { renderInspector, renderReview, renderReport, esc, squaresIn, teachBoard } from './views.js';
+import { splitSentences, receiptHtml, tally, withheldHtml } from './receipts.js';
 import { mountTeachBoards } from './teachboard.js';
 
 const $ = (id) => document.getElementById(id);
@@ -29,9 +30,13 @@ const S = {
   lastSpoken: null, reviewShown: false,
   stateless: false, streaming: 0, resyncPending: false,
   // live coaching card: which ply's "afraid of" hint is revealed, which rows are expanded, the safety check in progress
-  coach: { revealPly: null, revealed: null, open: new Set() }, checking: false, safety: null,
+  coach: { revealPly: null, revealed: null }, checking: false, safety: null,
   // the engine half of the Read (his threat, what he fears) per ply; it streams in before his decision record
   reads: {},
+  // the Read's selected lens (your pick, kept across turns) and a one-off pick for the current coach state
+  lens: 'threat', lensPick: null,
+  // every line Voss has said this game, by transcript id: what the receipts are built from
+  receipts: new Map(), rcBoards: [], lastSentence: null,
 };
 
 // ---------------- voice ----------------
@@ -82,7 +87,7 @@ function initBoard() {
     movable: { free: false, showDests: true, color: undefined, events: { after: onUserMove } },
     premovable: { enabled: true, showDests: true },
     draggable: { showGhost: true },
-    drawable: { enabled: true, visible: true },
+    drawable: { enabled: true, visible: true, brushes: READ_BRUSHES },
     coordinates: true,
   });
   // Chessground caches the board's screen position and only re-measures on scroll / window resize.
@@ -215,7 +220,7 @@ function handle(ev) {
     case 'game': loadState(ev.state); break;
     case 'move': onMoveEvent(ev); break;
     case 'analysis': onAnalysis(ev); break;
-    case 'speech_start': S.speech.set(ev.id, { kind: ev.kind, ply: ev.ply, el: null, parts: [] }); break;
+    case 'speech_start': S.speech.set(ev.id, { id: ev.id, kind: ev.kind, ply: ev.ply, el: null, parts: [] }); break;
     case 'speech_part': onSpeechPart(ev); break;
     case 'speech_end': onSpeechEnd(ev); break;
     case 'decision': onDecision(ev.decision); break;
@@ -294,6 +299,7 @@ function onThinking(stage) {
 function onDecision(d) {
   const i = S.decisions.findIndex((x) => x.ply === d.ply);
   if (i >= 0) S.decisions[i] = d; else S.decisions.push(d);
+  if (d.complete !== false) syncDecisionWithheld(d);
   if (S.intentPending && S.moves.at(-1)?.ply === d.ply) {
     S.intentPending = false;
     syncBoard();
@@ -318,15 +324,15 @@ async function refreshObjectives() {
 // ---------------- speech + transcript ----------------
 function onSpeechPart(ev) {
   let s = S.speech.get(ev.id);
-  if (!s) { s = { kind: ev.kind, ply: ev.ply, el: null, parts: [] }; S.speech.set(ev.id, s); }
+  if (!s) { s = { id: ev.id, kind: ev.kind, ply: ev.ply, el: null, parts: [] }; S.speech.set(ev.id, s); }
   if (!s.el) {
-    s.el = addBubble({ speaker: 'ai', kind: ev.kind, ply: ev.ply, text: '', live: true });
+    s.el = addBubble({ id: ev.id, speaker: 'ai', kind: ev.kind, ply: ev.ply, text: '', live: true });
     const p = S.pending;
     if (p && ev.ply >= p.ply && p.firstText == null && ev.kind !== 'intro') { p.firstText = performance.now() - p.t0; renderLatency(); }
   }
   s.parts.push(ev.text);
-  s.el.querySelector('.text').textContent = s.parts.join(' ');
-  $('caption').textContent = `“${ev.text}”`;
+  setBubbleText(s.el, s.parts.join(' '));
+  setCaption(ev.text, ev.id);
   scrollTranscript();
   voice.enqueue({ id: ev.id, ply: ev.ply, kind: ev.kind, text: ev.text });
 }
@@ -334,14 +340,17 @@ function onSpeechPart(ev) {
 function onSpeechEnd(ev) {
   const s = S.speech.get(ev.id);
   if (ev.error && !(s && s.el)) { sysMsg(`Voss could not speak (${ev.error.slice(0, 160)})`, true); return; }
-  if (!s?.el) return;
+  // every sentence of the line was withheld: nothing is shown, but it still counts towards this game's withheld claims
+  if (!s?.el) { if (ev.verification?.removed?.length) addHiddenReceipt(ev.id, ev.kind, ev.ply, ev.verification); return; }
   s.el.classList.remove('now');
   s.el.querySelector('.text').classList.remove('typing');
-  finalizeBubble(s.el, ev.text || s.parts.join(' '), ev.verification);
+  const text = ev.text || s.parts.join(' ');
+  setBubbleText(s.el, text);
+  finalizeBubble(s.el, text, ev.verification);
   S.lastSpoken = ev.text || s.parts.join(' ');
 }
 
-function addBubble({ speaker, kind, ply, text, live = false, verification = null, category }) {
+function addBubble({ id, speaker, kind, ply, text, live = false, verification = null, category }) {
   const tr = $('transcript');
   tr.querySelector('.empty')?.remove();
   const el = document.createElement('div');
@@ -349,33 +358,124 @@ function addBubble({ speaker, kind, ply, text, live = false, verification = null
   const moveLbl = ply ? S.moves.find((m) => m.ply === ply)?.label : null;
   const kindName = speaker === 'human' ? 'You asked' : KIND[kind] || kind;
   el.innerHTML = `<div class="meta"><span class="kind">${esc(kindName)}</span>${moveLbl && speaker !== 'human' && kind !== 'intro' ? `<span>${esc(moveLbl)}</span>` : ''}${category ? `<span>${esc(category.replace(/_/g, ' '))}</span>` : ''}</div><div class="text${live ? ' typing' : ''}"></div>`;
-  el.querySelector('.text').textContent = text;
+  if (speaker === 'human') el.querySelector('.text').textContent = text;
+  else {
+    // every line Voss says on screen gets a receipt: tap a sentence to see what was checked
+    el.dataset.rid = id || `local_${S.receipts.size}_${Date.now()}`;
+    S.receipts.set(el.dataset.rid, { id: el.dataset.rid, kind, ply, kindName: KIND[kind] || kind, label: ply && kind !== 'intro' ? moveLbl : null,
+      sentences: [], verification: null, live, lesson: kind === 'lesson' });
+    setBubbleText(el, text);
+  }
   tr.appendChild(el);
   if (!live && speaker === 'ai') finalizeBubble(el, text, verification);
   scrollTranscript();
   return el;
 }
 
+// Each sentence is its own tappable span; the receipt for it opens on tap (no hover anywhere).
+function setBubbleText(el, text) {
+  const R = S.receipts.get(el.dataset.rid);
+  const box = el.querySelector('.text');
+  if (!R) { box.textContent = text; return; }
+  R.sentences = splitSentences(text);
+  box.innerHTML = R.sentences.map((x, i) => `<span class="sent" role="button" tabindex="0" data-i="${i}">${esc(x)}</span>`).join(' ');
+  if (!R.lesson) S.lastSentence = { rid: R.id, i: R.sentences.length - 1 };
+}
+
 function finalizeBubble(el, text, verification) {
   const meta = el.querySelector('.meta');
+  const R = S.receipts.get(el.dataset.rid);
+  if (R) { R.live = false; R.verification = verification || null; }
   if (verification) {
-    const checks = verification.checks || [];
+    const checks = (verification.checks || []).filter((c) => c.ok);
     const removed = verification.removed || [];
-    const span = document.createElement('span');
-    span.className = `ver${removed.length ? ' warn' : ''}`;
-    if (removed.length) {
-      span.textContent = `⚠ ${removed.length} unverifiable sentence${removed.length > 1 ? 's' : ''} withheld`;
-      span.title = removed.map((r) => `"${r.sentence}" — unverified: ${r.bad.join(', ')}`).join('\n');
-    } else if (checks.length) {
-      span.textContent = `✓ ${checks.length} claim${checks.length > 1 ? 's' : ''} verified`;
-      span.title = checks.map((c) => `${c.token}: ${c.via}`).join('\n');
-    }
-    if (span.textContent) meta.appendChild(span);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = `ver${removed.length ? ' warn' : ''}`;
+    chip.dataset.i = '0';
+    if (removed.length) chip.textContent = `⚠ ${removed.length} withheld`;
+    else if (checks.length) chip.textContent = `✓ ${checks.length} checked`;
+    if (chip.textContent) meta.appendChild(chip);
   }
+  renderWithheld();
   const btn = document.createElement('button');
   btn.className = 'replay'; btn.title = 'Replay'; btn.textContent = '↻';
   btn.onclick = () => voice.replay(text);
   meta.appendChild(btn);
+}
+
+function setCaption(text, rid) {
+  $('caption').textContent = `“${text}”`;
+  $('caption').dataset.rid = rid || '';
+}
+
+// ---------------- receipts ----------------
+function openReceipt(rid, i) {
+  const R = S.receipts.get(rid);
+  if (!R) return;
+  const body = $('receipt-body');
+  $('receipt-title').textContent = 'What was checked';
+  body.innerHTML = receiptHtml(R, Math.max(0, Math.min(i, R.sentences.length - 1)), S,
+    ({ fen, san }) => teachBoard({ fen, orientation: S.game?.humanColor === 'b' ? 'black' : 'white', arrows: [{ san, brush: 'you' }], keys: [['you', `${san} on this board`]] }));
+  showReceipt();
+}
+
+function openWithheld() {
+  $('receipt-title').textContent = 'Fact-check: this game';
+  $('receipt-body').innerHTML = withheldHtml(S.receipts, S);
+  showReceipt();
+}
+
+function showReceipt() {
+  const dlg = $('dlg-receipt');
+  if (!dlg.open) dlg.showModal();
+  mountTeachBoards($('receipt-body'), S.rcBoards);
+  dlg.querySelector('.dlg-scroll').scrollTop = 0;
+}
+
+function addHiddenReceipt(id, kind, ply, verification) {
+  if (S.receipts.has(id)) return;
+  S.receipts.set(id, { id, kind, ply, kindName: KIND[kind] || kind, label: S.moves.find((m) => m.ply === ply)?.label || null,
+    sentences: [], verification, hidden: true });
+  renderWithheld();
+}
+
+// His move commentary is only saved in the transcript when at least one sentence survived. When all of it was
+// withheld, the decision record still notes it ("withheld N commentary sentence(s) ...: Nf3,Bb5; Qh5").
+function syncDecisionWithheld(d) {
+  const issue = (d.issues || []).find((x) => /^withheld \d+ commentary sentence/.test(x));
+  if (!issue) return;
+  for (const R of S.receipts.values()) if (R.kind === 'move' && R.ply === d.ply) return;
+  const n = Number(issue.match(/^withheld (\d+)/)[1]);
+  const groups = (issue.split(': ').slice(1).join(': ') || '').split('; ');
+  const removed = Array.from({ length: n }, (_, i) => ({ sentence: '(sentence text not kept: nothing from this line was shown)', bad: (groups[i] || '').split(',').filter(Boolean) }));
+  addHiddenReceipt(`dec_${d.ply}`, 'move', d.ply, { checks: [], removed });
+}
+
+function renderWithheld() {
+  const t = tally(S.receipts);
+  const b = $('withheld');
+  b.textContent = `${t.withheldClaims} withheld`;
+  b.classList.toggle('warn', t.withheldClaims > 0);
+  b.setAttribute('aria-label', `${t.withheldClaims} claims withheld this game, ${t.checked} passed. Tap for details.`);
+}
+
+function wireReceipts() {
+  const tap = (e) => {
+    const sent = e.target.closest('.sent, .ver');
+    const msg = sent?.closest('.msg');
+    if (!sent || !msg?.dataset.rid) return;
+    if (sent.classList.contains('ver') && sent.classList.contains('warn')) { openWithheld(); return; }
+    openReceipt(msg.dataset.rid, Number(sent.dataset.i || 0));
+  };
+  $('transcript').addEventListener('click', tap);
+  $('transcript').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { if (e.target.closest('.sent')) { e.preventDefault(); tap(e); } } });
+  const cap = () => { const l = S.lastSentence; const rid = $('caption').dataset.rid || l?.rid; if (rid) openReceipt(rid, rid === l?.rid ? l.i : 0); };
+  $('caption').addEventListener('click', cap);
+  $('caption').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cap(); } });
+  $('withheld').onclick = openWithheld;
+  $('receipt-close').onclick = () => $('dlg-receipt').close();
+  $('dlg-receipt').addEventListener('click', (e) => { if (e.target === $('dlg-receipt')) $('dlg-receipt').close(); });
 }
 
 function addLesson(lesson) {
@@ -416,11 +516,14 @@ function loadState(st) {
   // transcript (only rebuild if the stream has not already populated it)
   const tr = $('transcript');
   tr.innerHTML = '';
+  S.receipts = new Map();
   if (!S.transcript.length) tr.innerHTML = '<div class="empty">Voss is getting ready…</div>';
   for (const t of S.transcript) {
     if (t.speaker === 'system' && t.kind === 'lesson') { S.lessonShown.add(t.ply); addBubble({ speaker: 'system', kind: 'lesson', text: t.text, category: t.category }); }
-    else addBubble({ speaker: t.speaker, kind: t.kind, ply: t.ply, text: t.text, verification: t.verification });
+    else addBubble({ id: t.id, speaker: t.speaker, kind: t.kind, ply: t.ply, text: t.text, verification: t.verification });
   }
+  for (const d of S.decisions) syncDecisionWithheld(d);
+  renderWithheld();
   const ev = st.evals?.at(-1);
   setEval(ev ? ev.cpWhite : 0);
   const lastDec = S.decisions.at(-1);
@@ -450,12 +553,27 @@ function renderMoves() {
     const a = S.humanMoves[m.ply];
     const ann = a ? ANN[a.classification] || '' : '';
     const cls = a ? `ann-${a.classification}` : '';
-    const title = a ? `${a.classLabel}${a.isBest ? '' : ` — engine preferred ${a.bestSan}`}` : m.by === 'ai' ? 'Voss' : '';
-    el.insertAdjacentHTML('beforeend', `<span class="m${i === S.moves.length - 1 ? ' last' : ''}" title="${esc(title)}">${esc(m.san)}${ann ? `<sup class="${cls}">${ann}</sup>` : ''}</span>`);
+    const title = a ? `${a.classLabel}${a.isBest ? ', the engine\'s first choice' : `. The engine's first choice was ${a.bestSan}`}` : m.by === 'ai' ? 'Voss\'s move' : '';
+    el.insertAdjacentHTML('beforeend', `<span class="m${i === S.moves.length - 1 ? ' last' : ''}" role="button" tabindex="0" data-ply="${m.ply}" data-note="${esc(`${m.label}: ${title}`)}">${esc(m.san)}${ann ? `<sup class="${cls}">${ann}</sup>` : ''}</span>`);
   });
   // the list is a grid on wide screens and a single swipeable line on phones: follow the latest move either way
   el.parentElement.scrollTop = el.parentElement.scrollHeight;
   el.parentElement.scrollLeft = el.parentElement.scrollWidth;
+}
+
+// tap a move in the list to see what the engine made of it (replaces the old hover title)
+function wireMoves() {
+  const show = (e) => {
+    const m = e.target.closest('.m[data-ply]');
+    const note = $('move-note');
+    if (!m) return;
+    const same = !note.hidden && note.dataset.ply === m.dataset.ply;
+    note.hidden = same;
+    note.dataset.ply = m.dataset.ply;
+    note.textContent = m.dataset.note.replace(/: $/, '');
+  };
+  $('moves').addEventListener('click', show);
+  $('moves').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(e); } });
 }
 
 function renderMaterial() {
@@ -520,10 +638,19 @@ function toast(text, cls) {
   setTimeout(() => t.remove(), 1900);
 }
 
-// ---------------- live coaching (under the board) ----------------
-// The few things a player needs to decide right now, all engine-verified: his threat, what he is afraid of,
-// his plan and where it is weak, a safety check on the move, then one sentence on the move just played.
-const sentence = (t) => { t = String(t || '').trim().replace(/[.;:,\s]+$/, ''); return t ? `${t[0].toUpperCase()}${t.slice(1)}.` : ''; };
+// ---------------- the Read (under the board) ----------------
+// Four colours, always visible while you play, each one tappable (VISION Decision 1): his threat (red), what he
+// fears (green), his plan (amber), you and the safety check (blue). The selected lens draws its arrows on the board
+// in the same colour. Threat, fear and the safety check are engine output; the plan is Voss's own note.
+// capitalise the first letter, but never a square or move ("e5 comes with tempo" must not become "E5")
+const sentence = (t) => { t = String(t || '').trim().replace(/[.;:,\s]+$/, ''); return t ? `${/^[a-h][1-8]|^[a-h]x/.test(t) ? t[0] : t[0].toUpperCase()}${t.slice(1)}.` : ''; };
+const LENS_NAME = { threat: 'His threat', fear: 'He fears', plan: 'His plan', you: 'You · safety check' };
+const READ_BRUSHES = {
+  threat: { key: 'rt', color: '#ff5c7a', opacity: 0.95, lineWidth: 11 },
+  fear: { key: 'rf', color: '#41d99b', opacity: 0.95, lineWidth: 11 },
+  plan: { key: 'rp', color: '#ffb547', opacity: 0.9, lineWidth: 10 },
+  you: { key: 'ry', color: '#70a7ff', opacity: 0.95, lineWidth: 11 },
+};
 
 function sanSquares(fen, san) {
   try { const m = new Chess(fen).move(san); return { from: m.from, to: m.to }; } catch { return null; }
@@ -531,17 +658,24 @@ function sanSquares(fen, san) {
 
 function coachState() {
   if (!S.game || S.game.status !== 'active') return null;
-  if (S.safety) return { mode: 'safety' };
-  if (S.checking) return { mode: 'checking' };
   // The Read shows as soon as his move is on the board, while he is still recording his plan: the engine parts
-  // (threat, fear) do not wait for the LLM.
-  if (humansTurn()) {
+  // (threat, fear) do not wait for the LLM. While your move is being checked it is still your turn, so the other
+  // lenses keep showing this position.
+  if (humansTurn() || S.safety || S.checking) {
     const ply = S.moves.length;
     const d = S.decisions.find((x) => x.ply === ply) || null;
-    return { mode: 'turn', ply, d, read: S.reads[ply] || {}, pending: !!S.intentPending };
+    const mode = S.safety ? 'safety' : S.checking ? 'checking' : 'turn';
+    return { mode, key: `${mode}:${ply}`, ply, d, read: S.reads[ply] || {}, pending: !!S.intentPending };
   }
   const last = [...S.moves].reverse().find((m) => m.by === 'human');
-  return { mode: 'wait', a: last ? S.humanMoves[last.ply] : null, label: last?.label };
+  return { mode: 'wait', key: `wait:${S.moves.length}`, a: last ? S.humanMoves[last.ply] : null, label: last?.label, uci: last?.uci };
+}
+
+// Which lens is showing: on your turn, the one you picked last (his threat by default); while your move is being
+// checked or he is replying, your own lens, until you tap another one.
+function currentLens(st) {
+  if (S.lensPick?.key === st.key) return S.lensPick.lens;
+  return st.mode === 'turn' ? S.lens : 'you';
 }
 
 const coachThreat = (st) => st.d?.threat || st.read?.threat || null;
@@ -553,76 +687,119 @@ function coachWorry(st) {
   return audited || st.read?.fear || null;
 }
 
+// Everything each lens shows for the current state: { status, html, src, shapes }.
+function lensContent(lens, st) {
+  const fen = S.chess.fen();
+  const waiting = { status: '…', html: '<div class="coach-muted">Waiting for his move. The read updates the moment he plays.</div>', src: '', shapes: [] };
+  if (lens === 'you') {
+    const on = $('safety-on').checked;
+    if (st.mode === 'safety') {
+      const s = S.safety;
+      const shapes = [{ orig: s.from, dest: s.to, brush: 'you' }];
+      if (s.showReply) shapes.push({ orig: s.reply.from, dest: s.reply.to, brush: 'threat' });
+      return { status: '⚠ careful', src: 'engine-checked', shapes, html: `<div class="coach-warn">⚠ ${esc(s.sentence)}</div>
+        ${s.showReply ? `<div class="coach-muted">His answer: <b>${esc(s.reply.san)}</b></div>` : ''}
+        <div class="coach-actions">
+          ${s.showReply ? '' : '<button type="button" class="btn ghost" data-act="show">Show his answer</button>'}
+          <button type="button" class="btn primary" data-act="back">Take back</button>
+          <button type="button" class="btn ghost" data-act="play">Play it anyway</button>
+        </div>` };
+    }
+    if (st.mode === 'checking') return { status: 'checking', src: 'engine', shapes: [], html: '<div class="coach-muted"><span class="spinner"></span>Checking your move…</div>' };
+    if (st.mode === 'wait') {
+      const fb = st.a?.feedback;
+      const shapes = st.uci ? [{ orig: st.uci.slice(0, 2), dest: st.uci.slice(2, 4), brush: 'you' }] : [];
+      return { status: fb ? (fb.tone === 'good' ? 'good' : fb.tone === 'bad' ? 'ouch' : 'ok') : '…', src: fb ? 'engine-checked' : '', shapes,
+        html: `${st.label ? `<div class="coach-muted">Your move <b>${esc(st.label)}</b></div>` : ''}${fb ? `<div class="coach-fb ${fb.tone}">${esc(fb.text)}</div>`
+          : `<div class="coach-muted">${st.a ? '' : '<span class="spinner"></span>'}${st.label ? 'Looking at your move…' : 'Voss is thinking…'}</div>`}` };
+    }
+    // your turn
+    const lastHuman = [...S.moves].reverse().find((m) => m.by === 'human');
+    const fb = lastHuman ? S.humanMoves[lastHuman.ply]?.feedback : null;
+    return { status: on ? 'check on' : 'check off', src: on ? 'engine' : '',
+      shapes: [],
+      html: `<div>${on ? '<b>Safety check is on.</b> Before your move is sent, the engine looks at it. If it hands him a strong answer, you get a warning and a choice.'
+        : '<b>Safety check is off.</b> Your moves go straight to Voss.'}</div>${fb ? `<div class="coach-muted">Last move ${esc(lastHuman.label)}: ${esc(fb.text)}</div>` : ''}` };
+  }
+  if (st.mode === 'wait') return waiting;
+  // nothing to read before his first move (a custom position with you to move)
+  if (!S.moves.some((m) => m.by === 'ai') && !st.read?.threat && !st.d) {
+    return { status: '—', src: '', shapes: [], html: '<span class="coach-muted">He has not moved yet, so there is nothing of his to read. The blue lens checks your move.</span>' };
+  }
+  if (lens === 'threat') {
+    const t = coachThreat(st);
+    if (S.chess.inCheck()) return { status: 'check!', src: 'board', shapes: [], html: '<b>You are in check.</b> Every legal move must deal with it.' };
+    if (t?.sentence) {
+      const shapes = t.real && t.uci ? [{ orig: t.uci.slice(0, 2), dest: t.uci.slice(2, 4), brush: 'threat' }] : [];
+      return { status: t.real ? t.san : 'none', src: 'engine-checked', shapes, html: esc(t.sentence) };
+    }
+    return { status: '…', src: '', shapes: [], html: '<span class="coach-muted"><span class="spinner"></span>Checking his threats…</span>' };
+  }
+  if (lens === 'fear') {
+    const worry = coachWorry(st);
+    if (!worry) return { status: st.d ? 'none' : '…', src: '', shapes: [], html: `<span class="coach-muted">${st.d ? 'He has not named a move he is afraid of here.' : '<span class="spinner"></span>Looking for what he fears…'}</span>` };
+    if (S.coach.revealPly !== st.ply) {
+      return { status: 'find it', src: '', shapes: [], html: `<div>Can you see the move he's afraid of? Look for it on the board first.</div>
+        <div class="coach-actions"><button type="button" class="btn ghost" data-act="reveal">Show me</button></div>` };
+    }
+    const m = sanSquares(fen, worry.move);
+    const why = worry.source === 'engine' ? '' : ` ${esc(sentence(worry.why))}`;
+    return { status: worry.move, src: worry.source === 'engine' ? 'engine: his worst reply' : 'engine-audited', shapes: m ? [{ orig: m.from, dest: m.to, brush: 'fear' }] : [],
+      html: `He's afraid of <b>${esc(worry.move)}</b>.${why}` };
+  }
+  // plan: Voss's own objective, recorded before your move; not an engine claim
+  const d = st.d;
+  const obj = d?.intent?.objectives?.[0]?.text;
+  const weak = d?.intent?.predictions?.invalidated_if?.[0];
+  if (obj) {
+    const rings = squaresIn(`${obj} ${weak || ''}`).map((sq) => ({ orig: sq, brush: 'plan' }));
+    return { status: 'read it', src: 'his note, not engine-checked', shapes: rings,
+      html: `<b>${esc(sentence(obj))}</b>${weak ? ` <span class="k">It breaks if:</span> ${esc(sentence(weak))}` : ''}` };
+  }
+  if (st.pending || !d) return { status: '…', src: '', shapes: [], html: '<span class="coach-muted"><span class="spinner"></span>He is still writing his plan down…</span>' };
+  return { status: 'none', src: '', shapes: [], html: '<span class="coach-muted">He has not written a plan down for this position.</span>' };
+}
+
 function renderCoach() {
   document.body.classList.toggle('playing', !!(S.game && S.game.status === 'active'));
   const card = $('coach');
   const st = coachState();
   card.hidden = !st;
   if (!st) { applyCoachShapes(); return; }
-  const body = $('coach-body');
-  const title = $('coach-title');
-  const row = (cls, icon, html, key) => `<${key ? `button type="button" data-row="${key}"` : 'div'} class="coach-row ${cls}${key && S.coach.open.has(key) ? ' open' : ''}"><span class="ic">${icon}</span><span class="tx">${html}</span></${key ? 'button' : 'div'}>`;
-  if (st.mode === 'safety') {
-    const s = S.safety;
-    title.textContent = 'Safety check';
-    body.innerHTML = `<div class="coach-warn">⚠ ${esc(s.sentence)}</div>
-      ${s.showReply ? `<div class="coach-muted">His answer: <b>${esc(s.reply.san)}</b></div>` : ''}
-      <div class="coach-actions">
-        ${s.showReply ? '' : '<button type="button" class="btn ghost" data-act="show">Show his answer</button>'}
-        <button type="button" class="btn primary" data-act="back">Take back</button>
-        <button type="button" class="btn ghost" data-act="play">Play it anyway</button>
-      </div>`;
-  } else if (st.mode === 'checking') {
-    title.textContent = 'Safety check';
-    body.innerHTML = '<div class="coach-muted"><span class="spinner"></span>Checking your move…</div>';
-  } else if (st.mode === 'wait') {
-    title.textContent = st.label ? `Your move ${st.label}` : 'Voss to move';
-    const fb = st.a?.feedback;
-    body.innerHTML = fb ? `<div class="coach-fb ${fb.tone}">${esc(fb.text)}</div>`
-      : `<div class="coach-muted">${st.a ? '' : '<span class="spinner"></span>'}${st.label ? 'Looking at your move…' : 'Voss is thinking…'}</div>`;
-  } else {
-    title.textContent = 'Your turn';
-    const d = st.d;
-    const threat = coachThreat(st);
-    const rows = [];
-    if (S.chess.inCheck()) rows.push(row('threat full', '⚔', '<b>You are in check.</b> Every legal move must deal with it.'));
-    else if (threat?.sentence) rows.push(row(`threat full${threat.real ? '' : ' quiet'}`, '⚔', esc(threat.sentence)));
-    else if (d || st.pending) rows.push(row('threat full quiet', '⚔', '<span class="k">Checking his threats…</span>'));
-    const obj = d?.intent?.objectives?.[0]?.text;
-    const weak = d?.intent?.predictions?.invalidated_if?.[0];
-    if (obj) rows.push(row('plan', '♟', `<span class="k">His plan:</span> ${esc(sentence(obj))}${weak ? ` <span class="k">It breaks if:</span> ${esc(sentence(weak))}` : ''}`, 'plan'));
-    else if (st.pending) rows.push(row('plan', '♟', '<span class="k">His plan: he is still writing it down…</span>'));
-    const worry = coachWorry(st);
-    if (worry) {
-      if (S.coach.revealPly === st.ply) {
-        const why = worry.source === 'engine' ? '' : ` ${esc(sentence(worry.why))}`;
-        rows.push(row('worry', '👁', `<span class="k">He's afraid of</span> <b>${esc(worry.move)}</b>.${why}`, 'worry'));
-      } else rows.push(`<button type="button" class="coach-row worry" data-act="reveal"><span class="ic">👁</span><span class="tx coach-ask">Can you see what he's afraid of?</span></button>`);
-    }
-    body.innerHTML = rows.join('') || '<div class="coach-muted">Your move. Look at what each of his pieces attacks before you choose.</div>';
+  const lens = currentLens(st);
+  for (const b of $('read-lenses').querySelectorAll('button[data-lens]')) {
+    const k = b.dataset.lens;
+    b.setAttribute('aria-pressed', String(k === lens));
+    b.querySelector('.ls').textContent = lensContent(k, st).status;
   }
+  const c = lensContent(lens, st);
+  $('readout').className = `readout ${lens}`;
+  $('coach-title').querySelector('span').textContent = LENS_NAME[lens];
+  $('coach-src').textContent = c.src;
+  $('coach-body').innerHTML = c.html.trimStart().startsWith('<div') ? c.html : `<div>${c.html}</div>`;
+  $('safety-wrap').hidden = !(lens === 'you' && st.mode === 'turn');
   applyCoachShapes();
 }
 
-// Arrows on the live board: his threat (red), the move he fears once revealed (green), the safety-check answer.
+// Arrows on the live board, in the selected lens's colour.
 function applyCoachShapes() {
   if (!S.cg) return;
-  const shapes = [];
+  // a move pinned in the Inspector (tapped) stays drawn until it is tapped again or the Inspector closes
+  const pin = S.inspOpen && S.inspArrow ? arrowShape(S.inspArrow) : null;
+  if (pin) { S.cg.setAutoShapes([pin]); return; }
   const st = coachState();
-  if (st?.mode === 'safety' && S.safety.showReply) shapes.push({ orig: S.safety.reply.from, dest: S.safety.reply.to, brush: 'red' });
-  if (st?.mode === 'turn') {
-    const t = coachThreat(st);
-    if (t?.real && t.uci && !S.chess.inCheck()) shapes.push({ orig: t.uci.slice(0, 2), dest: t.uci.slice(2, 4), brush: 'red' });
-    const worry = coachWorry(st);
-    if (worry && S.coach.revealPly === st.ply) {
-      const m = sanSquares(S.chess.fen(), worry.move);
-      if (m) shapes.push({ orig: m.from, dest: m.to, brush: 'green' });
-    }
-  }
-  S.cg.setAutoShapes(shapes);
+  S.cg.setAutoShapes(st ? lensContent(currentLens(st), st).shapes : []);
 }
 
 function wireCoach() {
+  $('read-lenses').addEventListener('click', (e) => {
+    const k = e.target.closest('button[data-lens]')?.dataset.lens;
+    const st = coachState();
+    if (!k || !st) return;
+    if (st.mode === 'turn') S.lens = k;
+    S.lensPick = { key: st.key, lens: k };
+    renderCoach();
+  });
   $('coach-body').addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'reveal') {
@@ -635,12 +812,13 @@ function wireCoach() {
     if (act === 'show' && S.safety) { S.safety.showReply = true; renderCoach(); return; }
     if (act === 'back') { resolveSafety(false); return; }
     if (act === 'play') { resolveSafety(true); return; }
-    const key = e.target.closest('[data-row]')?.dataset.row;
-    if (key) { if (S.coach.open.has(key)) S.coach.open.delete(key); else S.coach.open.add(key); renderCoach(); }
   });
   const saved = localStorage.getItem('outplayed.safety');
   if (saved != null) $('safety-on').checked = saved === '1';
-  $('safety-on').onchange = (e) => localStorage.setItem('outplayed.safety', e.target.checked ? '1' : '0');
+  $('safety-on').onchange = (e) => { localStorage.setItem('outplayed.safety', e.target.checked ? '1' : '0'); renderCoach(); };
+  const savedLens = localStorage.getItem('outplayed.lens');
+  if (LENS_NAME[savedLens]) S.lens = savedLens;
+  $('read-lenses').addEventListener('click', () => localStorage.setItem('outplayed.lens', S.lens));
 }
 
 // ---------------- game over / review ----------------
@@ -699,16 +877,30 @@ function refreshInspector() {
   bindArrows(body);
 }
 
+// Inspector rows that name a move draw it on the live board: on hover with a mouse, and on tap (toggle) anywhere.
+function arrowShape(spec) {
+  const [fen, san, brush] = spec.split('|');
+  try { const m = new Chess(fen).move(san); return { orig: m.from, dest: m.to, brush: brush || 'paleBlue' }; } catch { return null; }
+}
 function bindArrows(root) {
+  const draw = (el) => { const sh = arrowShape(el.dataset.arrow); if (sh) S.cg.setAutoShapes([sh]); };
   for (const el of root.querySelectorAll('[data-arrow]')) {
-    el.addEventListener('mouseenter', () => {
-      const [fen, san, brush] = el.dataset.arrow.split('|');
-      try {
-        const m = new Chess(fen).move(san);
-        S.cg.setAutoShapes([{ orig: m.from, dest: m.to, brush: brush || 'paleBlue' }]);
-      } catch {}
-    });
-    el.addEventListener('mouseleave', () => applyCoachShapes());
+    if (S.inspArrow && el.dataset.arrow === S.inspArrow) el.classList.add('on');
+    el.setAttribute('role', 'button');
+    el.tabIndex = 0;
+    // hover preview for a real mouse only, and never over a row the player has pinned with a tap
+    const pinned = () => !!root.querySelector('[data-arrow].on');
+    el.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && !pinned()) draw(el); });
+    el.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && !pinned()) applyCoachShapes(); });
+    const toggle = () => {
+      const on = !el.classList.contains('on');
+      for (const x of root.querySelectorAll('[data-arrow].on')) x.classList.remove('on');
+      el.classList.toggle('on', on);
+      S.inspArrow = on ? el.dataset.arrow : null;
+      applyCoachShapes();
+    };
+    el.addEventListener('click', toggle);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
   }
 }
 
@@ -757,10 +949,13 @@ async function startGame({ color, fen, strength }) {
   voice.stop();
   voice.staleBefore = -1;
   Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), lessonShown: new Set(), reviewShown: false, toasted: new Set(), inspFollow: true,
-    coach: { revealPly: null, revealed: null, open: new Set() }, checking: false, safety: null, reads: {} });
+    coach: { revealPly: null, revealed: null }, checking: false, safety: null, reads: {}, lensPick: null, receipts: new Map(), lastSentence: null });
+  renderWithheld();
   $('lat').innerHTML = '';
   $('last-class').textContent = ''; $('last-class').className = 'last-class';
+  setCaption('', '');
   $('caption').textContent = '';
+  $('move-note').hidden = true;
   const humanColor = color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : color;
   const trash = Number($('trash').value);
   setStatus('Setting up the board…', 'busy');
@@ -804,6 +999,8 @@ function wireMenu() {
 function wire() {
   wireMenu();
   wireCoach();
+  wireReceipts();
+  wireMoves();
   $('btn-new').onclick = openNewDialog;
   $('new-form').addEventListener('submit', (e) => {
     if (e.submitter?.value !== 'go') return;
@@ -835,7 +1032,7 @@ function wire() {
   $('review-close').onclick = () => $('dlg-review').close();
   $('review-new').onclick = () => { $('dlg-review').close(); openNewDialog(); };
   $('btn-inspect').onclick = () => { S.inspOpen = !$('inspector').hidden ? false : true; $('inspector').hidden = !S.inspOpen; refreshInspector(); };
-  $('insp-close').onclick = () => { S.inspOpen = false; $('inspector').hidden = true; applyCoachShapes(); };
+  $('insp-close').onclick = () => { S.inspOpen = false; S.inspArrow = null; $('inspector').hidden = true; applyCoachShapes(); };
   $('insp-ply').onchange = (e) => { S.inspPly = Number(e.target.value); S.inspFollow = S.inspPly === S.decisions.at(-1)?.ply; refreshInspector(); };
   $('insp-tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-tab]');
