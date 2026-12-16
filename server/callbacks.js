@@ -3,7 +3,7 @@
 // when it was four times). Voss gets a CALLBACKS block that already says which game ("last game", "two games ago",
 // "game 3") and how many times; the verifier (verify-callbacks.js) checks what he says against the same facts.
 import { TAG_INFO, retagGame, hungByPly } from './chess/analysis.js';
-import { openingRepeats, hangingOutcome } from './callback-history.js';
+import { historyEvents, hangingOutcome } from './callback-history.js';
 import { outcomeDetail } from './profile.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
@@ -58,10 +58,14 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     return { id: g.id, num: nums.get(g.id), ago: i + 1, date: String(g.createdAt || '').slice(0, 10), humanColor: g.humanColor, moves, rec: g };
   });
 
-  const repeats = { instances: [], uncertain: false };
+  const repeats = { instances: [], turns: [], gaps: [], uncertain: false };
+  const captures = [];
   for (const { rec, num, ago } of [...games, ...(current ? [{ rec: current, num: curNum, ago: 0 }] : [])]) {
-    const r = openingRepeats(rec, num, ago, recordedMoves(rec), ago ? null : ply, !ago && san);
-    repeats.uncertain ||= r.uncertain;
+    const r = historyEvents(rec, num, ago, recordedMoves(rec), ago ? null : ply, !ago && san);
+    if (r.gap !== Infinity) repeats.gaps.push({ gameId: rec.id, ago, ply: r.gap });
+    repeats.uncertain ||= r.gap <= 24;
+    repeats.turns.push(...r.turns);
+    captures.push(...r.captures);
     repeats.instances.push(...r.instances);
   }
   const habits = new Map();
@@ -129,7 +133,7 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
   }
   uncastled.total = uncastled.instances.length + (uncastled.live ? 1 : 0);
   uncastled.games = uncastled.total;
-  return { games, uncastled, repeats, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
+  return { games, uncastled, repeats, captures, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
     habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
     liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
     tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };

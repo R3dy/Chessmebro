@@ -268,7 +268,7 @@ function slim(r) {
     : { ply: m.ply, at: m.at, label: m.label, san: m.san, cpLoss: m.cpLoss, phase: m.phase, classification: m.classification,
       // Untagged moves can repeat a piece or answer a delayed capture. Old compact records lack UCI.
       uci: m.uci, reply: m.reply,
-      ...((m.cpLoss >= 150 || !m.uci || /^O-O/.test(m.san)) && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
+      ...((m.cpLoss >= 150 || !m.uci || m.ply === 2 || /^O-O/.test(m.san)) && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
     gameTags: (r.gameTags || []).map((t) => ({ ...t, label: undefined, category: undefined })) };
 }
 

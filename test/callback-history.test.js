@@ -2,6 +2,7 @@
 // untagged replies that used to disappear from browser history.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
 import { compact, history } from '../public/js/store.js';
 import { callbackFacts, callbacksText } from '../server/callbacks.js';
@@ -144,4 +145,78 @@ test('the player can be Black, and home squares belong to the player in that gam
   const ctx = context(browser(black), other, 8);
   const s = "That's the second time across our games you've moved the same knight twice with both bishops on c8 and f8.";
   expect(ctx, [s], [s.replace('c8 and f8', 'c1 and f1'), s.replace("you've", "I've"), s.replace('knight', 'pawn')]);
+});
+
+for (const [format, records] of [['full', (...games) => structuredClone(games)], ['browser', browser]]) {
+  test(format + ': individual moves include the first move, repeat events exclude it', () => {
+    const knight = game(1, 'e4 e5 Nf3 Nc6 Ng5 h6 Nf3 Nf6 Ng5');
+    const ctx = context(records(knight));
+    const moves = 'Last game you moved the same knight four times with both bishops home.';
+    const events = 'Three times across our games you moved the same piece twice with both bishops home.';
+    expect(ctx, [moves, events], [moves.replace('four', 'three'), moves.replace('four times', 'twice'), events.replace('Three', 'Four')]);
+    const pair = game(1, 'e4 e5 Nf3 Nc6 Nc3 Nf6 Ng5 d6 Nd5');
+    expect(context(records(pair)), [moves.replace('four times', 'twice')], [moves]);
+  });
+
+  test(format + ': repeated moves and local scope survive an unrelated history gap', () => {
+    const current = game(4, 'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 Bc5 Nc3 d6 Bg5 a6 Bh4');
+    const bishop = 'You moved the same bishop again.';
+    expect(context([], current, 13), [bishop], [bishop.replace('bishop', 'knight')]);
+    const old = compact(ne4);
+    delete old.humanMoves[2].uci;
+    delete old.humanMoves[2].fenBefore;
+    const local = "That's the second time this game you've moved the same piece twice with both bishops home.";
+    expect(context(records(old), h5, 11), [local], [local.replace('second', 'third'), local.replace('this game', 'across our games')]);
+    const total = local.replace('this game', 'across our games').replace('second', 'third');
+    expect(context(records(ne4), h5, 11), [total], [total.replace('home', 'already developed')]);
+    const developed = game(8, 'e4 e5 d4 d6 Bc4 Nc6 Bg5 Nf6 Bh4 Be7 Bg3');
+    expect(context(records(developed)), ['Last game you moved the same bishop three times with both bishops developed.'],
+      ['Last game you moved the same bishop three times with both bishops home.']);
+  });
+
+  test(format + ': recorded exchanges identify the captured piece and the capturer separately', () => {
+    const exchange = game(1, 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6');
+    const s = 'Last game I took your bishop on c6 with 4...dxc6.';
+    expect(context(records(exchange)), [s, s.replace('4...dxc6', 'my pawn'),
+      'Last game after 4.Bxc6 I took your bishop on c6 with my pawn.',
+      'Last game my pawn took your bishop on c6.', 'Last game you took my knight on c6 with your bishop.'],
+      [s.replace('bishop', 'knight'), s.replace('4...dxc6', 'my knight'), s.replace('your', 'my'),
+        'Last game my knight took your bishop on c6.', 'Last game you took my bishop on c6 with your pawn.']);
+    const n = 'Last game I took your knight on e4 with my knight.';
+    expect(context(records(ne4)), [n], [n.replace('my knight', 'your knight'), n.replace('my knight', 'my bishop')]);
+    const legacy = compact(exchange);
+    delete legacy.humanMoves[3].reply;
+    expect(context(records(legacy)), [], [s.replace('4...dxc6', 'my pawn')]);
+    const delay = 'Last game I took your knight on g5 one move later.';
+    expect(context(records(delayed)), [delay, delay.replace('one move', '1 move')], [delay.replace('one move', 'two moves')]);
+  });
+
+  test(format + ': move ownership and resignation actors come from the named games', () => {
+    const a = game(1, 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6');
+    const b = game(2, 'd4 d5');
+    expect(context(records(a)), ['My 1...e5 from last game was fine.', 'Last game I played 1...e5.', 'Last game you played 1.e4.'],
+      ['Your 1...e5 from last game was fine.', 'Last game you played 1...e5.', 'Last game I played 1.e4.']);
+    const byYou = 'Two games, two resignations by you.';
+    const byMe = 'Two games, two resignations by me.';
+    const one = 'Two games, one resignation.';
+    expect(context(records(a, b)), [byYou], [byMe, one]);
+    expect(context(records({ ...a, result: '1-0' }, { ...b, result: '1-0' })), [byMe], [byYou, one]);
+    expect(context(records(a, { ...b, termination: 'checkmate' })), [one], [byMe, byYou]);
+    expect(context(records(a, { ...b, termination: undefined })), [], [one, byYou]);
+  });
+}
+
+test('earlier placement is specific to the named game, ply and owner', () => {
+  const { games } = JSON.parse(readFileSync(new URL('./fixtures/stateless-8409103-games.json', import.meta.url)));
+  const line = 'In game five after 2.h4 your pawn is still on e4.';
+  const full = game(5, 'e4 e5 h4 d5 d3 Nc6');
+  for (const prior of [games.slice(0, 5), [full], browser(full)]) {
+    const ctx = context(prior, games[5]);
+    expect(ctx, [line, 'In game five after 2...d5 my pawn was on d5.'],
+      [line.replace('e4', 'd5'), line.replace('your', 'my'), 'In game five before 2.h4 your pawn was on h4.']);
+  }
+  const old = compact(full);
+  delete old.humanMoves[0].reply;
+  delete old.humanMoves[1].fenBefore;
+  expect(context(browser(old), games[5]), [], [line]);
 });
