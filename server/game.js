@@ -17,6 +17,9 @@ import * as P from './prompts.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
 import { describeThreat, safetyCheck, moveFeedback } from './coach.js';
 
+// Swappable in tests (a scripted, timed LLM stream); production always uses the real provider.
+export const deps = { llmJson };
+
 // Enough engine candidates for the human-like strength levels to have real alternatives.
 const CAND_MULTIPV = 5;
 
@@ -24,6 +27,15 @@ const live = new Map();
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomBytes(4).toString('hex');
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
+
+// What Voss fears, from the engine alone: the player's strongest reply in a multipv search of the position.
+export function strongestReply(fen, top) {
+  const l = top?.lines?.[0];
+  if (!l?.pv?.length) return null;
+  const sans = uciLineToSan(fen, l.pv, 4);
+  if (!sans[0]) return null;
+  return { move: sans[0], why: "engine's strongest reply", source: 'engine', engine: { cp: scoreCp(l.score), loss: 0, wcLoss: 0, best: true, line: formatLine(fen, sans) } };
+}
 
 export function getGame(id) {
   // Stateless: the record comes with the request, so every request gets a fresh Game around it.
@@ -461,7 +473,7 @@ export class Game {
     const tl = Date.now();
     const fenBefore = fen;
     const issues = [];
-    let out = null, err = null, early = null, m = null, decision = null;
+    let out = null, err = null, early = null, m = null, decision = null, read = null;
     // speech order: the reaction to their move first, then the commentary on mine
     let reactionDone = !reactionP;
     const reactionGate = (reactionP || Promise.resolve()).then(() => { reactionDone = true; });
@@ -473,6 +485,8 @@ export class Game {
       lat.aiMoveMs = Date.now() - t0;
       lat.moveRevealedBy = how;
       emit({ type: 'move', by: 'ai', san: m.san, uci: m.uci, label: m.label, ply: m.ply, fen: this.fen, ms: lat.aiMoveMs, intentPending: true });
+      // The engine half of the player's Read starts now, alongside the rest of the LLM stream (issue #16).
+      read = this.startRead(m, pick, emit, () => decision, lat, t0);
     };
 
     // Persist the decision record (objectives + predictions). With streaming this happens as soon as the
@@ -505,6 +519,7 @@ export class Game {
         assessment: dd?.assessment || null, keyCharacteristics: dd?.key_characteristics || [], rationale: dd?.rationale || '(engine fallback)',
         lesson: null, commentary: '', intent, issues, verification: [], featureSummary: summarizeFeatures(feats),
         llmMeta: null, error: null, complete: false,
+        ...(read?.threat ? { threat: read.threat } : {}),
       };
       r.decisions.push(decision);
       r.evals.push({ ply: m.ply, cpWhite: r.aiColor === 'w' ? chosen.cp : -chosen.cp, cpHuman: -chosen.cp });
@@ -513,7 +528,8 @@ export class Game {
       emit({ type: 'decision', decision });
       // The engine audits "worried about" / "hoped for" before the student's reply is graded against them.
       const rec = decision;
-      this.predCheck = this.checkPredictions(rec).then((changed) => {
+      // The engine's look at the player's replies was started with the move; the audit reuses it.
+      this.predCheck = (read?.topP || Promise.resolve(null)).then((top) => this.checkPredictions(rec, top)).then((changed) => {
         if (!changed) return;
         this.save();
         emit({ type: 'decision', decision: rec });
@@ -569,7 +585,7 @@ export class Game {
       if (c) feedCommentary(c.text, false);
     };
     try {
-      out = await llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000 }, { signal: this.abort.signal, onPartial });
+      out = await deps.llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000 }, { signal: this.abort.signal, onPartial });
     } catch (e) { err = e.message; }
     if (this.abort.signal.aborted) return null;
     lat.deliberationMs = Date.now() - tl;
@@ -610,38 +626,63 @@ export class Game {
     emit({ type: 'decision', decision });
 
     if (this.chess.isGameOver()) { await this.finishGame(emit); return { lat }; }
-    // what am I threatening now? (used later to detect missed threats) + start pondering their reply
-    const nf = B.nullMoveFen(this.fen);
-    if (nf) {
-      const probe = engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 }).then((t) => {
-        if (!t?.lines[0]) return;
-        const sans = uciLineToSan(nf, t.lines[0].pv, 4);
-        const gain = scoreCp(t.lines[0].score) - chosen.cp;
-        const coach = describeThreat(nf, t.lines[0], gain);
-        r.aiThreats.push({ ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans),
-          real: !!coach?.real, mate: coach?.mate ?? null, sentence: coach?.sentence || null });
-        decision.threat = r.aiThreats.at(-1);
-        this.save();
-        emit({ type: 'threat', ply: m.ply, threat: decision.threat });
-      }).catch((e) => console.warn('[threat probe]', e.message));
-      // finish the probe before the stream ends: the live coaching card needs it (and stateless: the record goes back
-      // to the browser when this request ends)
-      await probe;
-    }
+    // The threat probe started with the move. Finish it before the stream ends: the live coaching card and the
+    // safety check need it (and stateless: the record goes back to the browser when this request ends).
+    await read?.threatP;
     this.startPonder();
     return { lat };
+  }
+
+  // The engine-only part of the player's Read, started the moment Voss's move is on the board (not after his
+  // commentary): what he threatens (a null-move probe) and what he fears (the player's strongest reply).
+  // Both are emitted as they resolve, independent of the LLM. His plan still needs the LLM's objectives and is
+  // shown when the decision record arrives; the engine-audited worry then replaces the engine's own fear.
+  startRead(m, pick, emit, getDecision, lat = {}, t0 = Date.now()) {
+    const r = this.rec;
+    const fen = this.fen;
+    if (this.chess.isGameOver()) return null;
+    const read = { threat: null, fear: null };
+    const current = () => !this.abort.signal.aborted && r.moves.length === m.ply;
+    const nf = B.nullMoveFen(fen);
+    read.threatP = !nf ? Promise.resolve(null) : engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 }).then((t) => {
+      if (!t?.lines[0] || !current()) return null;
+      const sans = uciLineToSan(nf, t.lines[0].pv, 4);
+      const gain = scoreCp(t.lines[0].score) - pick.cp;
+      const coach = describeThreat(nf, t.lines[0], gain);
+      const threat = { ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans),
+        real: !!coach?.real, mate: coach?.mate ?? null, sentence: coach?.sentence || null };
+      r.aiThreats.push(threat);
+      read.threat = threat;
+      const d = getDecision();
+      if (d) d.threat = threat;
+      this.save();
+      lat.threatMs = Date.now() - t0;
+      emit({ type: 'threat', ply: m.ply, threat });
+      return threat;
+    }).catch((e) => { console.warn('[threat probe]', e.message); return null; });
+    // Locally the main engine is idle while the LLM writes, so the two probes run side by side. Serverless has one
+    // vCPU, so both queue on the helper.
+    const eng = STATELESS ? engines.helper : engines.main;
+    read.topP = eng.analyze(fen, { multipv: 3, movetime: STATELESS ? 250 : 400 }).catch(() => null);
+    read.topP.then((top) => {
+      if (!top?.lines?.length || !current()) return;
+      read.fear = strongestReply(fen, top);
+      lat.fearMs = Date.now() - t0;
+      emit({ type: 'fear', ply: m.ply, fear: read.fear });
+    });
+    return read;
   }
 
   // The LLM names the reply it is "worried about" and the one it "hopes for", but only the engine knows whether
   // they are good. A worried-about move must be one of the student's strongest replies; a hoped-for move must be
   // a real mistake. Anything that fails is dropped (and logged), and an empty worry list falls back to the
   // engine's strongest reply, so the inspector never tells the student to fear a bad move.
-  async checkPredictions(decision) {
+  async checkPredictions(decision, pre = null) {
     const intent = decision.intent;
     const fen = intent.fenAfter;
     const p = intent.predictions;
     if (new Chess(fen).isGameOver()) return false;
-    const top = await engines.helper.analyze(fen, { multipv: 3, movetime: STATELESS ? 250 : 400 });
+    const top = pre?.fen === fen && pre.lines?.length ? pre : await engines.helper.analyze(fen, { multipv: 3, movetime: STATELESS ? 250 : 400 });
     if (!top?.lines?.length) return false;
     const toUci = (san) => { try { const m = new Chess(fen).move(san); return m.from + m.to + (m.promotion || ''); } catch { return null; } };
     const evals = new Map(top.lines.map((l) => [l.pv[0], { cp: scoreCp(l.score), pv: l.pv }]));
@@ -676,8 +717,8 @@ export class Game {
     p.worry = keep(p.worry, 'worry', strong);
     p.hope = keep(p.hope, 'hope', mistake);
     if (!p.worry.length) {
-      const bestSan = uciLineToSan(fen, [bestUci], 1)[0];
-      if (bestSan) p.worry.push({ move: bestSan, why: "engine's strongest reply", source: 'engine', engine: { cp: bestCp, loss: 0, wcLoss: 0, best: true, line: line(top.lines[0].pv) } });
+      const fear = strongestReply(fen, top);
+      if (fear) p.worry.push(fear);
     }
     intent.predictionCheck = { depth: top.depth, bestUci, bestCp, rejected };
     return true;
