@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Chess } from 'chess.js';
+import { assignChecks, locate } from '../public/js/receipt-checks.js';
 import { compact, history } from '../public/js/store.js';
 
 process.env.OUTPLAYED_STATELESS = '1';
@@ -248,6 +249,20 @@ async function checkSpeech(t, prior, yes, no, current = game(20, '')) {
       for (const v of [saved.verification, result.entry.verification]) {
         const evidence = v.checks.filter((c) => ['count', 'earlier position'].includes(c.kind));
         assert.ok(evidence.length, text);
+        const receipts = assignChecks(show ? [text] : [], v);
+        const assigned = (show ? receipts.shown : receipts.withheld)[0];
+        for (const claim of evidence) {
+          assert.ok(assigned.includes(claim), text);
+          assert.deepEqual(locate(text, claim), claim.span, text);
+          if (claim.kind === 'count' && text.includes('with both bishops')) {
+            assert.ok(claim.token.endsWith(text.slice(text.indexOf('with both bishops'), -1)), text);
+          }
+          if (claim.kind === 'earlier position' && /\btook\b/.test(text)) {
+            for (const tag of text.matchAll(/\bon move \w+|\bwith (?:\d+\.\.\.)?[a-h]x?[a-h]?[1-8]/g)) {
+              assert.ok(claim.token.includes(tag[0]), text);
+            }
+          }
+        }
         assert.equal(evidence.every((c) => c.ok), show, text);
         if (text.includes(' and my pawn') || text.includes(' and after ')) {
           assert.deepEqual(evidence.map((c) => c.ok), [true, show], text);
@@ -270,6 +285,32 @@ for (const [format, prior] of [['full', (g) => [g]], ['compact', (g) => browser(
     // One bishop returned to d1, which is on the back rank but isn't its home square.
     const back = game(1, 'e4 e5 d4 d6 Bc4 Nc6 Bg5 Nf6 Qd2 Be7 Be2 O-O Bd1 a6 Nf3 b6 Nh4');
     await checkSpeech(t, prior(back), [twice + 'away from home.', twice + 'on d1 and g5.'], [twice + 'home.', twice + 'off the back rank.']);
+  });
+
+  test(format + ': every qualifier describes the same pair of bishops', async (t) => {
+    const home = game(1, 'e4 e5 Nf3 Nc6 Ng5 h6 Nf3 Nf6 Ng5');
+    const line = 'Last game you moved the same knight four times with both bishops ';
+    await checkSpeech(t, prior(home), [line + 'napping on c1 and f1.', line + 'on the back rank and at home.'],
+      [line + 'napping on d2 and g5.', line + 'napping on c1 and g5.', line + 'napping on b1 and g1.',
+        line + 'on the back rank and pinned.', line + 'home and pinned.', line + 'on c1 and f1 and pinned.']);
+    const back = game(1, 'e4 e5 d4 d6 Bc4 Nc6 Bg5 Nf6 Qd2 Be7 Be2 O-O Bd1 a6 Nf3 b6 Nh4');
+    const twice = line.replace('four times', 'twice');
+    await checkSpeech(t, prior(back), [twice + 'still on d1 and g5.', twice + 'away from home on d1 and g5.'],
+      [twice + 'napping on d1 and g5.', twice + 'still on d1 and g6.', twice + 'still on d1 and g5 and pinned.']);
+  });
+
+  test(format + ': the SAN, move number and actor must all identify the same capture', async (t) => {
+    const trade = game(1, 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6');
+    const line = 'Last game I immediately took your bishop on c6 with ';
+    const numbered = 'Last game on move four I immediately took your bishop on c6 with my pawn.';
+    await checkSpeech(t, prior(trade), [line + '4...dxc6.', line + 'dxc6.', line + 'my pawn, dxc6.',
+      numbered, numbered.replace('on move four', 'by move five'), numbered.replace('my pawn', '4...dxc6')],
+      [line + '3...a6.', line + 'a6.', line + 'my pawn, a6.', line + 'my pawn, 3...a6.',
+        numbered.replace('on move four', 'by move three'), line + '2...Nc6.', line + '4.Bxc6.', numbered.replace('four', 'three'),
+        numbered.replace('my pawn', '3...a6'), numbered.replace('my pawn', '4...dxc6').replace('four', 'three')]);
+    const timed = 'Last game on move nine my pawn eventually took your knight on g5 with 9...hxg5.';
+    await checkSpeech(t, prior(delayed), [timed, later.replace('g5 with', 'g5 on move nine with')],
+      [timed.replace('nine', 'eight'), timed.replace('9...hxg5', '8...Bb4+'), later.replace('g5 with', 'g5 on move eight with')]);
   });
 
   test(format + ': verify the named capturer and whether the reply was immediate', async (t) => {

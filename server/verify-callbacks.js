@@ -294,26 +294,26 @@ function clauseOf(text, span) {
   return { text: text.slice(a, b), start: a, end: b };
 }
 
-// A bishop can return to the back rank without returning home. Check the
-// two actual squares on each counted turn, and require both pieces to exist.
-function pairCondition(text, kind) {
-  const named = new RegExp('\\b' + kind + 's\\b', 'i').exec(text);
-  if (!named) return null;
-  const state = text.slice(named.index + named[0].length).trimStart()
-    .replace(/^(?:(?:are|were|both|still|already|sitting|standing)\s+)+/i, '');
-  if (/^(?:off|on) (?:the |their )?back[ -]rank\b/i.test(state)) {
-    const on = /^on\b/i.test(state);
-    return (x, sq) => (sq[1] === (x.color === 'w' ? '1' : '8')) === on;
+// Consume the whole description. A pair can be home AND on the back rank
+// AND on two specified squares. No one condition proves any of the others.
+function pairCondition(description) {
+  const tests = [];
+  const home = (x, sq) => x.home.some((p) => p.slice(1) === sq);
+  let rest = description.trim().toLowerCase();
+  while (rest) {
+    rest = rest.replace(/^(?:(?:and|are|were|both|still|already|sitting|standing)\s+)+/, '');
+    const at = /^on ([a-h][1-8]) and ([a-h][1-8])\b/.exec(rest);
+    const rank = /^(off|on) (?:the |their )?back[ -]rank\b/.exec(rest);
+    const away = /^(?:away from home|(?:away from|off) (?:their |the )?(?:starting|home) squares|developed)\b/.exec(rest);
+    const here = /^(?:(?:at )?home|napping|asleep|sleeping|undeveloped|not (?:yet )?developed|on (?:their |the )?(?:starting|home) squares)\b/.exec(rest);
+    if (at) tests.push((x, sq) => sq === at[1] || sq === at[2]);
+    else if (rank) tests.push((x, sq) => (sq[1] === (x.color === 'w' ? '1' : '8')) === (rank[1] === 'on'));
+    else if (away) tests.push((x, sq) => !home(x, sq));
+    else if (here) tests.push(home);
+    else return null; // unsupported condition, even after a supported one
+    rest = rest.slice((at || rank || away || here)[0].length).trimStart();
   }
-  if (/^(?:away from home|away from (?:their |the )?(?:starting|home) squares|developed|off (?:their |the )?(?:starting|home) squares)\b/i.test(state)) {
-    return (x, sq) => !x.home.some((p) => p.slice(1) === sq);
-  }
-  const at = /^on ([a-h][1-8]) and ([a-h][1-8])\b/i.exec(state);
-  if (at) return (x, sq) => sq === at[1].toLowerCase() || sq === at[2].toLowerCase();
-  if (/^(?:(?:at )?home|napping|asleep|sleeping|undeveloped|not (?:yet )?developed|on (?:their |the )?(?:starting|home) squares)\b/i.test(state)) {
-    return (x, sq) => x.home.some((p) => p.slice(1) === sq);
-  }
-  return () => false; // an unsupported qualifier cannot substantiate an exact count
+  return tests.length ? (x, sq) => tests.every((test) => test(x, sq)) : null;
 }
 
 // A development-tag subtotal describes graded mistakes. A count with board
@@ -326,20 +326,27 @@ function boardRepeats(text, facts) {
   // own subtotal. An explicit board condition always overrides that subtotal.
   if (facts.liveTags?.includes('development_issue') && !/\b(?:games|bishops?|knights?|home|undeveloped|napping|asleep|sleeping|unmoved|[NB]?[bcfg][18])\b/i.test(text)) return null;
   const piece = m[1] || m[2];
-  // A pair with explicit coordinates is checked against its actual squares
-  // below. Keep the separate shorthand for home pieces ("Bc1 and Bf1 nap").
-  const homeText = text.replace(/\b(?:bishops|knights) on [a-h][1-8] and [a-h][1-8]\b/gi, '');
+  // Keep shorthand such as "Bc1 and Bf1 nap" separate from coordinates
+  // belonging to a named pair, which need not be on the first or eighth rank.
+  const conditions = [];
+  let pairEnd = 0;
+  const homeText = text.replace(/\b(bishop|knight)s\b(.*?)(?=\s+and (?:both |your |the )?(?:bishops|knights)\b|[.!?;:]|$)/gi,
+    (phrase, kind, description, index) => {
+      pairEnd = index + phrase.trimEnd().length;
+      conditions.push([kind.toLowerCase(), pairCondition(description)]);
+      return '';
+    });
   const squares = [...homeText.matchAll(/\b[NB]?([a-h][18])\b/gi)].map((x) => x[1].toLowerCase());
-  const conditions = ['bishop', 'knight'].map((kind) => [kind, pairCondition(text, kind)]).filter(([, test]) => test);
   const wrongOwner = /\b(?:I(?:'ve| have)? (?:moved|pushed|played)|my (?:same |two |both )?(?:piece|knight|bishop|rook|queen|pawn)s?)\b/i.test(text);
   const matches = facts.repeats.turns.filter((x) => (!piece || piece.toLowerCase() === 'piece' || x.piece === piece.toLowerCase())
     && squares.every((sq) => x.home.some((p) => p.slice(1) === sq))
-    && conditions.every(([kind, test]) => x.minors[kind].length === 2 && x.minors[kind].every((sq) => test(x, sq))));
+    && conditions.every(([kind, test]) => test && x.minors[kind].length === 2 && x.minors[kind].every((sq) => test(x, sq))));
   const opening = /\b(?:opening|early|undeveloped|napping|asleep|home)\b/i.test(text) && !/\b(?:away from|off)\b/i.test(text);
   const events = matches.filter((x) => x.repeated && (!opening || (x.ply <= 24 && x.quiet && x.home.length >= 2)));
-  const uncertain = (scope, total = false) => wrongOwner || facts.repeats.gaps.some((gap) => scope(gap) && (total || !opening || gap.ply <= 24));
+  const unsupported = conditions.some(([, test]) => !test);
+  const uncertain = (scope, total = false) => wrongOwner || unsupported || facts.repeats.gaps.some((gap) => scope(gap) && (total || !opening || gap.ply <= 24));
   return { tag: 'repeat_move', instances: events.filter((x) => !x.live), live: events.some((x) => x.live),
-    liveOne: events.find((x) => x.live), matches, uncertain };
+    liveOne: events.find((x) => x.live), matches, uncertain, pairEnd };
 }
 
 // "Moved the same knight four times" includes its first move. "The third
@@ -357,7 +364,8 @@ function individualCount(text, facts, repeats, claims) {
   }
   const n = total[2] ? numOf(total[2]) : /^twice$/i.test(total[1]) ? 2 : 3;
   const ok = !repeats.uncertain(scope, true) && n <= COUNT_CAP && [...byPiece.values()].includes(n);
-  return [{ token: total[0], ok, via: ok ? 'count of moves by one piece' : null, span: [total.index, total.index + total[0].length], kind: 'count' }];
+  const end = Math.max(total.index + total[0].length, repeats.pairEnd);
+  return [{ token: text.slice(total.index, end), ok, via: ok ? 'count of moves by one piece' : null, span: [total.index, end], kind: 'count' }];
 }
 
 function countChecks(text, toks, facts, live) {
@@ -635,12 +643,14 @@ function sameSquareChecks(text, facts) {
 }
 // "your bishop strolled to c7 on move 11" (last game), "hopped to h6 twice, once on move four": a move of the player's
 // with that number in the earlier game, of the piece and to the square named before it in the sentence
-function moveNumberChecks(text, facts) {
+function moveNumberChecks(text, facts, outcomes) {
   const out = [];
   if (THIS_GAME.test(text)) return out;
   const refs = [...text.matchAll(REF_RE)].map((m) => ({ m, w: resolveRef(m[0], facts, text) })).filter((r) => r.w && !r.w.current);
   if (!refs.length) return out;
   for (const m of text.matchAll(new RegExp(`\\b(?:on|at|by)\\s+move\\s+(${NW})\\b`, 'gi'))) {
+    // A capture's move number refers to the capture, not the player's arrival.
+    if (outcomes.some((c) => c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     const n = numOf(m[1]);
     const before = text.slice(0, m.index);
     // the piece and the square of this clause or the one before it
@@ -846,6 +856,40 @@ function lastGamesChecks(text, toks, facts) {
   return out;
 }
 
+// A move's presence anywhere in the game does not show that it made this
+// capture. Keep even quiet SAN ("with 3...a6") as a constraint. A move
+// introducing the victim ("with 6.Bh6 and I took it ...") is a separate claim.
+function captureQualifiers(past, took) {
+  const sans = [], numbers = [];
+  let start = took.index, end = start + took[0].length;
+  const include = (m) => {
+    start = Math.min(start, m.index);
+    end = Math.max(end, m.index + m[0].length);
+  };
+  const nearby = (m) => {
+    const between = m.index < took.index ? past.slice(m.index + m[0].length, took.index) : past.slice(took.index + took[0].length, m.index);
+    return !/\b(?:and|but|then|while|after|before)\b|[;:]/i.test(between);
+  };
+  for (const m of past.matchAll(SAN_RE)) {
+    const intro = past.slice(0, m.index);
+    const explicit = /\b(?:with|using|by playing)\s+$/i.test(intro)
+      || (m.index > took.index && /[,(—:]\s*$/.test(intro));
+    if (!explicit || !nearby(m)) continue;
+    sans.push(norm(m[0]).replace(/\s/g, ''));
+    include(m);
+  }
+  for (const m of past.matchAll(new RegExp('\\b(on|at|by)\\s+move\\s+(' + NW + ')\\b', 'gi'))) {
+    if (!nearby(m)) continue;
+    numbers.push({ n: numOf(m[2]), by: /^by$/i.test(m[1]) });
+    include(m);
+  }
+  return {
+    span: [start, end], token: past.slice(start, end), explicit: sans.length + numbers.length > 0,
+    matches: (move) => sans.every((san) => san === norm(move.san) || san === norm(move.label))
+      && numbers.every(({ n, by }) => by ? parseInt(move.label, 10) <= n : parseInt(move.label, 10) === n),
+  };
+}
+
 // "I let it walk" says more than "I didn't take it right away". Match the
 // player's hung piece in the game named, not just any visit to that square.
 function outcomeChecks(text, toks, facts) {
@@ -857,23 +901,24 @@ function outcomeChecks(text, toks, facts) {
   const contrast = /\bit was ([a-h][1-8]),\s*(?:tonight|today|this game) ([a-h][1-8])\b/i.exec(text);
   if (!escape && !took && !contrast) return [];
   const humanTook = !!took && /^you/i.test(took[1]);
-  const anchor = toks.find((t) => games.some((g) => g.moves.get(t.key)?.human === !humanTook));
+  const refs = took && captureQualifiers(past, took);
+  const anchor = toks.find((t) => (!refs || t.start < refs.span[0] || t.start >= refs.span[1])
+    && games.some((g) => g.moves.get(t.key)?.human === !humanTook));
   const taker = /\bwith (my|your|a|the) (knight|rook|bishop|queen|pawn|king)\b/i.exec(past);
   const object = took && took[2].toLowerCase() !== 'it' ? past.slice(took.index + took[0].length - took[2].length) : past;
   const who = /\b(my|your|a|the|that) (knight|rook|bishop|queen|pawn)\b/i.exec(object.split(/\bwith\b/i)[0]);
   const victim = who?.[2].toLowerCase();
   const sq = contrast?.[1] || /\b(?:on|onto|at|to|from) ([a-h][1-8])\b/i.exec(past)?.[1]
     || (/\b(?:same|exact) square\b/i.test(past) ? destOf(facts.liveSan) : null);
-  if (!anchor && !sq && !who) return [];
+  if (!anchor && !sq && !who && !refs?.explicit) return [];
   const first = /\b(?:immediately|right away|at first|straight away|on (?:my |the )?(?:first|next|immediate) (?:move|reply)|that (?:turn|move)|just then|right then|in reply|in response|for (?:one|a) (?:move|turn)|on the spot)\b/i.test(past);
   const delayed = /\b(?:finally|later|eventually|next turn|next move|then took)\b/i.test(past);
-  const withMove = /\bwith\s+((?:\d+\.(?:\.\.)?)?(?:[KQRBN][a-h1-8]?|[a-h])x[a-h][1-8])/i.exec(past)?.[1];
   const delay = new RegExp('\\b(' + NW + '|a) (?:moves?|turns?) later\\b', 'i').exec(past);
   const distance = delay && (/^a$/i.test(delay[1]) ? 1 : numOf(delay[1]));
   const owns = (word, human) => !/^(my|your)$/i.test(word) || /^your$/i.test(word) === human;
   const owners = owns(who?.[1], !humanTook) && owns(taker?.[1], humanTook) && !/\byou (?:let|spared)\b/i.test(past);
   const actorPiece = took?.[1].split(' ')[1]?.toLowerCase();
-  const matchesCapture = (move) => (!withMove || [norm(move.label), norm(move.san)].includes(withMove))
+  const matchesCapture = (move) => (!refs || refs.matches(move))
     && (!actorPiece || pieceOf(move.san) === actorPiece) && (!taker || pieceOf(move.san) === taker[2].toLowerCase());
   // A trade needn't be a mistake. Read the victim from the board before
   // the capture. A named lead-in move also pins down the original occupant.
@@ -897,7 +942,7 @@ function outcomeChecks(text, toks, facts) {
     });
     // A move can also hang a stationary piece. In that case the tag
     // below identifies the opportunity and its actual recorded reply.
-    if (ok || !first || anchor) return [{ token: took[0], ok, via: ok ? 'earlier game record' : null, span: [took.index, took.index + took[0].length], kind: 'earlier position' }];
+    if (ok || !first || anchor) return [{ token: refs.token, ok, via: ok ? 'earlier game record' : null, span: refs.span, kind: 'earlier position' }];
   }
   const candidates = facts.habits.filter((h) => ['hung_piece', 'dropped_pawn'].includes(h.tag))
     .flatMap((h) => h.instances).filter((x) => games.some((g) => g.id === x.gameId) && (!anchor || norm(x.label) === anchor.key))
@@ -914,11 +959,12 @@ function outcomeChecks(text, toks, facts) {
     }
     if (took && (!capture || (!escape && first && !immediate) || (delayed && immediate))) return false;
     if (delay && capture?.ply !== x.ply + 1 + 2 * distance) return false;
-    if ((took || withMove || taker) && (!capture || !matchesCapture(capture))) return false;
+    if ((took || taker) && (!capture || !matchesCapture(capture))) return false;
     return true;
   });
   const m = contrast || escape || took;
-  return [{ token: m[0], ok, via: ok ? 'earlier game record' : null, span: [m.index, m.index + m[0].length], kind: 'earlier position' }];
+  return [{ token: refs?.token ?? m[0], ok, via: ok ? 'earlier game record' : null,
+    span: refs?.span ?? [m.index, m.index + m[0].length], kind: 'earlier position' }];
 }
 
 function placementChecks(text, toks, facts) {
@@ -987,10 +1033,11 @@ function historyChecks(text, toks, facts) {
 function claimChecks(text, facts, history, voss, fens = []) {
   const out = [];
   const toks = attribute(text, facts, history);
-  out.push(...historyChecks(text, toks, facts), ...outcomeChecks(text, toks, facts), ...placementChecks(text, toks, facts));
+  const outcomes = outcomeChecks(text, toks, facts);
+  out.push(...historyChecks(text, toks, facts), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text), ...countChecks(text, toks, facts, facts.liveTags || []), ...developmentChecks(text, toks, voss),
-    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts));
+    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, outcomes));
   return out;
 }
 
