@@ -58,6 +58,14 @@ export function gameLogBlocks(rec, uptoPly) {
   return blocks;
 }
 
+// How his last few lines began, for the per-move part: the full game log is long, and a reply that opens the way the
+// last three did ("Nf3? I braced for ...") reads like a template.
+export function recentOpeners(rec, n = 4) {
+  const ls = rec.transcript.filter((t) => t.speaker === 'ai' && t.text && t.kind !== 'intro').slice(-n);
+  if (!ls.length) return null;
+  return `Your last ${ls.length} lines began: ${ls.map((t) => `"${t.text.split(/\s+/).slice(0, 5).join(' ')}…"`).join(', ')}. Open differently this time (not "<move>? I had/braced/expected …" again if you just did).`;
+}
+
 export function predictionText(intent, match) {
   if (!intent) return 'No prediction recorded (this is your first decision or the game was loaded).';
   const p = intent.predictions;

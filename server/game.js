@@ -408,6 +408,7 @@ export class Game {
       '## NOW',
       `Your opponent just played ${a.label}.`,
       P.trashLine(r.trash),
+      P.recentOpeners(r),
       `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}.`,
       '## VERIFIED FACTS ABOUT THEIR MOVE',
       P.humanMoveBlock(a),
@@ -417,7 +418,7 @@ export class Game {
       P.predictionText([...r.decisions].reverse().find((d) => d.ply === a.ply - 1)?.intent, a.prediction),
       '## RECORDED TENDENCIES (previous games / earlier this game)',
       P.tendencyText(a.tendency),
-    ].join('\n');
+    ].filter(Boolean).join('\n');
     return { prompt: log.join('') + turn, cachePrefix: log };
   }
 
@@ -486,6 +487,7 @@ ${prior}`;
       '## NOW',
       `You are to move (move ${new Chess(fen).moveNumber()}). Phase: ${feats.phase}.`,
       P.trashLine(r.trash),
+      P.recentOpeners(r),
       `Commentary significance for this move: ${sig.level} (${(sig.why || []).join(', ') || 'routine'}). Length: ${P.lengthGuide(sig.level)}. Even when the reaction was silent you may say something short if your own move is notable.`,
       humanAnalysis && sig.level !== 'silent'
         ? 'A separate spoken reaction to their move is being delivered right now. Your commentary is only about your own move and plan.'
