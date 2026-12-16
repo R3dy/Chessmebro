@@ -976,8 +976,20 @@ async function generateReport() {
 }
 
 // ---------------- new game ----------------
+// No key on this server and none connected in this browser: one tap to OpenRouter's sign-in (server/oauth.js).
+// It comes back to the settings page with the key saved; the settings page links back to the board.
+async function signInOpenRouter(errEl) {
+  try {
+    const { url } = await postJson('/api/auth/openrouter/start', {});
+    location.assign(url);
+  } catch (err) {
+    if (errEl) { errEl.hidden = false; errEl.textContent = `${err.message} You can still paste a key on the settings page.`; } else location.assign('/settings.html');
+  }
+}
+
 function openNewDialog() {
   $('new-err').textContent = '';
+  $('new-needkey').hidden = S.configured !== false;
   $('dlg-new').showModal();
 }
 
@@ -1041,6 +1053,8 @@ function wire() {
   wireReceipts();
   wireMoves();
   $('btn-new').onclick = openNewDialog;
+  $('banner-openrouter').onclick = () => signInOpenRouter($('banner-err'));
+  $('new-openrouter').onclick = () => signInOpenRouter($('new-err'));
   $('new-form').addEventListener('submit', (e) => {
     if (e.submitter?.value !== 'go') return;
     e.preventDefault();
@@ -1126,7 +1140,8 @@ async function boot() {
   } catch {}
   try {
     const s = await getJson('/api/settings');
-    $('config-banner').hidden = !!s.configured;
+    S.configured = !!s.configured;
+    $('config-banner').hidden = S.configured;
   } catch {}
   try {
     let st = null;
