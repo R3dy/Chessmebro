@@ -419,7 +419,7 @@ function finalizeBubble(el, text, verification) {
   const R = S.receipts.get(el.dataset.rid);
   if (R) { R.live = false; R.verification = verification || null; }
   if (verification) {
-    const checks = (verification.checks || []).filter((c) => c.ok);
+    const checks = (verification.checks || []).filter((c) => c.ok && c.removedIndex == null);
     const removed = verification.removed || [];
     const chip = document.createElement('button');
     chip.type = 'button';

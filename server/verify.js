@@ -250,13 +250,22 @@ export function splitSentences(text) {
   return out.filter(Boolean);
 }
 
+// Index every check by the sentence that produced it, including passing
+// subclaims of a withheld sentence. Spans are local to that sentence.
+export function recordSentence({ checks, removed, unchecked }, sentence, shownIndex, result, rechecked = false) {
+  const origin = result.ok ? { shownIndex } : { removedIndex: removed.length };
+  for (const check of result.checked) checks.push({ ...check, ...origin });
+  if (!result.ok) removed.push({ sentence, bad: result.bad, ...(rechecked ? { rechecked: true } : {}) });
+  else if (result.unchecked.length) unchecked.push({ sentence, shownIndex, claims: result.unchecked });
+  return result.ok;
+}
+
 // Remove sentences that contain unverifiable move claims.
 export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
   for (const s of splitSentences(text)) {
     const v = verifyText(s, { ...ctx, previous: kept.at(-1) });
-    checks.push(...v.checked);
-    if (v.ok) { kept.push(s); if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked }); } else removed.push({ sentence: s, bad: v.bad });
+    if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };
 }

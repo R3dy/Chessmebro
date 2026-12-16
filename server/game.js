@@ -13,7 +13,7 @@ import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from
 import { saveGame, loadGame, listGames } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
-import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { buildHistory, verifyText, recordSentence, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
 import { callbackFacts, callbacksText, nextGameNumber, gameNumbers } from './callbacks.js';
 import { usedCallbackPhrases, callbackVoiceText, introVoiceText, resultsText } from './voice.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
@@ -274,18 +274,14 @@ export class Game {
       // A replacement starts a new line. Its discarded draft cannot anchor a claim.
       const v = verifyText(s, { ...verifyCtx, previous: revisionPending ? undefined : spoken.at(-1) });
       if (v.ok && revisionPending) {
-        // Keep failures for the withheld list, but never attach a replaced
-        // draft's evidence to the accepted version of the line.
-        checks = checks.filter(c => !c.ok);
+        // Keep the withheld sentences and their checks, but discard all
+        // evidence from the draft being replaced.
+        checks = checks.filter(c => c.removedIndex != null);
         unchecked.length = 0;
-      }
-      checks.push(...v.checked);
-      if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); return; }
-      if (revisionPending) {
         for (const d of spoken) dropped.push({ sentence: d, reason: 'draft, replaced by the revision' });
         spoken = []; words = 0; overCeiling = false; revisionPending = false;
       }
-      if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
+      if (!recordSentence({ checks, removed, unchecked }, s, spoken.length, v)) return;
       words += n;
       spoken.push(s);
       if (!brief) sendPart(s);
@@ -815,9 +811,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
         const { text: sentence, meta: selfNote } = selfTalk(raw);
         if (selfNote || !sentence) continue;
         const v = verifyText(sentence, { ...verifyCtx(), previous: talk.spoken.at(-1) });
-        talk.checks.push(...v.checked);
-        if (!v.ok) { talk.removed.push({ sentence, bad: v.bad }); continue; }
-        if (v.unchecked.length) talk.unchecked.push({ sentence, claims: v.unchecked });
+        if (!recordSentence(talk, sentence, talk.spoken.length, v)) continue;
         talk.spoken.push(sentence);
         talk.queue.push(sentence);
       }

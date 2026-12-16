@@ -163,7 +163,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
   const skipped = [...new Set((sentence.match(/(?<![\w.])(?:\d+\.(?:\.\.)?)?(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?)[+#]?(?![\w])/g) || [])
     .filter((t) => !tested.has(norm(t.replace(/^\d+\.(\.\.)?/, '')))))];
   // the server's own unchecked list merged with the clause detection, so the receipt never disagrees with the verifier
-  const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence));
+  const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence, idx));
   const what = (n, kind) => `${n} ${kind}${n > 1 ? 's' : ''}`;
   const counts = Object.entries(checks.reduce((m, c) => { const k = claimKind(c); m[k] = (m[k] || 0) + 1; return m; }, {}))
     .map(([k, n]) => what(n, { move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation' }[k])).join(', ');

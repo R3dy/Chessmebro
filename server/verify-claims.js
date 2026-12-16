@@ -138,6 +138,11 @@ function pinChecks(text, voss, boards) {
 // ---- piece history ----------------------------------------------------------------------------
 // The moves of the piece now on `sq` (colour `color`), latest first, traced back through the game record.
 function pieceMoves(history, sq, color) {
+  return piecePath(history, sq, color).map(step => step.h);
+}
+
+// The destination distinguishes the two paths through a castling ply.
+function piecePath(history, sq, color) {
   const moves = [];
   let at = sq;
   for (let i = history.length - 1; i >= 0; i--) {
@@ -145,7 +150,9 @@ function pieceMoves(history, sq, color) {
     if (h.color !== color || !h.uci) continue;
     const from = h.uci.slice(0, 2), to = h.uci.slice(2, 4);
     const castle = /^O-O/.test(h.san) && motion(h, 'r');
-    if (to === at) { moves.push(h); at = from; } else if (castle && castle.to === at) { moves.push(h); at = castle.from; }
+    if (to !== at && castle?.to !== at) continue;
+    moves.push({ h, to: at });
+    at = to === at ? from : castle.from;
   }
   return moves;
 }
@@ -267,40 +274,52 @@ function elapsedChecks(text, previous, history, voss, board, add) {
     const context = /^(?:(?:and|but|then|so|now)[, ]*)*$/i.test(lead) ? previous : lead;
     const label = extractSanTokens(context).filter(t => t.numbered).at(-1);
     const anchor = [...context.matchAll(dated)].at(-1);
-    let matches;
+    // Resolve the date against an actual move first, independently of
+    // which piece the next sentence describes.
+    let start, piece;
     if (anchor && (!label || anchor.index > label.index)) {
-      const side = ownerColor(anchor[2], voss), piece = PIECE[anchor[3].toLowerCase()];
-      matches = h => h.num === numOf(anchor[1]) && (!side || h.color === side)
-        && motion(h, piece)?.to === anchor[4].toLowerCase();
+      const side = ownerColor(anchor[2], voss);
+      piece = PIECE[anchor[3].toLowerCase()];
+      start = history.find(h => h.num === numOf(anchor[1]) && (!side || h.color === side)
+        && motion(h, piece)?.to === anchor[4].toLowerCase());
     } else if (label) {
       const [, num, black] = label.raw.match(/^(\d+)\.(\.\.)?/);
-      matches = h => h.color === (black ? 'b' : 'w') && h.num === Number(num)
-        && h.san === label.token.replace(/[+#!?]/g, '');
+      start = history.find(h => h.color === (black ? 'b' : 'w') && h.num === Number(num)
+        && h.san === label.token.replace(/[+#!?]/g, ''));
+      if (start) piece = moverType(start);
     }
 
-    // Trace identity backwards from the claimed endpoint. A landing may
-    // have been followed by another move, a capture, or a second visit.
+    // Trace backwards from the actual landing ply, even if the piece
+    // moved away or was captured afterwards. Occupancy ends at the live ply.
     const endpoints = [];
     if (arrival) {
       for (const [i, h] of history.entries()) {
         if (color && h.color !== color) continue;
-        const move = motion(h, type || moverType(h));
-        if (move?.to === sq) endpoints.push({ num: h.num, moves: pieceMoves(history.slice(0, i + 1), sq, h.color) });
+        if (motion(h, type || moverType(h))?.to === sq || (!type && motion(h, 'r')?.to === sq)) {
+          endpoints.push({ num: h.num, color: h.color, through: i + 1 });
+        }
       }
     } else {
       const p = board[sq];
       if (p && (!color || color === p.color) && (!type || type === p.type)) {
-        endpoints.push({ num: history.at(-1)?.num, moves: pieceMoves(history, sq, p.color) });
+        endpoints.push({ num: history.at(-1)?.num, color: p.color, through: history.length });
       }
     }
-    if (matches) {
-      add(m, endpoints.some(({ num, moves }) => moves.some(h => num - h.num === n && matches(h))));
-    } else {
-      // An unknown interval earns no receipt. Reject impossible journeys,
-      // but a stationary occupant has no recorded departure to measure from.
-      const possible = endpoints.some(({ num, moves }) => !moves.length || num - moves.at(-1).num >= n);
-      if (!possible) add(m, false);
+    if (!anchor && !label) {
+      // Without a date, only rule out impossible intervals. Even a piece
+      // that has never moved can be the subject of an occupancy statement.
+      if (!endpoints.some(e => e.num - history[0]?.num >= n)) add(m, false);
+      continue;
     }
+    add(m, start && endpoints.some(e => {
+      if (e.num - start.num !== n) return false;
+      // An explicitly different subject uses the move only as a date.
+      // "It" or the same named piece must follow the same physical path.
+      if (type && (type !== piece || (color && color !== start.color))) return true;
+      const destination = motion(start, piece)?.to;
+      return piecePath(history.slice(0, e.through), sq, e.color)
+        .some(step => step.h === start && step.to === destination);
+    }));
   }
 }
 
