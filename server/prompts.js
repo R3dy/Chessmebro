@@ -33,6 +33,39 @@ export function recentLines(rec, n = 6) {
   return ls.length ? ls.map((t) => `- "${t.text}"`).join('\n') : '(nothing yet)';
 }
 
+// The stable, append-only part of the reaction and deliberation prompts (issue #25 cost): the game's constants, then
+// one block per ply, oldest first, with what Voss said at that ply. A ply's block does not change once the ply is
+// over, so each call's blocks are a prefix of the next call's. Providers that support it put a cache breakpoint after
+// the last block; the next call reads everything up to there from the cache and writes only the new plies.
+// `uptoPly`: the last ply whose move and spoken lines are final (the move being reacted to goes in the per-move part).
+export function gameLogBlocks(rec, uptoPly) {
+  const said = new Map();
+  for (const t of rec.transcript) {
+    if (t.speaker !== 'ai' || !t.text || !(t.ply <= uptoPly)) continue;
+    if (!said.has(t.ply)) said.set(t.ply, []);
+    said.get(t.ply).push(t.text);
+  }
+  const quote = (ply) => said.get(ply).map((x) => `"${x}"`).join(' ');
+  const head = ['## THIS GAME', `You play ${C[rec.aiColor]}; your opponent plays ${C[rec.humanColor]}.`,
+    rec.customStart ? `The game started from a custom position: ${rec.startFen}` : null,
+    '## GAME LOG (every move before the current one, oldest first, with what you said; never repeat a line, joke shape or opener from it)'];
+  const blocks = [head.filter(Boolean).join('\n') + '\n'];
+  if (said.has(0)) blocks.push(`Before the first move you said: ${quote(0)}\n`);
+  for (const m of rec.moves) {
+    if (m.ply > uptoPly) break;
+    blocks.push(`${m.label} (${m.by === 'ai' ? 'you' : 'them'})${said.has(m.ply) ? ` — you said: ${quote(m.ply)}` : ''}\n`);
+  }
+  return blocks;
+}
+
+// How his last few lines began, for the per-move part: the full game log is long, and a reply that opens the way the
+// last three did ("Nf3? I braced for ...") reads like a template.
+export function recentOpeners(rec, n = 4) {
+  const ls = rec.transcript.filter((t) => t.speaker === 'ai' && t.text && t.kind !== 'intro').slice(-n);
+  if (!ls.length) return null;
+  return `Your last ${ls.length} lines began: ${ls.map((t) => `"${t.text.split(/\s+/).slice(0, 5).join(' ')}…"`).join(', ')}. Open differently this time (not "<move>? I had/braced/expected …" again if you just did).`;
+}
+
 export function predictionText(intent, match) {
   if (!intent) return 'No prediction recorded (this is your first decision or the game was loaded).';
   const p = intent.predictions;
@@ -73,7 +106,7 @@ export function humanMoveBlock(a) {
   if (a.attacksNow.length) lines.push(`Their moved piece now attacks: ${a.attacksNow.join(', ')}.`);
   if (a.humanThreat) lines.push(`Intention probe (null-move engine check): if they could move again right now, they would play ${a.humanThreat.san}${a.humanThreat.gain >= 80 ? `, which would gain about ${(a.humanThreat.gain / 100).toFixed(1)} pawns` : ' (no big threat)'}.`);
   if (a.aiReply) lines.push(`Your best reply per engine: ${a.aiReply.san}; line ${a.aiReply.line}${a.aiReply.notes?.length ? ` (${a.aiReply.notes.join('; ')})` : ''}.`);
-  if (a.aiThreatBefore) lines.push(`Before their move you were threatening ${a.aiThreatBefore.san} (worth ~${(a.aiThreatBefore.gain / 100).toFixed(1)}). ${a.tags.some((t) => t.tag === 'missed_threat') ? 'They IGNORED it.' : a.tags.some((t) => t.tag === 'parried_threat') ? 'They dealt with it.' : ''}`);
+  if (a.aiThreatBefore) lines.push(`Before their move you were threatening ${a.aiThreatBefore.san} (worth ~${(a.aiThreatBefore.gain / 100).toFixed(1)}). ${a.tags.some((t) => t.tag === 'missed_threat') ? 'They IGNORED it.' : a.tags.some((t) => t.tag === 'parried_threat') ? 'They dealt with it.' : a.aiReply?.uci === a.aiThreatBefore.uci ? `It is still on: ${a.aiThreatBefore.san} is still your best reply.` : ''}`);
   const tg = a.tags.map((t) => `${t.label}: ${t.detail}`);
   if (tg.length) lines.push(`Evidence tags recorded: ${tg.join(' | ')}`);
   return lines.join('\n');

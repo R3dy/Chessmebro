@@ -768,16 +768,20 @@ async function startGame({ color, fen, strength }) {
   let started = false;
   try {
     S.streaming++;
+    let ready;
+    const readyP = new Promise((r) => { ready = r; });
     const p = streamEvents('/api/game/new', { humanColor, fen, trash, strength }, (ev) => {
       if (ctrl.signal.aborted) return;
       if (ev.type === 'game') { started = true; $('dlg-new').close(); }
+      if (ev.type === 'ready') { ready(); return; }
       handle(ev);
     }, { signal: ctrl.signal }).finally(() => {
       S.streaming--;
+      ready();
       if (S.resyncPending && !S.streaming && !ctrl.signal.aborted) { S.resyncPending = false; resync(); }
     });
-    // if Voss moves first, your reply is sent only after his opening work has finished
-    S.moveChain = p.catch(() => {});
+    // if Voss moves first, your reply is sent once his first move is done ('ready'); the intro may still be talking
+    S.moveChain = readyP;
     await p;
   } catch (e) {
     if (ctrl.signal.aborted) return;

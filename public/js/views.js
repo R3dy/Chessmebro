@@ -213,7 +213,7 @@ function positionTab(d) {
   return `
   <h4>Board facts before Voss's move ${esc(d.label)} (computed, fed to the LLM)</h4>${ul((d.featureSummary || []).map(esc))}
   <h4>What Voss threatens after the move (null-move probe)</h4>
-  ${d.threat ? `<p class="mono">${esc(d.threat.line)} <span class="note">(gain ${d.threat.gain} cp if ignored)</span></p>` : '<p class="note">pending / none</p>'}`;
+  ${d.threat?.check ? `<p>${esc(d.threat.sentence)}</p>` : d.threat ? `<p class="mono">${esc(d.threat.line)} <span class="note">(gain ${d.threat.gain} cp if ignored)</span></p>` : '<p class="note">pending / none</p>'}`;
 }
 
 function verifyTab(d, S) {

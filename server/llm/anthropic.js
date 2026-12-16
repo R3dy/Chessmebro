@@ -1,5 +1,6 @@
 // Anthropic Messages API provider (official SDK). Endpoint, key and model are configurable.
 import Anthropic from '@anthropic-ai/sdk';
+import { userBlocks } from './blocks.js';
 
 const FALLBACK_MODELS = /^claude-(opus-5|opus-5-5|sonnet-5-5|fable-5)/;
 let fallbackUnsupported = false;
@@ -8,7 +9,7 @@ function makeClient(cfg) {
   return new Anthropic({ apiKey: cfg.apiKey || undefined, baseURL: cfg.endpoint || undefined, maxRetries: 1, timeout: 120_000 });
 }
 
-export function buildParams(cfg, { system, prompt, schema, maxTokens, effort }) {
+export function buildParams(cfg, { system, prompt, cachePrefix, schema, maxTokens, effort }) {
   const output_config = {};
   if (effort && effort !== 'auto') output_config.effort = effort;
   if (schema) output_config.format = { type: 'json_schema', schema };
@@ -17,7 +18,8 @@ export function buildParams(cfg, { system, prompt, schema, maxTokens, effort }) 
     max_tokens: maxTokens || 4000,
     // static persona + task instructions first, so the prefix is cacheable across turns
     system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
-    messages: [{ role: 'user', content: prompt }],
+    // then the game log, cached up to its last block; the per-move part after it is new every turn
+    messages: [{ role: 'user', content: userBlocks(prompt, cachePrefix) || prompt }],
   };
   if (Object.keys(output_config).length) params.output_config = output_config;
   return params;

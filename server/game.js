@@ -5,7 +5,7 @@ import { engines, scoreCp, winChances } from './engine.js';
 import * as B from './chess/board.js';
 import { computeFeatures, summarizeFeatures } from './chess/features.js';
 import { factsBlock } from './chess/facts.js';
-import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens } from './chess/motifs.js';
+import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens, exchangeOnSquare } from './chess/motifs.js';
 import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
 import { llmJson, llmStream, llmPrepare, closeBeforeTopKeys } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
@@ -16,10 +16,10 @@ import { STATELESS } from './runtime.js';
 import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, bothSides } from './verify.js';
 import * as P from './prompts.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
-import { describeThreat, safetyCheck, moveFeedback } from './coach.js';
+import { describeThreat, describeCheck, safetyCheck, moveFeedback } from './coach.js';
 
 // Swappable in tests (a scripted, timed LLM stream); production always uses the real provider.
-export const deps = { llmJson, llmPrepare };
+export const deps = { llmJson, llmStream, llmPrepare };
 
 // Enough engine candidates for the human-like strength levels to have real alternatives.
 const CAND_MULTIPV = 5;
@@ -118,7 +118,7 @@ export class Game {
 
   // ---------------- speech ----------------
   // Streams a spoken line sentence by sentence; each sentence is fact-checked before it is emitted.
-  async speak({ kind, system, prompt, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null }) {
+  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null }) {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
@@ -138,7 +138,7 @@ export class Game {
     };
     let meta = null, error = null;
     try {
-      const r = await llmStream(role, { system, prompt, maxTokens: 1200, kind }, {
+      const r = await deps.llmStream(role, { system, prompt, cachePrefix, maxTokens: 1200, kind }, {
         signal: this.abort.signal, prepared,
         onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
       });
@@ -162,7 +162,9 @@ export class Game {
   }
 
   // ---------------- game start ----------------
-  async start(emit) {
+  // The intro streams on the new-game request but never holds up a move (Arbiter, 35ad6ba: a 7.2 s cold intro delayed
+  // the player's first move). onReady fires as soon as the player may move: at once, or after Voss's first move.
+  async start(emit, { onReady } = {}) {
     const profile = buildProfile();
     const prev = profile.games.filter((g) => g.gameId !== this.rec.id);
     const history = profileSummaryText(profile, this.rec.id);
@@ -175,8 +177,10 @@ export class Game {
       history,
     ].filter(Boolean).join('\n');
     const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(history), voss: this.rec.aiColor } });
-    if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit, { reactionP: intro }));
+    // Voss's first move and its commentary do not wait for the intro either; the intro's line opened first.
+    if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit));
     else this.startPonder();
+    onReady?.();
     await intro;
     this.save();
   }
@@ -251,7 +255,7 @@ export class Game {
 
       // 2) immediate spoken reaction (runs while the deliberation is prepared)
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
-        : this.speak({ kind: 'reaction', system: SYSTEM.react, prompt: this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
+        : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
@@ -320,7 +324,7 @@ export class Game {
       const gain = scoreCp(threat.lines[0].score) - playedCp; // human POV both
       humanThreat = { san: sans[0], sans, gain: Math.round(gain), line: formatLine(B.nullMoveFen(fenAfter), sans) };
     }
-    const aiThreatBefore = this.rec.aiThreats.find((t) => t.ply === m.ply - 1) || null;
+    const aiThreatBefore = this.rec.aiThreats.find((t) => t.ply === m.ply - 1 && !t.check) || null;
     const lastIntent = [...this.rec.decisions].reverse().find((d) => d.ply === m.ply - 1)?.intent || null;
     const prediction = matchPrediction(lastIntent, m.san);
     const humanFullmove = Number(m.label.match(/^(\d+)/)[1]);
@@ -358,7 +362,9 @@ export class Game {
     const desc = describeLine(fen, sans, 6);
     const before = B.parseFen(fen).board;
     const capSq = first.captured ? B.idx(first.to) : -1;
-    const capturedWasHanging = capSq >= 0 ? B.hangingPieces(before, B.other(first.color)).some((h) => h.square === first.to) || desc.materialSwing > 0 : false;
+    // Hung means the capture itself wins material: statically en prise, or the line's exchange on that square nets
+    // something (a pinned defender, say). A trade that loses material only later in the line is not a hung piece.
+    const capturedWasHanging = capSq >= 0 ? B.hangingPieces(before, B.other(first.color)).some((h) => h.square === first.to) || exchangeOnSquare(fen, sans) > 0 : false;
     return { san: sans[0], uci: first.uci, to: first.to, sans, line: desc.text, notes: desc.notes, motifs: first.tags,
       capturedValue: first.captured ? B.VALUES[first.captured] : 0, capturedName: first.captured ? B.NAMES[first.captured] : null,
       captureSquare: first.captured ? first.to : null, capturedWasHanging, materialSwing: desc.materialSwing };
@@ -390,16 +396,19 @@ export class Game {
     const dec = r.decisions.find((d) => d.ply === ply);
     const pc = dec?.intent?.predictionCheck;
     const baseCp = pc ? -pc.bestCp : dec ? dec.evalCp : null;
-    const threat = r.aiThreats.find((t) => t.ply === ply) || null;
+    const threat = r.aiThreats.find((t) => t.ply === ply && !t.check) || null;
     return safetyCheck({ fen: this.fen, from, to, promotion, baseCp, threat });
   }
 
+  // Returns { prompt, cachePrefix }: the game log (stable, cacheable) first, then this move's part.
   reactionPrompt(a) {
     const r = this.rec;
-    return [
-      '## SITUATION',
-      `You are ${P.C[r.aiColor]}. Your opponent (${P.C[r.humanColor]}) just played ${a.label}. Moves so far: ${P.movesText(r)}`,
+    const log = P.gameLogBlocks(r, a.ply - 1);
+    const turn = [
+      '## NOW',
+      `Your opponent just played ${a.label}.`,
       P.trashLine(r.trash),
+      P.recentOpeners(r),
       `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}.`,
       '## VERIFIED FACTS ABOUT THEIR MOVE',
       P.humanMoveBlock(a),
@@ -409,9 +418,8 @@ export class Game {
       P.predictionText([...r.decisions].reverse().find((d) => d.ply === a.ply - 1)?.intent, a.prediction),
       '## RECORDED TENDENCIES (previous games / earlier this game)',
       P.tendencyText(a.tendency),
-      '## WHAT YOU SAID RECENTLY (do not repeat yourself)',
-      P.recentLines(r),
-    ].join('\n');
+    ].filter(Boolean).join('\n');
+    return { prompt: log.join('') + turn, cachePrefix: log };
   }
 
   // ---------------- AI move ----------------
@@ -473,12 +481,13 @@ ${prior}`;
     const profile = buildProfile();
     const lastIntent = prevAi?.intent || null;
     const sig = humanAnalysis?.significance || { level: r.moves.length === 0 ? 'brief' : 'normal', why: ['your move'] };
-    const prompt = [
-      '## GAME',
-      `You play ${P.C[r.aiColor]}; your opponent plays ${P.C[r.humanColor]}. You are to move (move ${new Chess(fen).moveNumber()}). Phase: ${feats.phase}.`,
-      r.customStart ? `The game started from a custom position: ${r.startFen}` : null,
-      `Moves so far: ${P.movesText(r)}`,
+    // The game log is the stable, cacheable part; their last move (if any) and everything about this turn follow it.
+    const log = P.gameLogBlocks(r, humanAnalysis ? r.moves.length - 1 : r.moves.length);
+    const prompt = log.join('') + [
+      '## NOW',
+      `You are to move (move ${new Chess(fen).moveNumber()}). Phase: ${feats.phase}.`,
       P.trashLine(r.trash),
+      P.recentOpeners(r),
       `Commentary significance for this move: ${sig.level} (${(sig.why || []).join(', ') || 'routine'}). Length: ${P.lengthGuide(sig.level)}. Even when the reaction was silent you may say something short if your own move is notable.`,
       humanAnalysis && sig.level !== 'silent'
         ? 'A separate spoken reaction to their move is being delivered right now. Your commentary is only about your own move and plan.'
@@ -497,8 +506,6 @@ ${prior}`;
       P.candidatesText(seen),
       decided ? `Only one candidate is playable this turn, so your move is ${decided.san}: it is already on the board. chosen_move must be ${decided.san}.` : null,
       humanAnalysis ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
-      '## WHAT YOU SAID RECENTLY (do not repeat)',
-      P.recentLines(r),
       'Return the JSON decision record. Objective ids: reuse existing ids exactly; use "new" for a new objective.',
     ].filter(Boolean).join('\n');
 
@@ -624,7 +631,7 @@ ${prior}`;
     };
     if (decided) { early = decided; playMove(decided, 'engine'); }
     try {
-      out = await deps.llmJson('deep', { system: this.deliberationSystem(), prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
+      out = await deps.llmJson('deep', { system: this.deliberationSystem(), prompt, cachePrefix: log, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
     } catch (e) { err = e.message; out = e.meta ? { data: null, meta: e.meta } : null; }
     if (this.abort.signal.aborted) return null;
     lat.deliberationMs = Date.now() - tl;
@@ -695,13 +702,7 @@ ${prior}`;
     const read = { threat: null, fear: null };
     const current = () => !this.abort.signal.aborted && r.moves.length === m.ply;
     const nf = B.nullMoveFen(fen);
-    read.threatP = !nf ? Promise.resolve(null) : engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 }).then((t) => {
-      if (!t?.lines[0] || !current()) return null;
-      const sans = uciLineToSan(nf, t.lines[0].pv, 4);
-      const gain = scoreCp(t.lines[0].score) - pick.cp;
-      const coach = describeThreat(nf, t.lines[0], gain);
-      const threat = { ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans),
-        real: !!coach?.real, mate: coach?.mate ?? null, sentence: coach?.sentence || null };
+    const record = (threat) => {
       r.aiThreats.push(threat);
       read.threat = threat;
       const d = getDecision();
@@ -710,6 +711,16 @@ ${prior}`;
       lat.threatMs = Date.now() - t0;
       emit({ type: 'threat', ply: m.ply, threat });
       return threat;
+    };
+    // In check there is no free move to probe; the check itself is what he threatens.
+    read.threatP = !nf ? Promise.resolve(describeCheck(fen, m)).then((t) => (t && current() ? record(t) : null)) : engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 }).then((t) => {
+      if (!t?.lines[0] || !current()) return null;
+      const sans = uciLineToSan(nf, t.lines[0].pv, 4);
+      const gain = scoreCp(t.lines[0].score) - pick.cp;
+      const coach = describeThreat(nf, t.lines[0], gain);
+      const threat = { ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans),
+        real: !!coach?.real, mate: coach?.mate ?? null, sentence: coach?.sentence || null };
+      return record(threat);
     }).catch((e) => { console.warn('[threat probe]', e.message); return null; });
     // Locally the main engine is idle while the LLM writes, so the two probes run side by side. Serverless has one
     // vCPU, so both queue on the helper.

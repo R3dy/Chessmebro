@@ -105,7 +105,12 @@ app.post('/api/game/new', (req, res) => {
   } catch (e) { return res.status(400).json({ error: `Invalid position: ${e.message}` }); }
   stream(res, async (emit) => {
     emit({ type: 'game', state: g.publicState() });
-    await g.start(emit);
+    // 'ready': the player may move now; the intro may still be streaming. Stateless: send the record first, so the
+    // browser's copy holds Voss's first move before it posts the player's.
+    await g.start(emit, { onReady: () => {
+      if (STATELESS) emit({ type: 'sync', game: g.rec });
+      emit({ type: 'ready' });
+    } });
   });
 });
 

@@ -139,6 +139,22 @@ export function formatLine(fen, sans) {
 
 export function moveLabel(fen, san) { return formatLine(fen, [san]); }
 
+// Material the side to move nets from the run of consecutive captures on the first move's square, as the line
+// plays it (e.g. Rxd1+ Bxd1 nets 0: a trade, not a hung rook). Material won later in the line is not counted.
+export function exchangeOnSquare(fen, sans) {
+  const chess = new Chess(fen);
+  const side = chess.turn();
+  let sq = null, net = 0;
+  for (const s of sans) {
+    let m;
+    try { m = chess.move(s); } catch { break; }
+    if (!m.captured || (sq && m.to !== sq)) break;
+    sq ||= m.to;
+    net += (m.color === side ? 1 : -1) * VALUES[m.captured];
+  }
+  return net;
+}
+
 // Walk a line, collecting notable motifs and the net material swing.
 export function describeLine(fen, sans, maxPlies = 8) {
   const chess = new Chess(fen);

@@ -41,6 +41,19 @@ export function describeThreat(nf, line, gain) {
 
 // Engine check of a move the player is considering. `baseCp` is the evaluation before the move, from Voss's side.
 // Warns only when the engine confirms a real drop (no warnings for small inaccuracies).
+// When Voss's move gives check there is no null-move probe (the player cannot pass). The threat record is then the
+// check itself: which piece(s) give it, from the board. ply/san/uci are the checking move. `check: true` marks it, so
+// it is never read as a threat the player could parry or miss on the next move.
+export function describeCheck(fen, m) {
+  const pos = B.parseFen(fen);
+  const k = B.kingSquare(pos.board, pos.turn);
+  const by = k >= 0 ? B.attackersOf(pos.board, k, B.other(pos.turn)) : [];
+  if (!by.length) return null;
+  const who = by.map((i) => `the ${B.NAMES[pos.board[i].t]} on ${B.sqName(i)}`).join(' and ');
+  const sentence = `${by.length > 1 ? 'Double check' : 'Check'} from ${who}. Every legal move must deal with it${by.length > 1 ? ': only a king move does' : ''}.`;
+  return { ply: m.ply, check: true, san: m.san, uci: m.uci, to: m.uci.slice(2, 4), gain: 0, line: `${m.label} gives check`, real: true, mate: null, sentence };
+}
+
 export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) {
   const chess = new Chess(fen);
   // An only move cannot be avoided, so a warning would teach nothing.

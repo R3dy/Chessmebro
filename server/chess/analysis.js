@@ -81,6 +81,9 @@ export function tagHumanMove(ctx) {
     addTag(negative, 'walked_into_tactic', `${label} allowed ${aiReply.san} (${replyMotifs.join(', ')})`);
   } else if (cpLoss >= 90 && aiReply?.capturedValue === 1 && aiReply.capturedWasHanging) {
     addTag(negative, 'dropped_pawn', `${label} dropped the pawn on ${aiReply.captureSquare} to ${aiReply.san}`);
+  } else if (cpLoss >= 150 && aiReply?.capturedValue >= 3 && aiReply.materialSwing > 0) {
+    // the capture is a fair trade; the material is lost later in the line
+    addTag(negative, 'walked_into_tactic', `${label} allowed ${aiReply.san}, which wins material a few moves later (${aiReply.line})`);
   } else if (cpLoss >= 150 && isForcing) {
     addTag(negative, 'calculation_error', `${label} started a forcing sequence that loses (${cls.cpLoss} cp worse than ${bestSan})`);
   }
@@ -88,7 +91,8 @@ export function tagHumanMove(ctx) {
   if (aiThreatBefore && aiThreatBefore.gain >= 150) {
     const sameIdea = aiReply && (aiReply.uci === aiThreatBefore.uci || aiReply.to === aiThreatBefore.to);
     if (cpLoss >= 100 && sameIdea) addTag(negative, 'missed_threat', `Before ${label}, I was threatening ${aiThreatBefore.san}; it still works afterwards`);
-    else if (cpLoss < 50) addTag(tags, 'parried_threat', `${label} dealt with my threat of ${aiThreatBefore.san}`);
+    // Not parried when the threat is still the best reply (28.a4 in a lost position kept a5+ on; issue #25)
+    else if (cpLoss < 50 && !sameIdea) addTag(tags, 'parried_threat', `${label} dealt with my threat of ${aiThreatBefore.san}`);
   }
   // missed opportunity
   if (!ctx.isBest && bestIsForcing && bestCp - playedCp >= 200 && bestCp >= 150) {
