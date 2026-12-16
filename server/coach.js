@@ -4,12 +4,14 @@
 //  - the safety check: does the move the player is about to make hang something or ignore his threat
 //  - move feedback: one sentence on the move just played, in those same terms
 import { Chess } from 'chess.js';
-import { engines, scoreCp, winChances } from './engine.js';
+import { engines, scoreCp, winChances, MATE_CP } from './engine.js';
 import * as B from './chess/board.js';
 import { analyzeMove, uciLineToSan, describeLine } from './chess/motifs.js';
 
 // A free move is a real threat when it gains Voss at least this much (or mates).
 export const THREAT_CP = 100;
+// A centipawn value from scoreCp() that encodes a forced mate for the side it is measured from.
+const isForcedMateCp = (cp) => cp >= MATE_CP - 1000;
 const MISTAKE = new Set(['mistake', 'blunder']);
 const amount = (n) => (n >= 5 ? 'a lot of material' : n >= 3 ? 'a piece' : n === 2 ? 'two pawns' : 'a pawn');
 const sq = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4) });
@@ -41,6 +43,8 @@ export function describeThreat(nf, line, gain) {
 // Warns only when the engine confirms a real drop (no warnings for small inaccuracies).
 export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) {
   const chess = new Chess(fen);
+  // An only move cannot be avoided, so a warning would teach nothing.
+  if (chess.moves().length <= 1) return { warn: false, onlyMove: true };
   const piece = chess.get(from);
   let mv;
   try {
@@ -54,6 +58,9 @@ export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) 
     if (!before?.lines?.[0]) return { warn: false };
     baseCp = -scoreCp(before.lines[0].score);
   }
+  // Voss already has a forced mate: no move holds, so every move would "allow mate". Stay quiet
+  // rather than call the best move a blunder (the threat line already says mate is coming).
+  if (isForcedMateCp(baseCp)) return { warn: false, alreadyLost: true };
   const res = await engines.helper.analyze(fenAfter, { multipv: 1, movetime: 300 });
   const line = res?.lines?.[0];
   if (!line?.pv?.length) return { warn: false };
