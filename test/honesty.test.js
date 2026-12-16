@@ -107,10 +107,12 @@ import { callbackFacts, callbacksText } from '../server/callbacks.js';
 import { lineContext } from '../server/saved-lines.js';
 import { tendencyText } from '../server/prompts.js';
 
-const G = JSON.parse(fs.readFileSync(new URL('./fixtures/stateless-8586496-games.json', import.meta.url), 'utf8')).games;
+const gamesOf = (run) => JSON.parse(fs.readFileSync(new URL(`./fixtures/stateless-${run}-games.json`, import.meta.url), 'utf8')).games;
+const G = gamesOf('8586496');
+const G2 = gamesOf('59f3e54');
 // game gi (1-4) as the current game; kind intro / reaction (at a player's move) / review
-function cbCtx(gi, kind, ply = 0) {
-  const cur = G[gi - 1], earlier = G.slice(0, gi - 1);
+function cbCtx(gi, kind, ply = 0, games = G) {
+  const cur = games[gi - 1], earlier = games.slice(0, gi - 1);
   const hm = cur.humanMoves.find((h) => h.ply === ply);
   const facts = callbackFacts(earlier, cur, kind === 'intro' ? { ply: 0 } : kind === 'reaction' ? { ply, tags: hm.tags, san: hm.san } : {});
   const after = (h) => { const c = new Chess(h.fenBefore); c.move(h.san); return c.fen(); };
@@ -148,6 +150,32 @@ test(`callbacks to earlier games: which game, how many times, what was on the bo
   const wrong = [];
   for (const [gi, kind, ply, s, truth, why] of CALLBACKS) {
     const v = verifyText(s, cbCtx(gi, kind, ply));
+    if (v.ok !== truth) wrong.push(`  G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why}) bad=${JSON.stringify(v.bad)}`);
+  }
+  assert.ok(!wrong.length, wrong.join('\n'));
+});
+
+// The 4-game run on this branch's first cut (59f3e54): 9 callbacks shown, 1 false (the bishop count), and 2 true lines
+// withheld (a count of one move, and a sentence that opens by naming this game).
+const RUN2 = [
+  [3, 'reaction', 25, "That's the sixth time across our three games something of yours has landed undefended where I can take it, and four of those were bishops, so here's your pre-flight check: before a bishop moves, look at its new square and ask what of mine already hits it.", false, 'five of the six were bishops (6.Bh6, 14.Bf5, 6.Ba6, 6.Ba6, 13.Bf4; 12.Nd5 a knight)'],
+  [3, 'reaction', 25, "That's the sixth time across our three games something of yours has landed undefended where I can take it, and five of those were bishops.", true, 'five bishops'],
+  [3, 'reaction', 23, "That's the fifth time in our three games something of yours has landed where I can just take it, so before you let go, count attackers against defenders.", true, 'hung_piece: 2 + 1 + 6.Ba6 + 12.Nd5'],
+  [3, 'review', 60, 'Three games, and 6.Ba6 has now handed me a bishop twice, so maybe we retire that square from your vocabulary.', true, '6.Ba6 in game 2 and game 3, taken both times'],
+  [3, 'review', 60, 'Three games, and 6.Ba6 has now handed me a bishop three times.', false, 'twice'],
+  [4, 'intro', 0, "Game four, and I'm still thinking about 6.Ba6, which you played in game 2 and again last game, and both times I took it home with me.", true, '"Game four" is this game; 6.Ba6 was in games 2 and 3'],
+  [4, 'intro', 0, 'Game four, and in game 1 you played 6.Ba6.', false, '6.Ba6 was not played in game 1'],
+  [2, 'intro', 0, "Last game you parked a bishop en prise twice, 6.Bh6 and 14.Bf5, and I let both slide, which I'm still annoyed about.", true, 'both in game 1, neither taken'],
+  [2, 'reaction', 11, "That's the third time in two games, after 6.Bh6 and 14.Bf5 last game, and I promised you I wasn't letting the next one slide.", true, 'third, in two games'],
+  [3, 'intro', 0, "Game three, and here's what's on my mind: last game you put a bishop on a6 with 6.Ba6 and I said thank you with 6...Qxa6.", true, 'game 2, taken with 6...Qxa6'],
+  [3, 'intro', 0, "Game three, and here's what's on my mind: last game you put a bishop on a6 with 6.Ba6 and I said thank you with 6...bxa6.", false, 'it was 6...Qxa6'],
+  [4, 'reaction', 13, "That's the fourth time in our games a slow, aimless move has let me off the hook, and three games ago it was a rook drifting to b1 too with 20.Rcb1.", true, 'positional x4; 20.Rcb1 in game 1'],
+  [4, 'reaction', 13, "That's the fourth time in our games a slow, aimless move has let me off the hook, and two games ago it was a rook drifting to b1 too with 20.Rcb1.", false, '20.Rcb1 was three games ago'],
+];
+test(`callbacks from the 4-game run on 59f3e54 (${RUN2.length} lines)`, () => {
+  const wrong = [];
+  for (const [gi, kind, ply, s, truth, why] of RUN2) {
+    const v = verifyText(s, cbCtx(gi, kind, ply, G2));
     if (v.ok !== truth) wrong.push(`  G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why}) bad=${JSON.stringify(v.bad)}`);
   }
   assert.ok(!wrong.length, wrong.join('\n'));

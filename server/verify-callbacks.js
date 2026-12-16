@@ -46,9 +46,14 @@ function resolveRef(text, facts, sentence) {
     // "13.Bc5 last game, 6.Ba6 the game before": the one before last; alone it may also mean the game before this one
     return { games: games.filter((g) => g.ago === 2 || (!/\b(?:last|previous|prior)\s+(?:game|time)\b/i.test(sentence) && g.ago === 1)) };
   }
+  // "last time" may also mean earlier in this game
+  if (/\blast\s+time\b/.test(t)) return { current: true, games: games.filter((g) => g.ago === 1) };
   if (/\b(?:last|previous|prior)\s+(?:game|time|round|match|outing)/.test(t)) return { games: games.filter((g) => g.ago === 1) };
-  if ((m = t.match(new RegExp(`game\\s+(${NW})`)))) return { games: byNum(numOf(m[1])), num: numOf(m[1]) };
-  if ((m = t.match(new RegExp(`(${OW})\\s+game`)))) return { games: byNum(numOf(m[1])), num: numOf(m[1]) };
+  // "Game four, and ...": the number of this game names this game
+  if ((m = t.match(new RegExp(`game\\s+(${NW})`))) || (m = t.match(new RegExp(`(${OW})\\s+game`)))) {
+    const n = numOf(m[1]);
+    return n === facts.current?.num ? { current: true, games: [] } : { games: byNum(n), num: n };
+  }
   return null;
 }
 
@@ -71,7 +76,8 @@ function attribute(text, facts, history) {
     if (after) { after.used = true; tk.ref = after; return; }
     // before it: "in game 2 you parked one on b5 with 6.Bb5", "game two's 6.Bb5"
     const from = toks[i - 1]?.end ?? 0;
-    const before = refs.filter((r) => !r.used && r.start >= from && r.end <= tk.start).at(-1);
+    // (same clause: in "Game four, and I'm still thinking about 6.Ba6" the game named is not the move's)
+    const before = refs.filter((r) => !r.used && r.start >= from && r.end <= tk.start && !/[,;:—–]/.test(text.slice(r.end, tk.start))).at(-1);
     if (before) { before.used = true; tk.ref = before; }
   });
   // "game two's 6.Bb5 and 13.Bc5": a move joined to the one before it by "and" or a comma shares its game; and
@@ -132,6 +138,8 @@ function countClaims(text) {
   }
   for (const m of text.matchAll(/\b(?:every|each)\s+(?:single\s+)?game\b|\bboth\s+games\b/gi)) push(m, { every: true });
   for (const m of text.matchAll(new RegExp(`\\ball\\s+(${NW})\\s+(?:of\\s+(?:our|your|the)\\s+)?games\\b`, 'gi'))) push(m, { every: true, games: numOf(m[1]) });
+  // "four of those were bishops": how many of the instances were of one piece
+  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+of\\s+(?:those|them|these|which|the\\s+\\w+)\\s+(?:were|was|are|have\\s+been)?\\s*(${PIECES})s?\\b`, 'gi'))) push(m, { n: numOf(m[1]), noun: m[2] });
   // "the third time", "a third bishop"
   for (const m of text.matchAll(new RegExp(`\\b(${OW})\\s+time\\b`, 'gi'))) if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]) });
   for (const m of text.matchAll(new RegExp(`\\ba\\s+(${OW})\\s+(${PIECES})\\b`, 'gi'))) if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]), noun: m[2] });
@@ -162,7 +170,11 @@ function countChecks(text, toks, facts, live) {
   if (!tags.length) tags = [...new Set(KEYWORDS.filter(([re]) => re.test(text)).flatMap(([, t]) => t))];
   let habits = facts.habits.filter((h) => tags.includes(h.tag));
   if (!habits.length && !tags.length) habits = live.length ? facts.habits.filter((h) => live.includes(h.tag)) : facts.habits;
-  const beforeWord = /\b(?:before|already|previously|prior)\b/i.test(text);
+  // "twice before" / "already twice": a count of the instances before the move being reacted to
+  const beforeNear = (c) => /^\W*(?:[\w']+\s+){0,2}?(?:before|previously)\b/i.test(text.slice(c.span[1]))
+    || /\b(?:already|previously)\s+(?:[\w']+\s+){0,2}$/i.test(text.slice(0, c.span[0]));
+  // "6.Ba6 has now handed me a bishop twice": how often that very move was played with the habit
+  const sameMove = (n) => toks.some((t) => facts.habits.some((h) => h.instances.filter((x) => norm(x.label) === t.key).length === n));
   const out = [];
   for (const c of claims) {
     const piece = c.noun && !/^(?:piece|pieces|times|blunders|mistakes|hanging)/i.test(c.noun) ? c.noun.toLowerCase().replace(/s$/, '').replace(/^minor piece$/, '') : null;
@@ -175,10 +187,11 @@ function countChecks(text, toks, facts, live) {
         const all = facts.games.length + (liveOne || inst.some((x) => x.ago === 0) ? 1 : 0);
         return games >= 2 && games === all && (c.games == null || c.games === all);
       }
-      const nOk = c.n === total || (liveOne && beforeWord && c.n === total - 1);
+      const nOk = c.n === total || (liveOne && beforeNear(c) && c.n === total - 1);
       return nOk && (c.games == null || c.games === games);
     });
-    out.push({ token: c.token, ok, via: ok ? 'count from the earlier games' : null, span: c.span, kind: 'count' });
+    const okMove = !ok && !piece && !c.every && c.games == null && sameMove(c.n);
+    out.push({ token: c.token, ok: ok || okMove, via: ok ? 'count from the earlier games' : okMove ? 'count of the move named, from the earlier games' : null, span: c.span, kind: 'count' });
   }
   return out;
 }

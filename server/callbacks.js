@@ -85,7 +85,12 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     const head = h.live
       ? `- ${h.label}: this move is the ${ordinal(n)} time (${timesWord(n)} in ${h.games} game${h.games === 1 ? '' : 's'}, counting this one; ${timesWord(n - 1)} before it).`
       : `- ${h.label}: ${timesWord(n)} so far, in ${h.games} game${h.games === 1 ? '' : 's'}${h.earlierGames === facts.games.length && facts.games.length >= 2 ? ` (every one of the ${facts.games.length} earlier games)` : ''}.`;
-    out.push(head);
+    // by piece, so "four of those were bishops" comes from the record
+    const byPiece = {};
+    for (const x of h.instances) byPiece[x.piece] = (byPiece[x.piece] || 0) + 1;
+    if (h.live && facts.livePiece) byPiece[facts.livePiece] = (byPiece[facts.livePiece] || 0) + 1;
+    const split = Object.entries(byPiece).sort((a, b) => b[1] - a[1]).map(([p, k]) => `${k} ${p}${k === 1 ? '' : 's'}`).join(', ');
+    out.push(`${head} By piece${h.live ? ', counting this one' : ''}: ${split}.`);
     const inst = [...h.instances].sort((a, b) => a.ago - b.ago || b.ply - a.ply);
     for (const x of inst.slice(0, perHabit)) {
       out.push(`    ${x.ago === 0 ? 'earlier this game' : `${agoWords(x.ago)} (game ${x.num})`}: ${x.label}${x.detail ? ` — ${x.detail}` : ''} [a ${x.piece} move]`);
