@@ -1,12 +1,13 @@
 // Checks every chess claim on public/landing/ with the repo's Stockfish (server/engine.js) and the app's own
 // coaching code (server/coach.js describeThreat / safetyCheck, game.js strongestReply, verify.js verifyText).
 // Run: node playtest/landing-check.mjs   (prints one line per claim; exits 1 if any claim fails)
-// OUTPLAYED_STATELESS=1 runs it with Vercel's engine (lite network, single thread, shorter probes). The page's replay
-// is the full network's result; the lite run shows where the live site can word the Read differently.
+// OUTPLAYED_STATELESS=1 runs it with Vercel's engine (lite network, single thread, shorter probes): the live site's
+// Read and safety check must say what the page says in every run. playtest/engine-agreement.mjs measures the same
+// agreement over many more positions.
 import { Chess } from 'chess.js';
 import { engines, scoreCp, fmtScore } from '../server/engine.js';
 import { STATELESS } from '../server/runtime.js';
-import { describeThreat, safetyCheck, moveFeedback } from '../server/coach.js';
+import { probeThreat, safetyCheck, moveFeedback } from '../server/coach.js';
 import { strongestReply, Game } from '../server/game.js';
 import { classifyMove } from '../server/chess/analysis.js';
 import { verifyText } from '../server/verify.js';
@@ -19,23 +20,32 @@ const results = [];
 const check = (claim, ok, detail) => { results.push({ claim, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${claim}\n      ${detail}`); };
 const DEEP = 3000;
 
-// The Read after each Voss move, computed the way the app does it (game.js startRead): a null-move probe for the
-// threat (helper engine, 500 ms locally) and a multipv-3 search for the player's strongest reply (what he fears).
+// The Read after each Voss move, computed the way the app does it (game.js startRead, coach.js probeThreat): the
+// null-move probe for the threat, confirmed against the Read's own multipv-3 search of the position, and that search's
+// strongest reply for what he fears. The baseline is Voss's evaluation of his move (here a deep search). The probe runs
+// RUNS times: a short search can differ from run to run, so every claim about the Read reports how many runs hold it.
+const RUNS = 5;
 async function read(plies) {
   const fen = fenAfter(LINE.slice(0, plies));
   const deep = await engines.main.analyze(fen, { multipv: 3, movetime: DEEP });
   const pickCp = -scoreCp(deep.lines[0].score); // Voss's side
-  const nf = B.nullMoveFen(fen);
-  const t = await engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 });
-  const gain = scoreCp(t.lines[0].score) - pickCp;
-  const threat = describeThreat(nf, t.lines[0], gain);
+  const threats = [];
+  for (let i = 0; i < RUNS; i++) {
+    let topP = null;
+    const p = probeThreat({ fen, baseCp: pickCp, top: () => topP });
+    topP = (STATELESS ? engines.helper : engines.main).analyze(fen, { multipv: 3, movetime: STATELESS ? 250 : 400 });
+    threats.push(await p);
+    await topP;
+  }
   const fear = strongestReply(fen, deep);
   const top = deep.lines.map((l) => `${uciLineToSan(fen, l.pv, 1)[0]} ${fmtScore(l.score, -1)}`).join(', ');
-  return { fen, threat, fear, top, deep };
+  return { fen, threat: threats[0], threats, fear, top, deep };
 }
+const runs = (threats, ok) => threats.filter(ok).length;
+const said = (threats) => JSON.stringify([...new Set(threats.map((t) => `${t.sentence} (gain ${t.gain})`))]);
 
 const r3 = await read(5);  // after 3.Bc4
-check('After 3.Bc4 the Read says "No direct threat"', !r3.threat.real, `threat probe: ${r3.threat.sentence} (probe move ${r3.threat.san}, gain ${r3.threat.gain ?? ''})`);
+check(`After 3.Bc4 the Read says "No direct threat": ${runs(r3.threats, (t) => !t.real)}/${RUNS} runs`, runs(r3.threats, (t) => !t.real) === RUNS, `threat probe: ${said(r3.threats)}`);
 // Nf6 and Bc5 are a near tie here, so the app's short search can show either one: check that both are within 0.1
 // pawn of each other and of the engine's best (the page shows Nf6, the move the player then plays).
 {
@@ -46,7 +56,10 @@ check('After 3.Bc4 the Read says "No direct threat"', !r3.threat.real, `threat p
 }
 
 const r4 = await read(7);  // after 4.Ng5
-check('After 4.Ng5 the Read says "He threatens Nxf7, winning your pawn on f7."', r4.threat.real && r4.threat.sentence === 'He threatens Nxf7, winning your pawn on f7.', `threat probe: ${r4.threat.sentence}`);
+{
+  const n = runs(r4.threats, (t) => t.real && t.sentence === 'He threatens Nxf7, winning your pawn on f7.');
+  check(`After 4.Ng5 the Read says "He threatens Nxf7, winning your pawn on f7.": ${n}/${RUNS} runs`, n === RUNS, `threat probe: ${said(r4.threats)}`);
+}
 check('After 4.Ng5 he fears d5', r4.fear.move === 'd5', `engine top 3 (White's view): ${r4.top}`);
 const nxf7 = new Chess(B.nullMoveFen(r4.fen)); nxf7.move('Nxf7');
 const hits = new Chess(B.nullMoveFen(nxf7.fen())).moves({ verbose: true }).filter((m) => m.from === 'f7' && m.captured).map((m) => m.to);
@@ -62,10 +75,11 @@ check('Nxf7 would attack the queen on d8 and the rook on h8', hits.includes('d8'
 // search's. Run it five times, since the app's search after the move is short (300 ms).
 const scs = [];
 for (let i = 0; i < 5; i++) scs.push(await safetyCheck({ fen: r4.fen, from: 'f6', to: 'e4', baseCp: -scoreCp(r4.deep.lines[0].score), threat: { real: true, uci: 'g5f7' } }));
-// The search after the move is short, so on Vercel's lite engine it can miss now and then: require 4 of 5.
+// The search after the move is short, so a quiet verdict near the line is searched again (coach.js safetyCheck): require
+// every run to warn.
 const hitsOk = scs.filter((x) => x.warn && x.reply?.san === 'Bxf7+' && ['Careful: this leaves your pawn on f7 hanging.', 'Careful: this gives him a strong answer.'].includes(x.sentence)).length;
 // The wording depends on the 300 ms line the app reads: either sentence can appear, both name the same answer.
-check(`Safety check on 4...Nxe4 warns ("Careful: this leaves your pawn on f7 hanging." on the page), his answer Bxf7+: ${hitsOk}/5 runs`, hitsOk >= 4,
+check(`Safety check on 4...Nxe4 warns ("Careful: this leaves your pawn on f7 hanging." on the page), his answer Bxf7+: ${hitsOk}/5 runs`, hitsOk === 5,
   `safetyCheck x5: ${JSON.stringify(scs.map((x) => (x.warn ? `${x.sentence} / ${x.reply?.san}` : 'no warning')))}`);
 const afterNxe4 = fenAfter([...LINE.slice(0, 7), 'Nxe4']);
 const n = await engines.main.analyze(afterNxe4, { multipv: 2, movetime: DEEP });
@@ -76,7 +90,10 @@ check('After 5.Bxf7+ Ke7 is Black\'s only legal move', afterBxf7.moves().join() 
 
 // 4...d5: the move he fears; feedback
 const r5 = await read(9);  // after 5.exd5
-check('After 5.exd5 the threat is dxc6, winning the knight', r5.threat.real && r5.threat.san === 'dxc6', `threat probe: ${r5.threat.sentence}`);
+{
+  const n = runs(r5.threats, (t) => t.real && t.san === 'dxc6');
+  check(`After 5.exd5 the threat is dxc6, winning the knight: ${n}/${RUNS} runs`, n === RUNS, `threat probe: ${said(r5.threats)}`);
+}
 check('After 5.exd5 he fears Na5', r5.fear.move === 'Na5', `engine top 3 (White's view): ${r5.top}`);
 const na5 = new Chess(fenAfter(LINE)); 
 check('After 5...Na5 the knight attacks the bishop on c4', na5.moves({ verbose: true, square: 'a5' }).length >= 0 && new Chess(B.nullMoveFen(na5.fen())).moves({ verbose: true, square: 'a5' }).some((m) => m.to === 'c4' && m.captured === 'b'),

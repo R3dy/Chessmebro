@@ -18,7 +18,7 @@ import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
 import { reverifyRecord, reviewEngine, VERIFIER_STAMP } from './saved-lines.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
-import { describeThreat, describeCheck, safetyCheck, moveFeedback } from './coach.js';
+import { describeCheck, probeThreat, safetyCheck, moveFeedback } from './coach.js';
 
 // Swappable in tests (a scripted, timed LLM stream); production always uses the real provider.
 export const deps = { llmJson, llmStream, llmPrepare };
@@ -758,14 +758,9 @@ ${prior}`;
       return threat;
     };
     // In check there is no free move to probe; the check itself is what he threatens.
-    read.threatP = !nf ? Promise.resolve(describeCheck(fen, m)).then((t) => (t && current() ? record(t) : null)) : engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 }).then((t) => {
-      if (!t?.lines[0] || !current()) return null;
-      const sans = uciLineToSan(nf, t.lines[0].pv, 4);
-      const gain = scoreCp(t.lines[0].score) - pick.cp;
-      const coach = describeThreat(nf, t.lines[0], gain);
-      const threat = { ply: m.ply, san: sans[0], uci: t.lines[0].pv[0], to: t.lines[0].pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans),
-        real: !!coach?.real, mate: coach?.mate ?? null, sentence: coach?.sentence || null };
-      return record(threat);
+    read.threatP = !nf ? Promise.resolve(describeCheck(fen, m)).then((t) => (t && current() ? record(t) : null)) : probeThreat({ fen, baseCp: pick.cp, top: () => read.topP }).then((t) => {
+      if (!t || !current()) return null;
+      return record({ ply: m.ply, ...t });
     }).catch((e) => { console.warn('[threat probe]', e.message); return null; });
     // Locally the main engine is idle while the LLM writes, so the two probes run side by side. Serverless has one
     // vCPU, so both queue on the helper.
