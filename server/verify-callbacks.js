@@ -6,6 +6,7 @@
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
+import { Chess } from 'chess.js';
 import { SAN_RE } from './chess/motifs.js';
 import { boardOf } from './verify-board.js';
 
@@ -159,14 +160,12 @@ function countClaims(text) {
   return out;
 }
 
-function countChecks(text, toks, facts, live) {
-  const claims = countClaims(text);
-  if (!claims.length) return [];
-  // only sentences about earlier games: a move or a game named from one, or "games"
-  const earlierRef = toks.some((t) => t.game || (t.where && !t.where.current)) || /\bgames\b/i.test(text)
-    || [...text.matchAll(REF_RE)].some((m) => !/\b(?:this|today|tonight)/i.test(m[0]));
-  if (!earlierRef) return [];
-  // the habit the sentence counts: the tags its cited moves share, else its words, else the move being reacted to
+// only sentences about earlier games: a move or a game named from one, or "games"
+const aboutEarlier = (text, toks) => toks.some((t) => t.game || (t.where && !t.where.current)) || /\bgames\b/i.test(text)
+  || [...text.matchAll(REF_RE)].some((m) => !/\b(?:this|today|tonight)/i.test(m[0]));
+
+// the habits a sentence speaks of: the tags its cited moves share, else its words, else the move being reacted to
+function habitsFor(text, toks, facts, live) {
   const tagsOf = (t) => {
     if (t.game) return t.game.moves.get(t.key)?.tags || [];
     if (t.inCurrent) return facts.habits.filter((h) => h.instances.some((x) => x.ago === 0 && norm(x.label) === t.key)).map((h) => h.tag);
@@ -178,6 +177,14 @@ function countChecks(text, toks, facts, live) {
   if (!tags.length) tags = [...new Set(KEYWORDS.filter(([re]) => re.test(text)).flatMap(([, t]) => t))];
   let habits = facts.habits.filter((h) => tags.includes(h.tag));
   if (!habits.length && !tags.length) habits = live.length ? facts.habits.filter((h) => live.includes(h.tag)) : facts.habits;
+  return habits;
+}
+
+function countChecks(text, toks, facts, live) {
+  const claims = countClaims(text);
+  if (!claims.length) return [];
+  if (!aboutEarlier(text, toks)) return [];
+  const habits = habitsFor(text, toks, facts, live);
   // "twice before" / "already twice": a count of the instances before the move being reacted to
   const beforeNear = (c) => /^\W*(?:[\w']+\s+){0,2}?(?:before|previously)\b/i.test(text.slice(c.span[1]))
     || /\b(?:already|previously)\s+(?:[\w']+\s+){0,2}$/i.test(text.slice(0, c.span[0]));
@@ -234,6 +241,50 @@ function developmentChecks(text, toks, voss) {
   return out;
 }
 
+// ---- what could take it: "every one of them left where a pawn of mine could bite it", "both eaten by a pawn" ----
+// Checked on the position after each earlier move named (or, for "every one of them" / "both", each instance of the
+// habit counted, of the piece named): a pawn of the other side must attack the square, and for "eaten by a pawn" the
+// reply must be a pawn capture there. Run on 6e4d1d3: 6.Bh4 was taken by a bishop, with no pawn on it.
+const PAWN_CAN = /\b(?:a|my|one\s+of\s+my|the|an?|your)\s+(?:[a-h]-)?pawns?(?:\s+of\s+(?:mine|yours))?\s+(?:can|could|would|will|was\s+able\s+to)\s+(?:just\s+|simply\s+|happily\s+)?(?:eat|take|bite|grab|capture|munch|snap|nab|hit)\b/i;
+const PAWN_ATE = /\b(?:eaten|taken|bitten|grabbed|captured|swallowed|munched)\s+by\s+(?:a|my|the|one\s+of\s+my)?\s*(?:[a-h]-)?pawns?\b/i;
+const ALL_OF = new RegExp(`\\b(?:every\\s+(?:single\\s+)?one|all\\s+of\\s+them|each\\s+of\\s+them|each\\s+one|both|all\\s+${NW})\\b`, 'i');
+function afterMove(fen, san) {
+  try { const c = new Chess(fen); const mv = c.move(san); return { c, to: mv.to, opp: mv.color === 'w' ? 'b' : 'w' }; } catch { return null; }
+}
+function pawnTakerChecks(text, toks, facts, live) {
+  const can = PAWN_CAN.exec(text), ate = PAWN_ATE.exec(text);
+  if (!can && !ate) return [];
+  let inst = [];
+  if (ALL_OF.test(text) && aboutEarlier(text, toks)) {
+    const piece = (text.match(/\b(king|queen|rook|bishop|knight)s\b/i) || [])[1]?.toLowerCase();
+    inst = habitsFor(text, toks, facts, live).filter((h) => ['hung_piece', 'dropped_pawn'].includes(h.tag))
+      .flatMap((h) => h.instances).filter((x) => !piece || x.piece === piece);
+  } else {
+    for (const t of toks.filter((x) => x.game)) {
+      const mv = t.game.moves.get(t.key);
+      if (mv?.human) inst.push({ fenBefore: mv.fenBefore, san: mv.san, label: mv.label, reply: replyIn(t.game, mv.ply) });
+    }
+  }
+  inst = inst.filter((x) => x.fenBefore);
+  if (!inst.length) return [];
+  const out = [];
+  for (const [m, eaten] of [[can, false], [ate, true]]) {
+    if (!m) continue;
+    const bad = inst.filter((x) => {
+      const a = afterMove(x.fenBefore, x.san);
+      if (!a) return false;
+      if (eaten) {
+        if (!x.reply?.san) return false; // not on record: not checked
+        return !(/^[a-h]x/.test(x.reply.san) && (x.reply.uci ? x.reply.uci.slice(2, 4) === a.to : x.reply.san.includes(a.to)));
+      }
+      return !a.c.attackers(a.to, a.opp).some((sq) => a.c.get(sq)?.type === 'p');
+    });
+    out.push({ token: m[0], ok: !bad.length, via: bad.length ? null : `position after ${inst.map((x) => x.label).join(', ')}`, span: [m.index, m.index + m[0].length], kind: 'earlier position' });
+  }
+  return out;
+}
+const replyIn = (g, ply) => { for (const mv of g.moves.values()) if (mv.ply === ply + 1) return { san: mv.san, uci: null }; return null; };
+
 // ---- which piece: "a quiet queen shuffle like 26.a3 and 20.Rac1" ----
 const MOVE_WORDS = '(?:quiet\\s+|aimless\\s+|little\\s+|pointless\\s+|early\\s+|another\\s+)*(?:moves?|shuffles?|sorties?|trips?|retreats?|lifts?|jumps?|hops?|excursions?|walks?|wander(?:ing)?s?|adventures?|outings?|raids?|swings?|mano?euvres?|maneuvers?|journeys?|pushe?s?|advances?|steps?)?';
 function pieceChecks(text) {
@@ -261,6 +312,7 @@ export function verifyCallbacks(sentence, { history = [], past = null, voss = nu
   if (!facts?.games) return out;
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return out; // a question asserts nothing
   const toks = attribute(text, facts, history);
-  out.push(...attributionChecks(toks, facts), ...countChecks(text, toks, facts, facts.liveTags || []), ...developmentChecks(text, toks, voss));
+  out.push(...attributionChecks(toks, facts), ...countChecks(text, toks, facts, facts.liveTags || []), ...developmentChecks(text, toks, voss),
+    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []));
   return out;
 }

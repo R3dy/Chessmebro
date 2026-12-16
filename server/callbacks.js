@@ -52,7 +52,9 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     if (!info || info.polarity >= 0) return;
     const h = habits.get(t.tag) || { tag: t.tag, label: info.label, instances: [] };
     habits.set(t.tag, h);
+    const next = (g === current ? current.moves || [] : recordedMoves(g)).find((m) => m.ply === hm.ply + 1);
     h.instances.push({ gameId: g.id, num, ago, label: hm.label, san: hm.san, piece: pieceOfSan(hm.san), ply: hm.ply, current: isCurrent,
+      fenBefore: hm.fenBefore || null, reply: next ? { san: next.san, uci: next.uci || null } : null,
       detail: g === current ? outcomeDetail(t, hm, current.moves || []) : outcomeDetail(t, hm, recordedMoves(g), playedRefs([g])) });
   };
   for (const gg of games) for (const hm of gg.rec.humanMoves || []) for (const t of hm.tags || []) add(gg.rec, gg.num, gg.ago, hm, t);

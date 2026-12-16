@@ -205,8 +205,9 @@ test(`callbacks from the 4-game run on 93024d9 (${RUN3.length} lines)`, () => {
   assert.ok(!wrong.length, wrong.join('\n'));
 });
 
-// The 4-game run on 6e4d1d3 (game 1 cut short at move 9 by a 186 s CLI stall): 9 callbacks shown, all true; 3 true
-// lines withheld (a move number read as a count, and a board check that missed "in three games").
+// The 4-game run on 6e4d1d3 (game 1 cut short at move 9 by a 186 s CLI stall): 11 specific callbacks shown, 10 true and
+// 1 false (a pawn "could bite" every bishop: 6.Bh4 was taken by a bishop); 3 true lines withheld (a move number read
+// as a count, and a board check that missed "in three games").
 const G4R = gamesOf('6e4d1d3');
 const RUN4 = [
   [3, 'reaction', 11, "Bxh4, and that's three bishops on move six across three games, which is now officially a collection.", true, '6.Bc4, 6.Bh6, 6.Bh4'],
@@ -219,6 +220,11 @@ const RUN4 = [
   [4, 'reaction', 15, 'Five bishops in four games, and I told you before move one I\'d set a place at the table.', true, 'four before 8.Ba6, and 8.Ba6'],
   [3, 'reaction', 33, "That's the fourth aimless quiet move I've got on record, after 9.Bd3 and 16.Rh2 this game and 7.Nbd2 two games ago, and I'm happily even further ahead than before.", true, '7.Nbd2, 9.Bd3, 16.Rh2, and 17.a4'],
   [2, 'intro', 0, "Last game, 6.Bc4 parked your bishop right where my d-pawn could eat it, and I took it with 6...dxc4, so tonight I'm watching every square you put a piece on.", true, 'exact'],
+  // shown live and false: 6.Bh4 this game was attacked only by the e7 bishop (6...Bxh4)
+  [3, 'reaction', 23, "That's four bishops in three games, and every one of them left where a pawn of mine could bite it.", false, '6.Bh4: no pawn on it'],
+  [3, 'reaction', 23, "That's four bishops in three games.", true, '6.Bc4, 6.Bh6, 6.Bh4, 12.Be4'],
+  [3, 'reaction', 23, '6.Bc4 two games ago was eaten by a pawn.', true, '6...dxc4'],
+  [4, 'intro', 0, 'Last game, 6.Bh4 put your bishop where a pawn of mine could eat it.', false, 'only the e7 bishop hit h4'],
 ];
 test(`callbacks from the 4-game run on 6e4d1d3 (${RUN4.length} lines)`, () => {
   const wrong = [];
