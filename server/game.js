@@ -979,7 +979,8 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
     const good = r.humanMoves.filter((h) => ['great', 'brilliant', 'best'].includes(h.classification) && h.tags.some((t) => t.polarity > 0)).slice(-3);
     await this.speak({ kind: 'resign', system: SYSTEM.resign, ply: r.moves.length, emit,
       prompt: `${P.trashLine(r.trash)}\nMoves: ${P.movesText(r)}\nTheir best moments (records): ${good.map((h) => `${h.label} (${h.tags.map((t) => t.detail).join('; ')})`).join(' | ') || 'they outplayed you steadily'}\n## FACTS (computed from the board)\n${this.facts()}`,
-      verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor } });
+      // the last evaluation, so "a dead-level position" is checked against the engine, not only the material (#84)
+      verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor, engine: reviewEngine(r) } });
     await this.review(emit);
     return null;
   }
@@ -1023,7 +1024,8 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
     emit({ type: 'game_over', result: r.result, termination: r.termination, winner: r.result === '1/2-1/2' ? null : humanWon ? r.humanColor : r.aiColor });
     await this.speak({ kind: 'gameover', system: SYSTEM.gameover, ply: r.moves.length, emit,
       prompt: `${P.trashLine(r.trash)}\nYou played ${P.C[r.aiColor]}. Result: ${r.result} by ${r.termination}${resigned ? ' (your opponent resigned)' : ''}. ${humanWon ? 'You LOST.' : r.result === '1/2-1/2' ? 'Draw.' : 'You WON.'}\nMoves: ${P.movesText(r)}\n## FACTS (computed from the final position)\n${this.facts()}`,
-      verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor } });
+      // the last evaluation, so "a dead-level position" is checked against the engine, not only the material (#84)
+      verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor, engine: reviewEngine(r) } });
     await this.review(emit);
   }
 

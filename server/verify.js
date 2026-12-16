@@ -7,7 +7,8 @@ import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { verifyClaims } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
-import { verifyCallbacks } from './verify-callbacks.js';
+import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
+import { familyChecks, alternativeMove } from './verify-families.js';
 import { NW, OW } from './numwords.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
@@ -80,9 +81,11 @@ export function verifyText(text0, { fens = [], lines = [], history = [], past = 
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
       const inPast = !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
-      const ok = inHist || inLine || inPast;
+      // "when 8.Nxd6+ was winning": a move not played at that number, named as the alternative (#83)
+      const alt = !inHist && !inLine && !inPast && alternativeMove(text, t, { history, past, engine });
+      const ok = inHist || inLine || inPast || !!alt;
       anchor = !inHist && !inLine && inPast ? `${num}${color === 'b' ? '...' : '.'}${san}` : null;
-      checked.push({ token: t.raw, ok, via: inHist ? 'history' : inLine ? 'line' : inPast ? 'earlier game record' : null });
+      checked.push({ token: t.raw, ok, via: inHist ? 'history' : inLine ? 'line' : inPast ? 'earlier game record' : alt ? 'alternative at that move (legal there, not losing)' : null });
       if (!ok) bad.push(t.raw);
       continue;
     }
@@ -118,15 +121,69 @@ export function verifyText(text0, { fens = [], lines = [], history = [], past = 
   checked.push(...rel.checked); bad.push(...rel.bad);
   const more = verifyClaims(text, { fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
-  // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80) stands for the
-  // callback count of the same words
-  const boardCount = more.checked.filter((c) => c.kind === 'count this game' && c.ok);
-  const cb = verifyCallbacks(text, { history, past, voss })
+  // claim families (#84): free material, material and evaluation words, mobility, tactics, development
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
+  for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
+  // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
+  // #83) stands for the callback count of the same words
+  const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
+  const cb = verifyCallbacks(text, { history, past, voss, fens })
     .map((c) => (!c.ok && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });
   checked.push(...eng.checked); bad.push(...eng.bad);
+  for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
   return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, eng.unchecked) };
+}
+
+// Item 3 of #84: a clause about an earlier game that names a move, a square, a piece or a count needs a check that read
+// that game (which game, a count, the earlier position, the earlier record, a repeat); a clause none of them read is
+// withheld, since it cannot be checked. Arbiter (21b9bb5): 28 of 47 shown callbacks had no check at all.
+const DETAIL_RE = new RegExp(`(?:\\b\\d+\\.(?:\\.\\.)?\\s?)?\\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8]|O-O(?:-O)?)(?![\\w-])|\\b[a-h][1-8]\\b|\\b(?:queen|rook|bishop|knight|pawn)s?\\b|\\b(?:${NW}|${OW}|twice|thrice)(?![\\w-])`, 'gi');
+const CB_KINDS = ['which game', 'count', 'earlier position', 'repeat', 'count this game'];
+const CB_VIA = /earlier game|earlier position|game \d|positions of the earlier|count|habit on record|position before/i;
+function earlierDetailGuard(text0, checked, past) {
+  const facts = past?.callbacks;
+  if (!facts?.games) return [];
+  const text = String(text0).replace(/[’]/g, "'");
+  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return [];
+  // clauses, and which name an earlier game
+  const cuts = [0, ...[...text.matchAll(/[,;:—–]|\s-\s/g)].map((m) => m.index + m[0].length), text.length + 1];
+  const clauses = [];
+  for (let i = 0; i + 1 < cuts.length; i++) clauses.push({ start: cuts[i], end: cuts[i + 1] - 1 });
+  const refs = [...text.matchAll(REF_RE)].map((m) => ({ at: m.index, end: m.index + m[0].length, w: resolveRef(m[0], facts, text) })).filter((r) => r.w && !r.w.current);
+  if (!refs.length) return [];
+  // "..., six games ago.": a reference standing alone as the last clause is about the whole sentence
+  const lastRef = refs.at(-1);
+  const trailing = /^\s*[.!]*\s*$/.test(text.slice(lastRef.end)) && clauses.some((c) => c.start <= lastRef.at && lastRef.end <= c.end
+    && /^\s*(?:(?:that\s+was|this\s+was|all\s+the\s+way)\s+)?(?:back\s+)?(?:in\s+)?$/i.test(text.slice(c.start, lastRef.at)));
+  const hasRef = (c) => refs.some((r) => r.at >= c.start && r.end <= c.end);
+  const earlier = clauses.map((c, i) => {
+    // a clause that continues one naming an earlier game: "last game, when 17.Nc5 left ...", "..., where you parked ..."
+    const cont = i > 0 && hasRef(clauses[i - 1]) && /^\s*(?:when|where|with|after|the\s+one|the\s+(?:bishop|knight|rook|queen|pawn)\s+you)\b/i.test(text.slice(c.start, c.end));
+    return hasRef(c) || cont || trailing ? { ...c, i } : null;
+  }).filter(Boolean);
+  const spans = checked.filter((c) => CB_KINDS.includes(c.kind) || CB_VIA.test(c.via || '')).map((c) => {
+    if (c.span) return c.span;
+    const parts = String(c.token).toLowerCase().split(/\s*…\s*/).filter(Boolean);
+    const a = text.toLowerCase().indexOf(parts[0]);
+    return a < 0 ? null : [a, a + parts[0].length];
+  }).filter(Boolean);
+  const out = [];
+  for (const c of earlier) {
+    const body = text.slice(c.start, c.end);
+    // the details: not the game reference itself ("two games ago", "game eleven"), not a move number ("on move six" is
+    // read by the move-number check, which covers its clause)
+    const details = [...body.matchAll(DETAIL_RE)].map((m) => ({ at: c.start + m.index, end: c.start + m.index + m[0].length, text: m[0] }))
+      .filter((d) => !refs.some((r) => d.at >= r.at && d.end <= r.end) && !/\b(?:move|moves|game|games)\s+$/i.test(text.slice(Math.max(0, d.at - 7), d.at)));
+    if (!details.length) continue;
+    // read by a check in this clause or the clause next to it ("last game your bishop sat on e3 ..., and I finally
+    // obliged with 12...dxe3")
+    const near = clauses.slice(Math.max(0, c.i - 1), c.i + 2);
+    if (spans.some(([a, b]) => near.some((k) => a < k.end && b > k.start))) continue;
+    out.push({ token: body.trim(), ok: false, via: null, span: [c.start, c.end], kind: 'earlier detail', why: 'a detail from an earlier game that no check could read' });
+  }
+  return out;
 }
 
 // Claim words that no check covered (issue #34): the receipts must not call a sentence "all passed" when its
@@ -159,7 +216,7 @@ function uncheckedClaims(text, checked, extra = []) {
   const covered = (i, j) => spans.some(([a, b]) => i >= a && j <= b);
   // an earlier-game phrase in the same clause as a callback check is part of what that check read ("the seventeenth
   // piece you've left hanging across our games")
-  const cbSpans = checked.filter((c) => c.span && ['count', 'which game', 'earlier position'].includes(c.kind)).map((c) => c.span);
+  const cbSpans = checked.filter((c) => c.span && ['count', 'which game', 'earlier position', 'repeat'].includes(c.kind)).map((c) => c.span);
   const clause = (i) => { const a = Math.max(0, ...[...t.slice(0, i).matchAll(/[,;:—–]/g)].map((x) => x.index + 1)); const e = t.slice(i).search(/[,;:—–]/); return [a, e < 0 ? t.length : i + e]; };
   const inCbClause = (i) => { const [a, b] = clause(i); return cbSpans.some(([x, y]) => x < b && y > a); };
   const out = [...extra];
@@ -363,7 +420,8 @@ export function materialClaims(sentence) {
     // ("when you're two pawns up like this" is about this board after all)
     if (/^(?:when|whenever)\s+(?:you're|you\s+are|youre)\b/i.test(clause) && !/\b(?:like\s+this|right\s+now|here|in\s+this\s+position|at\s+the\s+moment)\b/i.test(clause)) continue;
     const subj = subjects(clause);
-    const negated = /\b(?:not|no\s+longer|never|n't)\b|n't\b/i.test(clause);
+    // a negation counts before the amount only ("five points down ... isn't a comeback" is not "not five down", #83)
+    const negBefore = (at) => /\b(?:not|no\s+longer|never)\b|n't\b/i.test(clause.slice(0, at));
     const future = /\b(?:if|would|will|'ll|after|once|when|unless|could|might|going\s+to)\b|'ll\b/i.test(clause);
     for (const spec of CLAIM_RES) {
       spec.re.lastIndex = 0;
@@ -380,7 +438,7 @@ export function materialClaims(sentence) {
         // "an extra pawn in my pocket": the owner named right after the amount (#75: "your center" came before it)
         const pocket = spec.extra ? /^\s+(?:in|up|on)\s+(my|our|your)\b/i.exec(clause.slice(m.index + m[0].length)) : null;
         const side = pocket ? (/^your$/i.test(pocket[1]) ? 'human' : 'voss') : before.length ? before[before.length - 1].who : after.length ? after[0].who : sentSubj.length === 1 ? sentSubj[0] : null;
-        claims.push({ phrase: m[0].trim(), ...amt, side, sign: /up|ahead/.test(dirWord) ? 1 : -1, negated, future, extra: !!spec.extra, noun: spec.extra ? m[spec.amt].toLowerCase().replace(/s$|'s$|s'$/, '') : null, count: spec.extra ? (NUMS[(m[1] || 'a').toLowerCase()] ?? Number(m[1])) : null });
+        claims.push({ phrase: m[0].trim(), ...amt, side, sign: /up|ahead/.test(dirWord) ? 1 : -1, negated: negBefore(at), future, extra: !!spec.extra, noun: spec.extra ? m[spec.amt].toLowerCase().replace(/s$|'s$|s'$/, '') : null, count: spec.extra ? (NUMS[(m[1] || 'a').toLowerCase()] ?? Number(m[1])) : null });
       }
     }
   }
@@ -491,11 +549,21 @@ export function relationClaims(sentence, voss = null) {
   if (/\?/.test(text)) return []; // questions assert nothing
   const claims = [];
   for (const m of text.matchAll(RELATION_RE)) {
-    const [, owner, noun, onSq, fill, verbRaw] = m;
+    let [, owner, noun, onSq, fill] = m;
+    const verbRaw = m[5];
     const verb = verbRaw.toLowerCase();
     // "hitting your f4 bishop and eyeing c3", "sitting on your bishop and eyeing d2": the noun is the object of an
     // earlier verb, not the subject of the -ing one
     if (/\band\b/i.test(fill) && /ing\b/.test(verb.split(/\s/)[0])) continue;
+    // "your knight escaped my king, grabbed a pawn and now guards g4" (#83): a noun right before "and" is the object of
+    // an earlier verb ("the queen takes back and guards f5" keeps its subject); the claim is read with the piece that
+    // opens an earlier clause instead, or not at all
+    if (/^\s+and\b/i.test(fill)) {
+      const sm = [...text.slice(0, m.index).matchAll(/(?:^|[,;:]\s*(?:and\s+|but\s+|so\s+)?)(my|our|your|white's|black's|the|this|that)\s+(pawn|knight|bishop|rook|queen|king)\b(?:\s+on\s+([a-h][1-8]))?/gi)].at(-1);
+      if (!sm) continue;
+      [owner, noun, onSq] = [sm[1], sm[2], sm[3]];
+      fill = fill.replace(/^\s+and\b/i, '');
+    }
     const isCheck = /check/.test(verb);
     // bare "check" is a verb only after "to" ("is check", "in check" are not claims)
     if (verb === 'check' && !/\bto$/i.test(fill.trim())) continue;

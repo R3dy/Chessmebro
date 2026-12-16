@@ -11,6 +11,7 @@ import { SAN_RE } from './chess/motifs.js';
 import { boardOf } from './verify-board.js';
 import { NW, OW, numOf, COUNT_CAP } from './numwords.js';
 import { distinctPieces } from './habit-kinds.js';
+import { see, idx } from './chess/board.js';
 
 const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
 const PIECE = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
@@ -18,7 +19,7 @@ const pieceOf = (san) => (/^O-O/.test(san) ? 'king' : PIECE[san[0]] || 'pawn');
 const PIECES = '(?:king|queen|rook|bishop|knight|pawn|piece|minor piece)';
 
 // Which game a phrase names.
-const REF_RE = new RegExp([
+export const REF_RE = new RegExp([
   `\\b(?:the\\s+|that\\s+|our\\s+|your\\s+)?(?:last|previous|prior)\\s+(?:game|time|round|match|outing)\\b`,
   `\\b(?:the\\s+)?game\\s+before(?:\\s+(?:last|that))?\\b`,
   `\\b${NW}\\s+games?\\s+ago\\b`,
@@ -28,7 +29,7 @@ const REF_RE = new RegExp([
   `\\b(?:earlier\\s+)?(?:today|tonight)\\b`,
 ].join('|'), 'gi');
 
-function resolveRef(text, facts, sentence) {
+export function resolveRef(text, facts, sentence) {
   const t = text.toLowerCase();
   const games = facts.games;
   const byNum = (n) => games.filter((g) => g.num === n);
@@ -82,6 +83,11 @@ function attribute(text, facts, history) {
   // "game two's 6.Bb5 and 13.Bc5": a move joined to the one before it by "and" or a comma shares its game; and
   // "26.a3 and 20.Rac1 last game" the one after it
   toks.forEach((tk, i) => { if (!tk.ref && tk.joined && toks[i - 1].ref) tk.ref = toks[i - 1].ref; });
+  // "..., when 11.Qe4 left your queen hanging, six games ago.": a reference standing alone at the end names the game of
+  // every move before it that has none (#83)
+  const tail = /[,;:—–]\s*(?:(?:that\s+was|this\s+was|all\s+the\s+way)\s+)?(?:back\s+)?(?:in\s+)?$/i;
+  const last = refs.at(-1);
+  if (last && !last.used && tail.test(text.slice(0, last.start)) && /^\s*[.!]*\s*$/.test(text.slice(last.end))) for (const tk of toks) if (!tk.ref && tk.end <= last.start) tk.ref = last;
   for (let i = toks.length - 2; i >= 0; i--) if (!toks[i].ref && toks[i + 1].joined && toks[i + 1].ref) toks[i].ref = toks[i + 1].ref;
   for (const tk of toks) {
     tk.inCurrent = history.some((h) => h.num === tk.num && h.color === tk.color && h.san === tk.san);
@@ -111,15 +117,16 @@ const agoText = (n) => (n === 1 ? 'last game' : `${n} games ago`);
 
 // ---- counts: "twice now", "the third time", "four bishops in three games", "every game" ----
 const KEYWORDS = [
-  [/\b(?:hang\w*|hung|en\s+prise|loose|for\s+free|(?:can|could)\s+(?:just\s+|simply\s+)?(?:be\s+)?tak\w+|unguarded|undefended|blunder\w*|drop\w*|wander\w*|parked|gift\w*|giveaway\w*|freebie\w*|donat\w*|offer\w*)\b/i, ['hung_piece', 'dropped_pawn']],
+  [/\b(?:hang\w*|hung|en\s+prise|loose|leav\w*\s+(?:\w+\s+){0,2}(?:out|lying\s+around|unprotected)|for\s+free|(?:can|could)\s+(?:just\s+|simply\s+)?(?:be\s+)?tak\w+|unguarded|undefended|blunder\w*|drop\w*|wander\w*|parked|gift\w*|giveaway\w*|freebie\w*|donat\w*|offer\w*)\b/i, ['hung_piece', 'dropped_pawn']],
   [/\bsame\s+piece\b|\bmov\w+\s+(?:it|that\s+\w+|the\s+same\s+\w+)\s+(?:again|twice)\b/i, ['development_issue']],
   [/\bthreat\w*\b/i, ['missed_threat']],
   [/\bmate\b/i, ['allowed_mate']],
-  [/\bdevelop\w*|asleep|sleeping|at\s+home|uncastled|castl\w*|king\s+in\s+the\s+(?:middle|centre|center)\b/i, ['development_issue', 'king_safety_issue']],
-  [/\bpawn\s+(?:structure|weakness)\w*|doubled|isolated\b/i, ['pawn_structure_issue']],
-  [/\bexchange|trade\w*\b/i, ['bad_exchange']],
-  [/\btactic\w*|fork\w*|pin\w*|skewer\w*\b/i, ['walked_into_tactic', 'missed_tactic']],
-  [/\baimless|quiet|shuffl\w*|drift\w*\b/i, ['positional_inaccuracy']],
+  [/\b(?:develop\w*|asleep|sleeping|at\s+home|uncastled|castl\w*|king\s+in\s+the\s+(?:middle|centre|center))\b/i, ['development_issue', 'king_safety_issue']],
+  [/\b(?:pawn\s+(?:structure|weakness)\w*|doubled|isolated)\b/i, ['pawn_structure_issue']],
+  [/\b(?:exchange\w*|trade\w*)\b/i, ['bad_exchange']],
+  // (word-bounded: "skipping" is no pin, #84)
+  [/\b(?:tactic\w*|fork\w*|pin(?:s|ned|ning)?|skewer\w*)\b/i, ['walked_into_tactic', 'missed_tactic']],
+  [/\b(?:aimless|quiet|shuffl\w*|drift\w*)\b/i, ['positional_inaccuracy']],
 ];
 const GIFTS = 'gifts|giveaways|freebies|presents|donations';
 function countClaims(text) {
@@ -510,7 +517,8 @@ function againChecks(text, facts, history) {
 function sameMoveChecks(text, facts) {
   const out = [];
   if (!facts.liveLabel || !facts.liveSan) return out;
-  for (const m of text.matchAll(new RegExp(`\\b(?:the\\s+)?(?:exact|same|identical)\\s+(?:same\\s+)?move\\s+(?:as|from|you\\s+played)\\s+((?:${REF_RE.source}))`, 'gi'))) {
+  // "10.Ke2 is the exact move you played in this spot last game": also with a few words before the game named
+  for (const m of text.matchAll(new RegExp(`\\b(?:the\\s+)?(?:exact|same|identical)\\s+(?:same\\s+)?move\\s+(?:as|from|you\\s+played)(?:\\s+(?!(?:last|previous|prior|game|two|three|four|five)\\b)[\\w']+){0,4}?\\s+((?:${REF_RE.source}))`, 'gi'))) {
     const where = resolveRef(m[1], facts, text);
     if (!where || where.current) continue;
     const key = `${parseInt(facts.liveLabel, 10)}${/^\d+\.\.\./.test(facts.liveLabel) ? '...' : '.'}${norm(facts.liveSan)}`;
@@ -573,9 +581,33 @@ function gameNumberChecks(text, facts) {
   return [{ token: m[0].trim(), ok, via: ok ? 'number of this game' : null, span: [m.index, m.index + m[0].length], kind: 'which game' }];
 }
 
-export function verifyCallbacks(sentence, { history = [], past = null, voss = null } = {}) {
+// ---- any count above five (#84, N2): "Nine games uncastled", "in ten of our eleven games", "in seven straight games",
+// "Number seventeen" were shown with no check because no count form read them. Whatever the form, a number above five
+// that counts games, times or a numbered instance is withheld (Gambit's rule on #77); a game named by its number ("game
+// eleven", "six games ago") and move numbers are not counts.
+const OVER_RES = [
+  new RegExp(`\\b(${NW})\\s+(?:(?:straight|consecutive|different|separate|whole|full|more|of\\s+(?:(?:our|your|the|these|those|my|all)\\s+)?(${NW})|of\\s+(?:our|your|the|these|those|my|all)|out\\s+of\\s+(?:our\\s+|the\\s+)?(${NW}))\\s+)*games\\b(?!\\s+ago)`, 'gi'),
+  new RegExp(`\\b(${OW})\\s+(?:straight\\s+|consecutive\\s+)?game\\b(?=\\s+(?:running|straight|in\\s+a\\s+row|uncastled|without|you(?:'ve|\\s+have)?\\s+\\w+ed\\b))`, 'gi'),
+  new RegExp(`\\b(${NW})\\s+times\\b|\\b(${OW})\\s+time\\b`, 'gi'),
+  new RegExp(`\\b(?:number|no\\.)\\s+(${NW})\\b`, 'gi'),
+  // "Sixteenth quiet drift", "Thirteenth aimless quiet move across our games", "the seventh bishop"
+  new RegExp(`\\b(${OW})\\s+(?:[\\w-]+\\s+){0,2}?(?:drift|shuffle|blunder|gift|mistake|slip|freebie|donation|hang|giveaway|oversight|piece|pawn|knight|bishop|rook|queen)s?\\b|\\b(${OW})\\s+(?:[\\w-]+\\s+){0,3}?moves?\\s+(?:across|in|over|between|against)\\b`, 'gi'),
+  new RegExp(`\\b(${NW}|${OW})\\s+(?:(?:hung|hanging|dropped|loose|gifted|blundered|stray|free)\\s+)?(?:pieces|pawns|knights|bishops|rooks|queens|blunders|gifts|hangs|mistakes)\\s+(?:(?:you(?:'ve|\\s+have)?|now|already|so\\s+far|left|hung|dropped|across|in|over|between)\\b)`, 'gi'),
+];
+function overFiveChecks(text) {
+  const out = [];
+  for (const re of OVER_RES) for (const m of text.matchAll(re)) {
+    const ns = [m[1], m[2], m[3]].filter(Boolean).map(numOf).filter((n) => n != null);
+    if (!ns.some((n) => n > COUNT_CAP)) continue;
+    if (/\b(?:move|moves|ply|game|round)\s+$/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    out.push({ token: m[0].trim(), ok: false, via: null, span: [m.index, m.index + m[0].length], kind: 'count', why: `an exact count above ${COUNT_CAP}` });
+  }
+  return out;
+}
+
+export function verifyCallbacks(sentence, { history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
-  const out = [...pieceChecks(text)];
+  const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
   if (!facts?.games) return out;
   out.push(...againChecks(text, facts, history));
@@ -584,13 +616,147 @@ export function verifyCallbacks(sentence, { history = [], past = null, voss = nu
     // "You've also reached move ten without castling three times now, so here's my question: can ...?")
     const cut = text.lastIndexOf(':');
     if (cut < 0) return out;
-    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss)];
+    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens)];
   }
-  return [...out, ...claimChecks(text, facts, history, voss)];
+  return [...out, ...claimChecks(text, facts, history, voss, fens)];
 }
-function claimChecks(text, facts, history, voss) {
+// ---- repeats with no number (#84, item 3): "You keep doing this", "Party snacks, again", "You've hung a bishop
+// again", "another game uncastled at move ten", "you keep leaving pieces en prise". Arbiter (21b9bb5) found 28 of 47
+// shown callbacks with no check at all, nearly all of this kind. The habit the sentence speaks of (by its cited moves,
+// its words, else the move being reacted to) must be on record before: the move reacted to is one of it (and of the
+// piece named) and there is an earlier instance; with no move being reacted to, at least two instances, one of them in
+// an earlier game.
+const REPEAT_RE = /\b(?:again|once\s+more|yet\s+again|as\s+usual|like\s+always|(?:keep|keeps|kept)\s+(?!all\b|your\b|my\b|it\b|them\b|that\b|this\b|the\b|a\b|an\b)\w+ing|still\s+(?:doing|at\s+it)|same\s+(?:mistake|habit|story|old|thing|problem)|another\s+(?:game\s+uncastled|one|piece|pawn|knight|bishop|rook|queen|hung|hanging|loose|dropped|early|bishop|gift|freebie)|(?:that|this|your|the)\s+(?:[\w-]+\s+)?habit)\b/gi;
+const PIECE_LETTER = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n', pawn: 'p' };
+const toSeeBoard = (fen) => { const b = new Array(64).fill(null); for (const [sq, p] of Object.entries(boardOf(fen))) b[idx(sq)] = { t: p.type, c: p.color }; return b; };
+function repeatChecks(text, toks, facts, history, fens = []) {
+  const out = [];
+  for (const m of text.matchAll(REPEAT_RE)) {
+    const cl = clauseOf(text, [m.index, m.index + m[0].length]);
+    const lead = text.slice(cl.start, m.index);
+    // Voss's own repeats ("I keep begging you", "I'll keep building pieces") and advice ("keep all your pieces")
+    if (/\b(?:I|I'll|I'm|I've|we|let's|my)\b[^,;]*$/i.test(lead) && !/\byou\b/i.test(lead)) continue;
+    if (/\b(?:if|can|could|would|let's|try|trying|don't|stop|maybe)\s+(?:\w+\s+){0,2}$/i.test(text.slice(Math.max(0, m.index - 25), m.index))) continue;
+    // advice: "before moving a piece again, check ..."
+    if (/\b(?:before|after|without|when|until|instead\s+of)\s+\w+ing\b[^,;]*$/i.test(lead)) continue;
+    if (/^another\s+early/i.test(m[0]) && /\b[a-h]-pawn\b/i.test(text)) continue; // the pawn-file check below
+    if (/\b[a-h]-pawn\b|\b[a-h][1-8]\b/i.test(cl.text) && !/\b(?:hang\w*|hung|en\s+prise|loose|uncastled|castl\w*)\b/i.test(cl.text) && toks.some((t) => /^[a-h]/.test(t.san))) continue;
+    const kindUnc = /\b(?:uncastled|castl\w*|move\s+(?:ten|10))\b/i.test(text.slice(0, cl.end)) && !/\b(?:hang\w*|hung|en\s+prise|loose)\b/i.test(cl.text);
+    const piece = (cl.text.match(/\b(queen|rook|bishop|knight|pawn)s?\b/i) || [])[1]?.toLowerCase() || null;
+    let ok = null;
+    if (kindUnc && facts.uncastled) {
+      const u = facts.uncastled;
+      // in a reaction: this move makes it another game uncastled at move ten, or (before move ten) the player has not
+      // castled yet this game and did not in an earlier one
+      const color = facts.current?.humanColor;
+      const castled = history.some((h) => h.color === color && /^O-O/.test(h.san));
+      ok = facts.liveSan ? (u.live && u.instances.length > 0) || (!castled && (facts.liveMoveNo || 99) < 10 && u.instances.some((x) => x.ago > 0))
+        : u.instances.filter((x) => x.ago > 0).length >= 1 && u.total >= 2;
+    } else {
+      const habits = habitsFor(cl.text, toks.filter((t) => t.start >= cl.start && t.end <= cl.end), facts, facts.liveTags || []);
+      if (!habits.named && !(facts.liveTags || []).length && !toks.some((t) => t.game || t.inCurrent)) {
+        // "You keep doing this" opening a game: some habit came up in at least two earlier games
+        if (!facts.liveSan && !history.length) out.push({ token: m[0], ok: facts.habits.some((h) => h.earlierGames >= 2), via: 'habit on record before', span: [m.index, m.index + m[0].length], kind: 'repeat' });
+        continue; // nothing on record to say which habit
+      }
+      const ofPiece = (x) => !piece || piece === 'piece' || (x.pieces || [x.piece]).includes(piece);
+      // "Something's left hanging again": this move is one, or a piece of the player's hangs on the board now
+      const hangsNow = () => { const f = fens.at(-1); if (!f) return false; const b = toSeeBoard(f); const human = facts.current?.humanColor;
+        return b.some((p, i) => p && p.c === human && p.t !== 'k' && (!piece || piece === 'piece' || PIECE_LETTER[piece] === p.t) && see(b, i, human === 'w' ? 'b' : 'w', { pins: true }) > 0); };
+      if (facts.liveSan) ok = habits.some((h) => h.live && h.liveOne && ofPiece(h.liveOne) && h.instances.length > 0)
+        || (habits.some((h) => ['hung_piece', 'dropped_pawn'].includes(h.tag) && h.instances.length > 0) && /\b(?:hang\w*|hung|en\s+prise|loose)\b/i.test(cl.text + text) && hangsNow());
+      else ok = habits.some((h) => h.instances.length >= 2 && h.instances.some((x) => x.ago > 0) && h.instances.some(ofPiece));
+    }
+    if (ok == null) continue;
+    out.push({ token: m[0], ok, via: ok ? 'habit on record before' : null, span: [m.index, m.index + m[0].length], kind: 'repeat', ...(ok ? {} : { why: 'no earlier instance of that habit on record, or this move is none' }) });
+  }
+  return out;
+}
+// "another early h-pawn push", "that h-pawn habit again", "h-pawn again": the player pushed that pawn early (first six
+// moves) in an earlier game on record
+function pawnFileChecks(text, facts) {
+  const out = [];
+  for (const m of text.matchAll(/\b(?:another\s+(early\s+)?([a-h])-pawn\s+(?:push|thrust|march|lunge|advance)|(?:that|this|your|the)\s+(early\s+)?([a-h])-pawn\s+(?:habit|thing|obsession|again)|([a-h])-pawn\s+again)\b/gi)) {
+    const file = (m[2] || m[4] || m[5]).toLowerCase(), early = !!(m[1] || m[3]) || /habit|again/i.test(m[0]);
+    const ok = facts.games.some((g) => [...g.moves.values()].some((mv) => mv.human && /^[a-h]\d$|^[a-h]x/.test(norm(mv.san)) && norm(mv.san)[0] === file && !/x/.test(mv.san) && (!early || parseInt(mv.label, 10) <= 6)));
+    out.push({ token: m[0], ok, via: ok ? 'earlier game record' : null, span: [m.index, m.index + m[0].length], kind: 'repeat' });
+  }
+  return out;
+}
+// "Same as last game", "2.h4, just like three games ago": the move named (or the one being reacted to) was played by
+// the player in that game
+function likeRefChecks(text, toks, facts) {
+  const out = [];
+  for (const m of text.matchAll(new RegExp(`\\b(?:just\\s+like|same\\s+as|like|as\\s+in|as\\s+with)\\s+(${REF_RE.source})`, 'gi'))) {
+    const where = resolveRef(m[1], facts, text);
+    if (!where || where.current) continue;
+    // the move: a numbered move earlier in the sentence with no game of its own, else the move reacted to
+    const tk = toks.filter((t) => t.end <= m.index && !t.ref).at(-1) || null;
+    const ofHabit = /\b(?:hang\w*|hung|en\s+prise|left|parked|gift|donat)/i.test(text);
+    if (ofHabit && !tk) continue; // "another bishop left en prise, the same story as Bh6 last game": the habit count checks
+    const san = tk ? tk.san : facts.liveSan ? norm(facts.liveSan) : null;
+    if (!san) continue;
+    const num = tk ? tk.num : null;
+    const ok = where.games.some((g) => [...g.moves.values()].some((mv) => mv.human && norm(mv.san) === san && (num == null || parseInt(mv.label, 10) === num)));
+    out.push({ token: `${tk ? tk.raw : facts.liveSan} … ${m[0]}`, ok, via: ok ? 'earlier game record' : null, span: [Math.min(tk ? tk.start : m.index, m.index), m.index + m[0].length], kind: 'which game' });
+  }
+  return out;
+}
+// "Same square, same bishop": the move reacted to sent that piece to a square it went to before (earlier this game or
+// in an earlier game)
+function sameSquareLiveChecks(text, facts, history) {
+  const out = [];
+  if (!facts.liveSan) return out;
+  const m = /\bsame\s+square\b(?![^.;]*\b(?:last|previous|games?\s+ago|game\s+\w+)\b)/i.exec(text);
+  if (!m) return out;
+  const sq = destOf(facts.liveSan), piece = pieceOf(norm(facts.liveSan));
+  const color = facts.current?.humanColor;
+  const thisGame = history.filter((h) => h.color === color).slice(0, -1).some((h) => destOf(h.san) === sq && pieceOf(h.san) === piece);
+  const ok = thisGame || facts.games.some((g) => [...g.moves.values()].some((mv) => mv.human && destOf(mv.san) === sq && pieceOf(norm(mv.san)) === piece));
+  out.push({ token: m[0], ok, via: ok ? 'earlier game record' : null, span: [m.index, m.index + m[0].length], kind: 'which game' });
+  return out;
+}
+
+// "in three of our last four games", "two of the last three games" (PR #87: four of four was shown as three): among
+// the last games on record, how many had it. What "it" is: a move or pawn named (the player opened 2.h4 / pushed the
+// h-pawn early), move ten uncastled, else the habit the words name. Nothing to count it by, and the claim fails.
+function lastGamesChecks(text, toks, facts) {
+  const out = [];
+  const RE = new RegExp(`\\b(${NW}|all|both|none|every\\s+one)\\s+of\\s+(?:our|your|the|these|those|my)\\s+(?:last|past|previous|recent|most\\s+recent)\\s+(${NW})\\s+games\\b`, 'gi');
+  for (const m of text.matchAll(RE)) {
+    const w = m[1].toLowerCase(), total = numOf(m[2]);
+    if (!total || total > facts.games.length) { out.push({ token: m[0], ok: false, via: null, span: [m.index, m.index + m[0].length], kind: 'count', why: 'fewer games on record' }); continue; }
+    const n = /^(?:all|both|every)/.test(w) ? total : w === 'none' ? 0 : numOf(w);
+    const games = facts.games.filter((g) => g.ago >= 1 && g.ago <= total);
+    const human = (g) => [...g.moves.values()].filter((mv) => mv.human);
+    let has = null;
+    const pawnFile = (/\b([a-h])-pawn\b|\b(?:rook|flank)\s+pawn\b/i.exec(text) || [])[1]?.toLowerCase();
+    const move = toks.find((t) => /^[a-h]\d$/.test(t.san) || /^[KQRBN]/.test(t.san)) || null;
+    const bare = !move && [...text.matchAll(/\b([a-h][1-8]|[KQRBN][a-h][1-8])\b/g)].map((x) => x[1]).find((x) => facts.games.some((g) => human(g).some((mv) => norm(mv.san) === x))) || null;
+    if (move || bare) {
+      const san = move ? move.san : bare, num = move ? move.num : null;
+      has = (g) => human(g).some((mv) => norm(mv.san) === san && (num == null || parseInt(mv.label, 10) === num));
+    } else if (pawnFile || /\brook\s+pawn\b/i.test(text)) {
+      const files = pawnFile ? [pawnFile] : ['a', 'h'];
+      const early = /\b(?:early|open\w*|start\w*|first)\b/i.test(text);
+      has = (g) => human(g).some((mv) => /^[a-h]\d$/.test(norm(mv.san)) && files.includes(norm(mv.san)[0]) && (!early || parseInt(mv.label, 10) <= 5));
+    } else if (/\b(?:uncastled|without\s+castling|move\s+(?:ten|10))\b/i.test(text) && facts.uncastled) {
+      const ids = new Set(facts.uncastled.instances.map((x) => x.gameId));
+      has = (g) => ids.has(g.id);
+    } else {
+      const habits = habitsFor(text, toks, facts, []);
+      if (habits.named) { const ids = new Set(habits.flatMap((h) => h.instances.map((x) => x.gameId))); has = (g) => ids.has(g.id); }
+    }
+    const ok = has ? games.filter(has).length === n : false;
+    out.push({ token: m[0], ok, via: ok ? 'count from the earlier games' : null, span: [m.index, m.index + m[0].length], kind: 'count', ...(has ? {} : { why: 'nothing on record says what was counted' }) });
+  }
+  return out;
+}
+
+function claimChecks(text, facts, history, voss, fens = []) {
   const out = [];
   const toks = attribute(text, facts, history);
+  out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts), ...countChecks(text, toks, facts, facts.liveTags || []), ...developmentChecks(text, toks, voss),
     ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts));
   return out;
@@ -641,9 +807,12 @@ export function earlierTook(facts, label, type, clause, sentence) {
     const reply = [...g.moves.values()].find((x) => x.ply === mv.ply + 1);
     if (!reply) return null;
     const to = destOf(mv.san);
-    const took = /x/.test(reply.san) && destOf(reply.san) === to;
-    const kind = pieceOf(norm(mv.san));
-    return took && (type === 'piece' ? kind !== 'pawn' : type === 'exchange' ? kind === 'rook' : kind === type);
+    // the piece my reply took: read from the position after the move ("Game 4's 17.Nc5 handed me a rook": 17...Nxd1
+    // took the rook the knight left behind, PR #87); without the position, the piece that moved, taken where it landed
+    let kind = null;
+    if (mv.fenBefore && /x/.test(reply.san)) { try { const c = new Chess(mv.fenBefore); c.move(mv.san); const r = c.move(reply.san); kind = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' }[r.captured || 'p']; } catch {} }
+    if (!kind) { if (!(/x/.test(reply.san) && destOf(reply.san) === to)) return false; kind = pieceOf(norm(mv.san)); }
+    return type === 'piece' ? kind !== 'pawn' : type === 'exchange' ? kind === 'rook' : kind === type;
   }).filter((v) => v !== null);
   return verdicts.length ? verdicts.every(Boolean) : null;
 }
