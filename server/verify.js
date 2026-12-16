@@ -19,14 +19,26 @@ function standsOn(fen, token) {
 // The game so far, one entry per move. `uci` lets history claims about a piece ("it has not moved since move one")
 // be checked against where pieces actually went.
 export function buildHistory(rec) {
-  return rec.moves.map((m) => ({ label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null }));
+  return rec.moves.map((m) => ({ label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
+    ply: m.ply ?? null, captured: capturedBy(m) }));
+}
+// The piece type a recorded move captured ('p', 'n', ...), or null; read from the position before it.
+function capturedBy(m) {
+  if (!m.fenBefore || !m.uci || !/x/.test(m.san || '')) return null;
+  const to = m.uci.slice(2, 4);
+  const p = boardOf(m.fenBefore)[to];
+  return p ? p.type : 'p'; // an empty target square on a capture is en passant
 }
 
 // past: move references taken from recorded evidence of earlier games ({ labels, sans } sets).
+// words that make a move of the side not to move a threat that was stopped, not a move to be played now
+const THREAT_CTX = /\b(?:dodg\w*|avoid\w*|stop\w*|prevent\w*|off\s+the\s+table|parr\w*|kill\w*|rul\w+\s+out|took\s+away|shut\w*|block\w*|defus\w*|neutrali\w*|no\s+longer|threat\w*|sidestep\w*|swerv\w*)\b/i;
 export function verifyText(text, { fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
-  const legal = new Set();
+  const legal = new Set(), threat = new Set();
   for (const f of fens) {
     try { for (const m of new Chess(f).moves()) legal.add(norm(m)); } catch {}
+    // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
+    try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves()) threat.add(norm(m)); } catch {}
   }
   const inLines = new Set(lines.flat().map(norm));
   const hist = new Set(history.map((h) => h.san));
@@ -49,8 +61,9 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
     const inPast = !!past?.sans.has(san);
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token));
-    const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here;
-    checked.push({ token: t.token, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : null });
+    const isThreat = !legal.has(san) && threat.has(san) && THREAT_CTX.test(text);
+    const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
+    checked.push({ token: t.token, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(t.token);
   }
   const mat = verifyMaterial(text, { fens, lines, voss });
