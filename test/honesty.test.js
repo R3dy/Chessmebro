@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { verifyText } from '../server/verify.js';
 
 const { cases } = JSON.parse(fs.readFileSync(new URL('./fixtures/honesty.json', import.meta.url), 'utf8'));
-const ctxOf = (c) => ({ ...c.ctx, past: c.ctx.past ? { labels: new Set(c.ctx.past.labels), sans: new Set(c.ctx.past.sans), text: c.ctx.past.text } : null });
+const ctxOf = (c) => ({ ...c.ctx, past: c.ctx.past ? { labels: new Set(c.ctx.past.labels), sans: new Set(c.ctx.past.sans), games: c.ctx.past.games || [], text: c.ctx.past.text } : null });
 
 export function runHonesty() {
   return cases.map((c) => {
@@ -47,4 +47,26 @@ test('claims nothing checked are listed as unchecked', () => {
   assert.ok(w.unchecked.some((u) => u.kind === 'defence'), JSON.stringify(w.unchecked));
   // a sentence with no claim words lists nothing
   assert.deepEqual(verifyText('Well played.', ctxOf(c)).unchecked, []);
+});
+
+// Arbiter (c64b42f): receipts showed "checked Move Rxd1" and "checked Move cxd5" as verified by "recorded evidence of
+// your earlier games", from evidence stored before #39 ("best reply Rxd1 wins it"). Neither move was played. A move
+// token verifies via an earlier game only if that game's record has it played, also on stateless where the browser
+// sends earlier games without their move list.
+test('a move only mentioned in old evidence never gets a green "earlier game record" row', () => {
+  const old = cases.filter((x) => x.unplayed);
+  assert.equal(old.length, 4);
+  for (const c of old) {
+    const v = verifyText(c.sentence, ctxOf(c));
+    assert.match(c.ctx.past.text, new RegExp(`best reply ${c.unplayed} wins it`), c.id);
+    const row = v.checked.find((x) => x.token === c.unplayed);
+    assert.ok(row, `${c.id}: ${c.unplayed} is checked`);
+    assert.equal(row.ok, false, `${c.id}: ${JSON.stringify(row)}`);
+    assert.notEqual(row.via, 'earlier game record', c.id);
+    assert.equal(v.ok, false, c.id);
+  }
+  // a move that was played still verifies from the earlier game's record
+  const t = cases.find((x) => x.id === 'true-c64b42f-g2-intro-16ra8-played');
+  const v = verifyText(t.sentence, ctxOf(t));
+  assert.ok(v.checked.some((x) => x.token === '16...Ra8' && x.ok && x.via === 'earlier game record'), JSON.stringify(v.checked));
 });

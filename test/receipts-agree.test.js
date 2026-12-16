@@ -9,7 +9,7 @@ import { verifyText } from '../server/verify.js';
 import { assignChecks, notChecked, serverUnchecked, locate, claimKind } from '../public/js/receipt-checks.js';
 
 const { cases } = JSON.parse(fs.readFileSync(new URL('./fixtures/honesty.json', import.meta.url), 'utf8'));
-const ctxOf = (c) => ({ ...c.ctx, past: c.ctx.past ? { labels: new Set(c.ctx.past.labels), sans: new Set(c.ctx.past.sans), text: c.ctx.past.text } : null });
+const ctxOf = (c) => ({ ...c.ctx, past: c.ctx.past ? { labels: new Set(c.ctx.past.labels), sans: new Set(c.ctx.past.sans), games: c.ctx.past.games || [], text: c.ctx.past.text } : null });
 const low = (t) => String(t).toLowerCase();
 const within = (text, claim) => low(claim).split(/\s*…\s*/).filter(Boolean).every((p) => low(text).includes(p));
 
