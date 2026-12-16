@@ -1,5 +1,6 @@
 // Player intelligence: evidence accumulated from engine-checked human moves across games.
 // No invented scores: only counts, rates with sample sizes, and concrete examples.
+import { hangingOutcome } from './callback-history.js';
 import { listGames } from './store.js';
 import { TAG_INFO, CATEGORY_LABEL, retagGame, hungByPly } from './chess/analysis.js';
 import { SAN_RE } from './chess/motifs.js';
@@ -41,18 +42,25 @@ function outcomeText(t, hm, moves, played) {
   const d = String(t.detail || '');
   const unknown = '(my reply is not on record)';
   const next = (moves || []).find((m) => m.ply === hm.ply + 1);
-  const took = (sq) => next && next.uci?.slice(2, 4) === sq;
+  const outcome = (sq) => {
+    const { capture, escaped, unknown } = hangingOutcome(moves, hm.ply, sq);
+    if (capture === next) return `I took it with ${next.label}`;
+    if (capture) return `I played ${next.label} first, then took it with ${capture.label}`;
+    if (escaped) return `I played ${next.label} and it got away with ${escaped.label}`;
+    if (unknown) return `I played ${next.label} instead of taking it immediately; later outcome unknown`;
+    return `I did not take it (I played ${next.label})`;
+  };
   let m;
   // "...; gxh6 wins it" (issue #72): the capture wins it, though the engine's top reply was another move
   if (t.tag === 'hung_piece' && (m = /^(.*?) left the (\w+) on ([a-h][1-8]) en prise; (best reply )?(\S+) wins it$/.exec(d))) {
     const [, label, piece, sq, best, reply] = m;
     if (!next) return played ? `${label} left the ${piece} on ${sq} en prise ${unknown}` : `${label} left the ${piece} on ${sq} en prise (${best ? "the engine's best reply " : ''}${reply} would win it)`;
-    return took(sq) ? `${label} left the ${piece} on ${sq} en prise; I took it with ${next.label}` : `${label} left the ${piece} on ${sq} en prise; I did not take it (I played ${next.label})`;
+    return `${label} left the ${piece} on ${sq} en prise; ${outcome(sq)}`;
   }
   if (t.tag === 'dropped_pawn' && (m = /^(.*?) dropped the pawn on ([a-h][1-8]) to (\S+)$/.exec(d))) {
     const [, label, sq, reply] = m;
     if (!next) return played ? `${label} left the pawn on ${sq} en prise ${unknown}` : `${label} left the pawn on ${sq} en prise (the engine's best reply ${reply} would win it)`;
-    return took(sq) ? `${label} left the pawn on ${sq} en prise; I took it with ${next.label}` : `${label} left the pawn on ${sq} en prise; I did not take it (I played ${next.label})`;
+    return `${label} left the pawn on ${sq} en prise; ${outcome(sq)}`;
   }
   if (t.tag === 'walked_into_tactic' && (m = /^(.*?) allowed (\S+?),? (?:\(([^)]*)\)|which wins material a few moves later)/.exec(d))) {
     const [, label, reply, motifs] = m;
