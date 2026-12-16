@@ -1,7 +1,11 @@
 // OpenAI-compatible /chat/completions provider (for any gateway or self-hosted endpoint).
 import { userBlocks } from './blocks.js';
+import { reasoningOptions } from './effort.js';
 
 let jsonSchemaUnsupported = new Set();
+// reasoning fields an endpoint rejected for a model ("url|model|json"): later calls start at the next option
+const reasoningRejected = new Set();
+export function resetReasoningRejected() { reasoningRejected.clear(); }
 
 async function* sseLines(res) {
   const decoder = new TextDecoder();
@@ -47,6 +51,11 @@ export async function complete(cfg, req, { onText, signal } = {}) {
   if (req.schema) body.response_format = strictOk
     ? { type: 'json_schema', json_schema: { name: 'outplayed_output', schema: req.schema, strict: true } }
     : { type: 'json_object' };
+  // the Effort setting (issue #61): without it OpenRouter's Claude models reason at their default before answering
+  const rkey = (o) => `${url}|${cfg.model}|${JSON.stringify(o)}`;
+  const options = reasoningOptions(cfg, req.effort);
+  const reasoning = options.find((o) => !reasoningRejected.has(rkey(o))) || {};
+  Object.assign(body, reasoning);
   const res = await fetch(url, {
     method: 'POST', signal,
     headers: { ...(cfg.headers || {}), 'content-type': 'application/json', authorization: `Bearer ${cfg.apiKey}` },
@@ -56,6 +65,10 @@ export async function complete(cfg, req, { onText, signal } = {}) {
     const errText = await res.text().catch(() => '');
     if (res.status === 400 && req.schema && strictOk && /response_format|json_schema/i.test(errText)) {
       jsonSchemaUnsupported.add(url);
+      return complete(cfg, req, { onText, signal });
+    }
+    if (res.status === 400 && Object.keys(reasoning).length && /reasoning|thinking|effort/i.test(errText)) {
+      reasoningRejected.add(rkey(reasoning));
       return complete(cfg, req, { onText, signal });
     }
     throw new Error(`Endpoint returned ${res.status}: ${errText.slice(0, 300)}`);
@@ -79,6 +92,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
   return {
     text,
     meta: { provider: cfg.provider || 'openai', model, ttftMs: ttft, totalMs: Date.now() - t0, inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens,
-      cacheRead: usage?.prompt_tokens_details?.cached_tokens, cacheWrite: usage?.prompt_tokens_details?.cache_write_tokens, costUsd: usage?.cost },
+      cacheRead: usage?.prompt_tokens_details?.cached_tokens, cacheWrite: usage?.prompt_tokens_details?.cache_write_tokens, costUsd: usage?.cost,
+      reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens, reasoning: reasoning.reasoning || reasoning.reasoning_effort },
   };
 }

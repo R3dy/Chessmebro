@@ -27,6 +27,8 @@ Open http://localhost:3000. Go to **Settings** (top right), choose a provider, t
 
 The default model is `claude-opus-5-5` at effort `low`. Spoken lines (reactions, intro, Q&A, resign, game over) use the "fast model", which is the main model unless you set another on the settings page or with `OUTPLAYED_FAST_MODEL`. (A Sonnet 5.5 default was tried and reverted: its short reactions were blander and it stated more false board relations, issue #25.)
 
+Effort (`OUTPLAYED_EFFORT`, `OUTPLAYED_FAST_EFFORT`, or the settings page) is sent to every provider: `output_config.effort` on the Anthropic API, OpenRouter's `reasoning` parameter, `reasoning_effort` on other OpenAI-compatible endpoints, `--effort` on the CLI. At `low`, reactions, the intro, game over and resigning run with reasoning off where the model allows it (Opus 5.5 and Sonnet 5.5 cannot turn thinking off, so they get effort `low`); see `server/llm/effort.js` and issue #61. Reactions are capped at 12, 30 or 50 words (brief, normal, major) on every model.
+
 Keys stay on the server. They are saved to `data/settings.json` with file mode 0600, and the browser only ever learns whether a key is set and its last 4 characters. `data/` is gitignored.
 
 A key from the environment is only ever sent to that provider's official endpoint, or to the one set in `OUTPLAYED_ENDPOINT` (or `ANTHROPIC_BASE_URL`). If you point the settings page at another endpoint, enter a key for it. Changing the endpoint or provider forgets a key saved for the old one.

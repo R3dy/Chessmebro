@@ -43,7 +43,8 @@ function argsFor(cfg, req) {
   const args = ['-p', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
     '--system-prompt-file', systemFile(system), '--tools', '', '--strict-mcp-config', '--setting-sources', '',
     '--no-session-persistence', '--disable-slash-commands', '--input-format', 'stream-json', '--model', cfg.model];
-  if (req.effort && req.effort !== 'auto') args.push('--effort', req.effort);
+  // 'none' (spoken lines at low effort, see effort.js) is the CLI's lowest level
+  if (req.effort && req.effort !== 'auto') args.push('--effort', req.effort === 'none' ? 'low' : req.effort);
   return args;
 }
 

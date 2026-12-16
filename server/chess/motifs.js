@@ -188,7 +188,7 @@ export function extractSanTokens(text) {
     // bare squares (e.g. "the f7 square") are not moves; only keep tokens that look like moves
     const bareSquare = /^[a-h][1-8][+#]?$/.test(tok);
     const numbered = /\d+\./.test(m[0]);
-    out.push({ token: tok, raw: m[0].trim(), bareSquare, numbered });
+    out.push({ token: tok, raw: m[0].trim(), bareSquare, numbered, index: m.index + m[0].indexOf(tok) });
   }
   return out;
 }

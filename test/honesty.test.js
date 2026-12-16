@@ -96,6 +96,14 @@ test('runs of moves, escaped pins, guarding on purpose and material lists are ch
   const p = ctx('true-6f28db3-g2-passed-pawn-b7');
   assert.equal(ok('There goes b2, and now I own a passed pawn on b7.', p), true);
   assert.equal(ok('There goes b2, and now I own a passed pawn on h7.', p), false);
+  // #62: words between "passed pawn" and its square, and an earlier square that is a king's, not a pawn's
+  const g2 = ctx('true-e64ff80-g2-passed-pawn-sitting-on-g2');
+  assert.equal(ok(cases.find((c) => c.id === 'true-e64ff80-g2-passed-pawn-sitting-on-g2').sentence, g2), true);
+  assert.equal(ok('Your king is on f4 and my passed pawn now sits on g2.', g2), true);
+  assert.equal(ok('Your king is on f4 and my passed pawn now sits on g3.', g2), false);
+  assert.equal(ok('You have only a king on f4 against my rook and a passed pawn and a rook on c3.', g2), true);
+  assert.equal(ok('I have a passed pawn and your king on f4 is too far away.', g2), true);
+  assert.equal(ok('I have a passed pawn sitting on f4.', g2), false);
 });
 
 // Arbiter (8586496, stateless): of 11 callbacks to earlier games, 4 had a wrong detail the move check let through,

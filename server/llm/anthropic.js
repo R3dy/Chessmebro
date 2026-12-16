@@ -1,6 +1,7 @@
 // Anthropic Messages API provider (official SDK). Endpoint, key and model are configurable.
 import Anthropic from '@anthropic-ai/sdk';
 import { userBlocks } from './blocks.js';
+import { anthropicEffort } from './effort.js';
 
 const FALLBACK_MODELS = /^claude-(opus-5|opus-5-5|sonnet-5-5|fable-5)/;
 let fallbackUnsupported = false;
@@ -9,9 +10,10 @@ function makeClient(cfg) {
   return new Anthropic({ apiKey: cfg.apiKey || undefined, baseURL: cfg.endpoint || undefined, maxRetries: 1, timeout: 120_000 });
 }
 
-export function buildParams(cfg, { system, prompt, cachePrefix, schema, maxTokens, effort }) {
+export function buildParams(cfg, { system, prompt, cachePrefix, schema, maxTokens, effort, keepThinking }) {
   const output_config = {};
-  if (effort && effort !== 'auto') output_config.effort = effort;
+  const e = anthropicEffort(cfg.model, effort);
+  if (e.effort) output_config.effort = e.effort;
   if (schema) output_config.format = { type: 'json_schema', schema };
   const params = {
     model: cfg.model,
@@ -22,6 +24,7 @@ export function buildParams(cfg, { system, prompt, cachePrefix, schema, maxToken
     messages: [{ role: 'user', content: userBlocks(prompt, cachePrefix) || prompt }],
   };
   if (Object.keys(output_config).length) params.output_config = output_config;
+  if (e.thinking && !keepThinking) params.thinking = e.thinking;
   return params;
 }
 
@@ -60,6 +63,9 @@ export async function complete(cfg, req, { onText, signal } = {}) {
     if (err instanceof Anthropic.BadRequestError && useFallbacks(cfg) && /fallback|beta/i.test(err.message)) {
       fallbackUnsupported = true;
       msg = await run(false);
+    } else if (err instanceof Anthropic.BadRequestError && /thinking/i.test(err.message) && req.effort === 'none' && !req.keepThinking) {
+      // a model that cannot turn thinking off: keep the low effort, drop the thinking setting
+      return complete(cfg, { ...req, keepThinking: true }, { onText, signal });
     } else if (err instanceof Anthropic.BadRequestError && /effort/i.test(err.message) && req.effort && req.effort !== 'auto') {
       msg = await complete(cfg, { ...req, effort: 'auto' }, { onText, signal });
       return msg;

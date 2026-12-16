@@ -28,6 +28,12 @@ export function trashLine(level) {
 
 const LENGTH = { silent: 'say nothing (empty commentary)', brief: 'a few words, at most ~12', normal: '1-2 sentences', major: '2-4 sentences' };
 export const lengthGuide = (level) => LENGTH[level] || LENGTH.normal;
+// Spoken reactions: the same word budget for every model (Arbiter e64ff80: Sonnet averaged 45.5 words a reaction,
+// Haiku 39.8, Opus 28.8). The prompt states it and Game.speak stops at it, so a model that runs long is cut at a
+// sentence boundary instead of talking over the player's next move.
+export const REACTION_WORDS = { brief: 12, normal: 30, major: 50 };
+export const reactionWordBudget = (level) => REACTION_WORDS[level] || REACTION_WORDS.normal;
+export const countWords = (s) => (String(s).match(/[A-Za-z0-9][\w'’.+#=-]*/g) || []).length;
 
 export function recentLines(rec, n = 6) {
   const ls = rec.transcript.filter((t) => t.speaker === 'ai' && t.text).slice(-n);
