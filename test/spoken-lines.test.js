@@ -187,6 +187,37 @@ test('quoted chess sentences stream and verify separately, including a complete 
   assert.deepEqual(r.entry.verification.removed.map((v) => v.sentence), ['Qxh7 is mate.']);
 });
 
+test('a hyphen inside a word is not a rewrite delimiter', () => {
+  for (const label of ['Final', 'Revised', 'Revision', 'Better', 'Take two', 'Try again', 'Again', 'Rewrite', 'Redo']) {
+    const compound = label + '-developed pieces control the center.';
+    assert.deepEqual(selfTalk(compound), { text: compound, meta: false, restart: false });
+    for (const delimiter of [': ', '—', '–', ' - ']) {
+      assert.deepEqual(selfTalk(label + delimiter + 'My turn.'), { text: 'My turn.', meta: false, restart: true });
+    }
+  }
+});
+
+test('normal and major reactions preserve hyphenated advice but stop at real rewrite labels', async () => {
+  const advice = ['Take your time.', 'Better-developed pieces control the center.', 'Try Nc3.'];
+  for (const level of ['normal', 'major']) {
+    for (const [middle, expected] of [
+      [[advice[1]], advice],
+      [['Better', '-', 'developed pieces control the center.'], advice],
+      [['Final', ': My turn.'], [advice[0]]],
+      [['Take two', '—My turn.'], [advice[0]]],
+      [['Better', '-', ' My turn.'], [advice[0]]],
+    ]) {
+      const { g, ctx } = setup();
+      stub([{ chunks: [advice[0] + ' ', ...middle, ' ' + advice[2]] }]);
+      const events = [];
+      await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling(level) });
+      assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), expected);
+      assert.equal(events.at(-1).text, expected.join(' '));
+      assert.deepEqual(g.rec.transcript.map((t) => t.text), [expected.join(' ')]);
+    }
+  }
+});
+
 test('a late rewrite cannot replace or repeat already streamed reaction sentences', async () => {
   for (const level of ['normal', 'major']) {
     for (const rewrite of [
