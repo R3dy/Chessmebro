@@ -189,11 +189,13 @@ app.post('/api/report', async (req, res) => {
 });
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
-// Anything else is not a page: a real 404 with a way back to the game (public/404.html; Vercel serves the same file).
-const NOT_FOUND = path.join(ROOT, 'public/404.html');
+// Anything else is not a page: a real 404 with a way back to the game. On Vercel, every path the CDN has no file for
+// is rewritten here (vercel.json), so this is the 404 there too. Read through import.meta.url so the function bundle
+// includes the file.
+const NOT_FOUND = fs.readFileSync(new URL('../public/404.html', import.meta.url), 'utf8');
 app.use((req, res) => {
   res.status(404);
-  if (req.method === 'GET' || req.method === 'HEAD') return res.sendFile(NOT_FOUND);
+  if (req.method === 'GET' || req.method === 'HEAD') return res.type('html').set('Cache-Control', 'no-cache').send(NOT_FOUND);
   res.json({ error: 'Not found' });
 });
 
