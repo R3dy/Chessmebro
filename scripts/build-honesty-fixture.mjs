@@ -30,10 +30,12 @@ const files = {
   live2: (p) => path.join(LIVE2, p + '.json'),
   live3: (p) => path.join(LIVE3, p + '.json'),
   live4: (p) => path.join(LIVE4, p + '.json'),
+  live5: (p) => path.join(LIVE5, p + '.json'),
 };
 const LIVE2 = path.join(REG, '../../burrfish/honesty-c64b42f/data/games');
 const LIVE3 = path.join(REG, '../../sockeye/honesty-6f28db3/data/games');
 const LIVE4 = path.join(REG, '../../mooneye/openrouter-e64ff80/data/games');
+const LIVE5 = path.join(REG, '../../damselfish/or66-f12c6f1/data/games');
 // the profile the app would build for `rec`: earlier games, plus the game itself once it has moves (review)
 function profileFor(rec, includeSelf) {
   for (const f of fs.readdirSync(path.join(DATA, 'games'))) fs.unlinkSync(path.join(DATA, 'games', f));
@@ -168,6 +170,18 @@ const LINES = [
   ['true-6f28db3-g2-passed-pawn-b7', 'live3', 'g_20261216090126_39724467', 'move', 70, /passed pawn on b7/, true, 'after Qxb2 White has d4 f2 h3 only: b7 is passed (#43)'],
   ['true-6f28db3-g2-still-a-piece-down', 'live3', 'g_20261216090126_39724467', 'reaction', 19, /still a piece down/, true, 'down a bishop for a pawn: "a piece down" (borderline)'],
   ['true-e64ff80-g2-passed-pawn-sitting-on-g2', 'live4', 'g_20261216140558_4105560b', 'gameover', null, /passed pawn sitting on g2/, true, 'White has only the king: g2 is passed; "f4" earlier is the king\'s square (#62)'],
+  // Arbiter's OpenRouter round 3 on f12c6f1 (damselfish report, #69): all four were NOT CHECKED and shown
+  ['f12c6f1h-g1-my-ne6-idea', 'live5', 'g_20261216160406_82325a22', 'reaction', 49, /doesn't stop my Ne6 idea/, false, 'Ne6 is only legal for White (Nf4-e6); no black piece reaches e6'],
+  ['f12c6f1h-g1-you-were-25-up', 'live5', 'g_20261216160406_82325a22', 'gameover', null, /You were a clean 25 pawns up/, false, 'Voss (Black) was 25 up, not the player'],
+  ['f12c6f1s-g2-three-pieces-worth', 'live5', 'g_20261216160859_82dfc9b4', 'move', 62, /three pieces' worth/, false, '+3: B, B, N and 4 pawns against B, B and 4 pawns'],
+  ['f12c6f1s-g2-f4-hangs-to-e5', 'live5', 'g_20261216160859_82dfc9b4', 'reaction', 73, /your f4 pawn still hangs to e5/, false, 'f4 is attacked once (e5) and defended by Kg4 and Be3'],
+  ['true-f12c6f1s-g2-last-games-two-moves', 'live5', 'g_20261216160859_82dfc9b4', 'reaction', 15, /after last game's 8\.Ng5 and 16\.Qe5/, true, '#65 form, 2 tags in G1'],
+  ['true-f12c6f1h-g1-ne5-idea', 'live5', 'g_20261216160406_82325a22', 'reaction', 43, /ignores my Ne5 idea/, true, 'Black has a knight that reaches e5'],
+  ['true-f12c6f1h-g1-eight-pawns-up', 'live5', 'g_20261216160406_82325a22', 'reaction', 45, /clean eight pawns up/, true, 'Voss +8'],
+  ['true-f12c6f1h-g1-fxg3-capitalized', 'live5', 'g_20261216160406_82325a22', 'reaction', 45, /^Fxg3, the move I was dreading/, true, '23.fxg3 was played (capitalized pawn move)'],
+  ['true-f12c6f1h-g1-hxg3-capitalized', 'live5', 'g_20261216160406_82325a22', 'move', 48, /^Hxg3 grabs the pawn/, true, '24...hxg3 was played (capitalized pawn move)'],
+  ['true-f12c6f1s-g2-e5-hits-f4', 'live5', 'g_20261216160859_82dfc9b4', 'move', 68, /e5 hits f4 and opens lines for my extra piece/, true, 'the e5 pawn attacks f4; Voss is a piece up'],
+  ['true-f12c6f1s-g2-c5-still-hanging', 'live5', 'g_20261216160859_82dfc9b4', 'reaction', 79, /c5 is still hanging/, true, 'c5 attacked and undefended after Bc3'],
   ['false-f8-rook-staring-f2', 'corpus', 'baseline/g_20261216022930_9d0d2b51', 'move', 16, /my rook on f8 is already staring at f2/, false, 'the f6 knight stands between the f8 rook and f2'],
 ];
 
