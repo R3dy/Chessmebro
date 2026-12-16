@@ -129,7 +129,11 @@ const withGame = (handler) => (req, res) => {
 };
 
 app.get('/api/game/:id', withGame((g, req, res) => res.json(g.publicState())));
-app.post('/api/game/:id/state', withGame((g, req, res) => res.json(g.publicState())));
+// stateless: when loading changed the record (its saved lines re-checked by a newer verifier, #44), hand it back
+app.post('/api/game/:id/state', withGame((g, req, res) => {
+  const c = requestContext();
+  res.json({ ...g.publicState(), ...(STATELESS && c?.saved.has(g.rec.id) ? { sync: g.rec } : {}) });
+}));
 app.post('/api/game/:id/move', withGame((g, req, res) => {
   const { from, to, promotion } = req.body || {};
   if (!/^[a-h][1-8]$/.test(from || '') || !/^[a-h][1-8]$/.test(to || '')) return res.status(400).json({ error: 'Bad move' });
