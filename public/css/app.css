@@ -535,7 +535,13 @@ body.playing .lat, body.playing .last-class { display: none; }
 
 /* ---------- touch targets: at least 44 px tall on touch screens (padding / negative margins keep the layout) ---------- */
 @media (hover: none), (pointer: coarse) {
-  .msg .sent { padding: 12px 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  /* #40: each sentence is its own block on touch screens, so its touch box is the full bubble width and at least 44 px
+     tall (one 22.5 px line + 2 x 11 px). Neighbouring boxes overlap only in their padding, never over another
+     sentence's text; a tap in the overlap goes to the nearest text (app.js nearestSentence). */
+  .msg .sent { display: block; padding: 11px 0; margin: -9px 0; }
+  /* the first sentence sits 2 px clear of the check chip's 44 px box (which reaches 10 px below the meta row) */
+  .msg .text > .sent:first-child { margin-top: -3px; }
+  .msg .text > .sent:last-child { margin-bottom: -11px; }
   /* the touch box is 44 px tall; the visible pill inside it stays small */
   .msg .meta .ver, .msg .meta .ver.part, .msg .meta .ver.warn, .withheld, .withheld.warn { position: relative; min-height: 44px; border-color: transparent; }
   .msg .meta .ver { margin: -10px 0; }
@@ -545,7 +551,10 @@ body.playing .lat, body.playing .last-class { display: none; }
   .msg .replay { min-width: 44px; min-height: 44px; margin: -12px -10px -12px auto; }
   .moves-card { padding-top: 0; padding-bottom: 0; }
   .moves { align-items: center; }
-  .moves .m { display: inline-flex; align-items: center; min-height: 44px; }
+  .moves .m { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
+  .lessons-toggle { min-height: 44px; padding: 0 8px; }
+  .ctl-row label[for=trash] { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; margin: -12px 0; }
+  input[type=range] { height: 44px; margin: 0; }
   .btn, .voice-row select, .coach-actions .btn { min-height: 44px; }
   .caption { min-height: 44px; }
 }

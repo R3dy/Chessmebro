@@ -140,32 +140,48 @@ export function tally(receipts) {
 
 
 // ---------------- what was NOT checked ----------------
-// The checker only tests move names, material counts and attack / defence / check statements it can parse. Anything
-// else in a sentence (best move, hanging, pins, threats, plans, "winning") is his own words. To keep a receipt from
-// reading as "this sentence is verified", every clause that sounds like a claim about the game and is not covered by
-// a check is listed as not checked. Over-flagging is the safe direction: a flagged clause is only ever labelled as
-// unchecked, never as wrong.
-const CLAIM_RE = new RegExp(String.raw`\b(?:best|only (?:move|way|defen[cs]e)|win(?:s|ning)?|los(?:e|es|ing)|lost|blunder\w*|mistake\w*|hang(?:s|ing)?|undefended|unprotected|unguarded|loose|free|threat\w*|attack\w*|hit(?:s|ting)?|guard\w*|defend\w*|protect\w*|cover\w*|pin(?:s|ned)?|fork\w*|skewer\w*|trap\w*|mate|checkmate|check(?:s|ing)?|up|down|ahead|behind|advantage|equal|better|worse|strong(?:er|est)?|weak(?:er|ness|nesses)?|dominat\w*|control\w*|eye(?:s|ing)?|star(?:e|es|ing)|aim(?:s|ing)?|target\w*|forced?|tempo|exchange|sacrific\w*|open(?:s|ing)? (?:the )?(?:file|diagonal|line)|outpost|passed pawn|material|queen|rook|bishop|knight|pawn|piece|king|[a-h][1-8])\b`, 'i');
+// The checker only tests move names, material counts, attack / defence / check statements, the game record and the
+// engine verdicts it can pin down. Everything else in a sentence is his own words. So that a receipt never reads as
+// "this sentence is verified", every part of the sentence that no check covers is listed as not checked (#40):
+// "Good.", "Qxe4 was juicier, though." and so on. A move check only shows the move exists, so the move name stays in
+// its clause ("Qxe4 was juicier"); a clause that is nothing but checked move names is not listed.
+const SPLIT_RE = /[,;:—–]|\.\s|[?!]\s|\s(?:and|but|so|while|because|which|then)\s/gi;
+const TRIM_LEAD = /^[\s"'“”‘’.!?…()-]*/, TRIM_END = /[\s"'“”‘’.!?…()-]+$/;
+const words = (t) => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’+#=-]*/gu) || []);
 
-// Clauses of the sentence that make a claim about the game and that no check covered, with where they sit in it.
+// Parts of the sentence no check covered, with where they sit in it.
 function claimClauses(sentence, checks = []) {
-  let text = String(sentence || '');
-  // what a check covered is not "unchecked": blank out each checked token or phrase (positions are kept)
+  const orig = String(sentence || '');
+  let text = orig;
+  // what a non-move check covered is not "unchecked": blank it out (positions are kept)
+  const moveToks = new Set();
   for (const c of checks) {
+    if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
     const r = locate(text, c);
     if (r) text = `${text.slice(0, r[0])}${' '.repeat(r[1] - r[0])}${text.slice(r[1])}`;
   }
-  const out = [];
-  const SPLIT = /[,;:—–]|\.\s|\s(?:and|but|so|while|because|which|then)\s/gi;
+  const parts = [];
   let from = 0;
-  for (const m of [...text.matchAll(SPLIT), { index: text.length, 0: '' }]) {
+  for (const m of [...text.matchAll(SPLIT_RE), { index: text.length, 0: '' }]) {
     const raw = text.slice(from, m.index);
-    const lead = raw.match(/^[\s"'“”‘’.!?]*/)[0].length;
-    const cl = raw.slice(lead).replace(/[\s"'“”‘’.!?]+$/, '');
-    if (cl.trim().split(/\s+/).length >= 2 && CLAIM_RE.test(cl)) out.push({ text: cl.replace(/\s+/g, ' '), start: from + lead, end: from + lead + cl.length });
+    const lead = raw.match(TRIM_LEAD)[0].length;
+    const cl = raw.slice(lead).replace(TRIM_END, '');
     from = m.index + m[0].length;
+    const ws = words(cl);
+    if (!ws.length) continue;
+    // nothing but checked move names ("Rd1", "8.Ne4"): covered by the move rows
+    if (ws.every((w) => moveToks.has(norm(w.replace(/^\d+\.(\.\.)?/, '')).toLowerCase()) || /^\d+$/.test(w))) continue;
+    parts.push({ start: m.index - raw.length + lead, end: m.index - raw.length + lead + cl.length, n: ws.length });
   }
-  return out;
+  // a lone word ("though", "too") joins the part next to it when nothing checked lies between them
+  const joinable = (a, b) => text.slice(a.end, b.start) === orig.slice(a.end, b.start);
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].n > 1 || parts.length < 2) continue;
+    const prev = parts[i - 1], next = parts[i + 1];
+    if (prev && joinable(prev, parts[i])) { prev.end = parts[i].end; prev.n += 1; parts.splice(i--, 1); }
+    else if (next && joinable(parts[i], next)) { next.start = parts[i].start; next.n += 1; parts.splice(i--, 1); }
+  }
+  return parts.map((p) => ({ text: text.slice(p.start, p.end).replace(/\s+/g, ' ').trim(), start: p.start, end: p.end }));
 }
 export const uncheckedClaims = (sentence, checks = []) => claimClauses(sentence, checks).map((c) => c.text);
 

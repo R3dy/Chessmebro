@@ -60,7 +60,12 @@ test('claims nobody checked are listed as not checked', () => {
   }
   // a checked attack phrase is not reported as unchecked
   assert.deepEqual(uncheckedClaims('Your knight hits my bishop.', [{ token: 'Your knight hits my bishop', ok: true, via: 'attacks on the board' }]), []);
-  assert.deepEqual(uncheckedClaims('Fine.', []), []);
+  // every part no check covered is listed (#40), even a one-word sentence; a lone word joins its neighbour
+  assert.deepEqual(uncheckedClaims('Good.', []), ['Good']);
+  assert.deepEqual(uncheckedClaims('Qxe4 was juicier, though.', [{ token: 'Qxe4', ok: true, via: 'legal' }]), ['Qxe4 was juicier, though']);
+  assert.deepEqual(uncheckedClaims('a4, and now your queenside pawns get a nasty little shove.', []), ['a4, and now your queenside pawns get a nasty little shove']);
+  // a part that is only a checked move name is covered by its move row
+  assert.deepEqual(uncheckedClaims('Rd1, not Rc1?', [{ token: 'Rd1', ok: true, via: 'legal' }, { token: 'Rc1', ok: true, via: 'legal' }]), ['not Rc1']);
 });
 
 test('no receipt wording claims a whole sentence passed or is verified', () => {

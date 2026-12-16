@@ -42,3 +42,28 @@ test(`receipts agree with the verifier on all ${cases.length} honesty-fixture se
   assert.ok(engineChecks > 0 && serverUnc > 0, `the fixture exercises engine checks (${engineChecks}) and unchecked claims (${serverUnc})`);
   assert.deepEqual(problems, []);
 });
+
+// #40: every part of a shown sentence that no check covers is under Not checked. Word by word: each word is inside a
+// checked (non-move) phrase, is a checked move name, or appears in a Not checked item.
+test('every word no check covers is listed under Not checked', () => {
+  const problems = [];
+  const sentences = [...cases.map((c) => [c.id, c.sentence, ctxOf(c)]),
+    ...['Good.', 'Qxe4 was juicier, though.', 'a4, and now your queenside pawns get a nasty little shove.'].map((s, i) => [`extra${i}`, s, { fens: [], lines: [], history: [] }])];
+  for (const [id, sentence, ctx] of sentences) {
+    const v = verifyText(sentence, ctx);
+    if (!v.ok) continue;
+    const verification = { checks: v.checked, removed: [], unchecked: v.unchecked.length ? [{ sentence, claims: v.unchecked }] : [] };
+    const checks = assignChecks([sentence], verification).shown[0];
+    const items = notChecked(sentence, checks, serverUnchecked(verification, sentence)).map((it) => low(it.text)).join(' | ');
+    const covered = checks.filter((c) => claimKind(c) !== 'move').map((c) => locate(sentence, c)).filter(Boolean);
+    const moves = new Set(checks.filter((c) => claimKind(c) === 'move').map((c) => low(String(c.token).replace(/^\d+\.(\.\.)?/, '').replace(/[+#!?]/g, ''))));
+    for (const m of sentence.matchAll(/(?:\d+\.(?:\.\.)?)?[\p{L}\p{N}][\p{L}\p{N}'’+#=-]*/gu)) {
+      const w = low(m[0]);
+      if (covered.some(([a, b]) => m.index >= a && m.index < b)) continue;
+      if (/^(?:and|but|so|while|because|which|then)$/.test(w)) continue; // the joins the list splits clauses at
+      if (moves.has(w.replace(/^\d+\.(\.\.)?/, '').replace(/[+#!?]/g, ''))) continue;
+      if (!items.includes(w)) { problems.push(`${id}: "${m[0]}" in "${sentence}" is neither checked nor listed`); break; }
+    }
+  }
+  assert.deepEqual(problems, []);
+});
