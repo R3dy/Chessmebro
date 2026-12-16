@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { buildParams } from '../server/llm/anthropic.js';
 import { systemContent, userContent } from '../server/llm/openai.js';
 import { userBlocks } from '../server/llm/blocks.js';
-import { gameLogBlocks } from '../server/prompts.js';
+import { gameLogBlocks, objectivesText } from '../server/prompts.js';
 import { SYSTEM, DELIBERATION_SCHEMA } from '../server/persona.js';
 import { fastModelFor } from '../server/llm/index.js';
 
@@ -74,4 +74,15 @@ test('Anthropic API and OpenRouter: the last game-log block carries the second b
   // a prefix that does not match the prompt is ignored
   assert.equal(userBlocks('other text', log), null);
   assert.equal(typeof buildParams({ model: 'm' }, { system: 'S', prompt: 'x' }).messages[0].content, 'string');
+});
+
+// Arbiter (6f28db3): the deliberation's per-move part grew. What is fixed for the game is read from the cache: the
+// trash-talk level in the game log's head, and the strength note and record instructions in the system prompt.
+test('per-game constants are in the cached part; objectives list only their latest moves', () => {
+  const rec = { aiColor: 'b', humanColor: 'w', trash: 3, customStart: false, moves: [], transcript: [] };
+  assert.match(gameLogBlocks(rec, 0)[0], /Trash-talk intensity: 3/);
+  const o = { id: 'O1', status: 'active', createdLabel: '3...Nf6', text: 'Pile up on d5', history: [], linkedMoves: ['3...Nf6', '4...Be7', '5...O-O', '6...c6', '7...Re8', '8...Nbd7'] };
+  const full = objectivesText({ objectives: [o] }), short = objectivesText({ objectives: [o] }, { recentMoves: 4 });
+  assert.match(full, /3\.\.\.Nf6, 4\.\.\.Be7, 5\.\.\.O-O, 6\.\.\.c6, 7\.\.\.Re8, 8\.\.\.Nbd7\./);
+  assert.match(short, /since 3\.\.\.Nf6\]: Pile up on d5\. Moves that served it: 5\.\.\.O-O, 6\.\.\.c6, 7\.\.\.Re8, 8\.\.\.Nbd7 \(and 2 earlier\)\./);
 });
