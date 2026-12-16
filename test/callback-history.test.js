@@ -1,0 +1,147 @@
+// #93 and the earlier-game cases from #83. Replay legal moves, including the
+// untagged replies that used to disappear from browser history.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import { compact, history } from '../public/js/store.js';
+import { callbackFacts, callbacksText } from '../server/callbacks.js';
+import { lineContext, reverifyLine } from '../server/saved-lines.js';
+import { verifyText } from '../server/verify.js';
+import { buildProfile } from '../server/profile.js';
+
+function game(num, sans, hangs = {}, fen, humanColor = 'w') {
+  const c = new Chess(fen);
+  const g = { id: 'g' + num, num, createdAt: new Date(num * 1000).toISOString(), humanColor, aiColor: humanColor === 'w' ? 'b' : 'w',
+    status: 'over', result: '0-1', termination: 'resignation', startFen: c.fen(), moves: [], humanMoves: [] };
+  for (const san of sans.split(' ').filter(Boolean)) {
+    const m = c.move(san);
+    const ply = c.history().length + 2 * (Number(g.startFen.split(' ')[5]) - 1);
+    const label = Math.ceil(ply / 2) + (m.color === 'w' ? '.' : '...') + m.san;
+    const move = { ply, label, san: m.san, uci: m.lan, color: m.color, fenBefore: m.before, fenAfter: m.after };
+    g.moves.push(move);
+    if (m.color !== humanColor) continue;
+    const tags = hangs[label] ? [{ tag: 'hung_piece', detail: label + ' left the ' + hangs[label] + ' wins it' }] : [];
+    g.humanMoves.push({ ply, label, san: m.san, fenBefore: m.before, tags, cpLoss: tags.length ? 350 : 0 });
+  }
+  return g;
+}
+
+function browser(...games) {
+  const data = { 'outplayed.games': JSON.stringify(games.map(({ id, num }) => ({ id, num }))) };
+  for (const g of games) data['outplayed.game.' + g.id] = JSON.stringify(g.compact ? g : compact(g));
+  globalThis.window = { localStorage: { getItem: (k) => data[k] } };
+  try { return history(); } finally { delete globalThis.window; }
+}
+
+function context(others, rec = game(20, ''), ply = 0) {
+  return lineContext(rec, { kind: ply ? 'reaction' : 'intro', ply }, { others, profileText: 'history' });
+}
+function expect(ctx, yes, no) {
+  for (const sentence of [...yes, ...no]) {
+    const v = verifyText(sentence, ctx);
+    assert.equal(v.ok, yes.includes(sentence), sentence + ' ' + JSON.stringify(v.checked));
+    assert.ok(v.checked.length, sentence);
+  }
+}
+
+const delayed = game(11, 'd4 Nf6 h4 c6 Nf3 d5 Ng5 h6 Nf3 Qb6 c4 Bf5 e3 e6 Ng5 Bb4+ Nc3 hxg5 h5 Nbd7 cxd5 cxd5 Bd2 O-O f3 Rac8 Be2 a6 g4 Be4 fxe4 Bxc3 bxc3 Nxe4 Bd3 Nxc3 Qf3 Qb2 Rc1 Nf6 h6 Nce4 Rd1 gxh6',
+  { '8.Ng5': 'knight on g5 en prise; best reply hxg5' });
+const ne4 = game(6, 'e4 e5 h4 d5 exd5 Nd7 Nf3 Ngf6 Nc3 Bc5 Ne4 Nxe4', { '6.Ne4': 'knight on e4 en prise; best reply Nxe4' });
+const h5 = game(9, 'e4 c5 h4 Nc6 Nf3 e5 Nh2 Nf6 Nc3 Be7 h5 d5 Ba6 bxa6 h6 d4');
+const walk = 'Last game I let your knight on g5 walk away; that bishop won’t get the same charity.';
+const intro = "Game twelve, and I'm still thinking about 8.Ng5 last game, a knight just sitting there for the taking, and I got so excited about 8...Bb4+ that I let it walk.";
+const immediate = "Last game I didn't take your knight on g5 right away.";
+const later = 'Last game I eventually took your knight on g5 with 9...hxg5.';
+
+test('delayed capture is explicit in source evidence and checked on reload', () => {
+  const rec = game(12, 'd4 e5 e3 d5 h4 Nc6 Nf3 Nf6 Bc4');
+  for (const others of [[delayed], browser(delayed)]) {
+    const ctx = context(others, rec);
+    assert.match(callbacksText(ctx.past.callbacks), /8\.\.\.Bb4\+ first, then took it with 9\.\.\.hxg5/);
+    assert.match(buildProfile(null, others).evidence[0].detail, /9\.\.\.hxg5/);
+    expect(ctx, [immediate, later, 'Last game I did not take your knight on g5 immediately.'],
+      [intro, walk, 'Last game I spared your knight on g5.', 'Last game your knight on g5 got away.', 'Last game I never took your knight on g5.', 'Last game I immediately took your knight on g5.']);
+    for (const [text, ply] of [[intro, 0], [walk, 9]]) assert.equal(reverifyLine({ text }, context(others, rec, ply)).withheld, true);
+  }
+});
+
+test('a missing reply is unknown, a retreat is an escape, an immediate capture is neither', () => {
+  const old = compact(delayed);
+  delete old.humanMoves[8].reply;
+  const ctx = context(browser(old));
+  assert.match(callbacksText(ctx.past.callbacks), /later outcome unknown/);
+  expect(ctx, [immediate], [walk, later]);
+  const escape = game(5, 'e4 e5 h4 Nf6 Nf3 Nxe4 d3 Nc5 Nxe5 Qe7 Qe2 Nc6 Nc4 b6 Bh6 d5 h5 Bb7 Be3 dxc4',
+    { '8.Bh6': 'bishop on h6 en prise; best reply gxh6' });
+  expect(context(browser(escape)), ['Last game I spared your bishop on h6.', 'Last game I let your bishop on h6 escape.'],
+    ['Last game I ate your bishop on h6.', 'Last game I let my bishop on h6 escape.']);
+  expect(context(browser(ne4)), ['Last game your knight walked onto e4 and I ate it; today it’s c3’s turn.'],
+    ['Last game I did not take your knight on e4 right away.', 'Last game your knight walked onto f4 and I ate it.']);
+});
+
+test('repeat counts use moves, with the same live and saved cutoff, and require the stated home pieces', () => {
+  const sentence = "Still, that's the fourth time across our games you've moved the same piece twice, with both bishops napping on c1 and f1.";
+  const trueLine = sentence.replace('fourth', 'third');
+  const others = browser(ne4);
+  const ctx = context(others, h5, 11);
+  const live = { ...h5, humanMoves: h5.humanMoves.slice(0, 5), moves: h5.moves.slice(0, 11) };
+  const facts = callbackFacts(others, live, { ply: 11, san: 'h5', label: '6.h5' });
+  assert.deepEqual(facts.repeats, ctx.past.callbacks.repeats);
+  assert.deepEqual(facts.repeats.instances.map((m) => m.label), ['6.Ne4', '4.Nh2', '6.h5']);
+  assert.match(callbacksText(facts), /both of their bishops home: three times/);
+  expect(ctx, [trueLine, "That's the third time across our games you've moved the same piece again with both bishops at home."],
+    [sentence, trueLine.replace('c1 and f1', 'c8 and f8'), trueLine.replace('both bishops', 'both my bishops'), trueLine.replace('piece', 'knight')]);
+  const broken = compact(ne4);
+  delete broken.humanMoves[5].uci;
+  delete broken.humanMoves[5].fenBefore;
+  const unknown = context([broken], h5, 11);
+  expect(unknown, [], [trueLine, trueLine.replace('third', 'second')]);
+  assert.match(callbacksText(unknown.past.callbacks), /both of their bishops home: give no number/);
+  const many = context(browser(...[1, 2, 3, 4].map((num) => ({ ...ne4, id: 'g' + num, num }))), h5, 11);
+  assert.match(callbacksText(many.past.callbacks), /both of their bishops home: give no number/);
+  expect(many, [], [trueLine.replace('third', 'sixth')]);
+});
+
+test('the castling rook, timing, and actual capture matter even when recaptured', () => {
+  const g = game(4, 'O-O-O b5 Bb3 b4 Na4 Nxe4 Bxb4 a5 Bd6 Nf2 Nc5 Nxd1 Rxd1',
+    { '17.Nc5': 'rook on d1 en prise; Nxd1' }, 'r1bbk2r/pp4p1/2p2n2/4pp1p/2B1PP2/2N5/PPPB2PP/R3K2R w KQkq - 1 12');
+  const s = 'Last game you finally castled with 12.O-O-O and then gave me your rook on d1 five moves later, so today let’s try castling early and keeping all your pieces on the board.';
+  expect(context(browser(g)), [s], [s.replace('five', 'four'), s.replace('d1', 'h1'), s.replace('your rook', 'a free rook')]);
+  const swap = game(4, 'O-O-O Nf2 Rd2 a5 Rhd1 Nxd1', {}, '4k3/p7/8/8/4n3/8/8/R3K2R w Q - 0 12');
+  expect(context(browser(swap)), [], [s.replace('five', 'two')]);
+});
+
+test('earlier square, capture and same-knight comparisons read the named game', () => {
+  const bishop = game(3, 'Bh6 gxh6', { '7.Bh6': 'bishop on h6 en prise; best reply Nxh6' }, 'r1b1kbnr/p1qp1ppp/1p2p3/n1pP2B1/4P3/2N2N2/PPP2PPP/R2QKB1R w KQkq - 2 7');
+  const cur = game(5, 'e4 e5 h4 Nf6 Nf3 Nxe4 d3 Nc5 Nxe5 Qe7 Qe2 Nc6 Nc4 b6 Bh6');
+  const s = 'Bh6, the exact square that cost you a bishop two games ago when I took it with gxh6, and nothing has changed: my g7 pawn takes it, and nothing of yours can take back.';
+  expect(context(browser(bishop, game(4, 'e4 e5')), cur, 15), [s], [s.replace('two games ago', 'last game'), s.replace('gxh6', 'Nxh6')]);
+  const d4 = game(10, 'Nd4 Qxd4', { '6.Nd4': 'knight on d4 en prise; best reply exd4' }, 'rnb1kb1r/ppp1nppp/3q4/4p3/7P/2N2N2/PP1PPPP1/R1BQKB1R w KQkq - 2 6');
+  const games = browser(h5, d4);
+  expect(context(games, delayed, 15), ['Last game it was d4, tonight g5.'], ['Last game it was d5, tonight g5.', 'Last game it was d4, tonight h5.']);
+  const hop = 'Your knight lunges at f7 and h7, but both are covered, and it’s the same knight hopping twice while Bc1 and Bf1 nap at home, just like 4.Nh2 two games ago.';
+  expect(context(games, delayed, 7), [hop], [hop.replace('4.Nh2', '3.Nf3'), hop.replace('two games ago', 'last game')]);
+});
+
+test('both named games, relative dates, resignations and repeats require support', () => {
+  const a = game(1, 'e4 e5 h4');
+  const b = game(2, 'd4 d5 h4');
+  const current = game(3, 'd4 d5 h4');
+  const ctx = context(browser(a, b), current, 3);
+  expect(ctx, ['Same 2.h4 as games one and two.', 'Ah, 2.h4, reheated from two games ago.'],
+    ['Same 2.h4 as games one and three.', 'Ah, 2.h4, reheated from three games ago.']);
+  const i = context(browser(a, b));
+  const results = ['Two games, two resignations.', 'The last two in a row ended the same way, with you resigning.'];
+  expect(i, results, ['Two games, three resignations.', 'Three games, three resignations.']);
+  expect(context(browser(a, { ...b, result: '1-0' })), [], results);
+  const double = context(browser(ne4, { ...ne4, num: 7, id: 'g7' }));
+  expect(double, ["A piece hanging on move six is a pattern I've cashed in on."], ["A piece hanging on move five is a pattern I've cashed in on."]);
+});
+
+test('the player can be Black, and home squares belong to the player in that game', () => {
+  const black = game(1, 'e4 e5 h4 h5 Nf3 Nf6 Ng5 Ng4', {}, undefined, 'b');
+  const other = { ...black, num: 2, id: 'g2' };
+  const ctx = context(browser(black), other, 8);
+  const s = "That's the second time across our games you've moved the same knight twice with both bishops on c8 and f8.";
+  expect(ctx, [s], [s.replace('c8 and f8', 'c1 and f1'), s.replace("you've", "I've"), s.replace('knight', 'pawn')]);
+});

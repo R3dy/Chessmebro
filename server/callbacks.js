@@ -3,6 +3,7 @@
 // when it was four times). Voss gets a CALLBACKS block that already says which game ("last game", "two games ago",
 // "game 3") and how many times; the verifier (verify-callbacks.js) checks what he says against the same facts.
 import { TAG_INFO, retagGame, hungByPly } from './chess/analysis.js';
+import { openingRepeats, hangingOutcome } from './callback-history.js';
 import { outcomeDetail } from './profile.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
@@ -51,12 +52,18 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
       const k = keyOf(mv.label);
       if (!k) continue;
       const hm = hmBy.get(mv.ply);
-      moves.set(k, { label: mv.label, san: mv.san, ply: mv.ply, piece: pieceOfSan(mv.san), fenBefore: mv.fenBefore || hm?.fenBefore || null,
+      moves.set(k, { label: mv.label, uci: mv.uci, san: mv.san, ply: mv.ply, piece: pieceOfSan(mv.san), fenBefore: mv.fenBefore || hm?.fenBefore || null,
         human: !!hm, tags: (hm?.tags || []).map((t) => t.tag) });
     }
     return { id: g.id, num: nums.get(g.id), ago: i + 1, date: String(g.createdAt || '').slice(0, 10), humanColor: g.humanColor, moves, rec: g };
   });
 
+  const repeats = { instances: [], uncertain: false };
+  for (const { rec, num, ago } of [...games, ...(current ? [{ rec: current, num: curNum, ago: 0 }] : [])]) {
+    const r = openingRepeats(rec, num, ago, recordedMoves(rec), ago ? null : ply, !ago && san);
+    repeats.uncertain ||= r.uncertain;
+    repeats.instances.push(...r.instances);
+  }
   const habits = new Map();
   const lists = new Map();
   const hungLists = (g) => { if (!lists.has(g.id)) lists.set(g.id, hungByPly(g)); return lists.get(g.id); };
@@ -65,12 +72,14 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     if (!info || info.polarity >= 0) return;
     const h = habits.get(t.tag) || { tag: t.tag, label: info.label, instances: [] };
     habits.set(t.tag, h);
-    const next = (g === current ? current.moves || [] : recordedMoves(g)).find((m) => m.ply === hm.ply + 1);
+    const moves = g === current ? (current.moves || []).filter((m) => ply == null || m.ply <= ply) : recordedMoves(g);
+    const next = moves.find((m) => m.ply === hm.ply + 1);
     const hung = hungOfTag(t, hm, t.tag === 'hung_piece' ? hungLists(g).get(hm.ply) : null, next);
     h.instances.push({ gameId: g.id, num, ago, label: hm.label, san: hm.san, piece: pieceOfTag(t, hm.san), pieces: hung.pieces, squares: hung.squares, mover: pieceOfSan(hm.san), subtype: subtypeOf(t),
+      outcomes: ['hung_piece', 'dropped_pawn'].includes(t.tag) ? hung.squares.map((sq) => hangingOutcome(moves, hm.ply, sq)) : [],
       home: homePiecesOf(t), ply: hm.ply, current: isCurrent,
       fenBefore: hm.fenBefore || null, reply: next ? { san: next.san, uci: next.uci || null } : null,
-      detail: g === current ? outcomeDetail(t, hm, current.moves || []) : outcomeDetail(t, hm, recordedMoves(g), playedRefs([g])) });
+      detail: g === current ? outcomeDetail(t, hm, moves) : outcomeDetail(t, hm, moves, playedRefs([g])) });
   };
   for (const gg of games) for (const hm of gg.rec.humanMoves || []) for (const t of hm.tags || []) add(gg.rec, gg.num, gg.ago, hm, t);
   if (current) for (const hm of current.humanMoves || []) if (ply == null || hm.ply < ply) for (const t of hm.tags || []) add(current, curNum, 0, hm, t);
@@ -120,7 +129,7 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
   }
   uncastled.total = uncastled.instances.length + (uncastled.live ? 1 : 0);
   uncastled.games = uncastled.total;
-  return { games, uncastled, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
+  return { games, uncastled, repeats, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
     habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
     liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
     tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
@@ -178,7 +187,11 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     }
     // by kind: each a subtotal of the total above, never to be quoted as the total
     if (SUBTYPES[h.tag]) {
-      const kinds = subtypeCounts(h);
+      // A live repeat tag needs the board totals below. Keep the graded subtotal
+      // for other development reactions, clearly scoped to those tags.
+      const kinds = subtypeCounts(h).filter(([k]) => k !== 'same piece moved again'
+        || (!facts.repeats?.uncertain && !h.liveOne?.subtypes.includes(k)));
+      if (kinds.some(([k]) => k === 'same piece moved again')) out.push('    Graded development errors only. Use the separate move counts below for board claims.');
       if (kinds.length) {
         out.push(`    By kind (each is a subtotal of the ${over ? 'total' : timesWord(n)} above, not the total; quote it as "the Nth time" only for that kind)${h.live ? ', counting this one' : ''}: ${kinds.map(([k, c]) => `${k}: ${c > COUNT_CAP ? `more than ${COUNT_CAP} times (no number)` : timesWord(c)}`).join('; ')}.`);
       }
@@ -192,6 +205,11 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     if (inst.length > perHabit) out.push(over ? '    (and more earlier)' : `    (and ${inst.length - perHabit} earlier)`);
   }
   if (!shown.length) out.push('- No weakness of theirs has come up twice yet.');
+  const r = facts.repeats;
+  if (r?.instances.length || r?.uncertain) {
+    const total = (xs) => r.uncertain || xs.length > COUNT_CAP ? 'give no number' : timesWord(xs.length);
+    out.push(`- Quiet repeat moves through move 12 with at least two minor pieces home, including other tags: ${total(r.instances)}. With both of their bishops home: ${total(r.instances.filter((x) => x.home.filter((p) => p.startsWith('B')).length === 2))}. Use only these move counts for board claims. Give no number with other conditions.`);
+  }
   const u = facts.uncastled;
   if (u && (u.live || u.instances.length >= 2)) {
     const list = [...u.instances].sort((a, b) => a.ago - b.ago).map((x) => (x.ago === 0 ? 'this game' : `game ${x.num}`));
@@ -207,7 +225,7 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     for (const hm of lastMoves) out.push(`    ${hm.label} [a ${pieceOfSan(hm.san)} move] — ${(hm.tags || []).filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => outcomeDetail(t, hm, recordedMoves(last.rec), playedRefs([last.rec]))).join('; ')}`);
   }
   out.push(`Game numbers: this is game ${facts.current?.num ?? facts.games[0].num + 1}; ${facts.games.slice(0, 4).map((g) => `game ${g.num} = ${agoWords(g.ago)}`).join(', ')}.`);
-  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). Never give a count above five (no "the sixth time", "nine pieces", "in seven games"): where no number is written, give none and say it is a repeat in words you have not used yet (see YOUR CALLBACK VOICE when given). A count by piece or by kind is a subtotal: say "the fourth time you moved the same piece again" with that kind\'s count, never the habit\'s total with one kind\'s description; "move ten uncastled" uses the "Reached move 10 without having castled" count; and for a hung piece name the piece that was left en prise. Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
+  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). Never give a count above five (no "the sixth time", "nine pieces", "in seven games"): where no number is written, give none and say it is a repeat in words you have not used yet (see YOUR CALLBACK VOICE when given). A count by piece or by kind is a subtotal: never quote a tag subtotal as a board count; "move ten uncastled" uses the "Reached move 10 without having castled" count; and for a hung piece name the piece that was left en prise. Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
   return out.join('\n');
 }
 
