@@ -11,7 +11,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
-import { buildHistory, verifyText, splitSentences, pastRefs, playedRefs, bothSides } from './verify.js';
+import { buildHistory, verifyText, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { callbackFacts } from './callbacks.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 
 const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
@@ -39,15 +40,18 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
   const history = buildHistory({ ...rec, moves: rec.moves.filter((m) => m.ply <= e.ply) });
   const voss = rec.aiColor;
   const over = rec.status === 'over' && e.ply >= rec.moves.length;
+  // the callback facts as they were when the line was spoken: only games played before this one, and this game's
+  // moves up to the line (callbacks.js)
+  const cb = (opts) => callbackFacts(others, rec, opts);
   switch (e.kind) {
     case 'intro':
-      return { fens: [rec.startFen], lines: [], history: [], past: pastRefs(earlier, profileText), voss };
+      return { fens: [rec.startFen], lines: [], history: [], past: pastWith(cb({ ply: 0 }), earlier, profileText), voss };
     case 'reaction': {
       const a = rec.humanMoves.find((h) => h.ply === e.ply) || {};
       const m = byPly.get(e.ply);
       return { fens: [m?.fenBefore || fenAt(e.ply - 1), fenAt(e.ply)].filter(Boolean), lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history, voss,
         engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over || a.playedCpHuman == null ? null : -a.playedCpHuman, subject: a.san || m?.san || null, subjectOwner: 'your' },
-        past: pastRefs(earlier, tendencyText(a.tendency), ...(a.tendency || []).flatMap((t) => (t.instances || []).map((i) => i.where))) };
+        past: pastWith(cb({ ply: e.ply, tags: a.tags || [], san: a.san || m?.san, label: a.label || m?.label }), earlier, tendencyText(a.tendency), ...(a.tendency || []).flatMap((t) => (t.instances || []).map((i) => i.where))) };
     }
     case 'move': {
       const d = rec.decisions.find((x) => x.ply === e.ply) || {};
@@ -56,7 +60,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const cands = (d.candidates || []).map((c) => ({ ...c, sans: c.sans || sansOfLine(c.line) }));
       const fenBefore = d.fenBefore || m?.fenBefore || fenAt(e.ply - 1);
       return { fens: [fenBefore, fenAt(e.ply)].filter(Boolean), lines: cands.map((c) => c.sans).concat([human?.aiReply?.sans || []]), history, voss,
-        past: pastRefs(earlier, profileText, human ? tendencyText(human.tendency) : ''),
+        past: pastWith(cb(human ? { ply: human.ply, tags: human.tags || [], san: human.san, label: human.label } : { ply: e.ply }), earlier, profileText, human ? tendencyText(human.tendency) : ''),
         engine: { positions: [enginePosFromCands(fenBefore, cands, m?.san), enginePosFromHuman(human)].filter(Boolean),
           evalVoss: m ? cands.find((c) => norm(c.san) === norm(m.san))?.cp ?? null : null, subject: m?.san || null, subjectOwner: 'my' } };
     }
@@ -65,11 +69,11 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const decs = rec.decisions.filter((d) => d.ply <= e.ply).slice(-3);
       const lines = (e.engineChecks || []).map((c) => c.sans || []).concat(decs.flatMap((d) => (d.candidates || []).map((c) => sansOfLine(c.line))));
       const lastHuman = [...rec.humanMoves].reverse().find((h) => h.ply <= e.ply) || null;
-      return { fens: [fenAt(e.ply), lastDec?.fenBefore].filter(Boolean), lines, history, voss, past: pastRefs(earlier, profileText),
+      return { fens: [fenAt(e.ply), lastDec?.fenBefore].filter(Boolean), lines, history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText),
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(lastHuman)].filter(Boolean), evalVoss: null, subject: null } };
     }
     case 'review':
-      return { fens: [fenAt(e.ply)].filter(Boolean), lines: [], history, voss, past: pastRefs(earlier, profileText), engine: reviewEngine(rec) };
+      return { fens: [fenAt(e.ply)].filter(Boolean), lines: [], history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText), engine: reviewEngine(rec) };
     case 'resign': case 'gameover': {
       const f = fenAt(e.ply);
       return { fens: f ? bothSides(f) : [], lines: [], history, voss };

@@ -336,6 +336,10 @@ function hangingChecks(text, voss, pos) {
   const nps = nounPhrases(text, voss);
   for (const m of text.matchAll(/\b(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)\b/gi)) {
     if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    // "five bishops left hanging across our three games": about earlier games, not this board (verify-callbacks.js
+    // checks the count)
+    const clause = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((c) => text.lastIndexOf(c, m.index) + 1)), (text.slice(m.index).search(/[,;:—–.]/) + 1 || text.length - m.index + 1) + m.index - 1);
+    if (/\b(?:games?\s+ago|(?:last|previous)\s+game|(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games|game\s+(?:one|two|three|four|five|\d+))\b/i.test(clause)) continue;
     const np = subjectBefore(text, nps, m.index);
     if (!np?.type) continue;
     const boards = /^(?:was|were)/i.test(m[0]) && pos.before ? [pos.before] : pos.current;

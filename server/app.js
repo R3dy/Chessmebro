@@ -9,6 +9,7 @@ import { publicSettings, saveSettings, unsealSettings } from './settings.js';
 import { testConnection } from './llm/index.js';
 import { startOpenRouter, makeCallback } from './oauth.js';
 import { Game, getGame } from './game.js';
+import { VERIFIER_STAMP } from './saved-lines.js';
 import { buildProfile } from './profile.js';
 import { generateReport, cachedReport } from './report.js';
 import { RIVAL, TRASH_LEVELS } from './persona.js';
@@ -43,7 +44,7 @@ app.get(['/landing/', '/landing/index.html'], (req, res) => {
 });
 app.use(express.static(path.join(ROOT, 'public')));
 
-app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, strengths: STRENGTHS.map(({ id, name, desc }) => ({ id, name, desc })), defaultStrength: DEFAULT_STRENGTH, stateless: STATELESS, needAccess: !!ACCESS_CODE }));
+app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, strengths: STRENGTHS.map(({ id, name, desc }) => ({ id, name, desc })), defaultStrength: DEFAULT_STRENGTH, stateless: STATELESS, needAccess: !!ACCESS_CODE, verifier: VERIFIER_STAMP }));
 
 // OpenRouter sends the browser back here as a plain navigation, which cannot carry the access-code header.
 // It is guarded instead by the one-time encrypted cookie that /api/auth/openrouter/start (behind the code) set.
@@ -109,10 +110,12 @@ app.post('/api/settings/test', async (req, res) => {
 
 app.post('/api/game/new', (req, res) => {
   const { humanColor = 'w', fen = '', trash = 2, strength } = req.body || {};
+  // stateless: the browser numbers its own games (game numbers as the player sees them, see game-numbers.js)
+  const num = STATELESS ? Number(req.body?.ctx?.num) : undefined;
   let g;
   try {
     if (fen) new Chess(String(fen).trim());
-    g = Game.create({ humanColor: humanColor === 'b' ? 'b' : 'w', fen: String(fen || ''), trash: Number(trash) || 0, strength: String(strength || '') });
+    g = Game.create({ humanColor: humanColor === 'b' ? 'b' : 'w', fen: String(fen || ''), trash: Number(trash) || 0, strength: String(strength || ''), num });
   } catch (e) { return res.status(400).json({ error: `Invalid position: ${e.message}` }); }
   stream(res, async (emit) => {
     emit({ type: 'game', state: g.publicState() });

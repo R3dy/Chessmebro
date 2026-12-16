@@ -218,9 +218,18 @@ async function resync() {
 // ---------------- stateless servers: the browser keeps the games ----------------
 function requestContext(url) {
   if (!S.stateless) return null;
-  const m = url.match(/^\/api\/game\/([^/]+)\//);
-  if (m) { const id = decodeURIComponent(m[1]); return { game: store.get(id), history: store.history(id) }; }
-  if (/^\/api\/(game\/new|profile|report)/.test(url)) return { history: store.history() };
+  const m = url.match(/^\/api\/game\/([^/]+)\/(\w+)/);
+  if (m) {
+    const id = decodeURIComponent(m[1]), action = m[2];
+    const rec = store.get(id);
+    // the safety check reads only the moves and Voss's last plan; it needs no earlier games
+    if (action === 'check') return { game: store.forRequest(rec, 'check') };
+    // loading a game may re-check its saved lines (#44), which needs the whole record
+    if (action === 'state') return { game: rec, history: store.history(id) };
+    return { game: store.forRequest(rec, 'turn', S.verifier), history: store.history(id) };
+  }
+  if (/^\/api\/game\/new/.test(url)) return { history: store.history(), num: store.nextNum() };
+  if (/^\/api\/(profile|report)/.test(url)) return { history: store.history() };
   return null;
 }
 
@@ -1155,6 +1164,7 @@ async function boot() {
   try {
     const meta = await getJson('/api/meta');
     S.stateless = !!meta.stateless;
+    S.verifier = meta.verifier || null;
     if (S.stateless) setStatelessHooks({ context: requestContext, onSync });
   } catch {}
   try {

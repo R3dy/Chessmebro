@@ -7,6 +7,7 @@ import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { verifyClaims } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
+import { verifyCallbacks } from './verify-callbacks.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
@@ -77,6 +78,8 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
   checked.push(...rel.checked); bad.push(...rel.bad);
   const more = verifyClaims(text, { fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
+  const cb = verifyCallbacks(text, { history, past, voss });
+  for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });
   checked.push(...eng.checked); bad.push(...eng.bad);
   return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, eng.unchecked) };
@@ -172,7 +175,7 @@ export function playedRefs(games = []) {
   const labels = new Set(), sans = new Set(), seqs = [];
   for (const g of games) {
     const seq = [];
-    for (const mv of g?.moves?.length ? g.moves : (g?.humanMoves || [])) {
+    for (const mv of recordedMoves(g)) {
       const san = norm(mv.san);
       if (!san) continue;
       sans.add(san);
@@ -182,6 +185,12 @@ export function playedRefs(games = []) {
     seqs.push(seq);
   }
   return { labels, sans, games: seqs };
+}
+// The moves a record has on file: all of them, or for a compact record (the browser's history) the player's moves
+// plus Voss's reply to each tagged one (`reply`), so an earlier game can say "I took it with 9...dxe3".
+export function recordedMoves(g) {
+  if (g?.moves?.length) return g.moves;
+  return (g?.humanMoves || []).flatMap((h) => [h, ...(h.reply?.san ? [{ ply: h.ply + 1, ...h.reply }] : [])]);
 }
 function followsIn(games = [], anchor, san) {
   const at = labelPly(anchor);
@@ -194,6 +203,10 @@ const labelPly = (l) => { const m = l.match(/^(\d+)\.(\.\.)?/); return (Number(m
 // Text alone never makes a move token pass.
 export function pastRefs(played, ...texts) {
   return { labels: new Set(played?.labels || []), sans: new Set(played?.sans || []), games: played?.games || [], text: texts.map((t) => String(t || '')).join('\n') };
+}
+// The same, with the callback facts (callbacks.js) for checking which game, how many times and what the board was.
+export function pastWith(callbacks, played, ...texts) {
+  return { ...pastRefs(played, ...texts), callbacks };
 }
 
 // ---- Material claims -------------------------------------------------------------------------

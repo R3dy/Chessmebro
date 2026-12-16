@@ -124,7 +124,9 @@ export function humanMoveBlock(a) {
 
 export function tendencyText(matches) {
   if (!matches?.length) return 'No match with previously recorded tendencies.';
-  return matches.map((m) => `${m.label} — happened ${m.priorCount} time(s) before: ${m.instances.map((i) => `${i.where}: ${i.detail}`).join(' | ')}`).join('\n');
+  const times = (n) => (['zero times', 'once', 'twice'][n] || `${n} times`);
+  const ord = (n) => (['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'][n] || `${n}th`);
+  return matches.map((m) => `${m.label} — this move is the ${ord(m.priorCount + 1)} time; ${times(m.priorCount)} before it${m.instances.length < m.priorCount ? ` (the ${m.instances.length} most recent below)` : ''}: ${m.instances.map((i) => `${i.where}: ${i.detail}`).join(' | ')}`).join('\n');
 }
 
 // The player's legal replies differ little from one candidate to the next, and SAN lists cost many tokens, so
