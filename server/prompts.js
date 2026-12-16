@@ -100,7 +100,11 @@ export function objectivesText(rec) {
 export function humanMoveBlock(a) {
   if (!a) return 'This is the first move of the game; there is no opponent move to assess.';
   const lines = [];
-  lines.push(`Engine verdict: ${CLASS_LABEL[a.classification]}${a.isBest ? ' (the engine\'s top choice)' : `; their best was ${a.bestSan}`}. Evaluation from YOUR side: before their move ${evalWords(-a.bestCpHuman)}; after it ${evalWords(-a.playedCpHuman)}.`);
+  // Issue #34: a move graded "Best" on the quick look that is not the engine's top choice must not read as the best
+  // move: Voss said "it's the best move on the board" of 19.Re1+ when the top choice was Nd2.
+  const verdict = a.isBest ? `${CLASS_LABEL[a.classification]} (the engine's top choice)`
+    : `${a.classification === 'best' ? 'Close to best, but not the top choice' : CLASS_LABEL[a.classification]}; the engine's top choice was ${a.bestSan}, so do not call their move the best move`;
+  lines.push(`Engine verdict: ${verdict}. Evaluation from YOUR side: before their move ${evalWords(-a.bestCpHuman)}; after it ${evalWords(-a.playedCpHuman)}.`);
   if (a.facts.length) lines.push(`What the move does: ${a.facts.join('; ')}.`);
   if (a.changes.length) lines.push(`What changed: ${a.changes.join(' ')}`);
   if (a.attacksNow.length) lines.push(`Their moved piece now attacks: ${a.attacksNow.join(', ')}.`);
