@@ -23,18 +23,18 @@ export function enginePosFromCands(fen, cands, played) {
   return { fen, top, played: played || null, only: sorted.length > 1 ? sorted[0].cp - sorted[1].cp >= 100 : null };
 }
 // ... and from the analysis of the player's move: the engine's top choice, plus the move played when it is the top
-// choice or ties with it (within 10 cp) on a comparable search: the ponder search itself, the deep re-grade, or two
-// equal mate scores. A quick 300 ms look is not compared with the deep ponder line (19.Re1+, issue #34).
+// choice or ties with it (within 10 cp) in the final grade: the deep re-grade, or two equal mate scores. A grade
+// from before the re-grade is never enough (19.Re1+, issue #34; 22.Nc4, 27.Qe2, 17.f4, 32.Rb1 at c64b42f, 33-55 cp).
 export function enginePosFromHuman(a) {
   if (!a?.fenBefore || !a.bestSan) return null;
   const bothMate = a.bestCpHuman <= -9000 && a.playedCpHuman <= -9000;
-  const tie = a.cpLoss <= 10 && (a.playedInPonder || a.refined || bothMate);
+  const tie = a.cpLoss <= 10 && (a.refined || bothMate);
   return { fen: a.fenBefore, top: [a.bestSan, ...((a.isBest || tie) && norm(a.san) !== norm(a.bestSan) ? [a.san] : [])], played: a.san,
     only: typeof a.onlyMoveGap === 'number' ? a.onlyMoveGap >= 0.1 : null };
 }
 
 // "the best move", "your strongest reply", "the engine's top choice", "the only move", "Best move,"
-const BEST_RE = /\b(?:(?:the|your|my|his|their|its|a|our)\s+)?(?:(?:very|single|clear|objectively|engine's|computer's|stockfish's)\s+)*(best|strongest|top|only|first[- ]choice)\s+(?:engine\s+)?(move|choice|reply|response|option|answer|try|defen[cs]e)\b(?!s)/gi;
+const BEST_RE = /\b(?:(?:the|your|my|his|their|its|a|our)\s+)?(?:(?:very|single|clear|objectively|engine's|computer's|stockfish's)\s+)*(?:(best|strongest|top|only|first[- ]choice)\s+(?:engine\s+)?(?:move|choice|reply|response|option|answer|try|defen[cs]e)\b(?!s)|(engine[- ](?:best|approved|top|perfect))\b|(?<=engine's\s+)(choice|pick|favou?rite|move)\b)/gi;
 const SKIP_BEFORE = /\b(?:if|whether|find|look(?:ing)?\s+for|search(?:ing)?\s+for|what(?:'s|\s+is|\s+was)?|which|try(?:ing)?\s+to|need(?:ed|s)?\s+to|hunt(?:ing)?\s+for)\s+(?:\S+\s+){0,2}$/i;
 const NEG_BEFORE = /(?:\bnot|n't|\bnever|\bhardly|\bfar\s+from)\s+(?:\S+\s+){0,2}$/i;
 
@@ -51,7 +51,7 @@ function bestClaims(text, engine) {
   for (const m of text.matchAll(BEST_RE)) {
     const lead = text.slice(0, m.index);
     if (SKIP_BEFORE.test(lead) || /\?\s*$/.test(text)) { unchecked.push({ text: m[0], kind: 'best move', why: 'not an assertion' }); continue; }
-    const kind = /only/i.test(m[1]) ? 'only' : 'best';
+    const kind = /only/i.test(m[1] || '') ? 'only' : 'best';
     // the move the claim is about: "best move was Nd2" / "best move: Nd2"; "it's / that's the best move" and a
     // sentence that opens with "Best move," are about the move just played; otherwise a move named earlier
     const after = /^\s*(?:(?:was|is|would\s+(?:have\s+)?been|here\s+(?:was|is))\s+|[:,—–-]\s*)(?:\d+\.(?:\.\.)?)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?)[+#]?\b/.exec(text.slice(m.index + m[0].length));
@@ -81,6 +81,8 @@ const EQUAL_RE = /\b(?:it's|it\s+is|this\s+is|that's|the\s+position(?:'s|\s+is|\
 // "Still losing." / "Best move, still lost though." / "Still winning.": no subject; in Voss's mouth winning is him,
 // losing / lost is the player
 const BARE_RE = /(?:^|[,;:—–]\s*|\band\s+)(?:still|now|clearly|completely|just)\s+(winning|losing|lost)\b(?!\s+(?:a|an|the|my|your|his|its|that|this|material|on|by|some|any))/gi;
+const WORDNUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20 };
+const LEVEL_BY_RE = /\b(level|equal|even|equality)\b[^.;:]{0,20}?\b(?:by|at|on|around|after)\s+move\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)\b/gi;
 const HYPO = /\b(?:if|when|whenever|once|unless|until|while|even\s+if|as\s+if|like)\s+(?:\S+\s+){0,2}$/i;
 
 function evalClaims(text, engine, voss) {
@@ -115,6 +117,14 @@ function evalClaims(text, engine, voss) {
     if (cp == null) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'no engine evaluation in context' }); continue; }
     const holds = Math.abs(cp) <= 80, neg = /\bnot\b/i.test(m[1]);
     const ok = neg ? !holds : holds;
+    out.push({ token: m[0].trim(), ok, via: ok ? 'engine evaluation' : null, span: [m.index, m.index + m[0].length] });
+  }
+  // "you dragged it back to level by move twelve": the evaluation at that move, from the recorded trajectory
+  for (const m of text.matchAll(LEVEL_BY_RE)) {
+    const n = WORDNUM[m[2].toLowerCase()] ?? Number(m[2]);
+    const at = (engine.evals || []).filter((e) => e.label && Number(e.label.match(/^(\d+)/)?.[1]) === n);
+    if (!at.length) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'no evaluation recorded for that move' }); continue; }
+    const ok = at.some((e) => Math.abs(e.cpVoss) <= 80);
     out.push({ token: m[0].trim(), ok, via: ok ? 'engine evaluation' : null, span: [m.index, m.index + m[0].length] });
   }
   return { out, unchecked };

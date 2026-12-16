@@ -9,7 +9,7 @@ import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens, 
 import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
 import { llmJson, llmStream, llmPrepare, closeBeforeTopKeys } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
-import { buildProfile, profileSummaryText, tendencyMatches } from './profile.js';
+import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from './profile.js';
 import { saveGame, loadGame } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
@@ -47,6 +47,15 @@ export function getGame(id) {
   const g = new Game(rec);
   if (!STATELESS) live.set(id, g);
   return g;
+}
+
+// Engine data for checking the spoken review (issue #38 / Arbiter c64b42f): the final grades of the player's moves,
+// the final evaluation, and the evaluation trajectory ("back to level by move twelve").
+export function reviewEngine(r) {
+  const last = r.evals.at(-1);
+  return { positions: r.humanMoves.map((h) => enginePosFromHuman({ refined: true, ...h })).filter(Boolean),
+    evalVoss: last ? (r.aiColor === 'w' ? last.cpWhite : -last.cpWhite) : null, subject: null,
+    evals: r.evals.map((e) => ({ ply: e.ply, label: r.moves.find((m) => m.ply === e.ply)?.label || null, cpVoss: r.aiColor === 'w' ? e.cpWhite : -e.cpWhite })) };
 }
 
 export class Game {
@@ -185,6 +194,7 @@ export class Game {
       this.rec.customStart ? `## FACTS (computed from the board)\n${this.facts()}` : null,
       '## PLAYER HISTORY (recorded evidence)',
       history,
+      'Rules for what you say about earlier games: a piece was won only where the evidence says "I took it"; "en prise" means it could have been taken, and "I did not take it" means it was not. Quote only moves written in the evidence.',
     ].filter(Boolean).join('\n');
     const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(history), voss: this.rec.aiColor } });
     // Voss's first move and its commentary do not wait for the intro either; the intro's line opened first.
@@ -890,14 +900,19 @@ ${prior}`;
     const hm = r.humanMoves;
     const worst = [...hm].sort((a, b) => b.cpLoss - a.cpLoss).slice(0, 4).filter((h) => h.cpLoss >= 50);
     const bestOnes = hm.filter((h) => h.tags.some((t) => t.polarity > 0)).slice(0, 5);
-    const fmt = (h) => `ply ${h.ply} ${h.label}: ${CLASS_LABEL[h.classification]}, cp loss ${h.cpLoss}${h.isBest ? '' : `, engine preferred ${h.bestSan} (${h.bestLine})`}. Tags: ${h.tags.map((t) => `${t.label} — ${t.detail}`).join(' | ') || 'none'}`;
+    // Tags state what you actually replied (issue #38); "Best" only for the engine's top choice (final grade).
+    const fmt = (h) => `ply ${h.ply} ${h.label}: ${h.isBest ? 'Best (the engine\'s top choice)' : `${h.classification === 'best' ? 'Close to best' : CLASS_LABEL[h.classification]}, cp loss ${h.cpLoss}, engine preferred ${h.bestSan} (${h.bestLine})`}. Tags: ${h.tags.map((t) => `${t.label} — ${outcomeDetail(t, h, r.moves)}`).join(' | ') || 'none'}`;
     const lessons = r.decisions.filter((d) => d.lesson?.teach).map((d) => `ply ${d.ply}: ${d.lesson.concept} — ${d.lesson.takeaway}`);
-    const evals = r.evals.filter((_, i) => i % 4 === 3 || i === r.evals.length - 1).map((e) => `ply ${e.ply}: ${P.pawns(e.cpWhite)} (White's view)`).join(', ');
+    // by move label, not ply number: "ply 12" was read as "move twelve" (Arbiter, c64b42f)
+    const labelOf = (ply) => r.moves.find((m) => m.ply === ply)?.label || `ply ${ply}`;
+    const evals = r.evals.filter((_, i) => i % 4 === 3 || i === r.evals.length - 1).map((e) => `after ${labelOf(e.ply)}: ${P.pawns(e.cpWhite)}`).join(', ');
     const profile = buildProfile();
     const prompt = [
       `You played ${P.C[r.aiColor]}. Result: ${r.result} (${r.termination}). ${P.trashLine(r.trash)}`,
       `Moves: ${P.movesText(r, 200)}`,
-      `Evaluation trajectory: ${evals || 'n/a'}`,
+      `Evaluation trajectory (White's view; + is good for White): ${evals || 'n/a'}`,
+      '## FACTS (computed from the final position)', this.facts(),
+      'Rules for what you say: a piece was won only if a capture in the moves above took it; "en prise" means it could have been taken, not that it was. Say "best move" only of a move marked Best.',
       '## THEIR MOST COSTLY MOVES', worst.map(fmt).join('\n') || 'none above 50 cp',
       '## THEIR BEST MOMENTS', bestOnes.map(fmt).join('\n') || 'none tagged',
       '## GAME-LEVEL EVIDENCE', r.gameTags.map((t) => `${t.tag}: ${t.detail}`).join('\n') || 'none',
@@ -925,8 +940,9 @@ ${prior}`;
     this.save();
     emit({ type: 'review', review });
     if (review.spoken) {
-      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)), voss: r.aiColor });
+      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
       this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed, unchecked: sc.unchecked } });
+      this.save(); // the spoken review is part of the transcript (it was lost after a resignation; Arbiter, c64b42f)
     }
   }
 

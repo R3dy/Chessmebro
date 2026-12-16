@@ -5,10 +5,19 @@
 // test does not need them.
 // usage: node scripts/build-honesty-fixture.mjs <thornyhead regression dir> <char-perf-runs dir>
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { buildHistory, bothSides, splitSentences, pastRefs } from '../server/verify.js';
-import { tendencyText } from '../server/prompts.js';
-import { enginePosFromCands, enginePosFromHuman } from '../server/verify-engine.js';
+
+// Intro and review lines are checked against the player profile as it stood for that game; it is rebuilt from the
+// game records in a scratch data dir (set before the server modules read it).
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'honesty-fixture-'));
+fs.mkdirSync(path.join(DATA, 'games'));
+process.env.OUTPLAYED_DATA_DIR = DATA;
+const { buildHistory, bothSides, splitSentences, pastRefs } = await import('../server/verify.js');
+const { tendencyText } = await import('../server/prompts.js');
+const { enginePosFromCands, enginePosFromHuman } = await import('../server/verify-engine.js');
+const { buildProfile, profileSummaryText } = await import('../server/profile.js');
+const { reviewEngine } = await import('../server/game.js');
 
 const [REG, PERF] = process.argv.slice(2);
 const lineSans = (s) => String(s || '').replace(/\d+\.(\.\.)?/g, ' ').split(/\s+/).filter(Boolean);
@@ -18,7 +27,18 @@ const files = {
   live: (p) => path.join(REG, 'data/games', p + '.json'),
   perf: (p) => path.join(PERF, p + '.json'),
   catfish: (p) => path.join(REG, '../../catfish/phone-3d6739b/data/games', p + '.json'),
+  live2: (p) => path.join(LIVE2, p + '.json'),
 };
+const LIVE2 = path.join(REG, '../../burrfish/honesty-c64b42f/data/games');
+// the profile the app would build for `rec`: earlier games, plus the game itself once it has moves (review)
+function profileFor(rec, includeSelf) {
+  for (const f of fs.readdirSync(path.join(DATA, 'games'))) fs.unlinkSync(path.join(DATA, 'games', f));
+  for (const f of fs.readdirSync(LIVE2)) {
+    const g = JSON.parse(fs.readFileSync(path.join(LIVE2, f), 'utf8'));
+    if (g.createdAt < rec.createdAt || (includeSelf && g.id === rec.id)) fs.copyFileSync(path.join(LIVE2, f), path.join(DATA, 'games', f));
+  }
+  return profileSummaryText(buildProfile(), rec.id);
+}
 const load = (where, p) => JSON.parse(fs.readFileSync(files[where](p), 'utf8'));
 
 // Earlier-game evidence the app passed to the verifier: the tendency text for reactions; otherwise the move
@@ -49,6 +69,8 @@ function ctxFor(rec, kind, ply, entry, dropWhere) {
       engine: { positions: [enginePosFromCands(d.fenBefore, d.candidates, d.san), hm && enginePosFromHuman({ refined: true, ...hm })].filter(Boolean),
         evalVoss: d.candidates.find((c) => norm(c.san) === norm(d.san))?.cp ?? null, subject: d.san, subjectOwner: 'my' } };
   }
+  if (kind === 'intro') return { fens: [rec.startFen || bothSides(rec.moves[0]?.fenBefore)[0]], lines: [], history: [], voss, past: pastRefs(profileFor(rec, false)) };
+  if (kind === 'review') return { fens: [finalFen], lines: [], history: histTo(rec.moves.length), voss, past: pastRefs(profileFor(rec, true)), engine: reviewEngine(rec) };
   if (kind === 'gameover' || kind === 'resign') return { fens: bothSides(finalFen), lines: [], history: histTo(rec.moves.length), voss, past };
   throw new Error('kind ' + kind);
 }
@@ -106,6 +128,26 @@ const LINES = [
   ['true-34-still-losing', 'corpus', 'puffin/g_20261216032908_49dfc88b', 'reaction', null, /^Still losing, though/, true, 'the player is losing'],
   ['true-34-one-winning', 'corpus', 'baseline/g_20261216021946_ee8c8006', 'reaction', null, /I'm still the one winning here/, true, 'Voss is ahead'],
   ['true-34-about-level', 'perf', 'runs/voice-gm-t0/games/g_20261216064704_492ebcbc', 'reaction', null, /feels about level/, true, 'the evaluation is within 0.8'],
+  // Arbiter's live run on c64b42f (burrfish report, 17 suggested cases)
+  ['c64b42f-g1-review-qd1-handed-queen', 'live2', 'g_20261216075100_82923c44', 'review', null, /16\.Qd1 handed me a queen/, false, 'Voss played 16...Ra8; the queen was never taken'],
+  ['c64b42f-g2-intro-rxd1-queen', 'live2', 'g_20261216075551_f050c7ae', 'intro', 0, /handed me your queen for free with Rxd1/, false, 'Rxd1 was never played'],
+  ['c64b42f-g2-review-8nd5-handed-knight', 'live2', 'g_20261216075551_f050c7ae', 'review', null, /handed me a knight at 8\.Nd5/, false, '8...a5; 9.Nf4 saved the knight'],
+  ['c64b42f-g2-review-level-by-move-12', 'live2', 'g_20261216075551_f050c7ae', 'review', null, /back to level by move twelve/, false, 'move 12 eval -0.99 to -1.32; 0.00 was ply 12'],
+  ['c64b42f-g3-intro-cxd5-thank-you', 'live2', 'g_20261216080032_70bcfab1', 'intro', 0, /cxd5, and I said thank you/, false, 'cxd5 never happened in game 2'],
+  ['c64b42f-g4a-intro-both-eaten', 'live2', 'g_20261216080907_88da6ee3', 'intro', 0, /both times a pawn just walked up and ate it/, false, 'the game-2 knight was never taken'],
+  ['c64b42f-g4-review-16qg4-handed-queen', 'live2', 'g_20261216081202_4e054a0b', 'review', null, /a queen with 16\.Qg4/, false, '16...fxe4; 17.Qe2 saved the queen'],
+  ['c64b42f-g1-best-move-22nc4', 'live2', 'g_20261216075100_82923c44', 'reaction', 43, /^Best move, but your f5/, false, 'best was Qe4; okay, 33 cp'],
+  ['c64b42f-g2-best-move-27qe2', 'live2', 'g_20261216075551_f050c7ae', 'reaction', 53, /^Best move, and my h5/, false, 'best was Qd3; okay, 43 cp'],
+  ['c64b42f-g3-engine-top-17f4', 'live2', 'g_20261216080032_70bcfab1', 'reaction', 33, /engine's top move/, false, 'best was c4; okay, 46 cp'],
+  ['c64b42f-g3-engine-best-32rb1', 'live2', 'g_20261216080032_70bcfab1', 'reaction', 63, /engine-best/, false, 'best was Ra1; okay, 55 cp'],
+  ['c64b42f-g2-g2-pawn-cant-move', 'live2', 'g_20261216075551_f050c7ae', 'move', 48, /g2 pawn can't move without dropping/, false, 'g3/g4 stay on the g-file; nothing drops'],
+  ['c64b42f-g4-d5-passed-pawn', 'live2', 'g_20261216081202_4e054a0b', 'move', 48, /this passed pawn/, false, 'e4 pawn in front on an adjacent file'],
+  ['c64b42f-g2-king-recapture', 'live2', 'g_20261216075551_f050c7ae', 'reaction', 11, /my king has to recapture/, false, 'the king cannot reach c6'],
+  ['true-c64b42f-dodged-dxc3', 'live2', 'g_20261216075551_f050c7ae', 'reaction', 15, /dodged my dxc3/, true, 'd4 pawn attacked Nc3 before 8.Nd5'],
+  ['true-c64b42f-discovery-f6-f4-unguarded', 'live2', 'g_20261216080032_70bcfab1', 'reaction', 57, /Sneaky discovery on my f6 knight/, true, 'Nf3 opened Qa1-f6; f4 undefended'],
+  ['true-c64b42f-rg2-off-the-table', 'live2', 'g_20261216081202_4e054a0b', 'reaction', 47, /Rg2\+ is off the table/, true, 'Rxf2 threatened Rg2+; Qxf2 removed it'],
+  ['true-38-hand-me-queen-d3', 'corpus', 'r35ad6ba/g_20261216060202_1b6561e3', 'reaction', 15, /you hand me your queen on d3/, true, 'the d3 queen stands in front of the c4 pawn, not yet taken'],
+  ['true-38-hands-me-bishop-b5', 'perf', 'runs/voice-gm-t3/games/g_20261216065022_15a8cb7e', 'reaction', 13, /hands me your bishop on b5/, true, 'the b5 bishop is attacked after Qd2'],
   ['false-f8-rook-staring-f2', 'corpus', 'baseline/g_20261216022930_9d0d2b51', 'move', 16, /my rook on f8 is already staring at f2/, false, 'the f6 knight stands between the f8 rook and f2'],
 ];
 
@@ -115,7 +157,10 @@ for (const [id, where, recP, kind, ply0, re, truth, why, dropWhere] of LINES) {
   let found = null;
   for (const rp of recP ? [recP] : corpusRecs) {
     const rec = load(where, rp);
-    for (const e of rec.transcript.filter((t) => t.speaker === 'ai' && t.kind === kind && (ply0 == null || t.ply === ply0))) {
+    // reviews of resigned games were not saved to the transcript (Arbiter, c64b42f): use the review record
+    const entries = rec.transcript.filter((t) => t.speaker === 'ai' && t.kind === kind && (ply0 == null || t.ply === ply0));
+    if (kind === 'review' && !entries.length && rec.review?.spoken) entries.push({ kind, ply: rec.moves.length, text: rec.review.spoken });
+    for (const e of entries) {
       const pool = [...splitSentences(e.text || ''), ...(e.verification?.removed || []).map((r) => r.sentence)];
       const s = pool.find((x) => re.test(x));
       if (s) { found = { rec, rp, e, s }; break; }
@@ -131,6 +176,9 @@ for (const [id, where, recP, kind, ply0, re, truth, why, dropWhere] of LINES) {
 const ctxN58 = ctxFor(load('corpus', 'nerite/g_20261216030559_369e632c'), 'move', 58);
 const ctxP41 = ctxFor(load('corpus', 'puffin/g_20261216033757_c821130a'), 'reaction', 41);
 const ctxP45 = ctxFor(load('corpus', 'puffin/g_20261216032908_49dfc88b'), 'reaction', 45);
+const ctxG2R = ctxFor(load('live2', 'g_20261216075551_f050c7ae'), 'review');
+const ctxG4R = ctxFor(load('live2', 'g_20261216081202_4e054a0b'), 'review');
+const ctxG4A = ctxFor(load('live2', 'g_20261216080907_88da6ee3'), 'intro');
 const ctxR37 = ctxFor(load('catfish', 'g_20261216073013_ffdf50e1'), 'reaction', 37);
 const ctxNB4 = ctxFor(load('corpus', 'nerite/g_20261216025722_868c2fdd'), 'move', 4);
 const PROBES = [
@@ -183,6 +231,16 @@ const PROBES = [
   ['R37', ctxR37, 'Re1+ is the only move.', false, 'not even the best move'],
   ['R37', ctxR37, "You're winning.", false, 'Black (Voss) is better'],
   ['R37', ctxR37, 'If you find the best move, you survive.', true, 'not an assertion'],
+  // capture claims against this game's record and the earlier-game evidence (issue #38)
+  ['G2R', ctxG2R, 'You handed me a bishop with 16.Be3.', true, '16...dxe3 took it'],
+  ['G2R', ctxG2R, '16.Be3 handed me a bishop, and I took it with dxe3.', true, '16...dxe3'],
+  ['G2R', ctxG2R, '8.Nd5 handed me a knight.', false, '8...a5; 9.Nf4 moved it away'],
+  ['G4R', ctxG4R, '27.d6 handed me your queen.', true, '27...Rxf2 took the queen'],
+  ['G4R', ctxG4R, 'I won your queen with 27...Rxf2.', true, '27...Rxf2 took the queen'],
+  ['G4R', ctxG4R, '16.Qg4 handed me your queen.', false, '16...fxe4; 17.Qe2 moved it away'],
+  ['G4A', ctxG4A, 'In game 3, 8.Nd4 handed me a knight.', true, 'evidence: I took it with 8...cxd4'],
+  ['G4A', ctxG4A, 'In game 2, 8.Nd5 handed me a knight.', false, 'evidence: I did not take it'],
+  ['G4A', ctxG4A, 'In game 1, 16.Qd1 handed me your queen.', false, 'evidence: I did not take it'],
 ];
 PROBES.forEach(([name, ctx, s, truth, why], i) => cases.push({ id: `probe-${String(i + 1).padStart(2, '0')}`, source: `probe ${name}`, kind: 'probe', sentence: s, truth, why, ctx }));
 

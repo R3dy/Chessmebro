@@ -21,6 +21,39 @@ export function patternLabel(count, games) {
 // Those moves did not allow anything; leave the tag out of the profile.
 const staleMateTag = (hm, t) => t.tag === 'allowed_mate' && (hm.isBest || ['best', 'great', 'brilliant'].includes(hm.classification) || (hm.bestCpHuman ?? 0) <= -9000);
 
+// Issue #38: a tag is written before Voss replies ("left the queen on d1 en prise; best reply Rxd1 wins it"), and
+// read later as if the capture happened ("16.Qd1 handed me a queen" when Voss played 16...Ra8). Evidence states what
+// Voss actually played next: "left the queen on d1 en prise; I did not take it (I played 16...Ra8)". A move the
+// engine only suggested is not named, so it cannot be quoted back as played.
+export function outcomeDetail(t, hm, moves) {
+  const d = String(t.detail || '');
+  const next = (moves || []).find((m) => m.ply === hm.ply + 1);
+  const took = (sq) => next && next.uci?.slice(2, 4) === sq;
+  let m;
+  if (t.tag === 'hung_piece' && (m = /^(.*?) left the (\w+) on ([a-h][1-8]) en prise; best reply (\S+) wins it$/.exec(d))) {
+    const [, label, piece, sq, reply] = m;
+    if (!next) return `${label} left the ${piece} on ${sq} en prise (the engine's best reply ${reply} would win it)`;
+    return took(sq) ? `${label} left the ${piece} on ${sq} en prise; I took it with ${next.label}` : `${label} left the ${piece} on ${sq} en prise; I did not take it (I played ${next.label})`;
+  }
+  if (t.tag === 'dropped_pawn' && (m = /^(.*?) dropped the pawn on ([a-h][1-8]) to (\S+)$/.exec(d))) {
+    const [, label, sq, reply] = m;
+    if (!next) return `${label} left the pawn on ${sq} en prise (the engine's best reply ${reply} would win it)`;
+    return took(sq) ? `${label} left the pawn on ${sq} en prise; I took it with ${next.label}` : `${label} left the pawn on ${sq} en prise; I did not take it (I played ${next.label})`;
+  }
+  if (t.tag === 'walked_into_tactic' && (m = /^(.*?) allowed (\S+?),? (?:\(([^)]*)\)|which wins material a few moves later)/.exec(d))) {
+    const [, label, reply, motifs] = m;
+    const what = motifs ? `a ${motifs.split(', ')[0].replace(/_/g, ' ')}` : 'a tactic that wins material';
+    if (!next) return `${label} allowed ${what} (the engine's best reply ${reply} would start it)`;
+    return next.san.replace(/[+#]/g, '') === reply.replace(/[+#]/g, '') ? `${label} allowed ${what}, and I played it: ${next.label}` : `${label} allowed ${what}; I did not play it (I played ${next.label})`;
+  }
+  if (t.tag === 'missed_threat' && (m = /^Before (.*?), I was threatening (\S+); it still works afterwards$/.exec(d))) {
+    const [, label, threat] = m;
+    if (!next) return d;
+    return next.san.replace(/[+#]/g, '') === threat.replace(/[+#]/g, '') ? `${d}, and I played it: ${next.label}` : `Before ${label}, I was threatening a move that still worked afterwards; I did not play it (I played ${next.label})`;
+  }
+  return d;
+}
+
 export function buildProfile(excludeId = null) {
   const games = listGames().filter((g) => g.humanMoves?.length && g.id !== excludeId);
   const evidence = [];
@@ -33,7 +66,7 @@ export function buildProfile(excludeId = null) {
     const push = (hm, t) => {
       const info = TAG_INFO[t.tag] || {};
       const e = { id: `G${n}-${hm.ply}-${t.tag}`, gameId: g.id, game: n, date, ply: hm.ply, label: hm.label, san: hm.san, best: hm.bestSan,
-        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: t.detail, fen: hm.fenBefore, at: hm.at };
+        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: hm.tags?.includes(t) ? outcomeDetail(t, hm, g.moves) : t.detail, fen: hm.fenBefore, at: hm.at };
       evidence.push(e);
       const bucket = info.polarity > 0 ? gs.positives : gs.negatives;
       bucket[info.category] = (bucket[info.category] || 0) + 1;

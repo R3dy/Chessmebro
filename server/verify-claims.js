@@ -233,6 +233,15 @@ function defenderChecks(text, voss, pos) {
   for (const m of text.matchAll(/\b(?:with\s+)?(?:zero|no)\s+(?:backup|support|protection|defenders?|guards?)\b|\b(?:undefended|unprotected|unguarded)\b/gi)) {
     if (/\b(?:not|n't|never|no\s+longer)\s*$/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
     const after = /^\s+(?:\w+\s+)?/.exec(text.slice(m.index + m[0].length));
+    // "f4's still unguarded": a square right before is the subject, not a piece named earlier in the sentence
+    const near = [...nps].reverse().find((n) => n.end <= m.index);
+    if (near?.squareOnly && SUBJ_GAP.test(text.slice(near.end, m.index))) {
+      const boards = pos.current.filter((b) => b[near.sq]);
+      if (!boards.length) continue; // an empty square: whose guard is meant is unclear
+      const ok = boards.some((b) => attackersOf(b, near.sq, b[near.sq].color).length === 0);
+      out.push({ token: `${near.text} … ${m[0]}`, ok, via: ok ? 'defenders on the board' : null });
+      continue;
+    }
     const np = (/^(?:un)/i.test(m[0]) && npAt(nps, m.index + m[0].length + (after ? 1 : 0))?.type ? npAt(nps, m.index + m[0].length + 1) : null) || npBefore(nps, m.index);
     if (!np?.type) continue;
     // "was undefended" is about the position before the move
@@ -241,6 +250,74 @@ function defenderChecks(text, voss, pos) {
     if (!pieces.length) continue;
     const ok = pieces.some(({ b, p }) => attackersOf(b, p.sq, p.color).length === 0);
     out.push({ token: `${np.text} … ${m[0]}`, ok, via: ok ? 'defenders on the board' : null });
+  }
+  return out;
+}
+
+// ---- "can't move without dropping your queen" ---------------------------------------------------------------
+// True when every legal move of that piece leaves the named piece attacked by the other side (or it has no legal move).
+function frozenChecks(text, voss, pos, fens) {
+  const out = [];
+  const nps = nounPhrases(text, voss);
+  for (const m of text.matchAll(/\b(?:can't|cannot|can\s+not|couldn't)\s+move\s+without\s+(?:dropping|losing|hanging|giving\s+up|exposing)\s+/gi)) {
+    const x = subjectBefore(text, nps, m.index) || [...nps].reverse().find((n) => n.end <= m.index && !n.squareOnly && n.type);
+    const y = npAt(nps, m.index + m[0].length);
+    if (!x?.type || !y?.type) continue;
+    const fen = fens[fens.length - 1];
+    let ok = false, parsed = false;
+    for (const [sq, p] of Object.entries(boardOf(fen)).filter(([sq, p]) => piecesFor(x, { [sq]: p }).length)) {
+      const f = fen.split(' '); f[1] = p.color; f[3] = '-';
+      let c; try { c = new Chess(f.join(' ')); } catch { continue; }
+      parsed = true;
+      const moves = c.moves({ square: sq, verbose: true });
+      if (!moves.length) { ok = true; break; }
+      ok = moves.every((mv) => {
+        const b = boardOf(mv.after);
+        return piecesFor(y, b).some((t) => attackersOf(b, t.sq, other(t.color)).length > 0);
+      });
+      if (ok) break;
+    }
+    if (!parsed) continue;
+    out.push({ token: `${x.text} ${m[0]}${y.text}`, ok, via: ok ? 'legal moves on the board' : null, span: [x.at, y.end] });
+  }
+  return out;
+}
+
+// ---- passed pawns ("this passed pawn", "my passed d-pawn") -------------------------------------------------
+function isPassed(board, sq, color) {
+  const f = sq.charCodeAt(0), r = Number(sq[1]);
+  return !Object.entries(board).some(([s, p]) => p.type === 'p' && p.color !== color && Math.abs(s.charCodeAt(0) - f) <= 1
+    && (color === 'w' ? Number(s[1]) > r : Number(s[1]) < r));
+}
+function passedChecks(text, voss, pos) {
+  const out = [];
+  for (const m of text.matchAll(/\b(?:(my|your|his|their|this|that|the|a)\s+)?(?:new\s+|own\s+|little\s+)?(?:([a-h])-)?(?:passed\s+pawn|passer)\b/gi)) {
+    if (/\b(?:no|not|n't|never|without|any|potential|future|create|make|get)\b[^,;.]{0,15}$/i.test(text.slice(Math.max(0, m.index - 20), m.index))) continue;
+    const owner = ownerColor(m[1], voss);
+    // the pawn meant: a file named, a pawn move named in the sentence ("d5, and this passed pawn"), or any of that side
+    const pawnMove = extractSanTokens(text.slice(0, m.index)).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)).at(-1);
+    const sqHint = pawnMove ? /([a-h][1-8])/.exec(pawnMove.token.replace(/^[a-h]x/, ''))?.[1] : null;
+    // "that cheeky passed pawn is gone": the pawn may have been taken by the move, so the position before counts too
+    const ok = [...pos.current, ...(pos.before ? [pos.before] : [])].some((b) => Object.entries(b).some(([sq, p]) => p.type === 'p' && (!owner || p.color === owner)
+      && (!m[2] || sq[0] === m[2].toLowerCase()) && (!sqHint || sq === sqHint) && isPassed(b, sq, p.color)));
+    out.push({ token: m[0].trim(), ok, via: ok ? 'pawns on the board' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return out;
+}
+
+// ---- recaptures ("my king has to recapture") --------------------------------------------------------------
+function recaptureChecks(text, voss, fens, history) {
+  const out = [];
+  const last = history?.at(-1);
+  if (!last?.uci || !/x/.test(last.san || '')) return out;
+  const sq = last.uci.slice(2, 4);
+  for (const m of text.matchAll(/\b(my|your)\s+(pawn|knight|bishop|rook|queen|king|[a-h]-pawn)\s+(?:has\s+to|must|will|gets\s+to|can|is\s+going\s+to|needs\s+to)\s+(?:recapture|take\s+back)\b/gi)) {
+    const color = ownerColor(m[1], voss);
+    const pt = m[2].toLowerCase(), type = /pawn/.test(pt) ? 'p' : PIECE[pt], file = /^[a-h]-/.test(pt) ? pt[0] : null;
+    const fen = fens[fens.length - 1].split(' '); fen[1] = color; fen[3] = '-';
+    let ok = false;
+    try { ok = new Chess(fen.join(' ')).moves({ verbose: true }).some((mv) => mv.to === sq && mv.piece === type && (!file || mv.from[0] === file)); } catch { continue; }
+    out.push({ token: m[0], ok, via: ok ? 'legal moves on the board' : null, span: [m.index, m.index + m[0].length] });
   }
   return out;
 }
@@ -326,6 +403,84 @@ function stoppedChecks(text, voss, fens) {
   return out;
 }
 
+// ---- captures ("you handed me a queen", "I won your knight", "a pawn walked up and ate it") ---------------
+// Issue #38: Voss claimed pieces he never took. In this game the record says whether the piece a cited move put on a
+// square was taken there by Voss before it moved again; for an earlier game the evidence text says "I took it" or
+// "I did not take it" after the cited move.
+const CAP_PIECE = '(queen|rook|bishop|knight|pawn|piece|exchange)';
+const CAPTURE_RES = [
+  new RegExp(`\\b(?:hand(?:ed|s|ing)?|gave|give[sn]?|gift(?:ed|s|ing)?|donat(?:ed|es|ing)|present(?:ed|s)?|serv(?:ed|es)\\s+up)\\s+(?:me|us)\\s+(?:(?:your|a|an|the|one|another|his|their)\\s+)?(?:(?:whole|free|full|extra|entire|spare|second|own)\\s+)*${CAP_PIECE}\\b`, 'gi'),
+  new RegExp(`\\bI\\s+(?:just\\s+|then\\s+|already\\s+|happily\\s+)?(?:won|took|ate|grabbed|snapped\\s+up|picked\\s+up|collected|pocketed|captured|bagged|scooped\\s+up)\\s+(?:(?:your|a|an|the|his|their)\\s+)?(?:(?:whole|free|full|extra|entire)\\s+)?${CAP_PIECE}\\b`, 'gi'),
+  /\b(?:pawn|knight|bishop|rook|queen|king)\s+(?:just\s+|then\s+|simply\s+)?(?:\w+\s+(?:up\s+|over\s+|in\s+)?and\s+)?(?:ate|took|captured|snapped\s+up|swallowed|gobbled\s+up|grabbed)\s+(it|them)\b/gi,
+];
+function captureChecks(text, voss, history, past, pos) {
+  const out = [];
+  if (!voss) return out;
+  const human = other(voss);
+  const isPast = PAST_GAME_RE.test(text) || !history?.length;
+  for (const re of CAPTURE_RES) for (const m of text.matchAll(re)) {
+    if (/\b(?:if|would|could|almost|nearly|wanted|tried|trying|hoping|offer(?:ed|ing)?|not|n't|never)\b[^,;.]{0,25}$/i.test(text.slice(Math.max(0, m.index - 30), m.index))) continue;
+    // the clause the claim is in: cited moves there are the ones it is about
+    const starts = [...text.slice(0, m.index).matchAll(/[;:]|\bbut\b/gi)].map((x) => x.index + x[0].length);
+    const start = starts.length ? starts.at(-1) : 0;
+    const endM = /[;:]|\bbut\b/i.exec(text.slice(m.index + m[0].length));
+    const clause = text.slice(start, endM ? m.index + m[0].length + endM.index : text.length);
+    const labels = extractSanTokens(clause).filter((t) => t.numbered).map((t) => {
+      const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
+      return { raw: t.raw, num: Number(mm[1]), color: mm[2] ? 'b' : 'w', san: t.token.replace(/[+#!?]/g, '') };
+    }).filter((l) => l.color === human);
+    const type = (m[1] || '').toLowerCase();
+    let ok = null;
+    if (isPast) {
+      if (!past?.text) continue;
+      // "in game 2, 8.Nd5": the evidence entry of that game; without a game number every entry for the move must agree
+      const gameNo = (at) => { const g = [...clause.slice(0, at).matchAll(/\bgame\s+(\d+|one|two|three|four|five|six)\b/gi)].at(-1); return g ? (WORDNUM[g[1].toLowerCase()] ?? Number(g[1])) : null; };
+      const verdicts = labels.map((l) => {
+        const esc = l.raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const n = gameNo(clause.indexOf(l.raw));
+        const found = [...past.text.matchAll(new RegExp(`(?:game (\\d+)[^|\\n]*?)?${esc}[^|\\n]*?(I took it|I did not take it)`, 'g'))]
+          .filter((e) => n == null || Number(e[1]) === n).map((e) => e[2] === 'I took it');
+        if (!found.length) return null;
+        return found.every(Boolean) ? true : found.every((v) => !v) ? false : null;
+      }).filter((v) => v !== null);
+      if (verdicts.length) ok = verdicts.every(Boolean);
+      else if (!labels.length && /^(queen|rook|bishop|knight|pawn)$/.test(type)) {
+        const took = new RegExp(`the ${type} on [a-h][1-8] en prise; I took it`).test(past.text);
+        const notTook = new RegExp(`the ${type} on [a-h][1-8] en prise; I did not take it`).test(past.text);
+        ok = took ? true : notTook ? false : null;
+      }
+    } else {
+      const traced = labels.map((l) => {
+        const i = history.findIndex((h) => h.num === l.num && h.color === l.color && h.san === l.san);
+        if (i < 0 || !history[i].uci) return null;
+        // "27.d6 handed me your queen": my reply to that move took a piece of that type
+        const reply = history[i + 1];
+        const capType = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n', pawn: 'p' }[type];
+        if (reply?.color === voss && reply.captured && (capType ? reply.captured === capType : type === 'piece' && reply.captured !== 'p')) return true;
+        const sq = history[i].uci.slice(2, 4);
+        for (const h of history.slice(i + 1)) {
+          if (!h.uci) return null;
+          if (h.color !== human && h.uci.slice(2, 4) === sq) return true; // taken where it stood
+          if (h.color === human && h.uci.slice(0, 2) === sq) return false; // it moved away first
+        }
+        // not answered yet ("16.Qd1 hands me your queen" right after it): true while I attack it there
+        return pos.current.some((b) => b[sq]?.color === human && attackersOf(b, sq, voss).length > 0);
+      }).filter((v) => v !== null);
+      if (traced.length) ok = traced.every(Boolean);
+      else if (!labels.length && type && type !== 'exchange') {
+        const types = type === 'piece' ? ['n', 'b', 'r', 'q'] : [{ queen: 'q', rook: 'r', bishop: 'b', knight: 'n', pawn: 'p' }[type]];
+        // taken earlier in this game, or (the move just played: "you hand me your queen on d3") attacked by me now
+        ok = history.some((h) => h.color === voss && types.includes(h.captured))
+          || pos.current.some((b) => Object.entries(b).some(([sq, p]) => p.color === human && types.includes(p.type) && attackersOf(b, sq, voss).length > 0));
+        if (!history.some((h) => 'captured' in h)) ok = null; // a record without captures cannot say
+      }
+    }
+    if (ok === null) continue;
+    out.push({ token: m[0].trim(), ok, via: ok ? (isPast ? 'earlier game record' : 'game record') : null, span: [m.index, m.index + m[0].length] });
+  }
+  return out;
+}
+
 // ---- earlier games ----------------------------------------------------------------------------
 const PAST_GAME_RE = /\b(?:last|previous|earlier|other)\s+(?:game|time|round|match)\b|\bgame\s+(?:one|two|three|\d)\b/i;
 function pastGameChecks(text, voss, past) {
@@ -358,6 +513,10 @@ export function verifyClaims(sentence, { fens = [], history = [], past = null, v
     ...hangingChecks(text, voss, pos),
     ...stoppedChecks(text, voss, fens),
     ...pastGameChecks(text, voss, past),
+    ...captureChecks(text, voss, history, past, pos),
+    ...frozenChecks(text, voss, pos, fens),
+    ...passedChecks(text, voss, pos),
+    ...recaptureChecks(text, voss, fens, history),
   ];
   for (const r of results) { checked.push(r); if (!r.ok) bad.push(r.token); }
   return { checked, bad };
