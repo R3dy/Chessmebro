@@ -157,7 +157,7 @@ export class Game {
       '## PLAYER HISTORY (recorded evidence)',
       profileSummaryText(profile, this.rec.id),
     ].join('\n');
-    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(prompt) } });
+    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(prompt), voss: this.rec.aiColor } });
     if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit, { reactionP: intro }));
     else this.startPonder();
     await intro;
@@ -232,7 +232,7 @@ export class Game {
       // 2) immediate spoken reaction (runs while the deliberation is prepared)
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
         : this.speak({ kind: 'reaction', system: SYSTEM.react, prompt: this.reactionPrompt(a), ply: m.ply, emit, t0,
-          verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec),
+          verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
       if (over) {
@@ -522,7 +522,7 @@ export class Game {
 
     // Streamed commentary: each sentence is fact-checked before it is spoken.
     const past = pastRefs(profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
-    const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past });
+    const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past, voss: r.aiColor });
     const talk = { id: `t_${uid()}`, raw: '', buf: '', queue: [], spoken: [], removed: [], checks: [], started: false, max: sig.level === 'silent' ? 1 : 12 };
     const sayQueued = () => {
       if (!reactionDone || !m) return;
@@ -597,7 +597,7 @@ export class Game {
     await reactionGate;
     sayQueued();
     const commentary = talk.spoken.join(' ');
-    if (talk.removed.length) issues.push(`withheld ${talk.removed.length} commentary sentence(s) with unverifiable moves: ${talk.removed.map((x) => x.bad.join(',')).join('; ')}`);
+    if (talk.removed.length) issues.push(`withheld ${talk.removed.length} commentary sentence(s) with unverifiable claims: ${talk.removed.map((x) => x.bad.join(',')).join('; ')}`);
     Object.assign(decision, { lesson: d?.lesson || null, commentary, verification: talk.checks, llmMeta: out?.meta || null, error: err, complete: true });
     if (talk.started) {
       const verification = { checks: talk.checks, removed: talk.removed };
@@ -711,7 +711,7 @@ export class Game {
     const good = r.humanMoves.filter((h) => ['great', 'brilliant', 'best'].includes(h.classification) && h.tags.some((t) => t.polarity > 0)).slice(-3);
     await this.speak({ kind: 'resign', system: SYSTEM.resign, ply: r.moves.length, emit,
       prompt: `${P.trashLine(r.trash)}\nMoves: ${P.movesText(r)}\nTheir best moments (records): ${good.map((h) => `${h.label} (${h.tags.map((t) => t.detail).join('; ')})`).join(' | ') || 'they outplayed you steadily'}`,
-      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r) } });
+      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r), voss: r.aiColor } });
     await this.review(emit);
     return null;
   }
@@ -755,7 +755,7 @@ export class Game {
     emit({ type: 'game_over', result: r.result, termination: r.termination, winner: r.result === '1/2-1/2' ? null : humanWon ? r.humanColor : r.aiColor });
     await this.speak({ kind: 'gameover', system: SYSTEM.gameover, ply: r.moves.length, emit,
       prompt: `${P.trashLine(r.trash)}\nYou played ${P.C[r.aiColor]}. Result: ${r.result} by ${r.termination}${resigned ? ' (your opponent resigned)' : ''}. ${humanWon ? 'You LOST.' : r.result === '1/2-1/2' ? 'Draw.' : 'You WON.'}\nMoves: ${P.movesText(r)}\nFinal position facts:\n${summarizeFeatures(computeFeatures(this.fen)).join('\n')}`,
-      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r) } });
+      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r), voss: r.aiColor } });
     await this.review(emit);
   }
 
@@ -800,7 +800,7 @@ export class Game {
     this.save();
     emit({ type: 'review', review });
     if (review.spoken) {
-      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)) });
+      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)), voss: r.aiColor });
       this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed } });
     }
   }
@@ -852,7 +852,7 @@ export class Game {
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
-      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(profileSummaryText(buildProfile(), r.id)) } });
+      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(profileSummaryText(buildProfile(), r.id)), voss: r.aiColor } });
     if (res?.entry) res.entry.engineChecks = checks;
     this.save();
   }

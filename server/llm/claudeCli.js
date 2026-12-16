@@ -67,12 +67,24 @@ export async function complete(cfg, req, { onText, signal } = {}) {
       const u = result.usage || {};
       resolve({
         text: out,
-        meta: { provider: 'claude-cli', model: Object.keys(result.modelUsage || {})[0] || cfg.model, ttftMs: ttft, totalMs: Date.now() - t0,
+        meta: { provider: 'claude-cli', model: answeringModel(result.modelUsage, cfg.model), ttftMs: ttft, totalMs: Date.now() - t0,
           apiMs: result.duration_api_ms, turns: result.num_turns, schemaRetries: schemaRetries.length ? schemaRetries : undefined, inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens },
       });
     });
     p.stdin.end(req.prompt);
   });
+}
+
+// modelUsage lists every model the CLI used, including its own small internal calls (often listed first),
+// so the first key is not the model that answered. Prefer the configured model when the CLI reports it,
+// otherwise the entry that produced the most output.
+export function answeringModel(usage, configured) {
+  const entries = Object.entries(usage || {});
+  if (!entries.length) return configured;
+  if (configured && usage[configured]) return configured;
+  const hit = configured && entries.find(([k]) => k.includes(configured)); // aliases such as "opus"
+  if (hit) return hit[0];
+  return entries.reduce((a, b) => ((b[1]?.outputTokens || 0) > (a[1]?.outputTokens || 0) ? b : a))[0];
 }
 
 function safeParse(s) { try { return JSON.parse(s); } catch { return null; } }

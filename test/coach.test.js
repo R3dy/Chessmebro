@@ -40,6 +40,20 @@ test('safety check: warns about allowing mate, stays quiet for a sound move', { 
   assert.equal(ok.warn, false);
 });
 
+test('safety check: quiet once mate is already forced, and for an only move (issue #17)', { timeout: 30_000 }, async () => {
+  // Club baseline game, 27.Ka1: Stockfish's top move in a position that is already mate against White
+  const lost = 'r1b3k1/ppp4p/4ppp1/2P5/4p2P/4n3/PKq1P3/4R3 w - - 2 27';
+  const r = await safetyCheck({ fen: lost, from: 'b2', to: 'a1', baseCp: null });
+  assert.equal(r.warn, false);
+  assert.equal(r.alreadyLost, true);
+  // 29.Rb2 was the only legal move after 28...Qc3+
+  const c = new Chess('r1b3k1/ppp4p/4ppp1/2P5/2n1p2P/8/P1q1P3/K3R3 w - - 4 28');
+  c.move('Rb1'); c.move('Qc3+');
+  assert.deepEqual(c.moves(), ['Rb2']);
+  const only = await safetyCheck({ fen: c.fen(), from: 'b1', to: 'b2', baseCp: 0 });
+  assert.equal(only.warn, false);
+});
+
 test('safety check: names the piece a move hangs', { timeout: 30_000 }, async () => {
   const fen = pos(['e4', 'e5', 'Nf3']); // Black to move
   const r = await safetyCheck({ fen, from: 'd8', to: 'g5', baseCp: -30 });

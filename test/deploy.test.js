@@ -91,3 +91,13 @@ test('browser store: older games are compacted to what the profile needs', () =>
   assert.equal(B.get('g_6').compact, undefined); // newest stays whole
   assert.ok(hist.every((g) => g.humanMoves.length === 1 && !('candidates' in (g.decisions[0] || {}))));
 });
+
+test('claude-cli: the recorded model is the one that answered, not the CLI helper listed first (issue #18)', async () => {
+  const { answeringModel } = await import('../server/llm/claudeCli.js');
+  // modelUsage from a real CLI result, in its original key order
+  const usage = { 'claude-haiku-5-5': { inputTokens: 1303, outputTokens: 18 }, 'claude-opus-5-5': { inputTokens: 2, outputTokens: 80 } };
+  assert.equal(answeringModel(usage, 'claude-opus-5-5'), 'claude-opus-5-5');
+  assert.equal(answeringModel(usage, 'opus'), 'claude-opus-5-5'); // CLI alias
+  assert.equal(answeringModel(usage, 'claude-sonnet-5-5'), 'claude-opus-5-5'); // not reported: most output wins
+  assert.equal(answeringModel(undefined, 'claude-opus-5-5'), 'claude-opus-5-5');
+});

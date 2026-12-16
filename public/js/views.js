@@ -220,7 +220,7 @@ function verifyTab(d, S) {
   for (const el of S.transcript || []) for (const r of el.verification?.removed || []) removed.push(r);
   return `
   <h4>Move references in Voss's commentary for ${esc(d.label)}</h4>
-  ${checks.length ? `<table class="cands"><tr><th>Token</th><th>Result</th><th>Verified via</th></tr>${checks.map((c) => `<tr><td class="mono">${esc(c.token)}</td><td>${c.ok ? pill('ok', 'ok') : pill('unverified', 'bad')}</td><td>${esc(c.via || '—')}</td></tr>`).join('')}</table>` : '<p class="note">No move tokens in this commentary.</p>'}
+  ${checks.length ? `<table class="cands"><tr><th>Token</th><th>Result</th><th>Verified via</th></tr>${checks.map((c) => `<tr><td class="mono">${esc(c.token)}</td><td>${c.ok ? pill('ok', 'ok') : pill('unverified', 'bad')}</td><td>${esc(c.via || '—')}</td></tr>`).join('')}</table>` : '<p class="note">No move tokens or material claims in this commentary.</p>'}
   <h4>Decision validation</h4>${ul((d.issues || []).map(esc))}
   <h4>How verification works</h4>
   <ul class="tight"><li>The LLM may only <b>play</b> an engine-verified candidate inside the playable tolerance; otherwise the engine's best is played and the deviation is logged.</li>
