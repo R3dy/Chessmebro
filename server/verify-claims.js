@@ -325,7 +325,7 @@ function elapsedChecks(text, previous, history, voss, board, add) {
 
 function turnChecks(text, voss, history, pos, fens, previous) {
   const out = [];
-  const add = (m, ok) => out.push({ token: m[0], ok: !!ok, via: ok ? 'game record' : null });
+  const add = (m, ok) => out.push({ token: m[0], span: [m.index, m.index + m[0].length], ok: !!ok, via: ok ? 'game record' : null });
   const last = history.at(-1);
   for (const m of text.matchAll(/\b(?:(my|your|our|the)\s+)?(pawn|knight|bishop|rook|queen|king)(?:'s|\s+is)?\s+(?:still\s+(?:(?:sitting|standing|parked|camped)\s+)?|(?:sitting|standing|parked|camped)\s+)(?:on|at)\s+([a-h][1-8])\b/gi)) {
     const p = pos.after[m[3].toLowerCase()], color = ownerColor(m[1], voss);

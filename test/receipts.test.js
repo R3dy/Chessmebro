@@ -119,3 +119,16 @@ test('explicit origins separate identical shown and withheld claims, even at rep
   assert.deepEqual(assignChecks(['Remember 3.Nb3?', sentence], { checks: [claim] }).shown, [[], [claim]]);
   assert.deepEqual(assignChecks(['Remember 3.Nb3?'], { checks: [claim], removed }).withheld, [[claim]]);
 });
+
+test('each checked occurrence masks only its own words, with or without offsets', () => {
+  const token = 'my pawn is sitting on a6';
+  const sentence = `Three moves later ${token}, and ${token} for good reason.`;
+  const check = { token, via: 'game record', ok: true };
+  const interval = { ...check, token: 'Three moves later ' + token };
+  const i = sentence.lastIndexOf(token);
+  const last = { ...check, span: [i, i + token.length] };
+  assert.deepEqual(uncheckedClaims(sentence, [check, check, interval]), ['for good reason']);
+  assert.deepEqual(uncheckedClaims(sentence, [interval, check]), [token + ' for good reason']);
+  assert.deepEqual(uncheckedClaims(sentence, [last, last]), [interval.token, 'for good reason']);
+  assert.deepEqual(uncheckedClaims(sentence, [check, last]), ['Three moves later', 'for good reason']);
+});

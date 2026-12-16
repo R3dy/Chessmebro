@@ -26,27 +26,28 @@ after(() => {
   rmSync(process.env.OUTPLAYED_DATA_DIR, { recursive: true, force: true });
 });
 
-async function live(kind, text, brief = false, score = 'Nf3 d5 Nd4 e5 Nb3 Nf6 e3 Be7 d3') {
-  const g = Game.create({ humanColor: 'w' });
+async function live(kind, text, brief = false, score = 'Nf3 d5 Nd4 e5 Nb3 Nf6 e3 Be7 d3', humanColor = 'w', candidate) {
+  const g = Game.create({ humanColor });
   for (const san of score.split(' ')) {
     const before = g.fen, move = g.chess.move(san);
-    g.pushMove(move, move.color === 'w' ? 'human' : 'ai', before);
+    g.pushMove(move, move.color === humanColor ? 'human' : 'ai', before);
   }
-  return verifyLive(g, kind, text, brief);
+  return verifyLive(g, kind, text, brief, undefined, candidate);
 }
 
-async function verifyLive(g, kind, text, brief, question) {
+async function verifyLive(g, kind, text, brief, question, candidate) {
   const events = [], emit = e => events.push(e);
   if (kind === 'move') {
     g.startRead = g.startPonder = g.checkPredictions = () => null;
-    const san = g.chess.moves().includes('a6') ? 'a6' : 'b6';
+    const san = candidate ?? (g.chess.moves().includes('a6') ? 'a6' : 'b6');
+    const move = g.chess.moves({ verbose: true }).find(m => m.san === san);
     deps.llmJson = async (_, opts, { onPartial }) => {
       const data = { chosen_move: san, objectives: [], predictions: { likely: [], hope: [], worry: [] }, commentary: text };
       const json = JSON.stringify(data);
       for (let i = 0; i < json.length; i += 7) onPartial(json.slice(0, i + 7));
       return { data, meta: {} };
     };
-    await g.aiTurn(emit, { main: { depth: 1, lines: [{ pv: [san[0] + '7' + san], score: { cp: 0 }, depth: 1 }] } });
+    await g.aiTurn(emit, { main: { depth: 1, lines: [{ pv: [move.from + move.to], score: { cp: 0 }, depth: 1 }] } });
   } else {
     deps.llmStream = async (_, opts, { onText }) => {
       for (const char of text) onText(char);
@@ -246,4 +247,63 @@ test('a past decision supports historical alternatives but cannot stand in for t
   assert.equal(end.text, 'Na6 was an option. My pawn is still on a6.');
   assert.deepEqual(ctx.fens, [before, g.fen]);
   assert.ok(end.verification.checks.some(c => c.token === 'Na6' && c.ok && c.via === 'legal'));
+});
+
+for (const [human, score, actual, push, capture, reply, uci, gain, loss, before, branch, current] of [
+  ['w', 'e4 d5 exd5 Qxd5 Nc3', 'a6', 'g3', 'Qxg2', 'Bxg2', 'd5g2', 'one point', 'eight points', '3.Nc3', /White 37 .*Black 38/, /White 37 .*Black 29/],
+  ['b', 'd4 e5 dxe5 d6 exd6 Qxd6 Qd4 Nc6', 'a3', 'g6', 'Qxg7', 'Bxg7', 'd4g7', 'two points', 'seven points', '4...Nc6', /White 38 .*Black 36/, /White 29 .*Black 36/],
+]) {
+  test(human + ' recapture changes the current answer balance', async () => {
+    const { g } = await live('move', 'Your move.', false, score, human, capture);
+    const fen = g.fen;
+    g.pushMove(g.chess.move(reply), 'human', fen);
+    const truth = `You are up ${loss}.`;
+    const { end, html } = await verifyLive(g, 'answer', `I am up ${gain}. ${truth}`, false, 'How are we doing?');
+    assert.equal(end.text, truth);
+    assert.match(html, current);
+    const mixed = `After ${capture}, I would be up ${gain}, but now you are up ${loss}.`;
+    const stale = `After ${capture}, I would be up ${gain}, but now I am up ${gain}.`;
+    const result = await verifyLive(g, 'answer', mixed + ' ' + stale, false, 'What changed?');
+    assert.equal(result.end.text, mixed);
+    assert.match(result.html, branch);
+    assert.match(result.html, current);
+  });
+
+  test(human + ' historical capture uses its own material balance and receipt', async t => {
+    const { g } = await live('move', 'Your move.', false, score, human, actual);
+    const fen = g.fen;
+    g.pushMove(g.chess.move(push), 'human', fen);
+    t.mock.method(engines.helper, 'analyze', async () => ({
+      lines: [{ pv: [uci, reply === 'Bxg2' ? 'f1g2' : 'f8g7'], score: { cp: 0 } }],
+    }));
+    const first = `After ${capture} I would be up ${gain}.`;
+    const second = `If I had played ${capture} I would be ${human === 'w' ? 'a pawn' : 'two pawns'} up.`;
+    const wrong = `After ${capture} you would be up ${loss}.`;
+    const { end, receipts, entry } = await verifyLive(g, 'answer', `${first} ${second} ${wrong}`, false, 'Why not ' + capture + '?');
+    assert.deepEqual(entry.engineChecks[0].sans, [capture, reply]);
+    const both = `After ${capture} ${reply} you would be up ${loss}.`;
+    const early = `After ${capture} ${reply} I would be up ${gain}.`;
+    const sequence = await verifyLive(g, 'answer', both + ' ' + early, false, 'Why not ' + capture + '?');
+    assert.equal(sequence.end.text, both);
+    assert.match(sequence.html, current);
+    assert.equal(end.text, first + ' ' + second);
+    for (const html of receipts) {
+      assert.ok(html.includes('position after ' + before));
+      assert.match(html, branch);
+      assert.doesNotMatch(html, current);
+    }
+  });
+}
+
+test('repeated checks use individual occurrences without hiding opinion', async () => {
+  const { g } = await live('move', 'Your move.');
+  for (const text of [
+    'My pawn is still on a6, my pawn is still on a6.',
+    'Remember 2.Nd4? Three moves later my pawn is sitting on a6, and my pawn is sitting on a6 for good reason.',
+  ]) {
+    const { end, html } = await verifyLive(g, 'answer', text, false, 'Where is your pawn?');
+    assert.equal(end.text, text);
+    assert.doesNotMatch(uncheckedHtml(html), /moves later|pawn is/i);
+    if (text.includes('reason')) assert.match(uncheckedHtml(html), /for good reason/);
+  }
 });

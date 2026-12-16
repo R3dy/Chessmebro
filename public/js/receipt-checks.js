@@ -188,10 +188,28 @@ function claimClauses(sentence, checks = []) {
   // Locate every check on the original sentence. Mask their union in a
   // separate buffer so a short claim cannot hide a longer overlapping one.
   const masked = orig.split('');
+  // Reserve exact spans first. For checks without offsets consume one
+  // literal occurrence at a time, independently for each distinct phrase.
+  const lower = orig.toLowerCase(), used = new Map();
+  const occurrence = (c) => {
+    const key = String(c.token || '').trim().toLowerCase();
+    if (!used.has(key)) used.set(key, new Set());
+    const starts = used.get(key);
+    if (!c.span && key && lower.includes(key)) {
+      let i = lower.indexOf(key);
+      while (i >= 0 && starts.has(i)) i = lower.indexOf(key, i + key.length);
+      if (i < 0) return null;
+      starts.add(i);
+      return [i, i + key.length];
+    }
+    const span = locate(orig, c);
+    if (span) starts.add(span[0]);
+    return span;
+  };
   const moveToks = new Set();
-  for (const c of checks) {
+  for (const c of [...checks].sort((a, b) => Number(!!b.span) - Number(!!a.span))) {
     if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
-    const r = locate(orig, c);
+    const r = occurrence(c);
     if (r) masked.fill('\u0001', r[0], r[1]);
   }
   const text = masked.join('');

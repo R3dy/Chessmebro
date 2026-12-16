@@ -99,6 +99,10 @@ function evidence(c, ctx, S, R) {
   if (c.via === 'earlier game record') return 'A move from the recorded evidence of your earlier games (the scouting notes).';
   if (c.via === 'piece stands there') return `Names where a piece already stands in ${ctx.positions.map((p) => p.name).join(' or ')}.`;
   if (c.via === 'material on the board') {
+    if (c.variation) {
+      const { moves, fen } = c.variation;
+      return `Material after ${esc(moves.join(' '))}: ${esc(material(fen).text)}.`;
+    }
     const p = ctx.positions.at(-1);
     return p ? `Matches the material on the board in ${p.name}: ${esc(material(p.fen).text)}.` : 'Matches the material on the board.';
   }
@@ -181,7 +185,11 @@ export function receiptHtml(R, idx, S, boardSpec) {
     <p>${unchecked.length ? 'Only the items under “Checked” were tested. The claims under “Not checked” are his own words: nobody verified them.' : 'Only the items under “Checked” were tested. The rest of the sentence is his own words and was not verified.'}</p>`;
   let board = '';
   const rows = checks.map((c) => {
-    const ev = evidence(c, claimKind(c) === 'move' ? moveCtx : ctx, S, R);
+    const san = norm(String(c.token).replace(/^\d+\.(?:\.\.)?/, ''));
+    const variation = checks.find(x => x.variation && norm(x.variation.moves[0]) === san)?.variation;
+    const origin = variation && moveCtx.positions.find(p => p.fen === variation.origin);
+    const context = claimKind(c) === 'move' ? moveCtx : ctx;
+    const ev = evidence(c, origin ? { ...context, positions: [origin] } : context, S, R);
     let text = typeof ev === 'string' ? ev : ev.text;
     if (c.ok && claimKind(c) === 'move') text += ' <span class="note">This only shows the move exists; what he says about it is not checked.</span>';
     if (!board && typeof ev === 'object' && ev.board) board = boardSpec(ev.board);
