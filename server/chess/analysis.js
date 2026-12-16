@@ -61,6 +61,18 @@ export function classifyMove({ bestCp, playedCp, isBest, secondCp, isRecapture, 
 
 export const CLASS_LABEL = { brilliant: 'Brilliant', great: 'Great move', best: 'Best', good: 'Good', okay: 'Okay', inaccuracy: 'Inaccuracy', mistake: 'Mistake', blunder: 'Blunder' };
 
+// The loss each cp-based tag needs. The spoken reaction comes from the quick look, before the deep search refines the
+// grade; a tag near its threshold can go away then (run on 93024d9: "the third quiet drift" for 13.Bd2, tagged aimless at
+// 60 cp on the quick look and graded 37 cp, untagged, by the deep search). Until then a move counts toward a habit only
+// with a clear margin over the threshold.
+const TAG_MIN_LOSS = { positional_inaccuracy: 50, pawn_structure_issue: 50, king_safety_issue: 50, development_issue: 40, bad_exchange: 60,
+  dropped_pawn: 90, missed_threat: 100, endgame_error: 100, hung_piece: 150, walked_into_tactic: 150, calculation_error: 150, missed_tactic: 200 };
+export const QUICK_MARGIN = 40;
+export function firmTags(tags, cpLoss, refined) {
+  if (refined) return tags || [];
+  return (tags || []).filter((t) => { const min = TAG_MIN_LOSS[t.tag]; return min == null || /^By move 10\b/.test(t.detail || '') || (cpLoss ?? 0) >= min + QUICK_MARGIN; });
+}
+
 function addTag(list, tag, detail) { list.push({ tag, ...TAG_INFO[tag], detail }); }
 
 // ctx: everything we know about one human move (see game.js)

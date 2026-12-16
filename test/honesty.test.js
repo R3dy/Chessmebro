@@ -181,6 +181,44 @@ test(`callbacks from the 4-game run on 59f3e54 (${RUN2.length} lines)`, () => {
   assert.ok(!wrong.length, wrong.join('\n'));
 });
 
+// The 4-game run on 93024d9: 10 callbacks shown. Two counted a move the quick look tagged aimless and the deep search
+// cleared ("the third quiet drift"; false by the stored record), and one true line was withheld (a board check read
+// "bishops left hanging across our three games" as about this board).
+const G3R = gamesOf('93024d9');
+const RUN3 = [
+  [4, 'intro', 0, "Game four, and I'm keeping count: five bishops left hanging across our three games, most recently 6.Ba6 last game, which I scooped up with 6...bxa6 and thanked you for.", true, '6.Bf4, 16.Bc4, 6.Bb5, 12.Be5, 6.Ba6'],
+  [4, 'intro', 0, "Game four, and I'm keeping count: four bishops left hanging across our three games, most recently 6.Ba6 last game.", false, 'five'],
+  [3, 'reaction', 25, "That's the third quiet drift, after 8.a5 this game and 9.Qd3 two games ago, so before a calm move, ask which of your pawns is still hanging.", false, '13.Bd2 is not tagged aimless in the record: second'],
+  [4, 'reaction', 21, "That's the third aimless pawn-or-queen shuffle across our games, after 8.a5 last game, and meanwhile your g4 pawn still has my bishop and knight both leaning on it.", false, '11.h4 is not tagged aimless: 9.Qd3 and 8.a5 only'],
+  [2, 'reaction', 23, "But it's my move, not yours, and that makes four bishops left en prise across our two games: 6.Bf4 and 16.Bc4 last game, 6.Bb5 earlier today, and now this.", true, 'exact'],
+  [2, 'reaction', 23, 'That makes four bishops left en prise across our two games: 6.Bf4 and 16.Bc4 two games ago, 6.Bb5 earlier today, and now this.', false, 'game 1 is last game'],
+  [3, 'intro', 0, "Game three, and I'm sitting on Black hoping your bishops have learned to look both ways, because I've collected one four times now, most recently your 12.Be5 last game that I took with 12...dxe5.", true, 'exact'],
+  [3, 'reaction', 11, "That's five bishops in three games now, after Bf4 and Bc4 two games ago and Bb5 and Be5 last game, so I'm starting a display shelf.", true, 'exact'],
+  [3, 'reaction', 15, "That's the same drifting I saw with 9.Qd3 two games ago, so when you're behind, ask what your move actually does before you push anything.", true, '9.Qd3 in game 1'],
+];
+test(`callbacks from the 4-game run on 93024d9 (${RUN3.length} lines)`, () => {
+  const wrong = [];
+  for (const [gi, kind, ply, s, truth, why] of RUN3) {
+    const v = verifyText(s, cbCtx(gi, kind, ply, G3R));
+    if (v.ok !== truth) wrong.push(`  G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why}) bad=${JSON.stringify(v.bad)}`);
+  }
+  assert.ok(!wrong.length, wrong.join('\n'));
+});
+
+test('a move counts toward a habit in the spoken reaction only once its tag is clear of the threshold', async () => {
+  const { firmTags } = await import('../server/chess/analysis.js');
+  const drift = [{ tag: 'positional_inaccuracy', detail: '13.Bd2: quiet move 60 cp worse than Be3' }];
+  assert.deepEqual(firmTags(drift, 60, false), []);
+  assert.deepEqual(firmTags(drift, 95, false), drift);
+  assert.deepEqual(firmTags(drift, 37, true), drift); // after the deep search the grade is final
+  const hung = [{ tag: 'hung_piece', detail: '6.Ba6 left the bishop on a6 en prise; best reply bxa6 wins it' }];
+  assert.deepEqual(firmTags(hung, 830, false), hung);
+  // the block tells Voss not to count it
+  const cur = G3R[2], hm = cur.humanMoves.find((h) => h.ply === 25);
+  const text = callbacksText(callbackFacts(G3R.slice(0, 2), cur, { ply: 25, tags: [], san: hm.san, tentative: drift }));
+  assert.match(text, /may also be: Aimless\/positional inaccuracy, on a quick look only/);
+});
+
 test('a false callback is listed as a failed check, not "not checked"', () => {
   const v = verifyText("That's 13.Bc5 last game, 6.Ba6 the game before, and now this.", cbCtx(4, 'reaction', 31));
   const row = v.checked.find((c) => c.token === '13.Bc5 … last game');

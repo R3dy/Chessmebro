@@ -25,7 +25,7 @@ export const agoWords = (ago) => (ago === 0 ? 'this game' : ago === 1 ? 'last ga
 //   current: the game being played (or whose saved line is re-checked).
 //   ply: instances in the current game count up to (not including) this ply; null = the whole game so far.
 //   tags: the tags of the move being reacted to (it counts as the next instance of those habits).
-export function callbackFacts(earlier, current, { ply = null, tags = [], san = null } = {}) {
+export function callbackFacts(earlier, current, { ply = null, tags = [], san = null, tentative = [] } = {}) {
   const all = [...earlier.filter((g) => g && g.id !== current?.id), ...(current ? [current] : [])];
   const nums = gameNumbers(all);
   const curNum = current ? nums.get(current.id) ?? (Math.max(0, ...nums.values()) + 1) : null;
@@ -71,7 +71,8 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     h.earlierGames = new Set(h.instances.filter((x) => x.ago > 0).map((x) => x.gameId)).size;
   }
   return { games, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
-    habits: [...habits.values()], liveTags: [...liveTags], livePiece: san ? pieceOfSan(san) : null };
+    habits: [...habits.values()], liveTags: [...liveTags], livePiece: san ? pieceOfSan(san) : null,
+    tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
 }
 
 // The CALLBACKS block for a prompt. Habits seen at least twice (or matched by the move being reacted to), each with
@@ -98,6 +99,7 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     if (inst.length > perHabit) out.push(`    (and ${inst.length - perHabit} earlier)`);
   }
   if (!shown.length) out.push('- No weakness of theirs has come up twice yet.');
+  if (facts.tentative?.length) out.push(`The move just played may also be: ${facts.tentative.join('; ')}, on a quick look only. That is not confirmed: do not count it toward a habit or call it a repeat.`);
   const last = facts.games[0];
   const lastMoves = (last.rec.humanMoves || []).filter((hm) => (hm.tags || []).some((t) => TAG_INFO[t.tag]?.polarity < 0)).slice(0, 3);
   if (lastMoves.length) {

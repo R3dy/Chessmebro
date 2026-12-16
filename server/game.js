@@ -6,7 +6,7 @@ import * as B from './chess/board.js';
 import { computeFeatures, summarizeFeatures } from './chess/features.js';
 import { factsBlock } from './chess/facts.js';
 import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens, exchangeOnSquare } from './chess/motifs.js';
-import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
+import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, firmTags, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
 import { llmJson, llmStream, llmPrepare, closeBeforeTopKeys } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
 import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from './profile.js';
@@ -115,6 +115,11 @@ export class Game {
   save() { saveGame(this.rec); }
   // What Voss may say about earlier games (callbacks.js), from the other recorded games. ply/tags/san: see callbackFacts.
   callbacks(opts) { return callbackFacts(listGames().filter((g) => g.id !== this.rec.id), this.rec, opts); }
+  // The move being reacted to: its tags count toward a habit only once they are firm (see firmTags).
+  liveOpts(a) {
+    const firm = firmTags(a.tags, a.cpLoss, a.refined);
+    return { ply: a.ply, tags: firm, san: a.san, tentative: (a.tags || []).filter((t) => !firm.includes(t)) };
+  }
   // The FACTS block for the current position (issue #25): the only board facts Voss may state.
   facts(opts = {}) { return factsBlock(this.fen, { moves: this.rec.moves, custom: this.rec.customStart, ...opts }); }
 
@@ -296,7 +301,7 @@ export class Game {
         : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
-            past: pastWith(this.callbacks({ ply: a.ply, tags: a.tags, san: a.san }), earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
+            past: pastWith(this.callbacks(this.liveOpts(a)), earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
       if (over) {
         this.rec.humanMoves.push(a);
@@ -382,7 +387,8 @@ export class Game {
     const tags = tagHumanMove(ctx);
     const profile = buildProfile();
     const keepCtx = (obj) => { Object.defineProperty(obj, '_ctx', { value: ctx, enumerable: false }); obj.feedback = moveFeedback(obj); return obj; };
-    const tendency = tendencyMatches(profile, tags, this.rec.id, m.ply);
+    // quick look: only tags clear of their threshold count as a repeat (firmTags); refineHumanMove recomputes this
+    const tendency = tendencyMatches(profile, firmTags(tags, cls.cpLoss, false), this.rec.id, m.ply);
     const evalSwing = playedCp - (this.rec.evals.at(-1)?.cpHuman ?? 0);
     const objectiveEvents = this.rec.objectives.filter((o) => o.status === 'active').length && (prediction.status === 'concerned' || prediction.status === 'surprise') ? 1 : 0;
     const sig = significance({ cls, move: moveInfo, prediction, tendency: tendency.length > 0, evalSwing, ply: m.ply, objectiveEvents, phaseChange: fb.phase !== fa.phase });
@@ -460,7 +466,7 @@ export class Game {
       '## RECORDED TENDENCIES (previous games / earlier this game)',
       P.tendencyText(a.tendency),
       '## CALLBACKS (the only earlier-game facts you may cite)',
-      callbacksText(this.callbacks({ ply: a.ply, tags: a.tags, san: a.san })),
+      callbacksText(this.callbacks(this.liveOpts(a))),
     ].filter(Boolean).join('\n');
     return { prompt: log.join('') + turn, cachePrefix: log };
   }
@@ -628,7 +634,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
     };
 
     // Streamed commentary: each sentence is fact-checked before it is spoken.
-    const past = pastWith(this.callbacks(humanAnalysis ? { ply: humanAnalysis.ply, tags: humanAnalysis.tags, san: humanAnalysis.san } : {}), earlierPlayed(r.id), profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
+    const past = pastWith(this.callbacks(humanAnalysis ? this.liveOpts(humanAnalysis) : {}), earlierPlayed(r.id), profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
     const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past, voss: r.aiColor,
       engine: { positions: [enginePosFromCands(fenBefore, cands, m?.san), enginePosFromHuman(humanAnalysis)].filter(Boolean),
         evalVoss: m ? cands.find((c) => norm(c.san) === norm(m.san))?.cp ?? null : null, subject: m?.san || null, subjectOwner: 'my' } });

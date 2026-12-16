@@ -133,7 +133,7 @@ function countClaims(text) {
     out.push({ ...c, token: m[0], span });
   };
   // "four bishops in three games", "six in four games", "four times across our games"
-  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+(?:(${PIECES}s?|times|blunders|mistakes|hanging\\s+pieces)\\s+)?(?:in|across|over|from)\\s+(?:(?:our|your|the|these|those|last)\\s+)?(?:(${NW})\\s+)?games\\b`, 'gi'))) {
+  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+(?:(${PIECES}s?|times|blunders|mistakes|hanging\\s+pieces)\\s+)?(?:(?:left|hung|parked|dropped|en|prise|hanging|undefended|loose|given|away)\\s+){0,3}(?:in|across|over|from)\\s+(?:(?:our|your|the|these|those|last)\\s+)?(?:(${NW})\\s+)?games\\b`, 'gi'))) {
     push(m, { n: numOf(m[1]), noun: m[2] || null, games: m[3] ? numOf(m[3]) : null });
   }
   for (const m of text.matchAll(/\b(?:every|each)\s+(?:single\s+)?game\b|\bboth\s+games\b/gi)) push(m, { every: true });
@@ -143,6 +143,11 @@ function countClaims(text) {
   // "the third time", "a third bishop"
   for (const m of text.matchAll(new RegExp(`\\b(${OW})\\s+time\\b`, 'gi'))) if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]) });
   for (const m of text.matchAll(new RegExp(`\\ba\\s+(${OW})\\s+(${PIECES})\\b`, 'gi'))) if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]), noun: m[2] });
+  // "the third quiet drift", "your second aimless pawn-or-queen shuffle in two games": an ordinal before a word for a
+  // habit counts its instances
+  for (const m of text.matchAll(new RegExp(`\\b(?:the|a|your|that's|this\\s+is)\\s+(${OW})\\s+(?:[\\w-]+\\s+){0,3}?(?:drift|shuffle|blunder|gift|giveaway|freebie|slip|mistake|oversight|hang|donation|present)s?\\b(?:\\s+(?:in|across|over)\\s+(?:(?:our|your|the|these)\\s+)?(${NW})\\s+games)?`, 'gi'))) {
+    if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]), games: m[2] ? numOf(m[2]) : null });
+  }
   // "twice now", "four times"
   for (const m of text.matchAll(new RegExp(`\\b(twice|thrice|(${NW})\\s+times)\\b(?!\\s+(?:as|more|less|the|over))`, 'gi'))) {
     if (/\bthink\s+$/i.test(text.slice(0, m.index))) continue;
