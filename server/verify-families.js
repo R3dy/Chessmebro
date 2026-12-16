@@ -1,0 +1,466 @@
+// Claim families (#84). Arbiter's runs kept finding new wordings of the same few false claims, so each family here has
+// one board-based check that reads its common phrasings, instead of one pattern per sentence:
+//  (a) free material: "free pawn", "handed me a free knight", "a bishop for nothing": a capture that nets the piece
+//      after the recapture (the move after it does not take back on that square, or nothing there can win it back)
+//  (b) material and evaluation words: "material even", "level on material" against the count; "a dead-level
+//      position" against the engine's evaluation (the count when there is none); "bishop pair", "bishop solo",
+//      "your lonely queen" against the pieces on the board
+//  (c) mobility: "nowhere safe to go", "no squares", "is trapped": the piece has no legal move to a square where it
+//      is not lost
+//  (d) a tactic said to be there: "Qxg7+ sitting right there", "you had Nxd6+", "8.Nxd6+ was winning": legal there
+//      and not losing material (the engine's top move, mate, or no loss by static exchange)
+//  (e) development and placement: "your knights and bishops are still home", "my rooks finally talk"
+// A recognised claim the board contradicts fails the sentence; a form not recognised is not read here.
+import { Chess } from 'chess.js';
+import { boardOf, attacksSquare } from './verify-board.js';
+import { see, idx } from './chess/board.js';
+import { extractSanTokens } from './chess/motifs.js';
+import { namedGames } from './verify-callbacks.js';
+import { NW, numOf } from './numwords.js';
+
+const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
+const other = (c) => (c === 'w' ? 'b' : 'w');
+const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
+const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const EARLIER_GAME = /\b(?:games?\s+ago|(?:last|previous|prior|other)\s+(?:game|round|match)|(?:in\s+)?game\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|(?:the\s+)?game\s+before)\b/i;
+
+function owner(word, voss) {
+  const w = String(word || '').toLowerCase();
+  if (/^(?:my|our|i|i'm|i've|me)$/.test(w)) return voss || null;
+  if (/^(?:your|you|you're|you've)$/.test(w)) return voss ? other(voss) : null;
+  if (w.startsWith('white')) return 'w';
+  if (w.startsWith('black')) return 'b';
+  return null;
+}
+// the clause around position i: between , ; : — – (and " - ")
+function clauseAt(text, i, j = i) {
+  const cut = /[,;:—–]|\s-\s/g;
+  let a = 0, b = text.length, m;
+  while ((m = cut.exec(text))) { if (m.index < i) a = m.index + m[0].length; else if (m.index >= j) { b = m.index; break; } }
+  return { text: text.slice(a, b), start: a, end: b };
+}
+const negatedBefore = (text, at) => /(?:\b(?:not|never|no\s+longer|hardly|far\s+from|nothing)\b|n't)\s+(?:\S+\s+){0,3}$|\bno\s+(?:\S+\s+)?$/i.test(text.slice(Math.max(0, at - 40), at));
+const hypothetical = (text, at) => /\b(?:if|would|could|might|unless|once|whenever|imagine|suppose)\b[^,;:.]*$/i.test(text.slice(0, at)) || /'d\s+(?:\S+\s+){0,2}$/i.test(text.slice(Math.max(0, at - 20), at));
+
+const toSee = (board) => { const b = new Array(64).fill(null); for (const [sq, p] of Object.entries(board)) b[idx(sq)] = { t: p.type, c: p.color }; return b; };
+// what `by` wins by taking on sq (static exchange, pins counted), 0 when it cannot take or should not
+const seeOn = (board, sq, by) => (board[sq] ? see(toSee(board), idx(sq), by, { pins: true }) : 0);
+const attackersOf = (board, sq, color) => Object.entries(board).filter(([from, p]) => p.color === color && attacksSquare(board, { ...p, sq: from }, sq)).map(([from]) => from);
+const points = (board, color) => Object.values(board).filter((p) => p.color === color).reduce((s, p) => s + VAL[p.type], 0);
+const count = (board, color, type) => Object.values(board).filter((p) => p.color === color && p.type === type).length;
+
+// the position with `color` to move (en passant cleared), or null when chess.js will not take it
+function withTurn(fen, color) {
+  const f = String(fen).split(' '); f[1] = color; f[3] = '-';
+  try { const c = new Chess(f.join(' ')); return c; } catch { return null; }
+}
+// positions of this game, from the start: { fen, before: history index of the move that follows }
+function replay(history, startFen = START) {
+  const out = [];
+  const c = new Chess(startFen);
+  for (let i = 0; i < history.length; i++) {
+    out.push(c.fen());
+    try { c.move(history[i].san); } catch { break; }
+  }
+  out.push(c.fen());
+  return out;
+}
+
+// ---- (a) free material --------------------------------------------------------------------------------------
+const FREE_NOUN = '(pawn|knight|bishop|rook|queen|piece|exchange)';
+const FREE_RES = [
+  new RegExp(`\\bfree\\s+${FREE_NOUN}s?\\b(?!\\s+of\\b)`, 'gi'),
+  new RegExp(`\\b${FREE_NOUN}s?\\s+(?:[\\w']+\\s+){0,2}?(?:for\\s+(?:free|nothing)|on\\s+the\\s+house|gratis)\\b`, 'gi'),
+  /\b(?:took|take|grabbed|grab|won|ate|got|picked\s+up|collected|pocketed|snapped\s+up|bagged|scooped\s+up)\s+(?:it|that|this|one|them)\s+for\s+(?:free|nothing)\b/gi,
+];
+const PAST_VERB = /\b(?:handed|gave|given|gifted|donated|served|got|grabbed|took|won|ate|collected|pocketed|was|were|had|dropped|left|hung)\b/i;
+function typeOk(type, captured, mover) {
+  if (!captured) return false;
+  if (!type) return true;
+  if (type === 'piece') return captured !== 'p';
+  if (type === 'exchange') return captured === 'r' && mover !== 'r' && mover !== 'q';
+  return captured === PIECE[type];
+}
+// a capture `cap` ({ to, captured, mover }) answered by `next` (a SAN or null) in a position `after` (fen after the
+// capture, or null): free when the next move does not take back on that square; with no next move on record, when
+// nothing there can win material back
+function capFree(cap, next, afterFen) {
+  if (next) return !(/x/.test(next) && norm(next).replace(/=[QRBN]$/, '').endsWith(cap.to));
+  if (!afterFen) return null;
+  const b = boardOf(afterFen);
+  const opp = other(b[cap.to]?.color || 'w');
+  // nothing can take back, or taking back loses: an even trade back is no free piece
+  return !attackersOf(b, cap.to, opp).length || seeOn(b, cap.to, opp) < 0;
+}
+// this game's captures, from the record: { i, to, captured, mover, color }
+function captures(history) {
+  const fens = replay(history);
+  return history.map((h, i) => {
+    if (!/x/.test(h.san || '')) return null;
+    let mv; try { mv = new Chess(fens[i]).move(h.san); } catch { return null; }
+    return { i, to: mv.to, captured: mv.captured || 'p', mover: mv.piece, color: mv.color, after: mv.after };
+  }).filter(Boolean);
+}
+function freeChecks(text, { voss, history = [], past, fens = [] }) {
+  const out = [];
+  if (!voss) return out;
+  const human = other(voss);
+  for (const re of FREE_RES) for (const m of text.matchAll(re)) {
+    if (negatedBefore(text, m.index) || hypothetical(text, m.index)) continue;
+    if (/\b(?:almost|nearly|wanted|tried|trying|hoping|offer(?:ed|ing)?|looks?\s+like|thought)\b[^,;.]{0,25}$/i.test(text.slice(Math.max(0, m.index - 30), m.index))) continue;
+    const type = (m[1] || '').toLowerCase() || null;
+    const cl = clauseAt(text, m.index, m.index + m[0].length);
+    // whose piece went for free: mine ("I gave you a free pawn") or the player's (the usual)
+    const taker = /\b(?:I|I've|I\s+have)\s+(?:just\s+)?(?:gave|give|handed|hand|gifted|donated|left|hung|dropped)\b/i.test(cl.text) || /\byou\s+(?:just\s+)?(?:got|grabbed|took|won|ate|collected|pocketed)\b/i.test(cl.text) ? human : voss;
+    const labels = extractSanTokens(cl.text).filter((t) => t.numbered).map((t) => {
+      const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
+      return { raw: t.raw, num: Number(mm[1]), color: mm[2] ? 'b' : 'w', san: norm(t.token), key: `${mm[1]}${mm[2] ? '...' : '.'}${norm(t.token)}` };
+    });
+    const verdicts = [];
+    const caps = captures(history);
+    const hfens = replay(history);
+    // a cited move: the capture it made (mine) or the capture that answered it (theirs)
+    for (const l of labels) {
+      const i = history.findIndex((h) => h.num === l.num && h.color === l.color && h.san === l.san);
+      if (i >= 0) {
+        // mine: the capture it made; theirs: the capture that answered it, or (as in "10.Bh6 gave me a free bishop",
+        // taken three moves later) the first capture on the square it went to, before that piece moved again
+        let cap = caps.find((c) => c.i === i && c.color === taker);
+        if (!cap && history[i].uci) {
+          const sq = history[i].uci.slice(2, 4);
+          for (let k = i + 1; k < history.length && !cap; k++) {
+            const h = history[k];
+            if (h.color === history[i].color && h.uci?.slice(0, 2) === sq) break;
+            if (h.color === taker) cap = caps.find((c) => c.i === k && c.to === sq) || null;
+          }
+        }
+        cap ||= caps.find((c) => c.i === i + 1 && c.color === taker);
+        if (!cap) { verdicts.push(i === history.length - 1 ? presentHang(hfens.at(-1), type, taker) : false); continue; }
+        verdicts.push(typeOk(type, cap.captured, cap.mover) && capFree(cap, history[cap.i + 1]?.san || null, cap.after));
+        continue;
+      }
+      if (!past?.callbacks) continue;
+      const games = (namedGames(past.callbacks, cl.text, text) || past.callbacks.games).filter((g) => g.moves.has(l.key));
+      for (const g of games) verdicts.push(earlierFree(g, g.moves.get(l.key), type, taker));
+    }
+    if (!labels.length) {
+      const ref = EARLIER_GAME.test(cl.text) || (EARLIER_GAME.test(text) && !history.length);
+      if (ref) {
+        const games = namedGames(past?.callbacks, cl.text, text) || namedGames(past?.callbacks, text, text) || [];
+        verdicts.push(games.length ? games.some((g) => [...g.moves.values()].some((mv) => earlierFree(g, mv, type, taker, true))) : false);
+      } else if (history.length) {
+        const last = caps.find((c) => c.i === history.length - 1);
+        // just taken: nothing can win it back; not yet taken: it hangs for its full value now
+        const now = last && last.color === taker ? typeOk(type, last.captured, last.mover) && capFree(last, null, last.after) : presentHang(fens[fens.length - 1] || hfens.at(-1), type, taker);
+        // "you handed me a free knight earlier": a capture this game that was not taken back
+        const before = PAST_VERB.test(cl.text) && caps.some((c) => c.color === taker && typeOk(type, c.captured, c.mover) && capFree(c, history[c.i + 1]?.san || null, c.after));
+        verdicts.push(!!(now || before));
+      } else if (fens.length) verdicts.push(presentHang(fens[fens.length - 1], type, taker));
+    }
+    if (!verdicts.length) continue;
+    const ok = verdicts.some((v) => v === true);
+    out.push({ token: m[0].trim(), ok, via: ok ? 'capture not taken back' : null, span: [m.index, m.index + m[0].length], kind: 'free material', ...(ok ? {} : { why: 'the piece was taken back, or nothing wins it' }) });
+  }
+  return out;
+}
+// a piece of the other side's that `taker` wins outright (static exchange worth its full value)
+function presentHang(fen, type, taker) {
+  if (!fen) return false;
+  const b = boardOf(fen);
+  return Object.entries(b).some(([sq, p]) => p.color === other(taker) && p.type !== 'k' && (!type || (type === 'piece' ? p.type !== 'p' : type === 'exchange' ? p.type === 'r' : p.type === PIECE[type]))
+    && seeOn(b, sq, taker) >= VAL[p.type]);
+}
+// in an earlier game: the move `mv` (the player's: my reply took; mine: it took) and the move after that
+function earlierFree(g, mv, type, taker, anyCapture = false) {
+  const byPly = new Map([...g.moves.values()].map((x) => [x.ply, x]));
+  const human = g.humanColor;
+  const takerIsHuman = taker === human;
+  let cap = null, capMv = null;
+  const isTakerMove = (x) => x && (!!x.human === takerIsHuman) && /x/.test(x.san);
+  if (isTakerMove(mv)) capMv = mv;
+  else if (!anyCapture) { const r = byPly.get(mv.ply + 1); if (isTakerMove(r)) capMv = r; }
+  if (!capMv) return anyCapture ? false : null;
+  // the position before the capture: its own fenBefore, or the move before it played out
+  let fenBefore = capMv.fenBefore;
+  if (!fenBefore) { const prev = byPly.get(capMv.ply - 1); if (prev?.fenBefore) { try { const c = new Chess(prev.fenBefore); c.move(prev.san); fenBefore = c.fen(); } catch {} } }
+  if (!fenBefore) return anyCapture ? false : null;
+  let m; try { m = new Chess(fenBefore).move(capMv.san); } catch { return anyCapture ? false : null; }
+  cap = { to: m.to, captured: m.captured || 'p', mover: m.piece };
+  if (!typeOk(type, cap.captured, cap.mover)) return false;
+  const next = byPly.get(capMv.ply + 1);
+  const free = capFree(cap, next?.san || null, next?.fenBefore || m.after);
+  return free === null ? null : free;
+}
+
+// ---- (b) material and evaluation words --------------------------------------------------------------------
+const EVEN_MAT = /\b(?:material(?:'s|\s+is|\s+was|\s+stays|\s+remains)?\s+(?:(?:dead|completely|exactly|still|now|back|basically|perfectly)\s+)*(even|level|equal|balanced|square|identical)|(?:dead\s+|completely\s+|exactly\s+|perfectly\s+)?(even|level|equal|balanced|identical)\s+(?:on\s+)?material|material\s+parity|(?:all\s+)?square\s+on\s+material)\b/gi;
+const LEVEL_POS = /\b(?:(dead|completely|totally|perfectly|roughly|about)[-\s]+)?(level|equal|even|balanced|drawn|drawish)\s+(position|game|ending|endgame|middlegame)\b|\bdead[-\s](level|even|equal)\b(?!\s+(?:position|game|ending|endgame|middlegame|on\s+material|material))/gi;
+function materialWordChecks(text, { fens = [], voss, engine }) {
+  const out = [];
+  if (!fens.length) return out;
+  const boards = [fens[fens.length - 1], ...fens.slice(0, -1)].map(boardOf);
+  const now = boardOf(fens[fens.length - 1]);
+  const diff = (b) => points(b, 'w') - points(b, 'b');
+  for (const m of text.matchAll(EVEN_MAT)) {
+    if (hypothetical(text, m.index)) continue;
+    const neg = negatedBefore(text, m.index) || /\b(?:not|n't|no\s+longer)\b/i.test(m[0]);
+    const holds = boards.slice(0, 1).some((b) => diff(b) === 0);
+    const ok = neg ? !holds : holds;
+    out.push({ token: m[0], ok, via: ok ? 'material on the board' : null, span: [m.index, m.index + m[0].length] });
+  }
+  for (const m of text.matchAll(LEVEL_POS)) {
+    if (hypothetical(text, m.index)) continue;
+    // "an even game" about the whole game, "a level ending" ahead: still about the position now
+    const neg = negatedBefore(text, m.index);
+    const cp = engine?.evalVoss;
+    const holds = typeof cp === 'number' ? Math.abs(cp) <= 80 : diff(now) === 0;
+    const ok = neg ? !holds : holds;
+    out.push({ token: m[0], ok, via: ok ? (typeof cp === 'number' ? 'engine evaluation' : 'material on the board') : null, span: [m.index, m.index + m[0].length], kind: 'evaluation' });
+  }
+  // bishop pair: "that bishop pair is now a bishop solo", "you gave up the bishop pair", "my bishop pair"
+  const before = fens.length > 1 ? boardOf(fens[0]) : null;
+  for (const m of text.matchAll(/\b(?:(my|our|your|white's|black's)\s+|(?:the|that|this|a|his|their)\s+)?bishop[-\s]pair\b/gi)) {
+    if (hypothetical(text, m.index)) continue;
+    const color = owner(m[1], voss) || (/\b(my|your)\b/i.exec(text.slice(Math.max(0, m.index - 25), m.index))?.[1] ? owner(/\b(my|your)\b/i.exec(text.slice(Math.max(0, m.index - 25), m.index))[1], voss) : null);
+    const colors = color ? [color] : ['w', 'b'];
+    const tail = text.slice(m.index + m[0].length, m.index + m[0].length + 60);
+    const lead = text.slice(Math.max(0, m.index - 40), m.index);
+    const lost = /^\s*(?:is|'s|are)?\s*(?:now\s+|just\s+|officially\s+)*(?:a\s+bishop\s+solo|a\s+solo|gone|history|over|broken|done|dead|down\s+to\s+one|a\s+single\s+bishop|one\s+bishop)\b/i.test(tail)
+      || /\b(?:lost|lose|loses|losing|gave\s+up|give\s+up|gives\s+up|giving\s+up|broke|break|breaks|breaking|split|ruined|ruin|wrecked|cashed\s+in|surrendered|traded\s+off|kill(?:ed|s)?)\s+(?:my|your|the|that|his|our)?\s*$/i.test(lead);
+    const negated = /\b(?:no|without|not|never)\s+(?:the\s+|a\s+)?$|n't\s+(?:have\s+|got\s+)?(?:the\s+|a\s+)?$/i.test(lead);
+    const pair = (b, c) => { const sq = Object.entries(b).filter(([, p]) => p.color === c && p.type === 'b').map(([s]) => s); return sq.length >= 2 && new Set(sq.map((s) => (s.charCodeAt(0) + Number(s[1])) % 2)).size === 2; };
+    let ok;
+    if (lost) ok = colors.some((c) => !pair(now, c) && ((before && pair(before, c)) || false));
+    else if (negated) ok = colors.some((c) => !pair(now, c));
+    else ok = colors.some((c) => pair(now, c) || (before && pair(before, c) && /\b(?:had|was|were|used\s+to)\b/i.test(lead)));
+    out.push({ token: text.slice(m.index, m.index + m[0].length + (lost ? (/^\s*(?:is|'s|are)?\s*(?:now\s+|just\s+|officially\s+)*\S+(?:\s+\S+\s+\S+)?/i.exec(tail)?.[0].length || 0) : 0)).trim(), ok, via: ok ? 'bishops on the board' : null, span: [m.index, m.index + m[0].length], kind: 'material' });
+  }
+  // "your lonely queen", "my lone rook": the only piece that side has besides king and pawns
+  for (const m of text.matchAll(/\b(my|our|your|white's|black's)\s+(?:lonely|lone|solitary|last\s+remaining)\s+(queen|rook|bishop|knight)\b/gi)) {
+    if (/\b(?:against|versus|vs\.?)\s+$/i.test(text.slice(0, m.index)) || hypothetical(text, m.index)) continue; // a material list: verify-claims.js
+    const c = owner(m[1], voss);
+    if (!c) continue;
+    const t = PIECE[m[2].toLowerCase()];
+    const ok = boards.slice(0, 1).some((b) => count(b, c, t) === 1 && ['n', 'b', 'r', 'q'].every((x) => x === t || count(b, c, x) === 0));
+    out.push({ token: m[0], ok, via: ok ? 'pieces on the board' : null, span: [m.index, m.index + m[0].length], kind: 'material' });
+  }
+  return out;
+}
+
+// ---- (c) mobility ---------------------------------------------------------------------------------------------
+const NP_RE = /\b(?:(my|our|your|white's|black's|the|that|this|his|their)\s+)?(?:poor\s+|little\s+|lonely\s+|own\s+)?(?:([a-h][1-8])[-\s])?(pawn|knight|bishop|rook|queen|king)(?:\s+on\s+([a-h][1-8]))?(?:'s)?\b|\b([KQRBN])([a-h][1-8])\b/gi;
+function nounsIn(text, voss) {
+  return [...text.matchAll(NP_RE)].map((m) => m[5]
+    ? { at: m.index, end: m.index + m[0].length, type: m[5].toLowerCase(), sq: m[6], color: null, text: m[0] }
+    : { at: m.index, end: m.index + m[0].length, type: PIECE[m[3].toLowerCase()], sq: (m[2] || m[4] || '').toLowerCase() || null, color: owner(m[1], voss), text: m[0] });
+}
+const MOBILITY_RES = [
+  /\b(?:has|have|had|with|got|left\s+with)\s+(?:(?:absolutely|literally|still|now|just|simply|really|got|zero)\s+)*(?:nowhere|no\s+(?:safe\s+|good\s+|decent\s+|real\s+)?(?:squares?|retreats?|escape(?:\s+squares?|\s+routes?)?|exits?|way\s+out|room|moves?|place))(?:\s+(?:safe\s+|good\s+)?(?:to\s+(?:go|run|hide|retreat|move|land|escape|stand)))?\b/gi,
+  /\b(?:is|are|'s|now|looks|stays|remains|gets|got)\s+(?:(?:now|still|completely|totally|fully|just|basically|officially|properly|well\s+and\s+truly)\s+)*(?:trapped|boxed\s+in|caged|cornered|out\s+of\s+squares|short\s+of\s+squares)\b/gi,
+  /\b(?:can't|cannot|can\s+not|couldn't)\s+(?:go|move|escape|run|retreat|get\s+out)\s+(?:anywhere|safely)\b/gi,
+];
+function safeMoves(fen, sq) {
+  const b = boardOf(fen), p = b[sq];
+  if (!p) return null;
+  const c = withTurn(fen, p.color);
+  let moves = [];
+  if (c) moves = c.moves({ square: sq, verbose: true });
+  else {
+    // a position chess.js will not take with that side to move: the squares the piece reaches
+    if (p.type === 'p') return null;
+    for (let f = 0; f < 8; f++) for (let r = 1; r <= 8; r++) {
+      const to = String.fromCharCode(97 + f) + r;
+      if (b[to]?.color === p.color || !attacksSquare(b, { ...p, sq }, to)) continue;
+      const nb = { ...b }; delete nb[sq]; nb[to] = p;
+      moves.push({ to, captured: b[to]?.type, nb });
+    }
+  }
+  return moves.filter((mv) => {
+    const nb = mv.nb || boardOf(mv.after);
+    return (VAL[mv.captured] || 0) - Math.max(0, seeOn(nb, mv.to, other(p.color))) >= 0;
+  }).length;
+}
+function mobilityChecks(text, { fens = [], voss }) {
+  const out = [];
+  if (!fens.length) return out;
+  const nps = nounsIn(text, voss);
+  // the position now and positions after moves the sentence names
+  const cur = [fens[fens.length - 1]];
+  for (const t of extractSanTokens(text)) for (const f of fens) { try { const c = new Chess(f); c.move(t.token); cur.push(c.fen()); } catch {} }
+  for (const re of MOBILITY_RES) for (const m of text.matchAll(re)) {
+    if (hypothetical(text, m.index)) continue;
+    const cl = clauseAt(text, m.index);
+    // the subject: the last piece named before it in the clause, with nothing but a few words between
+    const np = [...nps].reverse().find((n) => n.end <= m.index && n.at >= cl.start && /^(?:'s)?(?:\s+[\w']+){0,3}\s*$/.test(text.slice(n.end, m.index)));
+    if (!np) continue;
+    const neg = negatedBefore(text, m.index) || /\b(?:not|n't)\b/i.test(text.slice(np.end, m.index));
+    const fensUsed = /\b(?:was|were|had)\b/i.test(text.slice(np.end, m.index + m[0].length)) && fens.length > 1 ? [...cur, fens[0]] : cur;
+    let any = false;
+    const holds = fensUsed.some((f) => {
+      const b = boardOf(f);
+      return Object.entries(b).filter(([sq, p]) => p.type === np.type && (!np.color || p.color === np.color) && (!np.sq || sq === np.sq)).some(([sq]) => {
+        const n = safeMoves(f, sq);
+        if (n == null) return false;
+        any = true;
+        return n === 0;
+      });
+    });
+    if (!any) { if (!neg) out.push({ token: `${np.text} … ${m[0]}`, ok: false, via: null, span: [np.at, m.index + m[0].length], why: 'no such piece on the board' }); continue; }
+    const ok = neg ? !holds : holds;
+    out.push({ token: `${np.text} … ${m[0]}`, ok, via: ok ? 'safe squares on the board' : null, span: [np.at, m.index + m[0].length], kind: 'mobility' });
+  }
+  return out;
+}
+
+// ---- (d) a tactic said to be there -------------------------------------------------------------------------
+const AVAIL_AFTER = /^\s*(?:(?:was|is|'s|were|had\s+been)\s+)?(?:(?:just|right|simply|still|already|literally|clearly)\s+)*(?:(?:sitting|waiting|lying|standing|hanging)\s+(?:right\s+)?(?:there|on\s+the\s+board|for\s+you)|there|on\s+the\s+board|available|on\s+the\s+table|for\s+the\s+taking|winning|won|wins|crushing|crushed|crushes|decisive|killing|the\s+(?:killer|shot|win|winner|tactic|blow|knockout|move))\b/i;
+const AVAIL_BEFORE = /\b(?:you\s+had|you\s+missed|missed|you\s+could(?:'ve|\s+have)\s+played|could(?:'ve|\s+have)\s+played|should(?:'ve|\s+have)\s+played|you\s+should(?:'ve|\s+have)\s+found|there\s+was|the\s+shot\s+was|the\s+win\s+was|best\s+was)\s+$/i;
+// the move is not losing: the engine's top move there, mate, or no material lost by static exchange
+function notLosing(fen, san, engine) {
+  let c; try { c = new Chess(fen); } catch { return null; }
+  let mv; try { mv = c.move(san); } catch { return null; }
+  if ((engine?.positions || []).some((p) => p?.fen && p.fen.split(' ').slice(0, 4).join(' ') === fen.split(' ').slice(0, 4).join(' ') && (p.top || []).some((t) => norm(t) === norm(mv.san)))) return true;
+  if (c.isCheckmate()) return true;
+  const b = boardOf(c.fen());
+  const gain = (VAL[mv.captured] || 0) + (mv.promotion ? VAL[mv.promotion] - 1 : 0);
+  return gain - Math.max(0, seeOn(b, mv.to, other(mv.color))) >= 0;
+}
+function tacticChecks(text, { fens = [], history = [], past, engine }) {
+  const out = [];
+  if (!fens.length && !history.length) return out;
+  const hfens = history.length ? replay(history) : [];
+  for (const t of extractSanTokens(text)) {
+    if (t.bareSquare) continue;
+    const at = text.indexOf(t.raw, Math.max(0, t.index - t.raw.length));
+    const start = at >= 0 ? at : t.index;
+    const after = text.slice(t.index + t.token.length);
+    if (!AVAIL_AFTER.test(after) && !AVAIL_BEFORE.test(text.slice(0, start))) continue;
+    if (negatedBefore(text, start) || /^\s*(?:was|is|'s)?\s*(?:not|n't|never)\b/i.test(after)) continue;
+    // where it would be played: before the numbered move of this game (or an earlier game), else the context positions
+    let where = [];
+    if (t.numbered) {
+      const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
+      const num = Number(mm[1]), color = mm[2] ? 'b' : 'w';
+      const i = history.findIndex((h) => h.num === num && h.color === color);
+      if (i >= 0) where.push(hfens[i]);
+      for (const g of past?.callbacks?.games || []) for (const mv of g.moves.values()) if (mv.fenBefore && parseInt(mv.label, 10) === num && /\.\.\./.test(mv.label) === (color === 'b')) where.push(mv.fenBefore);
+    } else {
+      for (const f of fens) { where.push(f); const p = f.split(' '); p[1] = other(p[1]); p[3] = '-'; where.push(p.join(' ')); }
+    }
+    const verdicts = where.map((f) => notLosing(f, t.token, engine)).filter((v) => v !== null);
+    if (!verdicts.length) continue;
+    const ok = verdicts.some(Boolean);
+    out.push({ token: `${t.raw} …${/^\s*\S+/.exec(after)?.[0] || ''}`.trim(), ok, via: ok ? 'move not losing material' : null, span: [start, t.index + t.token.length], kind: 'tactic', ...(ok ? {} : { why: 'the move loses material' }) });
+  }
+  return out;
+}
+// A numbered move that was not played at that number, named as the alternative ("8.Bg5 handed me a bishop when
+// 8.Nxd6+ was winning", "instead of 14.Qe2", "you should have played 9.Nd5"): legal in the position before that move
+// of this game (or of an earlier game on record) and not losing there.
+const ALT_FRAME = /\b(?:when|instead|rather\s+than|should(?:'ve|\s+have)|could(?:'ve|\s+have)|would(?:'ve|\s+have)|was\s+(?:winning|better|best|there|available|on|the\s+move|stronger|crushing)|missed|had|alternative|better\s+was|best\s+was|was\s+sitting|the\s+engine\s+wanted|engine's)\b/i;
+export function alternativeMove(text, tok, { history = [], past = null, engine = null } = {}) {
+  const mm = tok.raw.match(/^(\d+)\.(\.\.)?/);
+  if (!mm) return null;
+  const cl = clauseAt(text, Math.max(0, tok.index - 1));
+  if (!ALT_FRAME.test(cl.text)) return null;
+  const num = Number(mm[1]), color = mm[2] ? 'b' : 'w';
+  const where = [];
+  const i = history.findIndex((h) => h.num === num && h.color === color);
+  if (i >= 0) where.push(replay(history)[i]);
+  for (const g of namedGames(past?.callbacks, cl.text, text) || past?.callbacks?.games || []) for (const mv of g.moves.values()) if (mv.fenBefore && parseInt(mv.label, 10) === num && /\.\.\./.test(mv.label) === (color === 'b')) where.push(mv.fenBefore);
+  return where.some((f) => notLosing(f, tok.token, engine) === true);
+}
+
+// ---- (e) development and placement -------------------------------------------------------------------------
+const HOME = { n: { w: ['b1', 'g1'], b: ['b8', 'g8'] }, b: { w: ['c1', 'f1'], b: ['c8', 'f8'] }, r: { w: ['a1', 'h1'], b: ['a8', 'h8'] }, q: { w: ['d1'], b: ['d8'] } };
+const KIND = '(?:knights?|bishops?|rooks?|queen|minor\\s+pieces)';
+const HOME_RE = new RegExp(`\\b(my|our|your|white's|black's)\\s+(${KIND}(?:\\s*(?:,|and|&)\\s*(?:(?:my|our|your)\\s+)?${KIND})*)\\s+(?:(?:are|is|both|all|still|just|sit|sits|sitting|stay|stays|staying|sleep|sleeps|sleeping|rest|rests|resting|remain|remains|nap|naps|napping|asleep)\\s+){1,4}(?:at\\s+home|home|asleep|in\\s+bed|undeveloped|unmoved|on\\s+(?:their|its)\\s+(?:home|starting|original)\\s+squares?)\\b|\\b(my|our|your|white's|black's)\\s+(${KIND}(?:\\s*(?:,|and|&)\\s*(?:(?:my|our|your)\\s+)?${KIND})*)\\s+(?:still\\s+)?(?:haven't|have\\s+not|hasn't|has\\s+not|never)\\s+(?:moved|developed|left\\s+home)\\b|\\b(my|our|your|white's|black's)\\s+(?:still\\s+)?(?:undeveloped|sleeping|unmoved)\\s+(${KIND}(?:\\s*(?:,|and|&)\\s*${KIND})*)`, 'gi');
+function homeListChecks(text, { fens = [], voss }) {
+  const out = [];
+  if (!fens.length || EARLIER_GAME.test(text)) return out;
+  for (const m of text.matchAll(HOME_RE)) {
+    const who = m[1] || m[3] || m[5], list = m[2] || m[4] || m[6];
+    const color = owner(who, voss);
+    if (!color) continue;
+    const kinds = [...list.matchAll(/(knight|bishop|rook|queen|minor\s+piece)(s?)/gi)].flatMap((k) => (/minor/i.test(k[1]) ? [['n', true], ['b', true]] : [[PIECE[k[1].toLowerCase()], !!k[2]]]));
+    if (kinds.length < 2 && !/minor/i.test(list)) continue; // one kind: verify-claims.js homeChecks
+    const b = boardOf(fens[fens.length - 1]);
+    const ok = kinds.every(([t, plural]) => {
+      const own = Object.entries(b).filter(([, p]) => p.color === color && p.type === t);
+      const home = own.filter(([sq]) => HOME[t][color].includes(sq));
+      return plural ? own.length > 0 && home.length === own.length : home.length > 0;
+    });
+    out.push({ token: m[0], ok, via: ok ? 'pieces on the board' : null, span: [m.index, m.index + m[0].length], kind: 'placement' });
+  }
+  return out;
+}
+// "my rooks finally talk", "your rooks are connected", "connects the rooks", "doubled rooks"
+const ROOKS_RE = /\b(?:(my|our|your|white's|black's|the|both)\s+)?rooks\s+(?:(?:are|now|finally|can|could|at\s+last|still|already|suddenly|both)\s+)*((?:not|never|no\s+longer)\s+|can't\s+|cannot\s+|don't\s+|aren't\s+)?(talk(?:ing)?|connect(?:ed)?|see\s+each\s+other|link(?:ed)?(?:\s+up)?|communicate|in\s+touch|doubled|stacked)\b|\b(connect(?:s|ed|ing)?|link(?:s|ed|ing)?|double(?:s|d)?|doubling|unite(?:s|d)?)\s+(my|our|your|the|his)\s+rooks\b|\b(my|our|your)?\s*(connected|doubled)\s+rooks\b/gi;
+function rookChecks(text, { fens = [], voss }) {
+  const out = [];
+  if (!fens.length || EARLIER_GAME.test(text)) return out;
+  for (const m of text.matchAll(ROOKS_RE)) {
+    if (hypothetical(text, m.index)) continue;
+    const who = m[1] || m[5] || m[6];
+    let color = owner(who, voss);
+    if (!color && m[4]) color = owner(/\b(I|you)\b/i.exec(text.slice(Math.max(0, m.index - 20), m.index))?.[1], voss);
+    const colors = color ? [color] : ['w', 'b'];
+    const doubled = /doubl|stack/i.test(m[3] || m[4] || m[7] || '');
+    const neg = !!m[2] || negatedBefore(text, m.index);
+    const connected = (b, c) => {
+      const rs = Object.entries(b).filter(([, p]) => p.color === c && p.type === 'r').map(([s]) => s);
+      for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {
+        const [a, z] = [rs[i], rs[j]];
+        if (doubled ? a[0] !== z[0] : a[0] !== z[0] && a[1] !== z[1]) continue;
+        if (attacksSquare(b, { type: 'r', color: c, sq: a }, z)) return true;
+      }
+      return false;
+    };
+    const holds = colors.some((c) => connected(boardOf(fens[fens.length - 1]), c));
+    const ok = neg ? !holds : holds;
+    out.push({ token: m[0].trim(), ok, via: ok ? 'rooks on the board' : null, span: [m.index, m.index + m[0].length], kind: 'placement' });
+  }
+  return out;
+}
+
+// ---- board counts of loose pieces ("Two loose pieces, one tempo for you") -----------------------------------
+// A count of pieces loose or hanging now: the pieces of one side (the owner named, else either) with no defender
+// (loose), or that the other side wins (hanging). It stands in for a callback count of the same words (verify.js).
+const LOOSE_RE = new RegExp(`\\b(${NW}|both)\\s+(?:of\\s+)?(?:(my|our|your)\\s+)?(?:(loose|hanging|undefended|unguarded|unprotected|en\\s+prise)\\s+((?:minor\\s+)?(?:piece|pawn|knight|bishop|rook)s?)|((?:piece|pawn|knight|bishop|rook)s?)\\s+(?:are\\s+|is\\s+|now\\s+|left\\s+|still\\s+)*(loose|hanging|undefended|unguarded|unprotected|en\\s+prise))\\b`, 'gi');
+function looseCountChecks(text, { fens = [], voss }) {
+  const out = [];
+  if (!fens.length || EARLIER_GAME.test(text) || /\b(?:games|across|so\s+far|tonight|today|in\s+a\s+row|this\s+game|all\s+game|ledger|list)\b/i.test(text)) return out;
+  for (const m of text.matchAll(LOOSE_RE)) {
+    const n = /^both$/i.test(m[1]) ? 2 : numOf(m[1]);
+    if (!n) continue;
+    const word = (m[3] || m[6]).toLowerCase(), noun = (m[4] || m[5]).toLowerCase();
+    const types = /minor/.test(noun) ? ['n', 'b'] : /^pieces?$/.test(noun) ? ['n', 'b', 'r', 'q'] : [PIECE[noun.replace(/s$/, '')]];
+    const colors = owner(m[2], voss) ? [owner(m[2], voss)] : ['w', 'b'];
+    const boards = fens.slice(-1).map(boardOf);
+    const counts = boards.flatMap((b) => colors.flatMap((c) => {
+      const own = Object.entries(b).filter(([, p]) => p.color === c && types.includes(p.type));
+      const undefended = own.filter(([sq]) => !attackersOf(b, sq, c).length);
+      const attacked = undefended.filter(([sq]) => attackersOf(b, sq, other(c)).length);
+      const hanging = own.filter(([sq]) => seeOn(b, sq, other(c)) > 0);
+      return /hanging|prise/.test(word) ? [hanging.length] : [undefended.length, attacked.length, hanging.length];
+    }));
+    const ok = counts.includes(n);
+    out.push({ token: m[0], ok, via: ok ? 'positions of this game' : null, span: [m.index, m.index + m[0].length], kind: 'count this game' });
+  }
+  return out;
+}
+
+export function familyChecks(sentence, ctx = {}) {
+  const text = String(sentence).replace(/[’]/g, "'");
+  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return [];
+  return [
+    ...freeChecks(text, ctx),
+    ...materialWordChecks(text, ctx),
+    ...mobilityChecks(text, ctx),
+    ...tacticChecks(text, ctx),
+    ...homeListChecks(text, ctx),
+    ...rookChecks(text, ctx),
+    ...looseCountChecks(text, ctx),
+  ];
+}

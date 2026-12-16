@@ -216,7 +216,13 @@ function doubledChecks(text, voss, boards) {
   for (const m of text.matchAll(/\b(doubled|tripled)\s+(?:([a-h])-)?pawns\b|\b([a-h])-pawns\s+(?:are\s+)?(doubled|tripled)\b/gi)) {
     if (/\b(?:not|no|n't|never)\b[^,.;]*$/i.test(text.slice(Math.max(0, m.index - 20), m.index))) continue;
     const n = /tripled/i.test(m[0]) ? 3 : 2, file = (m[2] || m[3] || '').toLowerCase() || null;
-    const w = [...text.slice(0, m.index).matchAll(/\b(my|i|i've|i'm|our|your|you|you've|you're|white|black)\b/gi)].at(-1)?.[1]?.toLowerCase();
+    // whose pawns (#83): an owner right before ("your doubled g-pawns") or after in the phrase ("doubled g-pawns in
+    // front of your king", "doubled pawns of yours"), else the last owner in the same clause, else either side
+    const OWN_W = /\b(my|i|i've|i'm|our|your|you|you've|you're|white|black)\b/gi;
+    const clauseStart = Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, m.index) + 1));
+    const tail = /^\s+(?:(?:in\s+front\s+of|ahead\s+of|around|shielding|guarding|covering|on|by)\s+(my|your)\s+(?:king|side|position)|of\s+(mine|yours))\b/i.exec(text.slice(m.index + m[0].length));
+    const w = (tail && (tail[1] || (tail[2] === 'mine' ? 'my' : 'your'))?.toLowerCase())
+      || [...text.slice(clauseStart, m.index).matchAll(OWN_W)].at(-1)?.[1]?.toLowerCase();
     const colors = !w || !voss ? ['w', 'b'] : [/^(my|i|i've|i'm|our)$/.test(w) ? voss : /^you/.test(w) ? other(voss) : w === 'white' ? 'w' : 'b'];
     const ok = boards.some((b) => colors.some((c) => {
       const byFile = {};
@@ -260,7 +266,14 @@ function defenderChecks(text, voss, pos) {
       out.push({ token: `${near.text} … ${m[0]}`, ok, via: ok ? 'defenders on the board' : null });
       continue;
     }
-    const np = (/^(?:un)/i.test(m[0]) && npAt(nps, m.index + m[0].length + (after ? 1 : 0))?.type ? npAt(nps, m.index + m[0].length + 1) : null) || npBefore(nps, m.index);
+    // "undefended, my queen's staring at it" (#83): a noun after it is its object only with nothing but a space between
+    const objNext = /^(?:un)/i.test(m[0]) && after && /^\s/.test(text.slice(m.index + m[0].length)) ? npAt(nps, m.index + m[0].length + 1) : null;
+    // the subject before: in the same clause, and not behind a pronoun that is the object ("check what you've left
+    // unguarded" is not about the Bf1 named in the clause before)
+    const prev = npBefore(nps, m.index);
+    const between = prev ? text.slice(prev.end, m.index) : '';
+    const subj = prev && !/[;:—–]/.test(between) && !/\b(?:what|whatever|anything|something|everything|nothing|which|it|them|those|these)\b/i.test(between) ? prev : null;
+    const np = (objNext?.type ? objNext : null) || subj;
     if (!np?.type) continue;
     // "was undefended" is about the position before the move
     const boards = /\b(?:was|were|had\s+been)\s+(?:\w+\s+)?$/i.test(text.slice(Math.max(0, m.index - 30), m.index)) && pos.before ? [pos.before] : pos.current;
@@ -425,7 +438,7 @@ function hangingChecks(text, voss, pos, fens, history, past) {
     if (!np?.type) continue;
     // the clause the claim stands in
     const clause = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, c.at) + 1)), (text.slice(c.end).search(/[,;:—–.]/) + 1 || text.length - c.end + 1) + c.end - 1);
-    let sentenceRef = EARLIER_GAME.test(clause) ? clause : null;
+    let sentenceRef = EARLIER_GAME.test(clause) ? clause : trailingRef(text);
     // "two games ago, when 17.Nc5 left your rook on d1 hanging": a clause citing a move this game does not have is
     // about the earlier game named before it in the sentence (#78)
     if (!sentenceRef && c.past) {
@@ -722,9 +735,10 @@ function listHolds(board, color, { items, full }) {
 function materialListChecks(text, voss, pos, fens, lines) {
   const out = [];
   if (!voss) return out;
-  const RE = new RegExp(`\\b${SIDE}\\s+(${LIST})\\s+(?:against|versus|vs\\.?)\\s+${SIDE}\\s+(${LIST})\\b`, 'gi');
+  // "two rooks and a knight against your lonely queen" (#84): with no owner before the first list it is the other side's
+  const RE = new RegExp(`(?:\\b${SIDE}\\s+|\\b(?<!\\b(?:my|your|our|his|their|white's|black's|the|and|of|a|an|with)\\s+))(${LIST})\\s+(?:against|versus|vs\\.?)\\s+${SIDE}\\s+(${LIST})\\b`, 'gi');
   for (const m of text.matchAll(RE)) {
-    const ca = ownerColor(m[1], voss), cb = ownerColor(m[3], voss);
+    const cb = ownerColor(m[3], voss), ca = m[1] ? ownerColor(m[1], voss) : cb && other(cb);
     if (!ca || !cb || ca === cb) continue;
     const a = parseList(m[2]), b = parseList(m[4]);
     const holds = (boards) => boards.some((bd) => listHolds(bd, ca, a) && listHolds(bd, cb, b));
@@ -742,13 +756,18 @@ function materialListChecks(text, voss, pos, fens, lines) {
 }
 
 // ---- earlier games ----------------------------------------------------------------------------
-const PAST_GAME_RE = /\b(?:last|previous|earlier|other)\s+(?:game|time|round|match)\b|\bgame\s+(?:one|two|three|\d)\b/i;
+const PAST_GAME_RE = new RegExp(`\\b(?:last|previous|earlier|other)\\s+(?:game|time|round|match)\\b|\\bgame\\s+(?:one|two|three|\\d)\\b|\\b(?:${NW})\\s+games?\\s+ago\\b|\\bgame\\s+before\\b`, 'i');
+// "..., six games ago." (#83): a sentence that ends on a game reference alone is about that game throughout
+const TRAILING_REF = /[,;:—–]\s*((?:(?:that\s+was|this\s+was|all\s+the\s+way)\s+)?(?:back\s+)?(?:in\s+)?(?:(?:the\s+)?(?:last|previous|prior)\s+game|(?:the\s+)?game\s+before(?:\s+last)?|[\w-]+\s+games?\s+ago|game\s+[\w-]+))\s*[.!]*\s*$/i;
+export const trailingRef = (text) => TRAILING_REF.exec(text)?.[1] || null;
 function pastGameChecks(text, voss, past) {
   const out = [];
   if (!(past?.text || past?.callbacks) || !PAST_GAME_RE.test(text)) return out;
   const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
   // only the clauses that talk about the earlier game: "that pawn on h6 just takes it, and that's ... last game"
-  const clauses = text.split(/[,;:—–]|\s+-\s+/).filter((c) => PAST_GAME_RE.test(c));
+  const all = text.split(/[,;:—–]|\s+-\s+/);
+  const tr = trailingRef(text);
+  const clauses = tr ? all.map((c) => `${c} ${tr}`) : all.filter((c) => PAST_GAME_RE.test(c));
   for (const c of clauses) for (const np of nounPhrases(c, voss)) {
     if (!np.type || !np.sq) continue;
     let ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
