@@ -150,12 +150,20 @@ function freeChecks(text, { voss, history = [], past, fens = [] }) {
         const games = namedGames(past?.callbacks, cl.text, text) || namedGames(past?.callbacks, text, text) || [];
         verdicts.push(games.length ? games.some((g) => [...g.moves.values()].some((mv) => earlierFree(g, mv, type, taker, true))) : false);
       } else if (history.length) {
-        const last = caps.find((c) => c.i === history.length - 1);
-        // just taken: nothing can win it back; not yet taken: it hangs for its full value now
-        const now = last && last.color === taker ? typeOk(type, last.captured, last.mover) && capFree(last, null, last.after) : presentHang(fens[fens.length - 1] || hfens.at(-1), type, taker);
-        // "you handed me a free knight earlier": a capture this game that was not taken back
-        const before = PAST_VERB.test(cl.text) && caps.some((c) => c.color === taker && typeOk(type, c.captured, c.mover) && capFree(c, history[c.i + 1]?.san || null, c.after));
-        verdicts.push(!!(now || before));
+        // A deadline binds the capture, even in a review with no past-tense verb.
+        const deadline = new RegExp(`\\bby\\s+move\\s+(${NW})`, 'i').exec(cl.text);
+        if (deadline) {
+          const limit = numOf(deadline[1]);
+          verdicts.push(caps.some(c => c.color === taker && history[c.i].num <= limit && typeOk(type, c.captured, c.mover)
+            && capFree(c, history[c.i + 1]?.san, c.after)));
+        } else {
+          const last = caps.find((c) => c.i === history.length - 1);
+          // just taken: nothing can win it back; not yet taken: it hangs for its full value now
+          const now = last && last.color === taker ? typeOk(type, last.captured, last.mover) && capFree(last, null, last.after) : presentHang(fens[fens.length - 1] || hfens.at(-1), type, taker);
+          // "you handed me a free knight earlier": a capture this game that was not taken back
+          const before = PAST_VERB.test(cl.text) && caps.some((c) => c.color === taker && typeOk(type, c.captured, c.mover) && capFree(c, history[c.i + 1]?.san || null, c.after));
+          verdicts.push(!!(now || before));
+        }
       } else if (fens.length) verdicts.push(presentHang(fens[fens.length - 1], type, taker));
     }
     if (!verdicts.length) continue;
