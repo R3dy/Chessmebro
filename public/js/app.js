@@ -367,7 +367,7 @@ function finalizeBubble(el, text, verification) {
       span.textContent = `⚠ ${removed.length} unverifiable sentence${removed.length > 1 ? 's' : ''} withheld`;
       span.title = removed.map((r) => `"${r.sentence}" — unverified: ${r.bad.join(', ')}`).join('\n');
     } else if (checks.length) {
-      span.textContent = `✓ ${checks.length} move ref${checks.length > 1 ? 's' : ''} verified`;
+      span.textContent = `✓ ${checks.length} claim${checks.length > 1 ? 's' : ''} verified`;
       span.title = checks.map((c) => `${c.token}: ${c.via}`).join('\n');
     }
     if (span.textContent) meta.appendChild(span);
