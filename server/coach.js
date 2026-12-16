@@ -6,7 +6,8 @@
 import { Chess } from 'chess.js';
 import { engines, scoreCp, winChances, MATE_CP } from './engine.js';
 import * as B from './chess/board.js';
-import { analyzeMove, uciLineToSan, describeLine } from './chess/motifs.js';
+import { analyzeMove, uciLineToSan, describeLine, formatLine } from './chess/motifs.js';
+import { STATELESS } from './runtime.js';
 
 // A free move is a real threat when it gains Voss at least this much (or mates).
 export const THREAT_CP = 100;
@@ -16,16 +17,29 @@ const MISTAKE = new Set(['mistake', 'blunder']);
 const amount = (n) => (n >= 5 ? 'a lot of material' : n >= 3 ? 'a piece' : n === 2 ? 'two pawns' : 'a pawn');
 const sq = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4) });
 
+// How far above THREAT_CP a measured gain must be before the Read names a threat. Two searches of different depth (or
+// two networks) differ by a few tens of centipawns in a level position and by much more once one side is several pawns
+// up, where the lite network's +6.5 is the full network's +8. A gain inside that band is not reliably above the cutoff,
+// so the Read says "No direct threat" rather than name a threat the full engine may not see: a missed near-cutoff
+// threat costs a hint, a wrong one teaches something false. Measured against Stockfish 19's full network with
+// playtest/engine-agreement.mjs.
+export const THREAT_MARGIN = { base: 45, perCp: 0.25, from: 300 };
+export function threatCutoff(baseCp) {
+  const m = THREAT_MARGIN;
+  return THREAT_CP + m.base + m.perCp * Math.max(0, Math.abs(baseCp ?? 0) - m.from);
+}
+
 // Describe the null-move probe for Voss: `nf` is the position with Voss to move again, `line` the engine's best line there,
-// `gain` how much that free move is worth to him compared with the real position.
-export function describeThreat(nf, line, gain) {
+// `gain` how much that free move is worth to him compared with the real position, `cutoff` the gain that counts as a
+// threat (THREAT_CP, or threatCutoff() for a measured gain).
+export function describeThreat(nf, line, gain, cutoff = THREAT_CP) {
   if (!line?.pv?.length) return null;
   const sans = uciLineToSan(nf, line.pv, 4);
   if (!sans.length) return null;
   const first = analyzeMove(nf, sans[0]);
   const desc = describeLine(nf, sans, 4);
   const mate = line.score?.mate > 0 ? line.score.mate : null;
-  const real = !!mate || gain >= THREAT_CP;
+  const real = !!mate || gain >= cutoff;
   const san = first.san;
   let sentence;
   if (!real) sentence = 'No direct threat. You have a free move to improve your position.';
@@ -37,6 +51,32 @@ export function describeThreat(nf, line, gain) {
   else if (first.tags.includes('check')) sentence = `He threatens ${san} with check. What does it attack?`;
   else sentence = `He threatens ${san}. Look at what it attacks.`;
   return { san, uci: first.uci, ...sq(first.uci), real, mate, materialSwing: desc.materialSwing, sentence };
+}
+
+// The threat half of the Read: what Voss would play if the player could pass. `fen` is the real position (player to
+// move), `baseCp` the evaluation of Voss's move from his side (his decision search). `top` (optional) is the Read's own
+// search of the real position (game.js startRead topP), or a function returning it: it is only awaited when needed.
+// The gain is the free move's score minus the real position's score. It is measured against two baselines, his
+// decision search and, when the free move looks like a threat, the Read's search of the same position on the same
+// engine, and the smaller gain counts. It must then clear threatCutoff(). A mate is always named.
+export async function probeThreat({ fen, baseCp, top = null }) {
+  const nf = B.nullMoveFen(fen);
+  if (!nf) return null;
+  const t = await engines.helper.analyze(nf, { multipv: 1, ...SEARCH.threat });
+  const line = t?.lines?.[0];
+  if (!line?.pv?.length) return null;
+  const sans = uciLineToSan(nf, line.pv, 4);
+  const nullCp = scoreCp(line.score);
+  let gain = nullCp - baseCp;
+  const cutoff = threatCutoff(baseCp);
+  if (!(line.score.mate > 0) && gain >= cutoff && top) {
+    const real = await Promise.resolve(typeof top === 'function' ? top() : top).catch(() => null);
+    const l0 = real?.fen === fen ? real.lines?.[0] : null;
+    if (l0) gain = Math.min(gain, nullCp + scoreCp(l0.score)); // l0 is from the player's side
+  }
+  const coach = describeThreat(nf, line, gain, cutoff);
+  return { san: sans[0], uci: line.pv[0], to: line.pv[0].slice(2, 4), gain: Math.round(gain), line: formatLine(nf, sans),
+    real: !!coach?.real, mate: coach?.mate ?? null, sentence: coach?.sentence || null };
 }
 
 // Engine check of a move the player is considering. `baseCp` is the evaluation before the move, from Voss's side.
@@ -52,6 +92,33 @@ export function describeCheck(fen, m) {
   const who = by.map((i) => `the ${B.NAMES[pos.board[i].t]} on ${B.sqName(i)}`).join(' and ');
   const sentence = `${by.length > 1 ? 'Double check' : 'Check'} from ${who}. Every legal move must deal with it${by.length > 1 ? ': only a king move does' : ''}.`;
   return { ply: m.ply, check: true, san: m.san, uci: m.uci, to: m.uci.slice(2, 4), gain: 0, line: `${m.label} gives check`, real: true, mate: null, sentence };
+}
+
+// Search settings. Serverless runs the lite network on one shared vCPU, where a plain 300 ms search can end a few plies
+// shallower than on a developer machine, and a short search's verdict can change with depth (4...Nxe4 is +1.4 for
+// White at depth 16 and +2.0 at depth 18 on the lite network). So stateless searches have a depth floor: they run for
+// their time and then on to minDepth, never past maxTime (engine.js). Locally the full network keeps plain movetimes.
+export const SEARCH = STATELESS ? {
+  threat: { movetime: 300, minDepth: 16, maxTime: 650 },
+  safety: { movetime: 300, minDepth: 16, maxTime: 600 },
+  confirm: { movetime: 500, minDepth: 18, maxTime: 1000 }, // the second look at a quiet verdict that may be wrong
+  base: { movetime: 250, minDepth: 16, maxTime: 400 }, // the position before the move, measured again with it
+} : {
+  threat: { movetime: 500 },
+  safety: { movetime: 300 },
+  confirm: { movetime: 600 },
+  base: { movetime: 300 },
+};
+// Within 90 cp of the 150 cp warning line (and not in a game already decided either way).
+const nearWarn = (v) => v.drop >= 60 && v.wcDrop >= 0.04;
+// Some piece of the side that moved can be won by static exchange after the move, and could not before it. A capture
+// that is only half of a trade (the capturing piece can be taken back for no more than it took) does not count.
+function leavesPieceEnPrise(fen, fenAfter, mv) {
+  const me = B.parseFen(fen).turn;
+  const taken = mv?.captured ? B.VALUES[mv.captured] : 0;
+  const key = (h) => h.filter((x) => x.seeGain >= 2 && !(x.square === mv?.to && x.seeGain <= taken)).map((x) => x.square);
+  const before = new Set(key(B.hangingPieces(B.parseFen(fen).board, me)));
+  return key(B.hangingPieces(B.parseFen(fenAfter).board, me)).some((sqr) => !before.has(sqr));
 }
 
 export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) {
@@ -74,14 +141,30 @@ export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) 
   // Voss already has a forced mate: no move holds, so every move would "allow mate". Stay quiet
   // rather than call the best move a blunder (the threat line already says mate is coming).
   if (isForcedMateCp(baseCp)) return { warn: false, alreadyLost: true };
-  const res = await engines.helper.analyze(fenAfter, { multipv: 1, movetime: 300 });
-  const line = res?.lines?.[0];
-  if (!line?.pv?.length) return { warn: false };
-  const replyCp = scoreCp(line.score); // Voss to move: his side
-  const drop = replyCp - baseCp;
-  const wcDrop = winChances(replyCp) - winChances(baseCp);
-  const allowsMate = line.score.mate > 0;
-  if (!allowsMate && !(drop >= 150 && wcDrop >= 0.1)) return { warn: false };
+  const judge = (res, base = baseCp) => {
+    const l = res?.lines?.[0];
+    if (!l?.pv?.length) return null;
+    const replyCp = scoreCp(l.score); // Voss to move: his side
+    const drop = replyCp - base, wcDrop = winChances(replyCp) - winChances(base), allowsMate = l.score.mate > 0;
+    return { line: l, drop, wcDrop, allowsMate, warn: allowsMate || (drop >= 150 && wcDrop >= 0.1) };
+  };
+  let v = judge(await engines.helper.analyze(fenAfter, { multipv: 1, ...SEARCH.safety }));
+  if (!v) return { warn: false };
+  // A quiet verdict is searched again, deeper, when it is close to the line or the board says it should not be (the
+  // move leaves a piece en prise). A missed blunder is worse than a slower check. The confirmation also measures the
+  // position before the move again on the same engine, since a short baseline can be off by as much as the drop is
+  // short of the line (lite network: 4...Nxe4 is +2.0 after the move at depth 18, and the position before it +0.1 deep
+  // but +0.6 in a 250 ms multipv search). The larger drop counts.
+  const recheck = v.warn ? null : nearWarn(v) ? 'near' : leavesPieceEnPrise(fen, fenAfter, mv) ? 'en prise' : null;
+  if (recheck) {
+    const res = await engines.helper.analyze(fenAfter, { multipv: 1, ...SEARCH.confirm });
+    const before = await engines.helper.analyze(fen, { multipv: 1, ...SEARCH.base });
+    const b = before?.lines?.[0] ? -scoreCp(before.lines[0].score) : baseCp;
+    const again = judge(res, isForcedMateCp(b) ? baseCp : Math.min(baseCp, b));
+    if (again?.warn) v = again;
+  }
+  if (!v.warn) return { warn: false, ...(recheck ? { recheck } : {}) };
+  const line = v.line, allowsMate = v.allowsMate;
 
   const sans = uciLineToSan(fenAfter, line.pv, 6);
   const first = analyzeMove(fenAfter, sans[0]);
@@ -95,7 +178,7 @@ export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) 
   else if (first.captured && desc.materialSwing > 0) sentence = `Careful: this leaves your ${B.NAMES[first.captured]} on ${first.to} hanging.`;
   else if (desc.materialSwing > 0) sentence = 'Careful: this loses material.';
   else sentence = 'Careful: this gives him a strong answer.';
-  return { warn: true, sentence, reply, move: mv.san };
+  return { warn: true, sentence, reply, move: mv.san, ...(recheck ? { recheck } : {}) };
 }
 
 // One plain sentence on the move just played. `a` is the human-move analysis record.

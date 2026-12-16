@@ -90,16 +90,28 @@ export class UciEngine {
       const pv = line.split(' pv ')[1].trim().split(/\s+/);
       job.lines.set(k, { multipv: k, depth, score: { cp: cp != null ? Number(cp) : null, mate: mate != null ? Number(mate) : null }, pv,
         nodes: Number(g(/ nodes (\d+)/) || 0) });
+      if (job.floor && k === (job.opts.multipv || 1) && job.floor.timeUp && depth >= job.opts.minDepth) this.finish(job);
     } else if (line.startsWith('bestmove')) {
       const best = line.split(/\s+/)[1];
       job.bestmove = best === '(none)' ? null : best;
+      if (job.floor) for (const t of job.floor.timers) clearTimeout(t);
       this.current = null;
       job.resolve(job.result());
       this.pump();
     }
   }
 
-  // opts: { movetime, depth, nodes, multipv, searchmoves: [uci] }
+  // A depth-floored search has reached its floor after its movetime: stop it (once).
+  finish(job) {
+    if (this.current !== job || job.floor.stopped) return;
+    job.floor.stopped = true;
+    this.send('stop');
+  }
+
+  // opts: { movetime, depth, nodes, multipv, searchmoves: [uci], minDepth, maxTime }
+  // minDepth (with movetime): a depth floor. The search runs for movetime and then on until every line has reached
+  // minDepth, but never past maxTime. On a slow or busy CPU a plain movetime search ends shallower, and a short search's
+  // verdict can change with depth; the floor makes it the same search everywhere the cap allows.
   analyze(fen, opts = {}) {
     let resolveFn;
     const promise = new Promise((r) => { resolveFn = r; });
@@ -134,10 +146,20 @@ export class UciEngine {
     this.send(`setoption name MultiPV value ${o.multipv || 1}`);
     this.send(`position fen ${job.fen}`);
     let go = 'go';
-    if (o.depth) go += ` depth ${o.depth}`;
-    if (o.nodes) go += ` nodes ${o.nodes}`;
-    if (o.movetime) go += ` movetime ${o.movetime}`;
-    if (!o.depth && !o.nodes && !o.movetime) go += ' movetime 1000';
+    if (o.minDepth && o.movetime) {
+      // no engine limit: this object stops the search (finish) once the time is up and the floor reached, or at maxTime
+      const floor = { timeUp: false, stopped: false, timers: [] };
+      job.floor = floor;
+      const atDepth = () => { const want = o.multipv || 1; const l = job.lines.get(want); return l && l.depth >= o.minDepth; };
+      floor.timers.push(setTimeout(() => { floor.timeUp = true; if (atDepth()) this.finish(job); }, o.movetime));
+      floor.timers.push(setTimeout(() => this.finish(job), Math.max(o.movetime, o.maxTime || o.movetime * 3)));
+      go += ' infinite';
+    } else {
+      if (o.depth) go += ` depth ${o.depth}`;
+      if (o.nodes) go += ` nodes ${o.nodes}`;
+      if (o.movetime) go += ` movetime ${o.movetime}`;
+      if (!o.depth && !o.nodes && !o.movetime) go += ' movetime 1000';
+    }
     if (o.searchmoves?.length) go += ` searchmoves ${o.searchmoves.join(' ')}`;
     this.send(go);
   }
