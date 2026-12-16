@@ -127,6 +127,7 @@ function countClaims(text) {
   const push = (m, c) => {
     const span = [m.index, m.index + m[0].length];
     if (taken.some(([a, b]) => span[0] < b && span[1] > a)) return;
+    if (/\b(?:move|ply)\s+$/i.test(text.slice(0, span[0]))) return; // "on move six across three games": a move number
     const tail = text.slice(span[1], span[1] + 12);
     if (/^\s+in\s+a\s+row\b/i.test(tail)) return; // runs in this game are checked elsewhere
     taken.push(span);
@@ -138,6 +139,8 @@ function countClaims(text) {
   }
   for (const m of text.matchAll(/\b(?:every|each)\s+(?:single\s+)?game\b|\bboth\s+games\b/gi)) push(m, { every: true });
   for (const m of text.matchAll(new RegExp(`\\ball\\s+(${NW})\\s+(?:of\\s+(?:our|your|the)\\s+)?games\\b`, 'gi'))) push(m, { every: true, games: numOf(m[1]) });
+  // "three bishops on move six": how many instances were of one piece on one move number
+  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+(${PIECES})s?\\s+(?:[\\w-]+\\s+){0,3}?on\\s+move\\s+(${NW})\\b`, 'gi'))) push(m, { n: numOf(m[1]), noun: m[2], moveNo: numOf(m[3]) });
   // "four of those were bishops": how many of the instances were of one piece
   for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+of\\s+(?:those|them|these|which|the\\s+\\w+)\\s+(?:were|was|are|have\\s+been)?\\s*(${PIECES})s?\\b`, 'gi'))) push(m, { n: numOf(m[1]), noun: m[2] });
   // "the third time", "a third bishop"
@@ -184,8 +187,9 @@ function countChecks(text, toks, facts, live) {
   for (const c of claims) {
     const piece = c.noun && !/^(?:piece|pieces|times|blunders|mistakes|hanging)/i.test(c.noun) ? c.noun.toLowerCase().replace(/s$/, '').replace(/^minor piece$/, '') : null;
     const ok = habits.some((h) => {
-      const inst = h.instances.filter((x) => !piece || x.piece === piece);
-      const liveOne = h.live && (!piece || facts.livePiece === piece) ? 1 : 0;
+      const onMove = (x) => !c.moveNo || parseInt(x.label, 10) === c.moveNo;
+      const inst = h.instances.filter((x) => (!piece || x.piece === piece) && onMove(x));
+      const liveOne = h.live && (!piece || facts.livePiece === piece) && (!c.moveNo || facts.liveMoveNo === c.moveNo) ? 1 : 0;
       const total = inst.length + liveOne;
       const games = new Set(inst.map((x) => x.gameId)).size + (liveOne && !inst.some((x) => x.ago === 0) ? 1 : 0);
       if (c.every) {

@@ -339,7 +339,7 @@ function hangingChecks(text, voss, pos) {
     // "five bishops left hanging across our three games": about earlier games, not this board (verify-callbacks.js
     // checks the count)
     const clause = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((c) => text.lastIndexOf(c, m.index) + 1)), (text.slice(m.index).search(/[,;:—–.]/) + 1 || text.length - m.index + 1) + m.index - 1);
-    if (/\b(?:games?\s+ago|(?:last|previous)\s+game|(?:across|in|over)\s+(?:our|the|these|those|all)\s+(?:\w+\s+)?games|game\s+(?:one|two|three|four|five|\d+))\b/i.test(clause)) continue;
+    if (/\b(?:games?\s+ago|(?:last|previous)\s+game|(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games|game\s+(?:one|two|three|four|five|\d+))\b/i.test(clause)) continue;
     const np = subjectBefore(text, nps, m.index);
     if (!np?.type) continue;
     const boards = /^(?:was|were)/i.test(m[0]) && pos.before ? [pos.before] : pos.current;

@@ -51,7 +51,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const m = byPly.get(e.ply);
       return { fens: [m?.fenBefore || fenAt(e.ply - 1), fenAt(e.ply)].filter(Boolean), lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history, voss,
         engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over || a.playedCpHuman == null ? null : -a.playedCpHuman, subject: a.san || m?.san || null, subjectOwner: 'your' },
-        past: pastWith(cb({ ply: e.ply, tags: a.tags || [], san: a.san || m?.san }), earlier, tendencyText(a.tendency), ...(a.tendency || []).flatMap((t) => (t.instances || []).map((i) => i.where))) };
+        past: pastWith(cb({ ply: e.ply, tags: a.tags || [], san: a.san || m?.san, label: a.label || m?.label }), earlier, tendencyText(a.tendency), ...(a.tendency || []).flatMap((t) => (t.instances || []).map((i) => i.where))) };
     }
     case 'move': {
       const d = rec.decisions.find((x) => x.ply === e.ply) || {};
@@ -60,7 +60,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const cands = (d.candidates || []).map((c) => ({ ...c, sans: c.sans || sansOfLine(c.line) }));
       const fenBefore = d.fenBefore || m?.fenBefore || fenAt(e.ply - 1);
       return { fens: [fenBefore, fenAt(e.ply)].filter(Boolean), lines: cands.map((c) => c.sans).concat([human?.aiReply?.sans || []]), history, voss,
-        past: pastWith(cb(human ? { ply: human.ply, tags: human.tags || [], san: human.san } : { ply: e.ply }), earlier, profileText, human ? tendencyText(human.tendency) : ''),
+        past: pastWith(cb(human ? { ply: human.ply, tags: human.tags || [], san: human.san, label: human.label } : { ply: e.ply }), earlier, profileText, human ? tendencyText(human.tendency) : ''),
         engine: { positions: [enginePosFromCands(fenBefore, cands, m?.san), enginePosFromHuman(human)].filter(Boolean),
           evalVoss: m ? cands.find((c) => norm(c.san) === norm(m.san))?.cp ?? null : null, subject: m?.san || null, subjectOwner: 'my' } };
     }

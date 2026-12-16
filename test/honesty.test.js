@@ -114,7 +114,7 @@ const G2 = gamesOf('59f3e54');
 function cbCtx(gi, kind, ply = 0, games = G) {
   const cur = games[gi - 1], earlier = games.slice(0, gi - 1);
   const hm = cur.humanMoves.find((h) => h.ply === ply);
-  const facts = callbackFacts(earlier, cur, kind === 'intro' ? { ply: 0 } : kind === 'reaction' ? { ply, tags: hm.tags, san: hm.san } : {});
+  const facts = callbackFacts(earlier, cur, kind === 'intro' ? { ply: 0 } : kind === 'reaction' ? { ply, tags: hm.tags, san: hm.san, label: hm.label } : {});
   const after = (h) => { const c = new Chess(h.fenBefore); c.move(h.san); return c.fen(); };
   return { fens: kind === 'intro' ? [cur.startFen] : hm ? [hm.fenBefore, after(hm)] : [], lines: [], voss: cur.aiColor,
     history: buildHistory({ moves: cur.playedMoves.filter((m) => m.ply <= (kind === 'intro' ? 0 : kind === 'review' ? 999 : ply)) }),
@@ -200,6 +200,30 @@ test(`callbacks from the 4-game run on 93024d9 (${RUN3.length} lines)`, () => {
   const wrong = [];
   for (const [gi, kind, ply, s, truth, why] of RUN3) {
     const v = verifyText(s, cbCtx(gi, kind, ply, G3R));
+    if (v.ok !== truth) wrong.push(`  G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why}) bad=${JSON.stringify(v.bad)}`);
+  }
+  assert.ok(!wrong.length, wrong.join('\n'));
+});
+
+// The 4-game run on 6e4d1d3 (game 1 cut short at move 9 by a 186 s CLI stall): 9 callbacks shown, all true; 3 true
+// lines withheld (a move number read as a count, and a board check that missed "in three games").
+const G4R = gamesOf('6e4d1d3');
+const RUN4 = [
+  [3, 'reaction', 11, "Bxh4, and that's three bishops on move six across three games, which is now officially a collection.", true, '6.Bc4, 6.Bh6, 6.Bh4'],
+  [3, 'reaction', 11, "That's four bishops on move six across three games.", false, 'three'],
+  [3, 'review', 60, "That's four bishops left en prise in three games, and honestly I'm starting to think they want to come work for me.", true, '6.Bc4, 6.Bh6, 6.Bh4, 12.Be4'],
+  [3, 'review', 60, "That's five bishops left en prise in three games.", false, 'four'],
+  [4, 'review', 60, "But 8.Ba6 was a free bishop, 16.Bb6 was a second one, and that's five bishops left en prise in four games now, so I'm starting to think they're gifts.", true, 'five tagged in four games'],
+  [4, 'intro', 0, "Game four, and I've got a confession: I've collected a bishop off you in every one of our three games, four hung bishops in total, from 6.Bc4 three games ago to 6.Bh4 last game.", true, 'exact'],
+  [4, 'intro', 0, 'Game four: four hung bishops in total, from 6.Bc4 two games ago to 6.Bh4 last game.', false, '6.Bc4 was three games ago'],
+  [4, 'reaction', 15, 'Five bishops in four games, and I told you before move one I\'d set a place at the table.', true, 'four before 8.Ba6, and 8.Ba6'],
+  [3, 'reaction', 33, "That's the fourth aimless quiet move I've got on record, after 9.Bd3 and 16.Rh2 this game and 7.Nbd2 two games ago, and I'm happily even further ahead than before.", true, '7.Nbd2, 9.Bd3, 16.Rh2, and 17.a4'],
+  [2, 'intro', 0, "Last game, 6.Bc4 parked your bishop right where my d-pawn could eat it, and I took it with 6...dxc4, so tonight I'm watching every square you put a piece on.", true, 'exact'],
+];
+test(`callbacks from the 4-game run on 6e4d1d3 (${RUN4.length} lines)`, () => {
+  const wrong = [];
+  for (const [gi, kind, ply, s, truth, why] of RUN4) {
+    const v = verifyText(s, cbCtx(gi, kind, ply, G4R));
     if (v.ok !== truth) wrong.push(`  G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why}) bad=${JSON.stringify(v.bad)}`);
   }
   assert.ok(!wrong.length, wrong.join('\n'));

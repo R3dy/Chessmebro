@@ -25,7 +25,7 @@ export const agoWords = (ago) => (ago === 0 ? 'this game' : ago === 1 ? 'last ga
 //   current: the game being played (or whose saved line is re-checked).
 //   ply: instances in the current game count up to (not including) this ply; null = the whole game so far.
 //   tags: the tags of the move being reacted to (it counts as the next instance of those habits).
-export function callbackFacts(earlier, current, { ply = null, tags = [], san = null, tentative = [] } = {}) {
+export function callbackFacts(earlier, current, { ply = null, tags = [], san = null, label = null, tentative = [] } = {}) {
   const all = [...earlier.filter((g) => g && g.id !== current?.id), ...(current ? [current] : [])];
   const nums = gameNumbers(all);
   const curNum = current ? nums.get(current.id) ?? (Math.max(0, ...nums.values()) + 1) : null;
@@ -71,7 +71,7 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     h.earlierGames = new Set(h.instances.filter((x) => x.ago > 0).map((x) => x.gameId)).size;
   }
   return { games, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
-    habits: [...habits.values()], liveTags: [...liveTags], livePiece: san ? pieceOfSan(san) : null,
+    habits: [...habits.values()], liveTags: [...liveTags], livePiece: san ? pieceOfSan(san) : null, liveMoveNo: label ? parseInt(label, 10) || null : null,
     tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
 }
 

@@ -118,7 +118,7 @@ export class Game {
   // The move being reacted to: its tags count toward a habit only once they are firm (see firmTags).
   liveOpts(a) {
     const firm = firmTags(a.tags, a.cpLoss, a.refined);
-    return { ply: a.ply, tags: firm, san: a.san, tentative: (a.tags || []).filter((t) => !firm.includes(t)) };
+    return { ply: a.ply, tags: firm, san: a.san, label: a.label, tentative: (a.tags || []).filter((t) => !firm.includes(t)) };
   }
   // The FACTS block for the current position (issue #25): the only board facts Voss may state.
   facts(opts = {}) { return factsBlock(this.fen, { moves: this.rec.moves, custom: this.rec.customStart, ...opts }); }
