@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
-import { buildHistory, verifyText, recordSentence, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { answerBoards, buildHistory, verifyText, recordSentence, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
 import { callbackFacts } from './callbacks.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 
@@ -69,7 +69,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const decs = rec.decisions.filter((d) => d.ply <= e.ply).slice(-3);
       const lines = (e.engineChecks || []).map((c) => c.sans || []).concat(decs.flatMap((d) => (d.candidates || []).map((c) => sansOfLine(c.line))));
       const lastHuman = [...rec.humanMoves].reverse().find((h) => h.ply <= e.ply) || null;
-      return { fens: [fenAt(e.ply), lastDec?.fenBefore].filter(Boolean), lines, history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText),
+      return { ...answerBoards(fenAt(e.ply), byPly.get(e.ply), lastDec), lines, history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText),
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(lastHuman)].filter(Boolean), evalVoss: null, subject: null } };
     }
     case 'review':

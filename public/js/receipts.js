@@ -157,6 +157,11 @@ export function receiptHtml(R, idx, S, boardSpec) {
   const ctx = contextFor(S, R.kind, R.ply);
   const { shown } = assignChecks(R.sentences, R.verification);
   const checks = shown[idx] || [];
+  // Answer move names can also refer to alternatives at the last decision.
+  // Keep that board out of evidence for present-tense claims.
+  const decision = R.kind === 'answer' && S.decisions?.findLast(d => d.ply <= R.ply);
+  const moveCtx = decision?.fenBefore ? { ...ctx, positions: [...ctx.positions,
+    { fen: decision.fenBefore, name: posName(S, decision.ply - 1) }] } : ctx;
   const failed = checks.filter((c) => !c.ok);
   // what was NOT checked: clauses that sound like claims, and move-like words the checker did not test
   const tested = new Set(checks.map((c) => norm(String(c.token).split(':')[0].replace(/^\d+\.(\.\.)?/, ''))));
@@ -176,7 +181,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
     <p>${unchecked.length ? 'Only the items under “Checked” were tested. The claims under “Not checked” are his own words: nobody verified them.' : 'Only the items under “Checked” were tested. The rest of the sentence is his own words and was not verified.'}</p>`;
   let board = '';
   const rows = checks.map((c) => {
-    const ev = evidence(c, ctx, S, R);
+    const ev = evidence(c, claimKind(c) === 'move' ? moveCtx : ctx, S, R);
     let text = typeof ev === 'string' ? ev : ev.text;
     if (c.ok && claimKind(c) === 'move') text += ' <span class="note">This only shows the move exists; what he says about it is not checked.</span>';
     if (!board && typeof ev === 'object' && ev.board) board = boardSpec(ev.board);
@@ -185,7 +190,8 @@ export function receiptHtml(R, idx, S, boardSpec) {
       <div class="rc-ev">${text}</div></li>`;
   }).join('');
   const usesBoard = checks.some((c) => !c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via));
-  const positions = usesBoard ? `<p class="note">Positions it was checked against: ${ctx.positions.map((p) => esc(p.name)).join('; ')}.</p>` : '';
+  const boards = checks.some(c => claimKind(c) === 'move') ? moveCtx.positions : ctx.positions;
+  const positions = usesBoard ? `<p class="note">Positions it was checked against: ${boards.map((p) => esc(p.name)).join('; ')}.</p>` : '';
   const notCheckedList = unchecked.length || skipped.length ? `<h4 class="rc-h nc">Not checked</h4><ul class="rc-unchecked">
     ${unchecked.map((u) => `<li>“${esc(u.text)}”${u.kinds.length || u.whys.length ? ` <span class="note">${esc([...u.kinds, ...u.whys].join(' · '))}</span>` : ''}</li>`).join('')}
     ${skipped.length ? `<li>${skipped.map((t) => `<span class="mono">${esc(t)}</span>`).join(', ')} <span class="note">(named, but not tested as a move)</span></li>` : ''}</ul>` : '';

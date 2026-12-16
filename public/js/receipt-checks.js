@@ -185,15 +185,16 @@ const words = (t) => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’+#=-]*/gu) || []);
 // Parts of the sentence no check covered, with where they sit in it.
 function claimClauses(sentence, checks = []) {
   const orig = String(sentence || '');
-  let text = orig;
-  // what a non-move check covered is not "unchecked": blank it out (positions are kept)
+  // Locate every check on the original sentence. Mask their union in a
+  // separate buffer so a short claim cannot hide a longer overlapping one.
+  const masked = orig.split('');
   const moveToks = new Set();
   for (const c of checks) {
     if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
-    const r = locate(text, c);
-    // marked, not just blanked, so the words on either side of a checked phrase are never glued into one item (#45)
-    if (r) text = `${text.slice(0, r[0])}${'\u0001'.repeat(r[1] - r[0])}${text.slice(r[1])}`;
+    const r = locate(orig, c);
+    if (r) masked.fill('\u0001', r[0], r[1]);
   }
+  const text = masked.join('');
   const parts = [];
   let from = 0;
   for (const m of [...text.matchAll(SPLIT_RE), { index: text.length, 0: '' }]) {

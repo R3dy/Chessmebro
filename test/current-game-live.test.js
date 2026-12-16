@@ -12,6 +12,7 @@ import { scrubText, splitSentences } from '../server/verify.js';
 
 process.env.OUTPLAYED_DATA_DIR = mkdtempSync(join(tmpdir(), 'current-game-'));
 delete process.env.OUTPLAYED_STATELESS;
+const { engines } = await import('../server/engine.js');
 const { Game, deps } = await import('../server/game.js');
 const { reactionWordCeiling } = await import('../server/prompts.js');
 const hooks = registerHooks({ resolve(specifier, ctx, next) {
@@ -31,6 +32,10 @@ async function live(kind, text, brief = false, score = 'Nf3 d5 Nd4 e5 Nb3 Nf6 e3
     const before = g.fen, move = g.chess.move(san);
     g.pushMove(move, move.color === 'w' ? 'human' : 'ai', before);
   }
+  return verifyLive(g, kind, text, brief);
+}
+
+async function verifyLive(g, kind, text, brief, question) {
   const events = [], emit = e => events.push(e);
   if (kind === 'move') {
     g.startRead = g.startPonder = g.checkPredictions = () => null;
@@ -47,7 +52,8 @@ async function live(kind, text, brief = false, score = 'Nf3 d5 Nd4 e5 Nb3 Nf6 e3
       for (const char of text) onText(char);
       return { text, meta: {} };
     };
-    await g.speak({ kind, ply: 9, emit, verifyCtx: lineContext(g.rec, { kind, ply: 9 }),
+    if (kind === 'answer') await g.ask(question, emit);
+    else await g.speak({ kind, ply: 9, emit, verifyCtx: lineContext(g.rec, { kind, ply: 9 }),
       wordCeiling: brief ? reactionWordCeiling('brief') : null });
   }
   const end = events.find(e => e.type === 'speech_end');
@@ -74,7 +80,7 @@ async function live(kind, text, brief = false, score = 'Nf3 d5 Nd4 e5 Nb3 Nf6 e3
   assert.deepEqual(render(restored.verification), receipts);
   assert.deepEqual(assignChecks(sentences, restored.verification), assigned);
   assert.deepEqual(render(saved.verification), receipts);
-  return { end, html: receipts.at(-1), receipts, assigned, ctx, saved };
+  return { g, entry, end, html: receipts.at(-1), receipts, assigned, ctx, saved };
 }
 
 for (const kind of ['reaction', 'move']) {
@@ -150,7 +156,10 @@ for (const kind of ['reaction', 'move']) {
       const claims = correct ? assigned.shown[1] : assigned.withheld[0];
       assert.equal(claims.length, 2);
       assert.ok(claims.some(c => c.ok && c.token.includes('sitting on b3')));
-      if (correct) assert.match(receipts[1], /2 game-record claims/);
+      if (correct) {
+        assert.match(receipts[1], /2 game-record claims/);
+        assert.doesNotMatch(uncheckedHtml(receipts[1]), /two moves later/i);
+      }
       assert.equal(tally([{ verification: end.verification }]).checked, correct ? 3 : 1);
       const scrubbed = scrubText(text, ctx);
       assert.deepEqual(assignChecks(splitSentences(scrubbed.text), scrubbed), assigned);
@@ -161,8 +170,9 @@ for (const kind of ['reaction', 'move']) {
     for (const subject of ['your queen is sitting on d1', 'your pawn is sitting on d3', 'my knight is sitting on f6']) {
       for (const [n, ok] of [['Three', true], ['Two', false]]) {
         const text = 'Remember 2.Nd4? ' + n + ' moves later ' + subject + '.';
-        const { end } = await live(kind, text);
+        const { end, html } = await live(kind, text);
         assert.equal(end.text, ok ? text : 'Remember 2.Nd4?');
+        if (ok) assert.doesNotMatch(uncheckedHtml(html), /three moves later/i);
         assert.equal(end.verification.checks.find(c => /moves later/.test(c.token))?.ok, ok);
       }
     }
@@ -172,7 +182,7 @@ for (const kind of ['reaction', 'move']) {
     for (const subject of ['your queen is sitting on d1', 'your pawn is sitting on d3']) {
       const { end, html } = await live(kind, 'One move later, ' + subject + '.');
       assert.ok(end.text);
-      assert.match(html, /elapsed moves/);
+      assert.match(uncheckedHtml(html), /one move later.*elapsed moves/i);
       assert.ok(!end.verification.checks.some(c => /move later/.test(c.token)));
       const impossible = await live(kind, 'Ninety moves later, ' + subject + '.');
       assert.equal(impossible.end.text, '');
@@ -194,4 +204,46 @@ test('identical wording can be withheld and shown under different time reference
   assert.equal(end.text, 'Remember 1.Nf3? Remember 2.Nd4? ' + sentence);
   assert.equal(assigned.shown[2][0].ok, true);
   assert.equal(assigned.withheld[0][0].ok, false);
+});
+
+function uncheckedHtml(html) {
+  return html.match(/<ul class="rc-unchecked">([\s\S]*?)<\/ul>/)?.[1] || '';
+}
+
+test('live and saved answers use the board after 5...a6, including overlapping checks', async () => {
+  const { g } = await live('move', 'Your move.');
+  assert.equal(g.rec.moves.at(-1).label, '5...a6');
+  for (const anchored of [false, true]) {
+    for (const square of ['a6', 'a7']) {
+      const anchor = anchored ? 'Remember 2.Nd4?' : '';
+      const text = anchored ? anchor + ' Three moves later my pawn is sitting on ' + square + '.'
+        : 'My pawn is still on ' + square + '.';
+      const { end, html } = await verifyLive(g, 'answer', text, false, 'Where is your pawn now?');
+      assert.equal(end.text, square === 'a6' ? text : anchor);
+      if (square === 'a6') {
+        assert.match(html, anchored ? /2 game-record claims/ : /1 game-record claim/);
+        assert.doesNotMatch(uncheckedHtml(html), /moves later/i);
+      } else assert.equal(end.verification.removed.length, 1);
+    }
+  }
+  const unknown = await verifyLive(g, 'answer', 'One move later my pawn is sitting on a6.', false, 'Where is your pawn now?');
+  assert.match(uncheckedHtml(unknown.html), /one move later.*elapsed moves/i);
+});
+
+test('a past decision supports historical alternatives but cannot stand in for the preceding ply', async t => {
+  const { g } = await live('move', 'Your move.');
+  const before = g.fen;
+  g.pushMove(g.chess.move('e4'), 'human', before);
+  const analyze = t.mock.method(engines.helper, 'analyze', async () => ({
+    lines: [{ pv: ['b8a6'], score: { cp: 0 } }],
+  }));
+  const text = 'Na6 was an option. My pawn is still on a6. My pawn is still on a7. That prevents my a6 push.';
+  const { end, entry, ctx, receipts } = await verifyLive(g, 'answer', text, false, 'Why not Na6?');
+  assert.match(receipts[0], /A legal move in the position after 5\.d3/);
+  assert.equal(analyze.mock.callCount(), 1);
+  assert.equal(analyze.mock.calls[0].arguments[0], g.rec.decisions.at(-1).fenBefore);
+  assert.equal(entry.engineChecks[0].move, 'Na6');
+  assert.equal(end.text, 'Na6 was an option. My pawn is still on a6.');
+  assert.deepEqual(ctx.fens, [before, g.fen]);
+  assert.ok(end.verification.checks.some(c => c.token === 'Na6' && c.ok && c.via === 'legal'));
 });

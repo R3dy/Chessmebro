@@ -13,7 +13,7 @@ import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from
 import { saveGame, loadGame, listGames } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
-import { buildHistory, verifyText, recordSentence, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { answerBoards, buildHistory, verifyText, recordSentence, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
 import { callbackFacts, callbacksText, nextGameNumber, gameNumbers } from './callbacks.js';
 import { usedCallbackPhrases, callbackVoiceText, introVoiceText, resultsText } from './voice.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
@@ -1186,7 +1186,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
-      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
+      verifyCtx: { ...answerBoards(this.fen, r.moves.at(-1), lastDec), lines, history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(r.humanMoves.at(-1))].filter(Boolean), evalVoss: null, subject: null } } });
     if (res?.entry) res.entry.engineChecks = checks;
     this.save();

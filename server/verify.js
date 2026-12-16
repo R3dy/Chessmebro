@@ -53,11 +53,20 @@ function ownerOf(text, at, voss) {
   return !m ? null : /your/i.test(m[1]) ? (voss === 'w' ? 'b' : 'w') : voss;
 }
 
-export function verifyText(text0, { previous = '', fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
+// An answer can discuss alternatives at the last decision, even several
+// plies later. Only the actual last move supplies a before/after pair.
+export function answerBoards(current, lastMove, decision) {
+  return {
+    fens: [lastMove?.fenBefore, current].filter(Boolean),
+    moveFens: [decision?.fenBefore, current].filter(Boolean),
+  };
+}
+
+export function verifyText(text0, { previous = '', fens = [], moveFens = fens, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const legal = new Set(), threat = new Set();
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
-  for (const f of fens) {
+  for (const f of moveFens) {
     try { const c = new Chess(f); for (const m of c.moves({ verbose: true })) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
     // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
     try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves({ verbose: true })) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
@@ -65,7 +74,7 @@ export function verifyText(text0, { previous = '', fens = [], lines = [], histor
   const inLines = new Set(lines.flat().map(norm));
   // who plays each line move, where the line replays from a context position
   const lineBy = { w: new Set(), b: new Set() };
-  for (const f of fens) for (const line of lines) {
+  for (const f of moveFens) for (const line of lines) {
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
@@ -102,14 +111,14 @@ export function verifyText(text0, { previous = '', fens = [], lines = [], histor
       const ownLegal = legalBy[own].has(san);
       const ownLine = lineBy[own].has(san) || (inLines.has(san) && !lineBy.w.has(san) && !lineBy.b.has(san));
       const ownHist = history.some((h) => h.san === san && h.color === own);
-      const ownHere = /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token, own));
+      const ownHere = /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token, own));
       const ok = ownLegal || ownLine || ownHist || inPast || ownHere;
       checked.push({ token: shown, ok, via: ownLegal ? 'legal' : ownLine ? 'line' : ownHist ? 'history' : inPast ? 'earlier game record' : ownHere ? 'piece stands there' : null, ...(ok ? {} : { why: `not a move of ${own === voss ? 'Voss' : "the player"}'s side` }) });
       if (!ok) bad.push(shown);
       continue;
     }
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
-    const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token));
+    const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token));
     const isThreat = !legal.has(san) && threat.has(san) && THREAT_CTX.test(text);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
     checked.push({ token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
@@ -117,7 +126,7 @@ export function verifyText(text0, { previous = '', fens = [], lines = [], histor
   }
   const mat = verifyMaterial(text, { fens, lines, voss });
   checked.push(...mat.checked); bad.push(...mat.bad);
-  const rel = verifyRelations(text, { fens, lines, voss });
+  const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
   const more = verifyClaims(text, { previous, fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
