@@ -42,7 +42,9 @@ export function piecesOfTag(t, hm, reply) {
 // also held two early queen moves and a same-piece move; move ten uncastled was the 4th).
 export const SUBTYPES = {
   development_issue: [
-    ['uncastled at move 10', /^By move 10\b/],
+    // literal: the tag needs two minor pieces at home as well; "reached move ten uncastled" is counted from the moves
+    // (callbacks.js uncastled), not from this kind (Arbiter 8409103)
+    ['two or more minor pieces at home and uncastled at move 10', /^By move 10\b/],
     ['early queen move', /early queen move/],
     ['same piece moved again', /moved the same piece again/],
   ],
@@ -59,4 +61,63 @@ export function subtypeOf(t) {
 export function homePiecesOf(t) {
   const m = /:\s*((?:[NB][a-h][18](?:,\s*)?)+)\s+undeveloped|with\s+((?:[NB][a-h][18](?:,\s*)?)+)\s+still at home/.exec(String(t?.detail || ''));
   return m ? (m[1] || m[2]).split(/,\s*/).filter(Boolean) : null;
+}
+
+// ---- the same piece left hanging on several moves (Gambit's ruling on #67) ----
+// "The Nth pawn" or "the Nth knight" counts hanging pieces, a piece left en prise over several moves without moving
+// once; "the Nth time" counts tagged moves. Arbiter (8409103): 8.b4 and 9.h5 both "dropped the pawn on b4" (one pawn,
+// still on b4), and 6.e5, 13.Bd2 and 15.Nh2 all dropped the e5 pawn, so "the eleventh pawn" was the ninth. A piece that
+// moved away and was hung again later is a new gift and counts again.
+const destOf = (san) => (String(san || '').replace(/[+#!?]/g, '').match(/([a-h][1-8])(?:=[QRBN])?$/) || [])[1] || null;
+// The squares the pieces of an instance stand on, parallel to piecesOfTag: the square in the tag detail, and for a
+// hung piece the square the move went to (the mover, when it counts as well).
+export function squaresOfTag(t, hm) {
+  const m = /\b(?:left the (?:king|queen|rook|bishop|knight|pawn)|dropped the pawn) on ([a-h][1-8])\b/.exec(String(t?.detail || ''));
+  const main = m ? m[1] : destOf(hm?.san);
+  return t?.tag === 'hung_piece' ? [main, destOf(hm?.san)] : [main];
+}
+// The squares a move of the player's put a piece on (both for castling).
+function landed(san, color) {
+  const s = String(san || '').replace(/[+#!?]/g, '');
+  const back = color === 'b' ? 8 : 1;
+  if (/^O-O-O/.test(s)) return [`c${back}`, `d${back}`];
+  if (/^O-O/.test(s)) return [`g${back}`, `f${back}`];
+  return [destOf(s)];
+}
+// Whether the piece on square b after the move at ply pb is the one left on the same square after the move at ply pa
+// (pa < pb) and never moved in between: no move of the player's in (pa, pb] landed on that square (the player's own
+// moves are the only way a piece of theirs gets onto it).
+export function samePiece(moves, color, pa, a, pb, b) {
+  return a === b && !moves.some((m) => m.ply > pa && m.ply <= pb && landed(m.san, color).includes(b));
+}
+// Gives every instance (of one habit) `keys`, parallel to its `pieces`: one key per distinct piece, the same key for
+// the same piece left hanging again in the same game without moving. `movesOf(gameId)` gives the player's moves of that game and their colour.
+export function keyPieces(instances, movesOf) {
+  const seen = [];
+  for (const x of [...instances].sort((p, q) => String(p.gameId).localeCompare(String(q.gameId)) || p.ply - q.ply)) {
+    const sqs = x.squares || [];
+    x.keys = (x.pieces || []).map((p, k) => {
+      const sq = sqs[k];
+      if (!sq) return `${x.gameId}@${x.ply}#${k}`;
+      const { moves, color } = movesOf(x.gameId) || {};
+      const prev = moves && seen.find((s) => s.gameId === x.gameId && s.piece === p && s.ply < x.ply && samePiece(moves, color, s.ply, s.sq, x.ply, sq));
+      const key = prev ? prev.key : `${x.gameId}@${x.ply}:${sq}`;
+      seen.push({ gameId: x.gameId, piece: p, ply: x.ply, sq, key });
+      return key;
+    });
+  }
+  return instances;
+}
+// Distinct pieces among instances (in the order given), of one kind of piece or of any: { pieces, first } where
+// `first` is how many instances hung a piece not hung before (an instance counts once, however many pieces it hung).
+export function distinctPieces(instances, piece = null) {
+  const keys = new Set();
+  let first = 0;
+  for (const x of instances) {
+    const ks = (x.keys || (x.pieces || []).map((_, k) => `${x.gameId}@${x.ply}#${k}`)).filter((_, k) => !piece || x.pieces[k] === piece);
+    if (!ks.length) continue;
+    if (ks.some((k) => !keys.has(k))) first++;
+    for (const k of ks) keys.add(k);
+  }
+  return { pieces: keys.size, first };
 }

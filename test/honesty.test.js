@@ -302,12 +302,12 @@ import { numOf } from '../server/numwords.js';
 const G5 = gamesOf('6c04da2');
 const PROFILE5 = {};
 // game gi (1-17) as the current game; kind intro / reaction (at a player's move) / move (Voss's move at ply) / review
-function cb5(gi, kind, ply) {
-  const cur = G5[gi - 1], earlier = G5.slice(0, gi - 1);
+function cb5(gi, kind, ply, games = G5, profiles = PROFILE5) {
+  const cur = games[gi - 1], earlier = games.slice(0, gi - 1);
   const hm = cur.humanMoves.find((h) => h.ply === ply);
   const facts = callbackFacts(earlier, cur, kind === 'intro' ? { ply: 0 } : kind === 'reaction' ? { ply, tags: hm.tags, san: hm.san, label: hm.label } : kind === 'move' ? { ply } : {});
   const fenAt = (p) => { const c = new Chess(cur.startFen); for (const m of cur.playedMoves.filter((m) => m.ply <= p)) c.move(m.san); return c.fen(); };
-  const profileText = (PROFILE5[gi] ??= profileSummaryText(buildProfile(null, [...earlier, cur]), cur.id));
+  const profileText = (profiles[gi] ??= profileSummaryText(buildProfile(null, [...earlier, cur]), cur.id));
   return { fens: kind === 'intro' ? [cur.startFen] : kind === 'review' ? [fenAt(999)] : [fenAt(ply - 1), fenAt(ply)], lines: [], voss: cur.aiColor,
     history: buildHistory({ moves: cur.playedMoves.filter((m) => m.ply <= (kind === 'intro' ? 0 : kind === 'review' ? 999 : ply)) }),
     past: pastWith(facts, playedRefs(earlier), profileText) };
@@ -368,7 +368,9 @@ const RUN5_WITHHELD = [
 const RUN5_MORE = [
   ['S27-true', 15, 'reaction', 13, "That's the seventh queen of twenty-nine pieces you've left en prise across our games.", true, '7 queens, 29 pieces'],
   ['S27-total', 15, 'reaction', 13, "That's the seventh queen of thirty pieces you've left en prise across our games.", false, '29 pieces'],
-  ['S30-true', 15, 'reaction', 19, "That's the fourth time you've reached move ten with your king uncastled.", true, 'games 2, 5, 6 and now'],
+  // #67: "move ten uncastled" is counted from the moves, not the tag kind (which also needs two minor pieces at home)
+  ['S30-true', 15, 'reaction', 19, "That's the tenth time you've reached move ten with your king uncastled.", true, 'not castled by move 10 in games 2, 3, 5, 6, 7, 10, 12, 13, 14 and now'],
+  ['S30-tagkind', 15, 'reaction', 19, "That's the fourth time you've reached move ten with your king uncastled.", false, 'the tag kind (2+ minor pieces home) counted 4; by the moves it is the tenth'],
   ['S30-home-true', 15, 'reaction', 19, "That's the second time you've hit move ten uncastled with the b1 knight and c1 bishop still at home.", true, 'game 6 and now'],
   ['S30-home-false', 15, 'reaction', 19, "That's the fourth time you've hit move ten uncastled with the b1 knight and c1 bishop still at home.", false, 'games 2 and 5 had the knight out'],
   ['S30-total', 15, 'reaction', 19, "That's the seventh time this development habit has shown up between us.", true, 'the whole habit: 6 + this one'],
@@ -410,6 +412,97 @@ test('every shown callback of the 6c04da2 run gets a callback check (22 of 42 ha
   assert.deepEqual(none.map((r) => r[0]), []);
 });
 
+// Arbiter's 10-game stateless run on 8409103 (games 1-4 imported, 5-10 played; issue #67): 40 callbacks shown, 6 wrong,
+// 1 true one withheld. The wrong ones all came from counts in the CALLBACKS facts, so three passed a count check:
+//  - "move ten uncastled" counted the tag kind, which also needs two minor pieces at home (games 5 and 7 had one)
+//  - "the Nth pawn" counted dropped_pawn tags: 8.b4 and 9.h5 dropped one b4 pawn, 6.e5, 13.Bd2 and 15.Nh2 one e5 pawn
+// Gambit's ruling: a piece left hanging over several moves without moving counts once (one that moved away and was
+// hung again counts again); "the Nth time" counts moves; "move ten uncastled" is counted from the moves.
+const G6 = gamesOf('8409103');
+const PROFILE6 = {};
+const cb6 = (gi, kind, ply) => cb5(gi, kind, ply, G6, PROFILE6);
+const RUN6 = [
+  // [id, game, kind, ply, sentence, truth, why]; G10-2 (vague) left out
+  ["G5-1", 5, "intro", 0, "Game five, and I'm still feasting on last game's leftovers: 8.Ne4 and 16.Ne4, two knights parked on e4 en prise, and I took both of them.", true],
+  ["G5-2", 5, "reaction", 9, "Ng1 and both bishops are still asleep at home, and that's four games running with a development problem.", true],
+  ["G5-3", 5, "reaction", 17, "Second dropped pawn after game one's 13.dxe6.", true],
+  ["G6-1", 6, "intro", 0, "Game six, and I'm still thinking about last game, when 5.Nb3 sent that knight out for another lap while your g1 knight and both bishops never left the house.", true],
+  ["G6-2", 6, "intro", 0, "You've also reached move ten without castling three times now, so here's my question: can your pieces get out and your king get safe before I start collecting?", false, 'four times: games 2, 3, 4 and 5'],
+  ["G6-3", 6, "reaction", 3, "2.h4 again, just like last game?", true],
+  ["G6-4", 6, "reaction", 9, "The c3 knight goes on another lap, just like 5.Nb3 last game, while g1, c1 and f1 still haven't left home.", true],
+  ["G6-5", 6, "reaction", 19, "That's the fourth time you've given up castling with a king step, and my d5 knight and e5 pawn already hit your king's neighborhood.", true],
+  ["G6-6", 6, "reaction", 31, "Fourth dropped pawn across our games.", true],
+  ["G6-7", 6, "reaction", 39, "Fourteenth quiet drift in our games.", true],
+  ["G7-1", 7, "intro", 0, "Game seven, and I've got a confession: I've seen 2.h4 from you two games in a row now, last game and two games ago, and both times it cost you before we'd even left the opening.", true],
+  ["G7-2", 7, "reaction", 19, "Ke2, again?", true],
+  ["G7-3", 7, "reaction", 19, "I was braced for Bxd6, and instead your king walks to e2 on move ten, exactly like last game.", true],
+  ["G7-4", 7, "reaction", 19, "That's the fifth time in five games you've given up castling.", true],
+  ["G7-5", 7, "reaction", 33, "I had you down for Qb3, and instead it's last game's 16.g4 all over again, pawn hanging to my f5-pawn.", true],
+  ["G7-6", 7, "review", 44, "Then 17.g4 walked into my f-pawn exactly like 16.g4 did last game, so that pawn is going to need a permission slip from now on.", true],
+  ["G8-1", 8, "intro", 0, "Game eight, and I'm still waiting to see whether you open with 2.h4, which you played last game, two games ago and three games ago, and it cost you every time.", true],
+  ["G8-W1", 8, "reaction", 7, "Third time you've moved the same piece twice like this.", true, 'withheld on "twice", which describes the move: 5.Nb3 (game 5), 11.Ne4 (game 6), 4.Ng5'],
+  ["G8-2", 8, "reaction", 15, "Sixth dropped pawn across our games.", true],
+  ["G8-3", 8, "reaction", 19, "Three games running, 10.Ke2, same as last game and two games ago.", true],
+  ["G8-4", 8, "reaction", 19, "That's the sixth time you've given up castling, with both bishops still at home on c1 and f1.", true],
+  ["G9-1", 9, "intro", 0, "Game nine, and I've got my notes: you've opened with 2.h4 last game and two games ago, so I'm curious whether that h-pawn goes for a walk again.", true],
+  ["G9-2", 9, "intro", 0, "I'm watching for one thing tonight: whether your king is castled before move ten, because last game it wasn't, and I made you pay attention to that.", true],
+  ["G9-3", 9, "reaction", 11, "That's the fourth time you've moved the same piece again, like 4.Ng5 last game.", true],
+  ["G9-4", 9, "reaction", 15, "That's the seventh pawn you've dropped across our games.", true],
+  ["G9-5", 9, "reaction", 19, "Ah, the walking king, again.", true],
+  ["G9-6", 9, "reaction", 19, "I was braced for Bd2, but 10.Ke2 is the exact move you played in this spot last game, two games ago, and three games ago.", true],
+  ["G9-7", 9, "reaction", 19, "Seventh time you've given up castling.", true],
+  ["G9-8", 9, "reaction", 25, "There's the h-pawn again, right on my list.", true],
+  ["G9-9", 9, "reaction", 25, "That's the ninth pawn you've offered me.", false, 'the 8th pawn: 9.h5 dropped the same b4 pawn as 8.b4'],
+  ["G9-10", 9, "review", 44, "The 10.Ke2 walk, the sixth time you've reached move ten uncastled, is why you had to fight back at all.", false, 'the 8th: games 2-9'],
+  ["G10-1", 10, "intro", 0, "Game ten, and I've got the scouting report: 2.h4 last game, 2.h4 two games ago, 2.h4 three games ago.", true],
+  ["G10-3", 10, "reaction", 7, "Fifth time you've moved the same piece again.", true],
+  ["G10-4", 10, "reaction", 11, "That's the tenth pawn you've dropped across our games.", false, 'the 9th pawn: the b4 pawn counted twice'],
+  ["G10-5", 10, "reaction", 17, "Four straight games it was 10.Ke2, so I'll admit I didn't see this one coming.", true],
+  ["G10-6", 10, "reaction", 17, "That's the eighth time you've given up castling, and your e5 pawn still leans on a knight I've pinned to your queen.", true],
+  ["G10-7", 10, "reaction", 19, "That's the seventh time you've reached move ten uncastled.", false, 'the 9th: games 2-9 and now'],
+  ["G10-8", 10, "reaction", 25, "That's the eleventh pawn you've dropped.", false, 'the 9th pawn: 13.Bd2 dropped the e5 pawn 6.e5 already had'],
+  // G10-9 ("the third time you've ignored a threat") is right on the board but not replayable: the live missed_threat
+  // tag of 19.Kb3 was dropped by the deep search, so the stored history holds two, and the line fails on replay
+  // ["G10-9", 10, "reaction", 37, "Your king is hiking while my knight's jump to f3 is still sitting right there, and that's the third time you've ignored a threat, after 9.h5 last game.", true],
+  ["G10-10", 10, "review", 56, "But 9.Kd2 was your king going for a stroll yet again, and 17.Nf3 handed me g4 on a plate.", true],
+];
+// Arbiter's fixtures from #67, and the right form of each wrong line
+const RUN6_MORE = [
+  ['67-g10-19-false', 10, 'reaction', 19, "That's the seventh time you've reached move ten uncastled.", false, 'the 9th'],
+  ['67-g10-19-true', 10, 'reaction', 19, "That's the ninth time you've reached move ten uncastled.", true, 'games 2-9 and now'],
+  ['67-g10-25-false', 10, 'reaction', 25, "That's the eleventh pawn you've dropped.", false, 'the 9th pawn'],
+  ['67-g10-25-times', 10, 'reaction', 25, "That's the eleventh time you've dropped a pawn.", true, '11 dropped_pawn moves'],
+  ['67-g10-25-pawn', 10, 'reaction', 25, "That's the ninth pawn you've dropped.", true, '9 pawns'],
+  ['67-g06-0-false', 6, 'intro', 0, 'You have reached move ten without castling three times.', false, 'four times'],
+  ['67-g06-0-true', 6, 'intro', 0, "You've also reached move ten without castling four times now.", true, 'games 2, 3, 4 and 5'],
+  ['G9-9-true', 9, 'reaction', 25, "That's the eighth pawn you've offered me.", true, 'b4 counted once'],
+  ['G9-10-true', 9, 'review', 44, 'The 10.Ke2 walk, the eighth time you\'ve reached move ten uncastled.', true, 'games 2-9'],
+  ['G10-4-true', 10, 'reaction', 11, "That's the ninth pawn you've dropped across our games.", true, '9 pawns'],
+  ['G10-4-times', 10, 'reaction', 11, "That's the tenth time you've dropped a pawn across our games.", true, '10 dropped_pawn moves'],
+  ['G6-6-false', 6, 'reaction', 31, 'Fifth dropped pawn across our games.', false, 'the fourth'],
+  ['G8-W1-false', 8, 'reaction', 7, "Fourth time you've moved the same piece twice like this.", false, 'the third'],
+];
+test(`callbacks from the 10-game run on 8409103 (#67): ${RUN6.length} lines, ${RUN6_MORE.length} counterparts`, () => {
+  const wrong = [];
+  for (const [id, gi, kind, ply, s, truth, why] of [...RUN6, ...RUN6_MORE]) {
+    const v = verifyText(s, cb6(gi, kind, ply));
+    if (v.ok !== truth) wrong.push(`  ${id} G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why || ''}) bad=${JSON.stringify(v.bad)}`);
+  }
+  assert.ok(!wrong.length, wrong.join('\n'));
+});
+
+test('the CALLBACKS facts count a pawn left hanging over several moves once, and move ten uncastled from the moves', () => {
+  const at = (gi, ply) => { const cur = G6[gi - 1], hm = cur.humanMoves.find((h) => h.ply === ply); return callbacksText(callbackFacts(G6.slice(0, gi - 1), cur, { ply, tags: hm.tags, san: hm.san, label: hm.label })); };
+  const p = at(10, 25);
+  assert.match(p, /- Dropped a pawn: this move is the eleventh time/);
+  assert.match(p, /By the pawn dropped[^:]*: 9 pawns\./);
+  assert.match(p, /say "the eleventh time", or "the ninth pawn"/);
+  assert.match(p, /last game \(game 9\): 9\.h5 — [^\n]*still the same one as before/);
+  const u = at(10, 19);
+  assert.match(u, /Reached move 10 without having castled[^:]*: this move makes it the ninth game \(this game, now, game 9, game 8, game 7, game 6, game 5, game 4, game 3, game 2\)/);
+  assert.doesNotMatch(u, /: uncastled at move 10:/, 'the tag kind is labelled for what it is');
+});
+
 test('number words: hyphenated ordinals and cardinals past twelve', () => {
   for (const [w, n] of [['thirty-third', 33], ['twenty-first', 21], ['twentieth', 20], ['seventeenth', 17], ['twenty-nine', 29], ['twenty nine', 29], ['thirty-one', 31], ['28th', 28], ['third', 3]]) assert.equal(numOf(w), n, w);
   // "thirty-third time" is the 33rd, not the third: at game 17 dropped_pawn happened to total 3
@@ -427,7 +520,7 @@ test('the CALLBACKS facts count the piece left en prise and give each kind as a 
   assert.match(q, /6\.Qg3 — [^\n]*\[the rook left en prise; the move was a queen move\]/);
   const d = at(19);
   assert.match(d.split('\n')[0], /^- Development problem: this move is the seventh time/, 'the habit of the move reacted to comes first');
-  assert.match(d, /By kind \(each is a subtotal of the seven times above, not the total[^)]*\), counting this one: uncastled at move 10: four times; early queen move: twice; same piece moved again: twice\./);
+  assert.match(d, /By kind \(each is a subtotal of the seven times above, not the total[^)]*\), counting this one: two or more minor pieces at home and uncastled at move 10: four times; early queen move: twice; same piece moved again: twice\./);
   // the pieces at home are named, not scrubbed as unplayed moves
   assert.match(d, /10\.a3 — By move 10: the b1 knight, the c1 bishop, the f1 bishop undeveloped/);
 });
