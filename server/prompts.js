@@ -47,7 +47,8 @@ export function gameLogBlocks(rec, uptoPly) {
     said.get(t.ply).push(t.text);
   }
   const quote = (ply) => said.get(ply).map((x) => `"${x}"`).join(' ');
-  const head = ['## THIS GAME', `You play ${C[rec.aiColor]}; your opponent plays ${C[rec.humanColor]}.`,
+  // the trash-talk level is part of the game's constants (it changes only when the player sets it), so it is cached
+  const head = ['## THIS GAME', `You play ${C[rec.aiColor]}; your opponent plays ${C[rec.humanColor]}.`, trashLine(rec.trash),
     rec.customStart ? `The game started from a custom position: ${rec.startFen}` : null,
     '## GAME LOG (every move before the current one, oldest first, with what you said; never repeat a line, joke shape or opener from it)'];
   const blocks = [head.filter(Boolean).join('\n') + '\n'];
@@ -72,7 +73,7 @@ export function predictionText(intent, match) {
   const p = intent.predictions;
   const list = (a) => (a?.length ? a.map((x) => `${x.move} (${x.why})`).join('; ') : 'none');
   const lines = [
-    `Recorded at ${intent.recordedAt} right after your move ${intent.label}, before they replied:`,
+    `Recorded right after your move ${intent.label}, before they replied:`,
     `  likely: ${list(p.likely)}`, `  hoped for: ${list(p.hope)}`, `  worried about: ${list(p.worry)}`,
     `  engine's expected reply: ${intent.engineExpectedReply || 'n/a'}`,
     `  opportunities you were developing: ${(p.developing || []).join('; ') || 'none'}`,
@@ -90,11 +91,14 @@ export function predictionText(intent, match) {
   return lines.join('\n');
 }
 
-export function objectivesText(rec) {
+// `recentMoves`: list only that many of the latest moves that served each objective (the deliberation needs the plan
+// and its latest moves; the full list grows every turn and is processed again before the move is chosen).
+export function objectivesText(rec, { recentMoves = Infinity } = {}) {
   const act = rec.objectives.filter((o) => o.status === 'active');
   const recent = rec.objectives.filter((o) => o.status !== 'active').slice(-2);
   if (!act.length && !recent.length) return 'No objectives recorded yet. Set 1-2 concrete ones now.';
-  const fmt = (o) => `${o.id} [${o.status}, since ${o.createdLabel}]: ${o.text}. Moves that served it: ${o.linkedMoves.join(', ') || 'none yet'}.${o.history.length ? ` Last note (${o.history.at(-1).label}): ${o.history.at(-1).note}` : ''}`;
+  const served = (ms) => (!ms.length ? 'none yet' : ms.length <= recentMoves ? ms.join(', ') : `${ms.slice(-recentMoves).join(', ')} (and ${ms.length - recentMoves} earlier)`);
+  const fmt = (o) => `${o.id} [${o.status}, since ${o.createdLabel}]: ${o.text}. Moves that served it: ${served(o.linkedMoves)}.${o.history.length ? ` Last note (${o.history.at(-1).label}): ${o.history.at(-1).note}` : ''}`;
   return [...act.map(fmt), ...recent.map((o) => `(closed) ${fmt(o)}`)].join('\n');
 }
 

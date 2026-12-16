@@ -9,6 +9,10 @@
 //  - attackers: "both under my rook's nose", "f7 isn't the only thing looking at g6", "you wanted to snipe at my rook"
 //  - stopped checks: "you shut down my a5+ check" while a5+ is still a legal check
 //  - earlier games: "last game it was the rook on d1" must be in the recorded evidence
+//  - move runs: "third queen move in a row" against the game record
+//  - escaped pins: "knight out of the pin" needs that piece pinned before the move
+//  - guarding on purpose: "my king steps over to babysit that bishop" needs the king to guard it after the move
+//  - material lists: "my knight and queen against your three lonely pawns" against the pieces on the board
 // A form that is not recognised is not a claim here and passes; a recognised claim that the board or record
 // contradicts is a failed check (the sentence is withheld). Present-tense board claims are checked in the position
 // now (the last context position and positions after a move the sentence names).
@@ -295,12 +299,15 @@ function passedChecks(text, voss, pos) {
     if (/\b(?:no|not|n't|never|without|any|potential|future|create|make|get)\b[^,;.]{0,15}$/i.test(text.slice(Math.max(0, m.index - 20), m.index))) continue;
     const owner = ownerColor(m[1], voss);
     // the pawn meant: a file named, a pawn move named in the sentence ("d5, and this passed pawn"), or any of that side
-    const pawnMove = extractSanTokens(text.slice(0, m.index)).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)).at(-1);
-    const sqHint = pawnMove ? /([a-h][1-8])/.exec(pawnMove.token.replace(/^[a-h]x/, ''))?.[1] : null;
+    // a square right after the phrase names it ("a passed pawn on b7", issue #43) and beats a move named earlier
+    const onSq = /^\s+(?:on|at)\s+([a-h][1-8])\b/i.exec(text.slice(m.index + m[0].length))?.[1]?.toLowerCase();
+    const pawnMove = onSq ? null : extractSanTokens(text.slice(0, m.index)).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)).at(-1);
+    const sqHint = onSq || (pawnMove ? /([a-h][1-8])/.exec(pawnMove.token.replace(/^[a-h]x/, ''))?.[1] : null);
     // "that cheeky passed pawn is gone": the pawn may have been taken by the move, so the position before counts too
     const ok = [...pos.current, ...(pos.before ? [pos.before] : [])].some((b) => Object.entries(b).some(([sq, p]) => p.type === 'p' && (!owner || p.color === owner)
       && (!m[2] || sq[0] === m[2].toLowerCase()) && (!sqHint || sq === sqHint) && isPassed(b, sq, p.color)));
-    out.push({ token: m[0].trim(), ok, via: ok ? 'pawns on the board' : null, span: [m.index, m.index + m[0].length] });
+    const end = m.index + m[0].length + (onSq ? /^\s+(?:on|at)\s+[a-h][1-8]/i.exec(text.slice(m.index + m[0].length))[0].length : 0);
+    out.push({ token: text.slice(m.index, end).trim(), ok, via: ok ? 'pawns on the board' : null, span: [m.index, end] });
   }
   return out;
 }
@@ -483,6 +490,127 @@ function captureChecks(text, voss, history, past, pos) {
   return out;
 }
 
+// ---- runs of moves ("third queen move in a row", "three knight moves in a row") --------------------------
+const ORDINAL = { second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 };
+const sanPiece = (san) => (/^O-O/.test(san) ? 'k' : /^[KQRBN]/.test(san) ? san[0].toLowerCase() : 'p');
+function runChecks(text, voss, history) {
+  const out = [];
+  if (!history?.length) return out;
+  const RE = new RegExp(`\\b(?:(my|your|white's|black's)\\s+)?(?:(second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\\d+(?:st|nd|rd|th))\\s+${PN}\\s+move|(two|three|four|five|six|seven|eight|nine|ten|\\d+)\\s+${PN}\\s+moves)\\s+in\\s+a\\s+row\\b`, 'gi');
+  for (const m of text.matchAll(RE)) {
+    if (/\b(?:not|n't|never|if|would)\b[^,;.]{0,20}$/i.test(text.slice(Math.max(0, m.index - 25), m.index))) continue;
+    const ord = m[2]?.toLowerCase(), n = ord ? (ORDINAL[ord] ?? parseInt(ord, 10)) : (WORDNUM[m[4].toLowerCase()] ?? Number(m[4]));
+    const type = PIECE[(m[3] || m[5]).toLowerCase()];
+    // whose moves: the owner named, else the side that made the last move in the record
+    const color = ownerColor(m[1], voss) || history.at(-1).color;
+    const mine = history.filter((h) => h.color === color && h.san);
+    let run = 0;
+    for (let i = mine.length - 1; i >= 0 && sanPiece(mine[i].san) === type; i--) run++;
+    // "third queen move in a row" is exact; "three queen moves in a row" holds for a longer run too
+    const ok = ord ? run === n : run >= n;
+    out.push({ token: m[0], ok, via: ok ? 'game record' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return out;
+}
+
+// ---- escaped pins ("knight out of the pin", "my bishop escapes the pin") -----------------------------------
+// The piece named had to be pinned in the position before the move, and it moved.
+const PIN_SUBJ_GAP = /^(?:'s)?(?:\s+(?:is|are|was|now|finally|already|safely|just|gets|got|steps|stepped|slips|slipped|jumps|jumped|hops|hopped|walks|walked|wriggles|wriggled|comes|came|climbs|climbed))*\s*$/i;
+function escapedPinChecks(text, voss, pos) {
+  const out = [];
+  if (!pos.before) return out;
+  const nps = nounPhrases(text, voss);
+  const RE = /\b(?:out\s+of|escap(?:e|es|ed|ing)|slip(?:s|ped|ping)?\s+out\s+of)\s+(?:the|that|this|a|its|his|her|my|your)\s+pin\b/gi;
+  for (const m of text.matchAll(RE)) {
+    const np = npBefore(nps, m.index);
+    if (!np?.type || !PIN_SUBJ_GAP.test(text.slice(np.end, m.index))) continue;
+    const all = Object.entries(pos.before).map(([sq, p]) => ({ sq, ...p }));
+    const ok = piecesFor(np, pos.before).some((y) => pos.after[y.sq]?.type !== y.type || pos.after[y.sq]?.color !== y.color
+      ? all.some((x) => all.some((z) => z.sq !== y.sq && pinHolds(pos.before, x, y, z))) : false);
+    out.push({ token: text.slice(np.at, m.index + m[0].length), ok, via: ok ? 'pin on the board' : null, span: [np.at, m.index + m[0].length] });
+  }
+  return out;
+}
+
+// ---- guarding on purpose ("my king steps over to babysit that bishop") -------------------------------------
+// A piece that moves "to guard" a piece of its own side must guard it in the position after the move.
+const GUARD_VERB = '(?:babysit|guard|defend|protect|shield|cover|look\\s+after|watch\\s+over)';
+function purposeGuardChecks(text, voss, pos) {
+  const out = [];
+  const nps = nounPhrases(text, voss);
+  const RE = new RegExp(`\\b(?:steps?|stepped|stepping|walks?|walked|walking|comes?|came|coming|drops?|dropped|dropping|moves?|moved|moving|heads?|headed|heading|goes|went|going|slides?|slid|sliding|retreats?|retreated|retreating|swings?|swung|swinging|tucks?|tucked|tucking)(?:\\s+(?:over|across|back|up|down|in|home|across))?\\s+to\\s+${GUARD_VERB}\\s+`, 'gi');
+  for (const m of text.matchAll(RE)) {
+    const x = subjectBefore(text, nps, m.index);
+    const y = npAt(nps, m.index + m[0].length);
+    if (!x?.type || !y?.type || !x.color) continue;
+    const yc = { ...y, color: y.color || x.color };
+    if (yc.color !== x.color) continue;
+    const ok = pos.current.some((b) => piecesFor(x, b).some((a) => piecesFor(yc, b).some((t) => attacksSquare(b, a, t.sq))));
+    out.push({ token: text.slice(x.at, y.end), ok, via: ok ? 'defenders on the board' : null, span: [x.at, y.end] });
+  }
+  return out;
+}
+
+// Boards along the verified lines from the context positions.
+function lineBoards(fens, lines = []) {
+  const out = [];
+  for (const f of fens) for (const line of lines) {
+    if (!line?.length) continue;
+    try { const c = new Chess(f); for (const san of line) { c.move(san); out.push(boardOf(c.fen())); } } catch {}
+  }
+  return out;
+}
+
+// ---- material lists ("my knight and queen against your three lonely pawns") --------------------------------
+// Each piece named must be on the board for that side. A side named with pawns only ("your three pawns"), or with
+// "lonely", "lone", "only", "bare" or "just", is a full list: it has no other pieces. A pawn count is exact.
+const LIST_NUM = '(?:a|an|one|two|three|four|five|six|seven|eight|\\d)';
+const LIST_ADJ = '(?:lonely|lone|little|last|only|remaining|passed|connected|poor|bare|measly|just)';
+const LIST_ITEM = `(?:${LIST_NUM}\\s+)?(?:${LIST_ADJ}\\s+)*(?:pawn|knight|bishop|rook|queen|king)s?`;
+const LIST = `(?:just\\s+|only\\s+)?${LIST_ITEM}(?:(?:\\s*,\\s*(?:and\\s+)?|\\s+and\\s+)${LIST_ITEM})*`;
+const SIDE = "(my|your|white's|black's)";
+function parseList(s) {
+  const items = [];
+  for (const m of s.matchAll(new RegExp(`(?:(${LIST_NUM})\\s+)?(?:${LIST_ADJ}\\s+)*(pawn|knight|bishop|rook|queen|king)(s?)\\b`, 'gi'))) {
+    const w = (m[1] || '').toLowerCase();
+    const n = w ? (w === 'a' || w === 'an' ? 1 : WORDNUM[w] ?? Number(w)) : m[3] ? null : 1;
+    items.push({ type: PIECE[m[2].toLowerCase()], n, counted: !!w || !m[3] });
+  }
+  return { items, full: /\b(?:lonely|lone|only|bare|just)\b/i.test(s) || items.every((i) => i.type === 'p' || i.type === 'k') };
+}
+function listHolds(board, color, { items, full }) {
+  const count = (t) => Object.values(board).filter((p) => p.color === color && p.type === t).length;
+  for (const t of ['p', 'n', 'b', 'r', 'q']) {
+    const named = items.filter((i) => i.type === t);
+    const have = count(t);
+    if (!named.length) { if (full && t !== 'p') { if (have) return false; } continue; }
+    const want = named.reduce((s, i) => s + (i.n ?? 2), 0), exact = named.every((i) => i.counted);
+    if (t === 'p' ? (exact ? have !== want : have < want) : (full && exact ? have !== want : have < want)) return false;
+  }
+  return true;
+}
+function materialListChecks(text, voss, pos, fens, lines) {
+  const out = [];
+  if (!voss) return out;
+  const RE = new RegExp(`\\b${SIDE}\\s+(${LIST})\\s+(?:against|versus|vs\\.?)\\s+${SIDE}\\s+(${LIST})\\b`, 'gi');
+  for (const m of text.matchAll(RE)) {
+    const ca = ownerColor(m[1], voss), cb = ownerColor(m[3], voss);
+    if (!ca || !cb || ca === cb) continue;
+    const a = parseList(m[2]), b = parseList(m[4]);
+    const holds = (boards) => boards.some((bd) => listHolds(bd, ca, a) && listHolds(bd, cb, b));
+    let ok = holds(pos.current);
+    // "once the dust settles it's my two rooks against ...": a forecast may come true along a verified line; one
+    // that does not is left unchecked rather than called false
+    const clauseStart = Math.max(0, ...[',', ';', ':', '—', '–'].map((c) => text.lastIndexOf(c, m.index) + 1));
+    if (!ok && /\b(?:once|after|when|if|will|would|could|might|soon|going\s+to)\b|'ll\b/i.test(text.slice(clauseStart, m.index))) {
+      if (!holds(lineBoards(fens, lines))) continue;
+      ok = true;
+    }
+    out.push({ token: m[0], ok, via: ok ? 'material on the board' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return out;
+}
+
 // ---- earlier games ----------------------------------------------------------------------------
 const PAST_GAME_RE = /\b(?:last|previous|earlier|other)\s+(?:game|time|round|match)\b|\bgame\s+(?:one|two|three|\d)\b/i;
 function pastGameChecks(text, voss, past) {
@@ -499,7 +627,7 @@ function pastGameChecks(text, voss, past) {
   return out;
 }
 
-export function verifyClaims(sentence, { fens = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
@@ -519,6 +647,10 @@ export function verifyClaims(sentence, { fens = [], history = [], past = null, v
     ...frozenChecks(text, voss, pos, fens),
     ...passedChecks(text, voss, pos),
     ...recaptureChecks(text, voss, fens, history),
+    ...runChecks(text, voss, history),
+    ...escapedPinChecks(text, voss, pos),
+    ...purposeGuardChecks(text, voss, pos),
+    ...materialListChecks(text, voss, pos, fens, lines),
   ];
   for (const r of results) { checked.push(r); if (!r.ok) bad.push(r.token); }
   return { checked, bad };

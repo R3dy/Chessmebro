@@ -258,7 +258,10 @@ function parseAmount(s) {
   else if (exchange) { lo = value - 1; hi = value + 1; }
   else if (value >= 9 && !pointsOnly) { lo = value - 1; hi = Infinity; }
   else if (!pawnsOnly && !pointsOnly) hi = value + 1;
-  return { value, lo, hi, exchange, text: s.trim() };
+  // "a piece down" with no "full" or "whole": players say it when down a piece for a pawn, too
+  const pm = /^(?:(a|an|one|two|three)\s+)?(?:minor\s+)?pieces?$/.exec(t.trim());
+  const loosePieces = pm ? (pm[1] ? NUMS[pm[1]] : 1) : null;
+  return { value, lo, hi, exchange, loosePieces, text: s.trim() };
 }
 
 const SUBJ = [
@@ -313,6 +316,11 @@ function claimHolds(c, mat, voss) {
     const bal = (mat.points[col] - mat.points[opp]) * c.sign;
     let ok = bal >= c.lo && bal <= c.hi;
     if (c.exchange) ok = ok && (mat.counts[col].r - mat.counts[opp].r) * c.sign > 0;
+    // "a piece down" when down a bishop for a pawn: that many pieces fewer, and at most one pawn back per piece
+    if (!ok && c.loosePieces) {
+      const pieces = ['n', 'b', 'r', 'q'].reduce((s, t) => s + mat.counts[col][t] - mat.counts[opp][t], 0) * c.sign;
+      ok = pieces === c.loosePieces && bal >= 2 * c.loosePieces && bal <= c.hi;
+    }
     if (c.extra && !ok) { // "my extra bishop": also true when that piece type is simply outnumbered
       const k = NOUN[c.noun];
       if (k && k in VAL) ok = mat.counts[col][k] > mat.counts[opp][k];

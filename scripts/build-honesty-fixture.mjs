@@ -28,8 +28,10 @@ const files = {
   perf: (p) => path.join(PERF, p + '.json'),
   catfish: (p) => path.join(REG, '../../catfish/phone-3d6739b/data/games', p + '.json'),
   live2: (p) => path.join(LIVE2, p + '.json'),
+  live3: (p) => path.join(LIVE3, p + '.json'),
 };
 const LIVE2 = path.join(REG, '../../burrfish/honesty-c64b42f/data/games');
+const LIVE3 = path.join(REG, '../../sockeye/honesty-6f28db3/data/games');
 // the profile the app would build for `rec`: earlier games, plus the game itself once it has moves (review)
 function profileFor(rec, includeSelf) {
   for (const f of fs.readdirSync(path.join(DATA, 'games'))) fs.unlinkSync(path.join(DATA, 'games', f));
@@ -156,6 +158,13 @@ const LINES = [
   ['true-c64b42f-rg2-off-the-table', 'live2', 'g_20261216081202_4e054a0b', 'reaction', 47, /Rg2\+ is off the table/, true, 'Rxf2 threatened Rg2+; Qxf2 removed it'],
   ['true-38-hand-me-queen-d3', 'corpus', 'r35ad6ba/g_20261216060202_1b6561e3', 'reaction', 15, /you hand me your queen on d3/, true, 'the d3 queen stands in front of the c4 pawn, not yet taken'],
   ['true-38-hands-me-bishop-b5', 'perf', 'runs/voice-gm-t3/games/g_20261216065022_15a8cb7e', 'reaction', 13, /hands me your bishop on b5/, true, 'the b5 bishop is attacked after Qd2'],
+  // Arbiter's live run on 6f28db3 (sockeye report, 6 suggested cases)
+  ['6f28db3-g1-third-queen-move-in-a-row', 'live3', 'g_20261216085345_064f6d84', 'reaction', 15, /Third queen move in a row/, false, '4.Qxd4 5.Qd3 6.Bf4 7.Qd2 8.Qe3: second queen move in a row'],
+  ['6f28db3-g2-kf8-babysit-bishop', 'live3', 'g_20261216090126_39724467', 'move', 94, /babysit that bishop/, false, 'Kf8 does not guard Bg6; only h7 does'],
+  ['6f28db3-g2-knight-and-queen-vs-three-pawns', 'live3', 'g_20261216090126_39724467', 'gameover', null, /knight and queen against your three lonely pawns/, false, 'White still has a queen (Qf7)'],
+  ['6f28db3-g4-knight-out-of-the-pin', 'live3', 'g_20261216091448_96f20c28', 'move', 52, /Knight out of the pin/, false, 'no pin: Bf4 blocks the f-file between Rf1 and Rf8'],
+  ['true-6f28db3-g2-passed-pawn-b7', 'live3', 'g_20261216090126_39724467', 'move', 70, /passed pawn on b7/, true, 'after Qxb2 White has d4 f2 h3 only: b7 is passed (#43)'],
+  ['true-6f28db3-g2-still-a-piece-down', 'live3', 'g_20261216090126_39724467', 'reaction', 19, /still a piece down/, true, 'down a bishop for a pawn: "a piece down" (borderline)'],
   ['false-f8-rook-staring-f2', 'corpus', 'baseline/g_20261216022930_9d0d2b51', 'move', 16, /my rook on f8 is already staring at f2/, false, 'the f6 knight stands between the f8 rook and f2'],
 ];
 

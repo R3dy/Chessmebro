@@ -433,7 +433,6 @@ export class Game {
     const turn = [
       '## NOW',
       `Your opponent just played ${a.label}.`,
-      P.trashLine(r.trash),
       P.recentOpeners(r),
       `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}.`,
       '## VERIFIED FACTS ABOUT THEIR MOVE',
@@ -452,9 +451,14 @@ export class Game {
   // The deliberation system prompt: the static persona + task, then the opponent profile from earlier games, which
   // cannot change while this game is played. Both are cached by the provider (read at a fraction of the input
   // price every turn after the first); evidence from this game arrives in each turn's message.
+  // Standing instructions that do not change from move to move (the strength note, how to fill the record) are here
+  // too, not in each turn's message, so they are read from the cache instead of processed again before chosen_move.
   deliberationSystem() {
     const prior = profileSummaryText(buildProfile(this.rec.id), this.rec.id);
+    const strength = strengthOf(this.rec.strength || 'engine');
     return `${SYSTEM.deliberate}
+Even when the reaction was silent you may say something short if your own move is notable. Objective ids: reuse existing ids exactly; use "new" for a new objective.${strength.engine ? '' : `
+STRENGTH: you are playing at "${strength.name}" strength: the candidate moves are the moves you saw at the board that turn. A stronger move may exist that you did not spot, so never call your move the best move, the engine move or the only move.`}
 
 ## OPPONENT PROFILE FROM YOUR EARLIER GAMES (recorded evidence, fixed for this game; this game's evidence arrives with each move)
 ${prior}`;
@@ -512,9 +516,8 @@ ${prior}`;
     const prompt = log.join('') + [
       '## NOW',
       `You are to move (move ${new Chess(fen).moveNumber()}). Phase: ${feats.phase}.`,
-      P.trashLine(r.trash),
       P.recentOpeners(r),
-      `Commentary significance for this move: ${sig.level} (${(sig.why || []).join(', ') || 'routine'}). Length: ${P.lengthGuide(sig.level)}. Even when the reaction was silent you may say something short if your own move is notable.`,
+      `Commentary significance for this move: ${sig.level} (${(sig.why || []).join(', ') || 'routine'}). Length: ${P.lengthGuide(sig.level)}.`,
       humanAnalysis && sig.level !== 'silent'
         ? 'A separate spoken reaction to their move is being delivered right now. Your commentary is only about your own move and plan.'
         : humanAnalysis ? 'No reaction to their move was spoken (routine move); your commentary may acknowledge it in a few words.' : null,
@@ -524,15 +527,14 @@ ${prior}`;
       '## YOUR RECORDED INTENT FROM YOUR PREVIOUS TURN',
       P.predictionText(lastIntent, humanAnalysis?.prediction),
       '## YOUR OBJECTIVES (your own records; ids are stable)',
-      P.objectivesText(r),
+      P.objectivesText(r, { recentMoves: 4 }),
       '## FACTS (computed from the board, before your move)',
       facts,
       `## CANDIDATE MOVES (engine-verified, depth ${main.depth}; eval from YOUR side)`,
-      strength.engine ? null : `You are playing at "${strength.name}" strength: these are the moves you saw at the board this turn. A stronger move may exist that you did not spot, so never call your move the best move, the engine move or the only move.`,
       P.candidatesText(seen),
       decided ? `Only one candidate is playable this turn, so your move is ${decided.san}: it is already on the board. chosen_move must be ${decided.san}.` : null,
-      humanAnalysis ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
-      'Return the JSON decision record. Objective ids: reuse existing ids exactly; use "new" for a new objective.',
+      // no section when nothing matched: "No match" told the deliberation nothing it needs
+      humanAnalysis?.tendency?.length ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
     ].filter(Boolean).join('\n');
 
     emit({ type: 'thinking', stage: 'llm' });
