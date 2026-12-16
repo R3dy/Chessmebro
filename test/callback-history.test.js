@@ -258,6 +258,11 @@ async function checkSpeech(t, prior, yes, no, current = game(20, '')) {
             assert.ok(claim.token.endsWith(text.slice(text.indexOf('with both bishops'), -1)), text);
           }
           if (claim.kind === 'earlier position' && /\btook\b/.test(text)) {
+            if (text.includes('earlier I played')) assert.ok(!claim.token.includes('3...a6'), text);
+            else if (text.includes('immediately took your bishop on c6')) {
+              const move = /\d+\.{1,3}\w+/.exec(text);
+              if (move) assert.ok(claim.token.endsWith(move[0]), text);
+            }
             for (const tag of text.matchAll(/\bon move \w+|\bwith (?:\d+\.\.\.)?[a-h]x?[a-h]?[1-8]/g)) {
               assert.ok(claim.token.includes(tag[0]), text);
             }
@@ -311,6 +316,17 @@ for (const [format, prior] of [['full', (g) => [g]], ['compact', (g) => browser(
     const timed = 'Last game on move nine my pawn eventually took your knight on g5 with 9...hxg5.';
     await checkSpeech(t, prior(delayed), [timed, later.replace('g5 with', 'g5 on move nine with')],
       [timed.replace('nine', 'eight'), timed.replace('9...hxg5', '8...Bb4+'), later.replace('g5 with', 'g5 on move eight with')]);
+  });
+
+  test(format + ': capture receipts bind the introduced move but leave unrelated clauses alone', async (t) => {
+    const trade = game(1, 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6');
+    const line = 'Last game I immediately took your bishop on c6 ';
+    const variants = (san) => ['with ', 'using ', 'by playing ', 'with the move ', 'with my ', 'with my pawn: ',
+      'with my pawn, ', 'with my pawn — ', 'with my pawn ('].map((prefix) =>
+      line + prefix + san + (prefix.endsWith('(') ? ').' : '.'));
+    await checkSpeech(t, prior(trade), [...variants('4...dxc6'),
+      line + 'with my pawn: earlier I played 3...a6.', line + 'with my pawn; earlier I played: 3...a6.'],
+      [...variants('3...a6'), line + 'with your 4...dxc6.']);
   });
 
   test(format + ': verify the named capturer and whether the reply was immediate', async (t) => {

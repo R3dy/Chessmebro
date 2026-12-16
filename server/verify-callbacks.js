@@ -856,26 +856,30 @@ function lastGamesChecks(text, toks, facts) {
   return out;
 }
 
+const owns = (word, human) => !/^(my|your)$/i.test(word) || /^your$/i.test(word) === human;
+
 // A move's presence anywhere in the game does not show that it made this
 // capture. Keep even quiet SAN ("with 3...a6") as a constraint. A move
 // introducing the victim ("with 6.Bh6 and I took it ...") is a separate claim.
-function captureQualifiers(past, took) {
+function captureQualifiers(past, took, humanTook) {
   const sans = [], numbers = [];
   let start = took.index, end = start + took[0].length;
   const include = (m) => {
     start = Math.min(start, m.index);
     end = Math.max(end, m.index + m[0].length);
   };
-  const nearby = (m) => {
-    const between = m.index < took.index ? past.slice(m.index + m[0].length, took.index) : past.slice(took.index + took[0].length, m.index);
+  const nearby = (m, introStart = m.index) => {
+    const between = m.index < took.index ? past.slice(m.index + m[0].length, took.index) : past.slice(took.index + took[0].length, introStart);
     return !/\b(?:and|but|then|while|after|before)\b|[;:]/i.test(between);
   };
   for (const m of past.matchAll(SAN_RE)) {
     const intro = past.slice(0, m.index);
-    const explicit = /\b(?:with|using|by playing)\s+$/i.test(intro)
-      || (m.index > took.index && /[,(—:]\s*$/.test(intro));
-    if (!explicit || !nearby(m)) continue;
-    sans.push(norm(m[0]).replace(/\s/g, ''));
+    // The introducer belongs to the SAN. A colon directly before the
+    // move introduces it, but a colon before another clause separates it.
+    const explicit = /\b(?:with|using|by playing)\s+(?:(my|your|the)\s+)?(?:move\s+)?$/i.exec(intro)
+      || (m.index > took.index && /[,(—:]\s*$/.exec(intro));
+    if (!explicit || !nearby(m, explicit.index)) continue;
+    sans.push({ san: norm(m[0]).replace(/\s/g, ''), owner: explicit[1] });
     include(m);
   }
   for (const m of past.matchAll(new RegExp('\\b(on|at|by)\\s+move\\s+(' + NW + ')\\b', 'gi'))) {
@@ -885,7 +889,8 @@ function captureQualifiers(past, took) {
   }
   return {
     span: [start, end], token: past.slice(start, end), explicit: sans.length + numbers.length > 0,
-    matches: (move) => sans.every((san) => san === norm(move.san) || san === norm(move.label))
+    matches: (move) => sans.every(({ san, owner }) => owns(owner, humanTook)
+      && (san === norm(move.san) || san === norm(move.label)))
       && numbers.every(({ n, by }) => by ? parseInt(move.label, 10) <= n : parseInt(move.label, 10) === n),
   };
 }
@@ -901,7 +906,7 @@ function outcomeChecks(text, toks, facts) {
   const contrast = /\bit was ([a-h][1-8]),\s*(?:tonight|today|this game) ([a-h][1-8])\b/i.exec(text);
   if (!escape && !took && !contrast) return [];
   const humanTook = !!took && /^you/i.test(took[1]);
-  const refs = took && captureQualifiers(past, took);
+  const refs = took && captureQualifiers(past, took, humanTook);
   const anchor = toks.find((t) => (!refs || t.start < refs.span[0] || t.start >= refs.span[1])
     && games.some((g) => g.moves.get(t.key)?.human === !humanTook));
   const taker = /\bwith (my|your|a|the) (knight|rook|bishop|queen|pawn|king)\b/i.exec(past);
@@ -915,7 +920,6 @@ function outcomeChecks(text, toks, facts) {
   const delayed = /\b(?:finally|later|eventually|next turn|next move|then took)\b/i.test(past);
   const delay = new RegExp('\\b(' + NW + '|a) (?:moves?|turns?) later\\b', 'i').exec(past);
   const distance = delay && (/^a$/i.test(delay[1]) ? 1 : numOf(delay[1]));
-  const owns = (word, human) => !/^(my|your)$/i.test(word) || /^your$/i.test(word) === human;
   const owners = owns(who?.[1], !humanTook) && owns(taker?.[1], humanTook) && !/\byou (?:let|spared)\b/i.test(past);
   const actorPiece = took?.[1].split(' ')[1]?.toLowerCase();
   const matchesCapture = (move) => (!refs || refs.matches(move))
