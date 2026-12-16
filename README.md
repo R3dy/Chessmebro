@@ -25,7 +25,7 @@ Open http://localhost:3000. Go to **Settings** (top right), choose a provider, t
 | OpenRouter | blank = `https://openrouter.ai/api/v1` | **Sign in with OpenRouter** button, settings page, or `OPENROUTER_API_KEY` env |
 | Local Claude Code CLI (dev) | none — runs `claude -p` with your existing login | none |
 
-The default model is `claude-opus-5-5` at effort `low`. Spoken lines (reactions, intro, Q&A, game over) use the "fast model": by default `claude-sonnet-5-5` when the main model is Opus 5.5 (OpenRouter: `anthropic/claude-sonnet-5.5`), otherwise the main model. Set it explicitly on the settings page or with `OUTPLAYED_FAST_MODEL`.
+The default model is `claude-opus-5-5` at effort `low`. Spoken lines (reactions, intro, Q&A, resign, game over) use the "fast model", which is the main model unless you set another on the settings page or with `OUTPLAYED_FAST_MODEL`. (A Sonnet 5.5 default was tried and reverted: its short reactions were blander and it stated more false board relations, issue #25.)
 
 Keys stay on the server. They are saved to `data/settings.json` with file mode 0600, and the browser only ever learns whether a key is set and its last 4 characters. `data/` is gitignored.
 
@@ -144,10 +144,10 @@ After `vercel link`, `npx vercel build` produces the exact deployment output.
    - the prediction match
    - your profile
 
-   It follows a 12-step method (what changed; was it expected; their idea; is it sound; opportunities; objectives continue / achieved / adjusted / abandoned; key characteristics; weigh candidates; choose; predict replies; lesson). It may only choose a candidate marked playable. Which candidates are playable depends on the playing strength picked for the game (see below). Forced mates are always played.
+   It follows a 12-step method (what changed; was it expected; their idea; is it sound; opportunities; objectives continue / achieved / adjusted / abandoned; key characteristics; weigh candidates; choose; predict replies; lesson). Only the conclusions are written: the move, a short rationale, objectives, predictions, commentary and the lesson. It may only choose a candidate marked playable. Which candidates are playable depends on the playing strength picked for the game (see below). Forced mates are always played.
 4. **Streamed commitment.**
    - The move is played as soon as `chosen_move` appears in the streamed JSON.
-   - Objectives and predictions are saved as soon as the stream reaches the lesson field, before the board unlocks for you, so a prediction can never be rewritten after the fact.
+   - Objectives and predictions are saved as soon as the stream reaches the commentary field, before the board unlocks for you, so a prediction can never be rewritten after the fact.
    - Commentary then streams sentence by sentence.
 5. **Fact-check.** Every sentence that names a move must name one that is either:
    - legal in a relevant position
@@ -155,7 +155,8 @@ After `vercel link`, `npx vercel build` produces the exact deployment output.
    - in this game's history (numbered references need the right move number and colour)
    - or in the recorded evidence from an earlier game
 
-   Anything else is withheld, never spoken, and shown in the inspector. The LLM is told the material balance, threats and tactics from the detectors rather than computing them.
+   Anything else is withheld, never spoken, and shown in the inspector.
+   The checker is the backstop. The main guard is at the source: every speaking call (reaction, commentary, intro, resign, game over, Q&A) gets a FACTS block computed from the board (`server/chess/facts.js`): who is in check, material, whether each side has castled in this game and its castling rights, every pawn by square with doubled, isolated and passed pawns, every piece with its complete attacker and defender lists, pieces en prise, pins, and the checks available. Voss is told to state only board facts found there or in a verified line.
 6. **Ponder.** While you think, the engine analyses your likely replies, so the next grade is fast. Ponder is not available on stateless deployments.
 
 A per-game lock serialises your moves, AI turns, resume and resign.
@@ -180,22 +181,22 @@ Later games use the profile: the intro, reactions and deliberation all receive i
 
 ## Measured latency and cost (live inference)
 
-Two 30-move games (Grandmaster and Club) through the local CLI provider, `claude-opus-5-5` at effort `low`, engine 1400 ms, measured with `playtest/perf.mjs` and summarised with `playtest/perf-report.mjs`. The CLI adds process start-up, which the app hides by starting the process during the engine search.
+Two 30-move games (Grandmaster and Club, trash talk 2) through the local CLI provider, `claude-opus-5-5` at effort `low` for everything (spoken lines included), engine 1400 ms, measured with `playtest/perf.mjs` and summarised with `playtest/perf-report.mjs`. The CLI adds process start-up, which the app hides by starting the process during the engine search.
 
 | Stage, from your move | p50 | p90 |
 |---|---|---|
 | Engine verdict on your move | ~0.6 s | |
 | Candidates ready (engine search) | 1.4 s | 1.4 s |
-| **Voss's move on the board** | **1.6 s** | **4.3 s** |
-| His threat on the card | 2.1 s | 4.8 s |
-| First reaction words | 2.8 s | 4.8 s |
-| Plan recorded, board unlocked (premoves allowed before this) | 6.7 s | 7.9 s |
+| **Voss's move on the board** | **1.6 s** | **3.7 s** |
+| His threat on the card (~0.5 s after his move) | 2.1 s | 4.2 s |
+| First reaction words | 2.7 s | 3.5 s |
+| Plan recorded, board unlocked (premoves allowed before this) | 5.7 s | 7.3 s |
 
-About $1.19 per 30-move game at list price (~$0.040 per Voss move, ~316k tokens), 88% of it in the deliberation.
+About $1.17 per 30-move game at list price (~$0.039 per Voss move, ~316k tokens): deliberation $0.89, spoken reactions $0.20, review $0.05, intro and game over $0.03. The deliberation writes about 430 output tokens a turn (the move, a short rationale, objectives, predictions, commentary, lesson); most of its cost is now the per-turn message, which the CLI writes to the prompt cache.
 
 Why it is fast:
 - When the strength level leaves exactly one playable candidate (about half of all turns), the engine has decided the move: it goes on the board before the LLM call, and the LLM writes the plan and commentary around it.
-- Otherwise the decision record streams `chosen_move` first, then the plan (objectives and predictions, saved before you can reply and never rewritten), then the commentary, and last the explanation shown in the inspector.
+- Otherwise the decision record streams `chosen_move` first, then the plan (objectives and predictions, saved before you can reply and never rewritten), then the commentary and the lesson. Nothing is written after the commentary that the player never sees.
 - CLI provider: JSON comes back as plain text in one model turn (the CLI's `--json-schema` mode needs a second turn), cache writes use the 5-minute TTL, and both processes start while the engine searches.
 
 ## Development

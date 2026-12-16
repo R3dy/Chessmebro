@@ -3,7 +3,8 @@
 //
 //   OUTPLAYED_DATA_DIR=/tmp/perf-a OUTPLAYED_PROVIDER=claude-cli node playtest/perf.mjs --out /tmp/perf-a/run.json
 //
-// Options: --moves N (human moves, default 30), --strength gm|club|master|engine, --trash 0-3, --seed N.
+// Options: --moves N (human moves, default 30), --strength gm|club|master|engine, --trash 0-3, --seed N,
+// --ask N (ask Voss a question after every Nth move; off by default).
 // Summarise one or more runs with playtest/perf-report.mjs.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,6 +16,8 @@ const MOVES = Number(arg('moves', 30));
 const STRENGTH = arg('strength', 'gm');
 const TRASH = Number(arg('trash', 2));
 let seed = Number(arg('seed', 7));
+const ASK = Number(arg('ask', 0));
+const QUESTIONS = ['Why did you play that?', 'Is my king safe right now?', 'Which of my pieces is loose?', 'What are you planning next?'];
 const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
 
 process.env.OUTPLAYED_LLM_LOG ||= OUT.replace(/\.json$/, '') + '.llm.jsonl';
@@ -64,6 +67,10 @@ for (let i = 0; i < MOVES && g.rec.status === 'active'; i++) {
   console.log(`${String(i + 1).padStart(2)} ${mv.san.padEnd(6)} ${String(turn.ai).padEnd(6)} move ${lat.aiMoveMs ?? '-'} ms (${lat.moveRevealedBy || '-'}), plan ${lat.intentMs ?? '-'} ms, playable ${turn.playable}${turn.issues.length ? ` issues: ${turn.issues.join(' / ')}` : ''}`);
   for (const s of turn.speech || []) console.log(`     ${s.kind}: ${s.text}`);
   cur = null;
+  if (ASK && (i + 1) % ASK === 0 && g.rec.status === 'active') {
+    const q = QUESTIONS[((i + 1) / ASK - 1) % QUESTIONS.length];
+    await g.ask(q, (e) => { if (e.type === 'speech_end') console.log(`     Q: ${q}\n     answer: ${e.text}`); });
+  }
 }
 if (g.rec.status === 'active') await g.resign(() => {});
 const calls = fs.existsSync(process.env.OUTPLAYED_LLM_LOG) ? fs.readFileSync(process.env.OUTPLAYED_LLM_LOG, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];

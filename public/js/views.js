@@ -64,11 +64,13 @@ function decisionTab(d, S) {
       rings.length ? ['yellow', 'squares in his rationale'] : null, prev ? ['violet', `your last move ${prev.san}`] : null],
     caption: `<p><b>Why ${esc(d.san)}?</b> ${esc(d.rationale)}</p>`,
   });
+  // Records written before issue #25's cost pass carry the LLM's assessment, key characteristics and candidate notes.
+  const llmNotes = d.candidates.some((c) => c.llm);
   const cands = d.candidates.map((c) => `<tr class="${c.san === d.san ? 'chosen' : ''}" ${arrow(d.fenBefore, c.san, c.san === d.san ? 'green' : 'paleBlue')}>
     <td><b>${esc(c.san)}</b>${c.san === d.engineBest ? ' <span class="pill info">engine #1</span>' : ''}${c.san === d.san ? ' <span class="pill ok">played</span>' : ''}</td>
     <td class="mono">${pawns(c.cp, c.mate)}</td>
     <td>${c.playable ? pill('playable', 'ok') : pill(c.why || 'rejected', 'bad')}</td>
-    <td>${c.llm ? `${esc(c.llm.strategic)}<br><span class="note">${esc(c.llm.tactical)}</span>` : '<span class="note">not discussed</span>'}</td>
+    ${llmNotes ? `<td>${c.llm ? `${esc(c.llm.strategic)}<br><span class="note">${esc(c.llm.tactical)}</span>` : '<span class="note">not discussed</span>'}</td>` : ''}
     <td class="mono">${esc(c.line)}${c.notes?.length ? `<div class="note">${c.notes.map(esc).join('; ')}</div>` : ''}</td></tr>`).join('');
   return `
   <h4>The move</h4>
@@ -82,15 +84,15 @@ function decisionTab(d, S) {
     d.error ? ['LLM error', `<span class="pill bad">${esc(d.error)}</span>`] : null,
   ])}
   ${moveBoard}
-  <h4>Assessment (method steps 1–6)</h4>
-  ${a ? kv([
+  ${a ? `<h4>Assessment (method steps 1–6)</h4>
+  ${kv([
     ['What changed', esc(a.what_changed)], ['Expected?', esc(a.expected)], ['Their idea', esc(a.their_idea)],
     ['Idea sound?', `${pill(a.idea_sound)} ${esc(a.soundness_reason)}`], ['Opportunities / weaknesses', esc(a.opportunities_and_weaknesses)],
     ['Plan impact', `${pill(a.plan_impact)} ${esc(a.plan_impact_reason)}`],
-  ]) : '<p class="note">No LLM assessment (engine fallback).</p>'}
-  <h4>Key characteristics (step 7)</h4>${ul((d.keyCharacteristics || []).map(esc))}
+  ])}` : ''}
+  ${d.keyCharacteristics?.length ? `<h4>Key characteristics (step 7)</h4>${ul(d.keyCharacteristics.map(esc))}` : ''}
   <h4>Candidates (steps 8–10)</h4>
-  <table class="cands"><tr><th>Move</th><th>Eval</th><th>Status</th><th>LLM: strategic / tactical</th><th>Verified line</th></tr>${cands}</table>
+  <table class="cands"><tr><th>Move</th><th>Eval</th><th>Status</th>${llmNotes ? '<th>LLM: strategic / tactical</th>' : ''}<th>Verified line</th></tr>${cands}</table>
   ${d.llmCandidatesOutsideList?.length ? `<p class="note">LLM also mentioned (not engine-verified, ignored): ${d.llmCandidatesOutsideList.map(esc).join(', ')}</p>` : ''}
   <h4>Teaching opportunity (step 12)</h4>
   ${d.lesson?.teach ? kv([['Concept', esc(d.lesson.concept)], ['Category', pill(d.lesson.category)], ['Takeaway', esc(d.lesson.takeaway)]]) : '<p class="note">No lesson this move (most moves do not deserve one).</p>'}

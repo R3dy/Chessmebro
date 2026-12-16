@@ -4,9 +4,10 @@ import crypto from 'node:crypto';
 import { engines, scoreCp, winChances } from './engine.js';
 import * as B from './chess/board.js';
 import { computeFeatures, summarizeFeatures } from './chess/features.js';
+import { factsBlock } from './chess/facts.js';
 import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens } from './chess/motifs.js';
 import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
-import { llmJson, llmStream, llmPrepare } from './llm/index.js';
+import { llmJson, llmStream, llmPrepare, closeBeforeTopKeys } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
 import { buildProfile, profileSummaryText, tendencyMatches } from './profile.js';
 import { saveGame, loadGame } from './store.js';
@@ -88,6 +89,8 @@ export class Game {
   get fen() { return this.chess.fen(); }
   get turnIsHuman() { return this.chess.turn() === this.rec.humanColor; }
   save() { saveGame(this.rec); }
+  // The FACTS block for the current position (issue #25): the only board facts Voss may state.
+  facts(opts = {}) { return factsBlock(this.fen, { moves: this.rec.moves, custom: this.rec.customStart, ...opts }); }
 
   publicState() {
     const r = this.rec;
@@ -162,14 +165,16 @@ export class Game {
   async start(emit) {
     const profile = buildProfile();
     const prev = profile.games.filter((g) => g.gameId !== this.rec.id);
+    const history = profileSummaryText(profile, this.rec.id);
     const prompt = [
       `You play ${P.C[this.rec.aiColor]}; your opponent plays ${P.C[this.rec.humanColor]}.${this.rec.customStart ? ` The game starts from a custom position (FEN ${this.rec.startFen}).` : ''}`,
       P.trashLine(this.rec.trash),
       `This is game number ${prev.length + 1} you have recorded against this player.`,
+      this.rec.customStart ? `## FACTS (computed from the board)\n${this.facts()}` : null,
       '## PLAYER HISTORY (recorded evidence)',
-      profileSummaryText(profile, this.rec.id),
-    ].join('\n');
-    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(prompt), voss: this.rec.aiColor } });
+      history,
+    ].filter(Boolean).join('\n');
+    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(history), voss: this.rec.aiColor } });
     if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit, { reactionP: intro }));
     else this.startPonder();
     await intro;
@@ -398,6 +403,8 @@ export class Game {
       `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}.`,
       '## VERIFIED FACTS ABOUT THEIR MOVE',
       P.humanMoveBlock(a),
+      '## FACTS (computed from the board after their move)',
+      this.facts(),
       '## YOUR PREDICTION RECORD',
       P.predictionText([...r.decisions].reverse().find((d) => d.ply === a.ply - 1)?.intent, a.prediction),
       '## RECORDED TENDENCIES (previous games / earlier this game)',
@@ -420,7 +427,9 @@ ${prior}`;
   }
 
   buildCandidates(fen, lines) {
-    const out = lines.filter((l) => l.pv?.length).map((l) => {
+    // The engine can report the same first move twice (two multipv lines); keep the first, higher-ranked one.
+    const firsts = new Set();
+    const out = lines.filter((l) => l.pv?.length && !firsts.has(l.pv[0]) && firsts.add(l.pv[0])).map((l) => {
       const sans = uciLineToSan(fen, l.pv, 10);
       const san = sans[0];
       const desc = describeLine(fen, sans, 8);
@@ -431,6 +440,9 @@ ${prior}`;
     });
     // Games saved before strength levels existed keep the original full-strength behaviour.
     applyStrength(out, this.rec.strength || 'engine');
+    // What each playable move changes on the board, so the commentary can speak about the position after it.
+    const fb = computeFeatures(fen);
+    for (const c of out) if (c.playable) { const x = new Chess(fen); x.move(c.san); c.after = diffFeatures(fb, computeFeatures(x.fen()), this.rec.aiColor); }
     return out;
   }
 
@@ -457,6 +469,7 @@ ${prior}`;
 
     const tp = Date.now();
     const feats = computeFeatures(fen);
+    const facts = this.facts({ strategic: true });
     const profile = buildProfile();
     const lastIntent = prevAi?.intent || null;
     const sig = humanAnalysis?.significance || { level: r.moves.length === 0 ? 'brief' : 'normal', why: ['your move'] };
@@ -477,8 +490,8 @@ ${prior}`;
       P.predictionText(lastIntent, humanAnalysis?.prediction),
       '## YOUR OBJECTIVES (your own records; ids are stable)',
       P.objectivesText(r),
-      '## POSITION FACTS (computed from the board)',
-      summarizeFeatures(feats).map((l) => `- ${l}`).join('\n'),
+      '## FACTS (computed from the board, before your move)',
+      facts,
       `## CANDIDATE MOVES (engine-verified, depth ${main.depth}; eval from YOUR side)`,
       strength.engine ? null : `You are playing at "${strength.name}" strength: these are the moves you saw at the board this turn. A stronger move may exist that you did not spot, so never call your move the best move, the engine move or the only move.`,
       P.candidatesText(seen),
@@ -539,7 +552,7 @@ ${prior}`;
           llm: dd?.candidates?.find((x) => norm(x.move) === norm(c.san)) || null })),
         llmCandidatesOutsideList: (dd?.candidates || []).filter((x) => !cands.some((c) => norm(c.san) === norm(x.move))).map((x) => x.move),
         assessment: dd?.assessment || null, keyCharacteristics: dd?.key_characteristics || [], rationale: dd?.rationale || '(engine fallback)',
-        lesson: null, commentary: '', intent, issues, verification: [], featureSummary: summarizeFeatures(feats),
+        lesson: null, commentary: '', intent, issues, verification: [], featureSummary: facts.split('\n').map((l) => l.replace(/^- /, '')),
         llmMeta: null, error: null, complete: false,
         ...(read?.threat ? { threat: read.threat } : {}),
       };
@@ -599,7 +612,10 @@ ${prior}`;
         const k = recordCut(acc);
         if (k < 0) return;
         let dd = null;
-        try { dd = JSON.parse(acc.slice(0, k).replace(/,\s*$/, '') + '}'); } catch { return; }
+        try { dd = JSON.parse(acc.slice(0, k).replace(/,\s*$/, '') + '}'); } catch {
+          // "predictions" left unclosed before "commentary": close it (see closeBeforeTopKeys)
+          try { dd = JSON.parse(closeBeforeTopKeys(`${acc.slice(0, k)}${acc.slice(k).match(/^"\w+"/)[0]}:null}`)); } catch { return; }
+        }
         if (!validRecordPrefix(dd)) return; // e.g. a malformed first attempt: wait for the final record
         recordDecision(dd, early);
       }
@@ -764,7 +780,7 @@ ${prior}`;
     for (const o of list) {
       const ex = r.objectives.find((x) => x.id === o.id);
       if (!ex || o.status === 'new') {
-        if (o.status === 'abandoned' || o.status === 'achieved') continue;
+        if (o.status === 'abandoned' || o.status === 'achieved' || !o.text?.trim()) continue;
         if (r.objectives.filter((x) => x.status === 'active').length >= 3) continue;
         r.objectiveCounter += 1;
         r.objectives.push({ id: `O${r.objectiveCounter}`, text: o.text, createdPly: m.ply, createdLabel: m.label, status: 'active',
@@ -786,7 +802,7 @@ ${prior}`;
     emit({ type: 'game_over', result: r.result, termination: r.termination, winner: r.humanColor });
     const good = r.humanMoves.filter((h) => ['great', 'brilliant', 'best'].includes(h.classification) && h.tags.some((t) => t.polarity > 0)).slice(-3);
     await this.speak({ kind: 'resign', system: SYSTEM.resign, ply: r.moves.length, emit,
-      prompt: `${P.trashLine(r.trash)}\nMoves: ${P.movesText(r)}\nTheir best moments (records): ${good.map((h) => `${h.label} (${h.tags.map((t) => t.detail).join('; ')})`).join(' | ') || 'they outplayed you steadily'}`,
+      prompt: `${P.trashLine(r.trash)}\nMoves: ${P.movesText(r)}\nTheir best moments (records): ${good.map((h) => `${h.label} (${h.tags.map((t) => t.detail).join('; ')})`).join(' | ') || 'they outplayed you steadily'}\n## FACTS (computed from the board)\n${this.facts()}`,
       verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor } });
     await this.review(emit);
     return null;
@@ -830,7 +846,7 @@ ${prior}`;
     this.save();
     emit({ type: 'game_over', result: r.result, termination: r.termination, winner: r.result === '1/2-1/2' ? null : humanWon ? r.humanColor : r.aiColor });
     await this.speak({ kind: 'gameover', system: SYSTEM.gameover, ply: r.moves.length, emit,
-      prompt: `${P.trashLine(r.trash)}\nYou played ${P.C[r.aiColor]}. Result: ${r.result} by ${r.termination}${resigned ? ' (your opponent resigned)' : ''}. ${humanWon ? 'You LOST.' : r.result === '1/2-1/2' ? 'Draw.' : 'You WON.'}\nMoves: ${P.movesText(r)}\nFinal position facts:\n${summarizeFeatures(computeFeatures(this.fen)).join('\n')}`,
+      prompt: `${P.trashLine(r.trash)}\nYou played ${P.C[r.aiColor]}. Result: ${r.result} by ${r.termination}${resigned ? ' (your opponent resigned)' : ''}. ${humanWon ? 'You LOST.' : r.result === '1/2-1/2' ? 'Draw.' : 'You WON.'}\nMoves: ${P.movesText(r)}\n## FACTS (computed from the final position)\n${this.facts()}`,
       verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor } });
     await this.review(emit);
   }
@@ -909,11 +925,10 @@ ${prior}`;
           compare: pos.played ? `your actual move ${pos.played.san} was evaluated ${P.pawns(pos.played.evalCp)} for you` : null });
       }
     }
-    const feats = computeFeatures(this.fen);
     const prompt = [
       `You play ${P.C[r.aiColor]}. ${P.trashLine(r.trash)}`,
       `Moves so far: ${P.movesText(r)}. ${r.status === 'over' ? `Game over: ${r.result} (${r.termination}).` : `${this.turnIsHuman ? 'Your opponent' : 'You'} to move.`}`,
-      '## CURRENT POSITION FACTS', summarizeFeatures(feats).map((l) => `- ${l}`).join('\n'),
+      '## FACTS (computed from the current position)', this.facts({ strategic: true }),
       '## YOUR MOST RECENT DECISION RECORD',
       lastDec ? [
         `You played ${lastDec.label} (engine eval for you ${P.pawns(lastDec.evalCp)}; engine top choice ${lastDec.engineBest}).`,

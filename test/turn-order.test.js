@@ -29,10 +29,9 @@ function recorder() {
 }
 const firstPlayable = (prompt) => prompt.match(/^\d+\. (\S+) \| eval [^|]+\| PLAYABLE/m)[1];
 
-test('schema order: the move, then the plan, then speech, then the explanation', () => {
+test('schema order: the move, then the plan, then speech and the lesson; no after-the-fact explanation fields', () => {
   const keys = Object.keys(DELIBERATION_SCHEMA.properties);
-  assert.deepEqual(keys.slice(0, 4), ['chosen_move', 'rationale', 'objectives', 'predictions']);
-  for (const k of ['commentary', 'lesson', 'assessment', 'key_characteristics', 'candidates']) assert.ok(keys.indexOf(k) > keys.indexOf('predictions'), k);
+  assert.deepEqual(keys, ['chosen_move', 'rationale', 'objectives', 'predictions', 'commentary', 'lesson']);
 });
 
 test('recordCut finds the end of the plan only once predictions are complete', () => {
@@ -155,4 +154,35 @@ test('a record that breaks after its plan streamed keeps the move, the plan and 
   assert.ok(events.some((e) => e.type === 'speech_part' && e.kind === 'move'));
   assert.ok(d.issues.some((x) => /broke after its plan was saved/.test(x)), d.issues.join(' / '));
   assert.equal(d.llmMeta.outputTokens, 400, 'the call is still accounted for');
+});
+
+test('a record that leaves "predictions" unclosed before "commentary" still parses, streamed and final', async () => {
+  const { closeBeforeTopKeys } = await import('../server/llm/index.js');
+  const broken = '{"chosen_move":"Nxc2","rationale":"wins the queen","objectives":[],"predictions":{"likely":[{"move":"Rxd7","why":"x"}],"hope":[],"worry":[],"developing":[],"invalidated_if":["a"],"commentary":"Thanks, \\"queen\\".","lesson":{"teach":false,"category":"none","concept":"","takeaway":""}}';
+  assert.throws(() => JSON.parse(broken));
+  const d = JSON.parse(closeBeforeTopKeys(broken));
+  assert.equal(d.commentary, 'Thanks, "queen".');
+  assert.deepEqual(d.predictions.invalidated_if, ['a']);
+  assert.equal(d.lesson.teach, false);
+  const ok = '{"a":{"b":[1,{"c":"commentary"}]},"commentary":"x"}';
+  assert.equal(closeBeforeTopKeys(ok), ok, 'well-formed text is left alone');
+});
+
+test('the plan is saved from the stream even when "predictions" is left unclosed', { timeout: 60_000 }, async () => {
+  deps.llmJson = async (role, { prompt }, { onPartial }) => {
+    const move = firstPlayable(prompt);
+    const text = `{"chosen_move":"${move}","rationale":"centre","objectives":[{"id":"new","text":"hold the centre","status":"new","note":"","served_by_this_move":true}],`
+      + '"predictions":{"likely":[{"move":"e5","why":"symmetry"}],"hope":[],"worry":[],"developing":[],"invalidated_if":["x"],'
+      + '"commentary":"Fine.","lesson":{"teach":false,"category":"none","concept":"","takeaway":""}}';
+    for (let i = 20; i <= text.length; i += 20) onPartial?.(text.slice(0, i));
+    onPartial?.(text);
+    throw Object.assign(new Error('Model JSON broke'), { meta: { provider: 'scripted' } });
+  };
+  const g = Game.create({ humanColor: 'b', strength: 'engine' });
+  const { emit } = recorder();
+  const res = await g.aiTurn(emit);
+  assert.equal(res.lat.recordedBy, 'stream');
+  const d = g.rec.decisions[0];
+  assert.deepEqual(d.intent.predictions.likely.map((x) => x.move), ['e5']);
+  assert.equal(g.rec.objectives[0].text, 'hold the centre');
 });
