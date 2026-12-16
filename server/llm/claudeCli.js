@@ -1,6 +1,15 @@
 // Local development provider: runs the logged-in Claude Code CLI headlessly (`claude -p`).
 // Useful where Claude Code is authenticated but no API key is available. Tools are disabled
 // and the app's own system prompt replaces Claude Code's.
+//
+// Speed and cost (measured, see playtest/perf.mjs):
+// - JSON is asked for in the system prompt and streamed as plain text in ONE model turn. The CLI's own
+//   --json-schema mode returns the record through a tool call and then needs a second turn, which re-sends and
+//   cache-writes the whole first turn and adds a round trip (and its schema retries could take 20 s).
+// - Cache writes use the 5-minute TTL (CLAUDE_CODE_PROMPT_CACHE_TTL), not the CLI's default 1 hour: every
+//   prompt here is new per turn, so a 1-hour write (2x input price) is never read back.
+// - prepare() starts the process before the prompt is ready (during the engine search); the CLI's start-up
+//   (0.5-3 s) then overlaps the search, and the request goes out the moment the prompt is written.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -16,62 +25,102 @@ function systemFile(system) {
   return f;
 }
 
-export async function complete(cfg, req, { onText, signal } = {}) {
-  const t0 = Date.now();
-  let ttft = null;
+// The schema goes into the (cached) system prompt; the model writes the properties in schema order, which the
+// game relies on to act on the move and the plan while the rest is still streaming.
+export function jsonSystem(system, schema) {
+  return `${system}
+
+OUTPUT FORMAT: reply with exactly one JSON object and nothing else (no prose, no code fences). It must validate against this JSON Schema, with the properties written in the order the schema lists them:
+${JSON.stringify(schema)}`;
+}
+
+function argsFor(cfg, req) {
+  const system = req.schema ? jsonSystem(req.system, req.schema) : req.system;
   const args = ['-p', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
-    '--system-prompt-file', systemFile(req.system), '--tools', '', '--strict-mcp-config', '--setting-sources', '',
+    '--system-prompt-file', systemFile(system), '--tools', '', '--strict-mcp-config', '--setting-sources', '',
     '--no-session-persistence', '--disable-slash-commands', '--model', cfg.model];
   if (req.effort && req.effort !== 'auto') args.push('--effort', req.effort);
-  if (req.schema) args.push('--json-schema', JSON.stringify(req.schema));
+  return args;
+}
+
+function start(args) {
   const bin = process.env.OUTPLAYED_CLAUDE_BIN || 'claude';
+  const env = { ...process.env, CLAUDE_CODE_PROMPT_CACHE_TTL: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL || '5m' };
+  const p = spawn(bin, args, { cwd: workDir, stdio: ['pipe', 'pipe', 'pipe'], env });
+  const st = { p, bin, lines: [], onLine: null, closed: null, error: null, stderr: '' };
+  let buf = '';
+  p.stdout.on('data', (d) => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      if (st.onLine) st.onLine(line); else st.lines.push(line);
+    }
+  });
+  p.stderr.on('data', (d) => { st.stderr += d; });
+  st.closed = new Promise((resolve) => {
+    p.on('error', (e) => { st.error = e; resolve(-1); });
+    p.on('close', (code) => resolve(code));
+  });
+  return st;
+}
+
+// Start a CLI process for a call whose prompt is not ready yet. Returns a handle for complete(); an unused handle
+// must be released with cancel() (no request is sent until the prompt is written, so nothing is billed).
+export function prepare(cfg, req) {
+  const args = argsFor(cfg, req);
+  const st = start(args);
+  return { key: JSON.stringify(args), st, cancel: () => { if (!st.used) st.p.kill('SIGTERM'); } };
+}
+
+export async function complete(cfg, req, { onText, signal, prepared } = {}) {
+  const args = argsFor(cfg, req);
+  let st;
+  if (prepared && prepared.key === JSON.stringify(args) && !prepared.st.used && prepared.st.p.exitCode == null && !prepared.st.error) {
+    st = prepared.st;
+  } else {
+    prepared?.cancel();
+    st = start(args);
+  }
+  st.used = true;
+  const t0 = Date.now();
+  let ttft = null;
   return new Promise((resolve, reject) => {
-    const p = spawn(bin, args, { cwd: workDir, stdio: ['pipe', 'pipe', 'pipe'] });
-    let buf = '', text = '', result = null, stderr = '';
-    const schemaRetries = [];
-    const onAbort = () => { p.kill('SIGTERM'); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); };
+    let text = '', result = null;
+    const onAbort = () => { st.p.kill('SIGTERM'); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); };
     if (signal) {
       if (signal.aborted) return onAbort();
       signal.addEventListener('abort', onAbort, { once: true });
     }
-    p.stderr.on('data', (d) => { stderr += d; });
-    p.stdout.on('data', (d) => {
-      buf += d;
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i);
-        buf = buf.slice(i + 1);
-        let j;
-        try { j = JSON.parse(line); } catch { continue; }
-        if (j.type === 'stream_event') {
-          const d2 = j.event?.delta;
-          if (d2 && (d2.type === 'text_delta' || d2.type === 'input_json_delta')) {
-            if (ttft == null && (d2.text || d2.partial_json)) ttft = Date.now() - t0;
-            if (d2.type === 'text_delta' && !req.schema) { text += d2.text; onText?.(d2.text); }
-            else if (req.schema && (d2.partial_json || d2.text)) onText?.(d2.partial_json || d2.text); // streamed JSON (for early parsing)
-          }
-        } else if (j.type === 'result') result = j;
-        else if (j.type === 'user') {
-          // a rejected structured output (schema validation) makes the CLI ask the model again
-          const tr = (j.message?.content || []).find((c) => c.type === 'tool_result' && c.is_error);
-          if (tr) schemaRetries.push(String(typeof tr.content === 'string' ? tr.content : JSON.stringify(tr.content)).slice(0, 300));
+    const onLine = (line) => {
+      let j;
+      try { j = JSON.parse(line); } catch { return; }
+      if (j.type === 'stream_event') {
+        const d2 = j.event?.delta;
+        if (d2?.type === 'text_delta' && d2.text) {
+          if (ttft == null) ttft = Date.now() - t0;
+          text += d2.text;
+          onText?.(d2.text);
         }
-      }
-    });
-    p.on('error', (e) => reject(new Error(`Could not start Claude Code CLI (${bin}): ${e.message}`)));
-    p.on('close', (code) => {
+      } else if (j.type === 'result') result = j;
+    };
+    for (const l of st.lines.splice(0)) onLine(l);
+    st.onLine = onLine;
+    st.closed.then((code) => {
       signal?.removeEventListener('abort', onAbort);
       if (signal?.aborted) return;
-      if (!result || result.is_error) return reject(new Error(`Claude CLI failed (${code}): ${(result?.result || stderr || '').slice(0, 300)}`));
-      const out = req.schema ? JSON.stringify(result.structured_output ?? safeParse(result.result)) : (text || result.result || '');
+      if (st.error) return reject(new Error(`Could not start Claude Code CLI (${st.bin}): ${st.error.message}`));
+      if (!result || result.is_error) return reject(new Error(`Claude CLI failed (${code}): ${(result?.result || st.stderr || '').slice(0, 300)}`));
       const u = result.usage || {};
       resolve({
-        text: out,
+        text: text || result.result || '',
         meta: { provider: 'claude-cli', model: answeringModel(result.modelUsage, cfg.model), ttftMs: ttft, totalMs: Date.now() - t0,
-          apiMs: result.duration_api_ms, turns: result.num_turns, schemaRetries: schemaRetries.length ? schemaRetries : undefined, inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens },
+          apiMs: result.duration_api_ms, turns: result.num_turns, inputTokens: u.input_tokens, outputTokens: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens,
+          cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens, timeToRequestMs: result.time_to_request_ms, costUsd: result.total_cost_usd, prewarmed: st === prepared?.st },
       });
     });
-    p.stdin.end(req.prompt);
+    st.p.stdin.end(req.prompt);
   });
 }
 
@@ -86,5 +135,3 @@ export function answeringModel(usage, configured) {
   if (hit) return hit[0];
   return entries.reduce((a, b) => ((b[1]?.outputTokens || 0) > (a[1]?.outputTokens || 0) ? b : a))[0];
 }
-
-function safeParse(s) { try { return JSON.parse(s); } catch { return null; } }

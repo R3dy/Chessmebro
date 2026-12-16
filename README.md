@@ -25,7 +25,7 @@ Open http://localhost:3000. Go to **Settings** (top right), choose a provider, t
 | OpenRouter | blank = `https://openrouter.ai/api/v1` | **Sign in with OpenRouter** button, settings page, or `OPENROUTER_API_KEY` env |
 | Local Claude Code CLI (dev) | none — runs `claude -p` with your existing login | none |
 
-The default model is `claude-opus-5-5` at effort `low`. You can also set a cheaper "fast model" for quick reactions and Q&A; it defaults to the main model.
+The default model is `claude-opus-5-5` at effort `low`. Spoken lines (reactions, intro, Q&A, game over) use the "fast model": by default `claude-sonnet-5-5` when the main model is Opus 5.5 (OpenRouter: `anthropic/claude-sonnet-5.5`), otherwise the main model. Set it explicitly on the settings page or with `OUTPLAYED_FAST_MODEL`.
 
 Keys stay on the server. They are saved to `data/settings.json` with file mode 0600, and the browser only ever learns whether a key is set and its last 4 characters. `data/` is gitignored.
 
@@ -178,19 +178,25 @@ Each game is stored under `data/games/`, or in the browser on a stateless deploy
 
 Later games use the profile: the intro, reactions and deliberation all receive it, and cross-game callbacks ("same as 3...Bh3 in our first game") are checked against the stored record.
 
-## Measured latency (live inference)
+## Measured latency and cost (live inference)
 
-These numbers come from playtests against `claude-opus-5-5` at effort `low` through the local CLI provider, which adds process start-up overhead. A direct API connection should be the same or faster.
+Two 30-move games (Grandmaster and Club) through the local CLI provider, `claude-opus-5-5` at effort `low`, engine 1400 ms, measured with `playtest/perf.mjs` and summarised with `playtest/perf-report.mjs`. The CLI adds process start-up, which the app hides by starting the process during the engine search.
 
-| Stage | Time after your move |
-|---|---|
-| Engine verdict on your move | ~0.6 s |
-| First reaction words (text) | ~1.9 s |
-| Voss's move on the board | 6.1–8.0 s |
-| His threat and what he fears on the card | ~0.5 s after his move |
-| Plan recorded, board unlocked (premoves allowed before this) | 8.5–11.8 s |
+| Stage, from your move | p50 | p90 |
+|---|---|---|
+| Engine verdict on your move | ~0.6 s | |
+| Candidates ready (engine search) | 1.4 s | 1.4 s |
+| **Voss's move on the board** | **1.6 s** | **4.3 s** |
+| His threat on the card | 2.1 s | 4.8 s |
+| First reaction words | 2.8 s | 4.8 s |
+| Plan recorded, board unlocked (premoves allowed before this) | 6.7 s | 7.9 s |
 
-When the CLI's structured output fails schema validation and retries, a deliberation can take 18–22 s. The inspector's latency tab shows these retries.
+About $1.19 per 30-move game at list price (~$0.040 per Voss move, ~316k tokens), 88% of it in the deliberation.
+
+Why it is fast:
+- When the strength level leaves exactly one playable candidate (about half of all turns), the engine has decided the move: it goes on the board before the LLM call, and the LLM writes the plan and commentary around it.
+- Otherwise the decision record streams `chosen_move` first, then the plan (objectives and predictions, saved before you can reply and never rewritten), then the commentary, and last the explanation shown in the inspector.
+- CLI provider: JSON comes back as plain text in one model turn (the CLI's `--json-schema` mode needs a second turn), cache writes use the 5-minute TTL, and both processes start while the engine searches.
 
 ## Development
 

@@ -16,8 +16,9 @@ export function patternLabel(count, games) {
   return 'isolated';
 }
 
-export function buildProfile() {
-  const games = listGames().filter((g) => g.humanMoves?.length);
+// excludeId: leave one game out (the game in progress), for a profile that stays fixed while it is played.
+export function buildProfile(excludeId = null) {
+  const games = listGames().filter((g) => g.humanMoves?.length && g.id !== excludeId);
   const evidence = [];
   const perGame = [];
   const moves = [];
