@@ -9,10 +9,13 @@ import { winChances } from './engine.js';
 
 // gap = drop in Lichess-style winning chances (range -1..1) versus the engine's best move.
 // Near equality 0.01 is roughly 5 centipawns, so 0.05 is about a quarter of a pawn.
+// maxMaterialLoss: the most material (pawn units, at the end of the engine line) a playable move may give up compared
+// with the engine's #1. None of these levels means to hang pieces, so it is below a minor piece for all of them; a
+// level meant to blunder would raise it.
 export const STRENGTHS = [
-  { id: 'club', name: 'Club', desc: 'Strong club player: decent moves with real inaccuracies', temp: 0.25, maxGap: 0.8 },
-  { id: 'master', name: 'Master', desc: 'Master: solid, with the occasional slip', temp: 0.1, maxGap: 0.35 },
-  { id: 'gm', name: 'Grandmaster', desc: 'Human GM: strong, not always the engine move, rare inaccuracies', temp: 0.045, maxGap: 0.18 },
+  { id: 'club', name: 'Club', desc: 'Strong club player: decent moves with real inaccuracies', temp: 0.25, maxGap: 0.8, maxMaterialLoss: 2 },
+  { id: 'master', name: 'Master', desc: 'Master: solid, with the occasional slip', temp: 0.1, maxGap: 0.35, maxMaterialLoss: 2 },
+  { id: 'gm', name: 'Grandmaster', desc: 'Human GM: strong, not always the engine move, rare inaccuracies', temp: 0.045, maxGap: 0.18, maxMaterialLoss: 2 },
   { id: 'engine', name: 'Engine', desc: 'Full engine strength: the top move every time', engine: true },
 ];
 export const DEFAULT_STRENGTH = 'gm';
@@ -20,6 +23,8 @@ export const DEFAULT_STRENGTH = 'gm';
 const SAME_VALUE = 0.012;
 // Engine-mode tolerance (the original rule).
 const ENGINE_GAP = 0.035;
+// A move that gives up material is still allowed when the engine rates it within this much of its #1: a real sacrifice.
+const SAC_CP = 50;
 
 export function strengthOf(id) { return STRENGTHS.find((s) => s.id === id) || STRENGTHS.find((s) => s.id === 'engine'); }
 export function normalizeStrength(id) { return STRENGTHS.some((s) => s.id === id) ? id : DEFAULT_STRENGTH; }
@@ -45,7 +50,13 @@ export function applyStrength(cands, strengthId, rand = Math.random) {
   }
   // Never walk into a forced mate unless every option does.
   const safe = (c) => !(c.mate != null && c.mate < 0) || (best.mate != null && best.mate < 0);
-  const eligible = cands.filter((c) => c === best || (safe(c) && gapOf(c) <= prof.maxGap));
+  // Never give up a piece or more that the best move keeps, unless the engine says it is a sound sacrifice. The gap in
+  // winning chances alone does not catch it: from -0.3 the drop to -6 is inside club's maxGap (Arbiter's g08:
+  // 21...Rd8 left the queen on g6 that 21...Nxg6 took), and in a lost position a queen for a knight is a small gap
+  // (g12: 18...Qxe5, -7.3 against -6.3 for 18...Rxe5).
+  const keepsMaterial = (c) => best.materialSwing == null || c.materialSwing == null
+    || best.materialSwing - c.materialSwing <= (prof.maxMaterialLoss ?? Infinity) || best.cp - c.cp < SAC_CP;
+  const eligible = cands.filter((c) => c === best || (safe(c) && keepsMaterial(c) && gapOf(c) <= prof.maxGap));
   const weights = eligible.map((c) => Math.exp(-Math.max(0, gapOf(c)) / prof.temp));
   let x = rand() * weights.reduce((a, b) => a + b, 0);
   let drawn = eligible[eligible.length - 1];
@@ -54,8 +65,9 @@ export function applyStrength(cands, strengthId, rand = Math.random) {
   for (const c of cands) {
     const g = gapOf(c);
     c.playable = eligible.includes(c) && Math.abs(g - g0) <= SAME_VALUE;
-    c.unseen = !c.playable && g < g0;
-    c.why = c.playable ? '' : c.unseen ? 'missed at the board' : `${((best.cp - c.cp) / 100).toFixed(2)} pawns worse than ${best.san}`;
+    c.unseen = !c.playable && keepsMaterial(c) && g < g0;
+    c.why = c.playable ? '' : c.unseen ? 'missed at the board' : !keepsMaterial(c) ? `gives up material that ${best.san} keeps`
+      : `${((best.cp - c.cp) / 100).toFixed(2)} pawns worse than ${best.san}`;
   }
   return drawn;
 }
