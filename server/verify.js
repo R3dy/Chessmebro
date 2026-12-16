@@ -30,7 +30,7 @@ function capturedBy(m) {
   return p ? p.type : 'p'; // an empty target square on a capture is en passant
 }
 
-// past: move references taken from recorded evidence of earlier games ({ labels, sans } sets).
+// past: moves actually played in earlier games ({ labels, sans } sets, from playedRefs) plus the evidence text.
 // words that make a move of the side not to move a threat that was stopped, not a move to be played now
 const THREAT_CTX = /\b(?:dodg\w*|avoid\w*|stop\w*|prevent\w*|off\s+the\s+table|parr\w*|kill\w*|rul\w+\s+out|took\s+away|shut\w*|block\w*|defus\w*|neutrali\w*|no\s+longer|threat\w*|sidestep\w*|swerv\w*)\b/i;
 export function verifyText(text, { fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
@@ -43,6 +43,7 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
   const inLines = new Set(lines.flat().map(norm));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
+  let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
     if (t.numbered) {
@@ -51,14 +52,18 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
       const inHist = history.some((h) => h.num === num && h.color === color && h.san === san);
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
-      const inPast = !!past?.labels.has(norm(t.raw));
+      const inPast = !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
       const ok = inHist || inLine || inPast;
+      anchor = !inHist && !inLine && inPast ? `${num}${color === 'b' ? '...' : '.'}${san}` : null;
       checked.push({ token: t.raw, ok, via: inHist ? 'history' : inLine ? 'line' : inPast ? 'earlier game record' : null });
       if (!ok) bad.push(t.raw);
       continue;
     }
     if (t.bareSquare) continue; // "the f7 square" is not a move claim
-    const inPast = !!past?.sans.has(san);
+    // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
+    // played within the next two plies of a game that has that move ("8.Nd5 ... take it with cxd5" when 8...a5 was
+    // played and cxd5 only came at move 14 does not verify)
+    const inPast = !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token));
     const isThreat = !legal.has(san) && threat.has(san) && THREAT_CTX.test(text);
@@ -159,16 +164,36 @@ export function takeSentences(text, final = false) {
   return { ready, rest };
 }
 
-// Move references that appear in recorded evidence text (earlier games), usable by verifyText.
-// `text` keeps the evidence itself, so a claim about an earlier game ("last game it was the rook on d1") can be
-// checked against what was recorded, not only its move tokens.
-export function pastRefs(...texts) {
-  const labels = new Set(), sans = new Set();
-  for (const t of texts) for (const tok of extractSanTokens(String(t || ''))) {
-    if (tok.numbered) labels.add(norm(tok.raw));
-    sans.add(norm(tok.token));
+// Moves actually played in earlier games: a move token verifies via an earlier game only if it was played there, with
+// the right number and colour when numbered, never because evidence text mentions it ("best reply Rxd1 wins it" names
+// a move nobody played). Compact records (stateless: the browser sends earlier games without their move list) carry
+// only the human's own moves, so Voss's moves from those games are not verifiable.
+export function playedRefs(games = []) {
+  const labels = new Set(), sans = new Set(), seqs = [];
+  for (const g of games) {
+    const seq = [];
+    for (const mv of g?.moves?.length ? g.moves : (g?.humanMoves || [])) {
+      const san = norm(mv.san);
+      if (!san) continue;
+      sans.add(san);
+      const m = String(mv.label || '').match(/^(\d+)\.(\.\.)?/);
+      if (m) { const l = `${m[1]}${m[2] ? '...' : '.'}${san}`; labels.add(l); seq.push(l); }
+    }
+    seqs.push(seq);
   }
-  return { labels, sans, text: texts.map((t) => String(t || '')).join('\n') };
+  return { labels, sans, games: seqs };
+}
+function followsIn(games = [], anchor, san) {
+  const at = labelPly(anchor);
+  return games.some((seq) => seq.includes(anchor) && seq.some((l) => { const d = labelPly(l) - at; return d >= 1 && d <= 2 && l.replace(/^\d+\.(\.\.)?/, '') === san; }));
+}
+const labelPly = (l) => { const m = l.match(/^(\d+)\.(\.\.)?/); return (Number(m[1]) - 1) * 2 + (m[2] ? 2 : 1); };
+
+// What the verifier knows about earlier games: `played` move sets (playedRefs) for move tokens, and the evidence text,
+// so a claim about an earlier game ("last game it was the rook on d1") can be checked against what was recorded.
+// Text alone never makes a move token pass.
+export function pastRefs(played, ...texts) {
+  return { labels: new Set(played?.labels || []), sans: new Set(played?.sans || []), games: played?.games || [], text: texts.map((t) => String(t || '')).join('\n') };
 }
 
 // ---- Material claims -------------------------------------------------------------------------

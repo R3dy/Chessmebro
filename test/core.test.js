@@ -1,7 +1,8 @@
 // Fast checks of the deterministic chess and verification layer (no engine, no LLM).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyText, takeSentences, pastRefs, splitSentences } from '../server/verify.js';
+import { verifyText, takeSentences, pastRefs, playedRefs, splitSentences } from '../server/verify.js';
+import { outcomeDetail } from '../server/profile.js';
 import { classifyMove, matchPrediction } from '../server/chess/analysis.js';
 import { analyzeMove } from '../server/chess/motifs.js';
 import { computeFeatures } from '../server/chess/features.js';
@@ -22,10 +23,34 @@ test('numbered references must match the game history', () => {
   assert.equal(verifyText('After 1...e5 we are equal.', { history }).ok, true);
 });
 
-test('references to earlier games are accepted only as recorded', () => {
-  const past = pastRefs('game 1 (2026-12-10), 3...Bh3: left the bishop on h3 en prise; best reply gxh3 wins it');
-  assert.equal(verifyText('Same as 3...Bh3 against gxh3 last time.', { past }).ok, true);
+test('references to earlier games are accepted only as played', () => {
+  const game = { moves: [{ label: '3.Nf3', san: 'Nf3', ply: 5 }, { label: '3...Bh3', san: 'Bh3', ply: 6 }, { label: '4.Qd2', san: 'Qd2', ply: 7 }] };
+  // the stored text names gxh3, but nobody played it: mentioning a move is not playing it
+  const past = pastRefs(playedRefs([game]), 'game 1 (2026-12-10), 3...Bh3: left the bishop on h3 en prise; best reply gxh3 wins it');
+  assert.equal(verifyText('Same as 3...Bh3 last time.', { past }).ok, true);
+  assert.equal(verifyText('Same as 3... Bh3 last time.', { past }).ok, true);
   assert.equal(verifyText('Same as 4...Bh3 last time.', { past }).ok, false);
+  assert.equal(verifyText('Same as 3.Bh3 last time.', { past }).ok, false);
+  assert.equal(verifyText('Same as 3...Bh3 against gxh3 last time.', { past }).ok, false);
+  // compact records (stateless) carry only the human's moves
+  const compact = { moves: [], humanMoves: [{ label: '3...Bh3', san: 'Bh3', ply: 6 }] };
+  const p2 = pastRefs(playedRefs([compact]), '');
+  assert.equal(verifyText('Same as 3...Bh3 last time.', { past: p2 }).ok, true);
+  assert.equal(verifyText('Same as Qd2 last time.', { past: p2 }).ok, false);
+});
+
+test('earlier-game evidence never names a move nobody played', () => {
+  const t = { tag: 'hung_piece', detail: '16.Qd1 left the queen on d1 en prise; best reply Rxd1 wins it' };
+  const hm = { ply: 31, label: '16.Qd1', san: 'Qd1' };
+  const full = [{ ply: 31, label: '16.Qd1', san: 'Qd1', uci: 'd2d1' }, { ply: 32, label: '16...Ra8', san: 'Ra8', uci: 'a1a8' }];
+  assert.equal(outcomeDetail(t, hm, full, playedRefs([{ moves: full }])), '16.Qd1 left the queen on d1 en prise; I did not take it (I played 16...Ra8)');
+  // compact record: the reply is unknown, so it is not named
+  const compact = { moves: [], humanMoves: [hm] };
+  const d = outcomeDetail(t, hm, [], playedRefs([compact]));
+  assert.equal(d, '16.Qd1 left the queen on d1 en prise (my reply is not on record)');
+  assert.doesNotMatch(outcomeDetail({ tag: 'missed_tactic', detail: 'Missed Nxe5 (2.3) — played 14.Bd3 instead' }, { ply: 27, label: '14.Bd3', san: 'Bd3' }, [], playedRefs([{ moves: [], humanMoves: [{ ply: 27, label: '14.Bd3', san: 'Bd3' }] }])), /Nxe5/);
+  // the current move (no played set) still names the engine's reply, which the verifier has as a line
+  assert.match(outcomeDetail(t, hm, []), /best reply Rxd1 would win it/);
 });
 
 test('sentence splitting keeps move numbers and whitespace intact', () => {

@@ -444,6 +444,8 @@ function captureChecks(text, voss, history, past, pos) {
         return found.every(Boolean) ? true : found.every((v) => !v) ? false : null;
       }).filter((v) => v !== null);
       if (verdicts.length) ok = verdicts.every(Boolean);
+      // a cited move of an earlier game with no recorded outcome: nothing says the piece was taken
+      else if (labels.length) ok = false;
       else if (!labels.length && /^(queen|rook|bishop|knight|pawn)$/.test(type)) {
         const took = new RegExp(`the ${type} on [a-h][1-8] en prise; I took it`).test(past.text);
         const notTook = new RegExp(`the ${type} on [a-h][1-8] en prise; I did not take it`).test(past.text);

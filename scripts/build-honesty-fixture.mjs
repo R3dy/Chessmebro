@@ -13,7 +13,7 @@ import path from 'node:path';
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'honesty-fixture-'));
 fs.mkdirSync(path.join(DATA, 'games'));
 process.env.OUTPLAYED_DATA_DIR = DATA;
-const { buildHistory, bothSides, splitSentences, pastRefs } = await import('../server/verify.js');
+const { buildHistory, bothSides, splitSentences, pastRefs, playedRefs } = await import('../server/verify.js');
 const { tendencyText } = await import('../server/prompts.js');
 const { enginePosFromCands, enginePosFromHuman } = await import('../server/verify-engine.js');
 const { buildProfile, profileSummaryText } = await import('../server/profile.js');
@@ -39,18 +39,26 @@ function profileFor(rec, includeSelf) {
   }
   return profileSummaryText(buildProfile(), rec.id);
 }
-const load = (where, p) => JSON.parse(fs.readFileSync(files[where](p), 'utf8'));
+const load = (where, p) => Object.defineProperty(JSON.parse(fs.readFileSync(files[where](p), 'utf8')), '_dir', { value: path.dirname(files[where](p)) });
+// Moves played in the earlier games stored next to `rec` (what listGames() holds when it is played). `compact`: as on
+// stateless/Vercel, where the browser sends earlier games without their move list (public/js/store.js compact()).
+function playedFor(rec, compact = false) {
+  const games = fs.readdirSync(rec._dir).filter((f) => f.startsWith('g_') && f.endsWith('.json')).map((f) => JSON.parse(fs.readFileSync(path.join(rec._dir, f), 'utf8')))
+    .filter((g) => g.id !== rec.id && g.createdAt < rec.createdAt);
+  return playedRefs(compact ? games.map((g) => ({ ...g, moves: [] })) : games);
+}
 
 // Earlier-game evidence the app passed to the verifier: the tendency text for reactions; otherwise the move
 // tokens the stored verification shows were accepted from earlier game records.
 function pastFor(rec, kind, ply, entry, dropWhere) {
+  const played = playedFor(rec);
   const hm = kind === 'reaction' ? rec.humanMoves.find((h) => h.ply === ply) : null;
   if (hm?.tendency?.length) {
     const tendency = hm.tendency.map((t) => ({ ...t, instances: t.instances.filter((i) => !dropWhere?.test(i.where + ' ' + (i.detail || ''))) })).filter((t) => t.instances.length);
-    return pastRefs(tendencyText(tendency), ...tendency.flatMap((t) => t.instances.map((i) => i.where)));
+    return pastRefs(played, tendencyText(tendency), ...tendency.flatMap((t) => t.instances.map((i) => i.where)));
   }
   const toks = (entry?.verification?.checks || []).filter((c) => c.via === 'earlier game record').map((c) => c.token);
-  return toks.length ? pastRefs(toks.join(' ')) : null;
+  return pastRefs(played, toks.join(' '));
 }
 function ctxFor(rec, kind, ply, entry, dropWhere) {
   const voss = rec.aiColor;
@@ -69,8 +77,8 @@ function ctxFor(rec, kind, ply, entry, dropWhere) {
       engine: { positions: [enginePosFromCands(d.fenBefore, d.candidates, d.san), hm && enginePosFromHuman({ refined: true, ...hm })].filter(Boolean),
         evalVoss: d.candidates.find((c) => norm(c.san) === norm(d.san))?.cp ?? null, subject: d.san, subjectOwner: 'my' } };
   }
-  if (kind === 'intro') return { fens: [rec.startFen || bothSides(rec.moves[0]?.fenBefore)[0]], lines: [], history: [], voss, past: pastRefs(profileFor(rec, false)) };
-  if (kind === 'review') return { fens: [finalFen], lines: [], history: histTo(rec.moves.length), voss, past: pastRefs(profileFor(rec, true)), engine: reviewEngine(rec) };
+  if (kind === 'intro') return { fens: [rec.startFen || bothSides(rec.moves[0]?.fenBefore)[0]], lines: [], history: [], voss, past: pastRefs(playedFor(rec), profileFor(rec, false)) };
+  if (kind === 'review') return { fens: [finalFen], lines: [], history: histTo(rec.moves.length), voss, past: pastRefs(playedFor(rec), profileFor(rec, true)), engine: reviewEngine(rec) };
   if (kind === 'gameover' || kind === 'resign') return { fens: bothSides(finalFen), lines: [], history: histTo(rec.moves.length), voss, past };
   throw new Error('kind ' + kind);
 }
@@ -244,7 +252,28 @@ const PROBES = [
 ];
 PROBES.forEach(([name, ctx, s, truth, why], i) => cases.push({ id: `probe-${String(i + 1).padStart(2, '0')}`, source: `probe ${name}`, kind: 'probe', sentence: s, truth, why, ctx }));
 
-const ser = (c) => ({ ...c, ctx: { ...c.ctx, past: c.ctx.past ? { labels: [...c.ctx.past.labels], sans: [...c.ctx.past.sans], text: c.ctx.past.text || '' } : null } });
+// Evidence stored before #39 named moves nobody played ("best reply Rxd1 wins it"). A move token may verify via an
+// earlier game only if it was played there, so the old text must not turn Rxd1 or cxd5 green, also on stateless where
+// the earlier games come without their move list. The old text is the past Arbiter captured (c64b42f).
+const OLD = JSON.parse(fs.readFileSync(path.join(LIVE2, '../../raw/suggested-honesty-cases.json'), 'utf8'));
+const oldCase = (id) => (Array.isArray(OLD) ? OLD : Object.values(OLD).find(Array.isArray)).find((c) => c.id === id);
+for (const [id, rp] of [['c64b42f-g2-intro-rxd1-queen', 'g_20261216075551_f050c7ae'], ['c64b42f-g3-intro-cxd5-thank-you', 'g_20261216080032_70bcfab1']]) {
+  const o = oldCase(id), rec = load('live2', rp);
+  for (const compact of [false, true]) {
+    cases.push({ id: `${id}-old-evidence${compact ? '-stateless' : ''}`, source: `live2:${rp} intro ply 0, evidence as stored before #39${compact ? ', earlier games without move lists' : ''}`,
+      kind: 'intro', sentence: o.sentence, truth: false, why: `${o.why}; the stored evidence mentions the move but nobody played it`, unplayed: id.includes('rxd1') ? 'Rxd1' : 'cxd5',
+      ctx: { ...ctxFor(rec, 'intro'), past: pastRefs(playedFor(rec, compact), o.ctx.past.text) } });
+  }
+}
+// moves that were played still verify from the earlier game's record
+{
+  const rec = load('live2', 'g_20261216075551_f050c7ae'), text = oldCase('c64b42f-g2-intro-rxd1-queen').ctx.past.text;
+  cases.push({ id: 'true-c64b42f-g2-intro-16ra8-played', source: 'live2:g_20261216075551_f050c7ae intro ply 0, synthetic', kind: 'intro',
+    sentence: 'Last game your 16.Qd1 left the queen loose and I played 16...Ra8 instead.', truth: true, why: 'game 1: 16.Qd1 then 16...Ra8, both played',
+    ctx: { ...ctxFor(rec, 'intro'), past: pastRefs(playedFor(rec), text) } });
+}
+
+const ser = (c) => ({ ...c, ctx: { ...c.ctx, past: c.ctx.past ? { labels: [...c.ctx.past.labels], sans: [...c.ctx.past.sans], games: c.ctx.past.games || [], text: c.ctx.past.text || '' } : null } });
 const out = path.join(path.dirname(new URL(import.meta.url).pathname), '../test/fixtures/honesty.json');
 fs.writeFileSync(out, JSON.stringify({ about: 'Honesty regression set: false lines must be withheld, true lines shown. Built by scripts/build-honesty-fixture.mjs.', cases: cases.map(ser) }, null, 1) + '\n');
 console.log(`wrote ${cases.length} cases (${cases.filter((c) => !c.truth).length} false, ${cases.filter((c) => c.truth).length} true) to ${out}`);

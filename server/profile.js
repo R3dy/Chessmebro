@@ -2,6 +2,8 @@
 // No invented scores: only counts, rates with sample sizes, and concrete examples.
 import { listGames } from './store.js';
 import { TAG_INFO, CATEGORY_LABEL } from './chess/analysis.js';
+import { SAN_RE } from './chess/motifs.js';
+import { playedRefs } from './verify.js';
 
 const LESSON_TO_EVIDENCE = {
   tactics: ['tactical_oversights'], threat_awareness: ['missed_threats'], calculation: ['calculation'], development: ['development'],
@@ -25,33 +27,57 @@ const staleMateTag = (hm, t) => t.tag === 'allowed_mate' && (hm.isBest || ['best
 // read later as if the capture happened ("16.Qd1 handed me a queen" when Voss played 16...Ra8). Evidence states what
 // Voss actually played next: "left the queen on d1 en prise; I did not take it (I played 16...Ra8)". A move the
 // engine only suggested is not named, so it cannot be quoted back as played.
-export function outcomeDetail(t, hm, moves) {
+// `played` (earlier-game evidence only): the game's played moves ({ labels, sans } sets, as from playedRefs). With it,
+// a reply that is not on record is not named, and any other move the text names but nobody played there (the engine's
+// suggestion, a threat) is dropped, so old stored text ("best reply Rxd1 wins it") cannot reach a prompt.
+export function outcomeDetail(t, hm, moves, played = null) {
+  const out = outcomeText(t, hm, moves, played);
+  return played ? scrubUnplayed(out, played) : out;
+}
+function outcomeText(t, hm, moves, played) {
   const d = String(t.detail || '');
+  const unknown = '(my reply is not on record)';
   const next = (moves || []).find((m) => m.ply === hm.ply + 1);
   const took = (sq) => next && next.uci?.slice(2, 4) === sq;
   let m;
   if (t.tag === 'hung_piece' && (m = /^(.*?) left the (\w+) on ([a-h][1-8]) en prise; best reply (\S+) wins it$/.exec(d))) {
     const [, label, piece, sq, reply] = m;
-    if (!next) return `${label} left the ${piece} on ${sq} en prise (the engine's best reply ${reply} would win it)`;
+    if (!next) return played ? `${label} left the ${piece} on ${sq} en prise ${unknown}` : `${label} left the ${piece} on ${sq} en prise (the engine's best reply ${reply} would win it)`;
     return took(sq) ? `${label} left the ${piece} on ${sq} en prise; I took it with ${next.label}` : `${label} left the ${piece} on ${sq} en prise; I did not take it (I played ${next.label})`;
   }
   if (t.tag === 'dropped_pawn' && (m = /^(.*?) dropped the pawn on ([a-h][1-8]) to (\S+)$/.exec(d))) {
     const [, label, sq, reply] = m;
-    if (!next) return `${label} left the pawn on ${sq} en prise (the engine's best reply ${reply} would win it)`;
+    if (!next) return played ? `${label} left the pawn on ${sq} en prise ${unknown}` : `${label} left the pawn on ${sq} en prise (the engine's best reply ${reply} would win it)`;
     return took(sq) ? `${label} left the pawn on ${sq} en prise; I took it with ${next.label}` : `${label} left the pawn on ${sq} en prise; I did not take it (I played ${next.label})`;
   }
   if (t.tag === 'walked_into_tactic' && (m = /^(.*?) allowed (\S+?),? (?:\(([^)]*)\)|which wins material a few moves later)/.exec(d))) {
     const [, label, reply, motifs] = m;
     const what = motifs ? `a ${motifs.split(', ')[0].replace(/_/g, ' ')}` : 'a tactic that wins material';
-    if (!next) return `${label} allowed ${what} (the engine's best reply ${reply} would start it)`;
+    if (!next) return played ? `${label} allowed ${what} ${unknown}` : `${label} allowed ${what} (the engine's best reply ${reply} would start it)`;
     return next.san.replace(/[+#]/g, '') === reply.replace(/[+#]/g, '') ? `${label} allowed ${what}, and I played it: ${next.label}` : `${label} allowed ${what}; I did not play it (I played ${next.label})`;
   }
   if (t.tag === 'missed_threat' && (m = /^Before (.*?), I was threatening (\S+); it still works afterwards$/.exec(d))) {
     const [, label, threat] = m;
-    if (!next) return d;
+    if (!next) return played ? `Before ${label}, I was threatening a move that still worked afterwards ${unknown}` : d;
     return next.san.replace(/[+#]/g, '') === threat.replace(/[+#]/g, '') ? `${d}, and I played it: ${next.label}` : `Before ${label}, I was threatening a move that still worked afterwards; I did not play it (I played ${next.label})`;
   }
+  if (played && t.tag === 'missed_tactic' && (m = /^Missed \S+ \(([^)]*)\) — played (.*) instead$/.exec(d))) return `Missed a stronger move (${m[1]}) — played ${m[2]} instead`;
+  if (played && t.tag === 'parried_threat' && (m = /^(.*?) dealt with my threat of \S+$/.exec(d))) return `${m[1]} dealt with my threat`;
+  if (played && t.tag === 'allowed_mate' && (m = /^(.*?) allowed a forced mate/.exec(d))) return `${m[1]} allowed a forced mate`;
+  if (played) return d.replace(/ cp worse than \S+?(\)?)$/, " cp worse than the engine's choice$1");
   return d;
+}
+
+// Drop move names from earlier-game text that were not played in that game: numbered ones must match number, colour
+// and move; bare ones must have been played by someone in the game. Squares ("the queen on d1") are kept.
+export function scrubUnplayed(text, played) {
+  return String(text || '').replace(new RegExp(SAN_RE.source, 'g'), (all, tok) => {
+    if (/^[a-h][1-8][+#]?$/.test(tok)) return all;
+    const san = tok.replace(/[+#!?]/g, '');
+    const m = all.match(/^(\d+)\.(\.\.)?/);
+    const ok = m ? played.labels.has(`${m[1]}${m[2] ? '...' : '.'}${san}`) : played.sans.has(san);
+    return ok ? all : 'another move';
+  });
 }
 
 export function buildProfile(excludeId = null) {
@@ -61,12 +87,13 @@ export function buildProfile(excludeId = null) {
   const moves = [];
   games.forEach((g, gi) => {
     const n = gi + 1;
+    const played = playedRefs([g]);
     const date = g.createdAt.slice(0, 10);
     const gs = { gameId: g.id, game: n, date, result: g.result, humanColor: g.humanColor, status: g.status, humanMoves: g.humanMoves.length, negatives: {}, positives: {} };
     const push = (hm, t) => {
       const info = TAG_INFO[t.tag] || {};
       const e = { id: `G${n}-${hm.ply}-${t.tag}`, gameId: g.id, game: n, date, ply: hm.ply, label: hm.label, san: hm.san, best: hm.bestSan,
-        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: hm.tags?.includes(t) ? outcomeDetail(t, hm, g.moves) : t.detail, fen: hm.fenBefore, at: hm.at };
+        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: outcomeDetail(t, hm, g.moves, played), fen: hm.fenBefore, at: hm.at };
       evidence.push(e);
       const bucket = info.polarity > 0 ? gs.positives : gs.negatives;
       bucket[info.category] = (bucket[info.category] || 0) + 1;

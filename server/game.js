@@ -10,10 +10,10 @@ import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures
 import { llmJson, llmStream, llmPrepare, closeBeforeTopKeys } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
 import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from './profile.js';
-import { saveGame, loadGame } from './store.js';
+import { saveGame, loadGame, listGames } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
-import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, bothSides } from './verify.js';
+import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, playedRefs, bothSides } from './verify.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
@@ -29,6 +29,8 @@ const live = new Map();
 const now = () => new Date().toISOString();
 const uid = () => crypto.randomBytes(4).toString('hex');
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
+// moves actually played in the other recorded games (on stateless, the records the browser sent), for the verifier
+const earlierPlayed = (id) => playedRefs(listGames().filter((g) => g.id !== id));
 
 // What Voss fears, from the engine alone: the player's strongest reply in a multipv search of the position.
 export function strongestReply(fen, top) {
@@ -196,7 +198,7 @@ export class Game {
       history,
       'Rules for what you say about earlier games: a piece was won only where the evidence says "I took it"; "en prise" means it could have been taken, and "I did not take it" means it was not. Quote only moves written in the evidence.',
     ].filter(Boolean).join('\n');
-    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(history), voss: this.rec.aiColor } });
+    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(earlierPlayed(this.rec.id), history), voss: this.rec.aiColor } });
     // Voss's first move and its commentary do not wait for the intro either; the intro's line opened first.
     if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit));
     else this.startPonder();
@@ -278,7 +280,7 @@ export class Game {
         : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
-            past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
+            past: pastRefs(earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
       if (over) {
         this.rec.humanMoves.push(a);
@@ -603,7 +605,7 @@ ${prior}`;
     };
 
     // Streamed commentary: each sentence is fact-checked before it is spoken.
-    const past = pastRefs(profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
+    const past = pastRefs(earlierPlayed(r.id), profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
     const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past, voss: r.aiColor,
       engine: { positions: [enginePosFromCands(fenBefore, cands, m?.san), enginePosFromHuman(humanAnalysis)].filter(Boolean),
         evalVoss: m ? cands.find((c) => norm(c.san) === norm(m.san))?.cp ?? null : null, subject: m?.san || null, subjectOwner: 'my' } });
@@ -940,7 +942,7 @@ ${prior}`;
     this.save();
     emit({ type: 'review', review });
     if (review.spoken) {
-      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
+      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
       this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed, unchecked: sc.unchecked } });
       this.save(); // the spoken review is part of the transcript (it was lost after a resignation; Arbiter, c64b42f)
     }
@@ -992,7 +994,7 @@ ${prior}`;
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
-      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
+      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(r.humanMoves.at(-1))].filter(Boolean), evalVoss: null, subject: null } } });
     if (res?.entry) res.entry.engineChecks = checks;
     this.save();
