@@ -157,6 +157,7 @@ function uncastledAt10(g, ply, san = null, label = null, fenBefore = null) {
 
 // The CALLBACKS block for a prompt. Habits seen at least twice (or matched by the move being reacted to), each with
 // every instance, most recent first, the game named the way Voss should name it, and the exact count.
+const bishopsHome = (x) => x.home.filter((p) => p.startsWith('B')).length === 2;
 export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
   if (!facts?.games.length) return 'No earlier games are recorded, so there is nothing from earlier games to cite.';
   const out = [];
@@ -187,10 +188,10 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     }
     // by kind: each a subtotal of the total above, never to be quoted as the total
     if (SUBTYPES[h.tag]) {
-      // A live repeat tag needs the board totals below. Keep the graded subtotal
-      // for other development reactions, clearly scoped to those tags.
+      // The bishops-home board count below can differ from the tag count.
+      // Don't give competing numbers for this move, or a number across gaps.
       const kinds = subtypeCounts(h).filter(([k]) => k !== 'same piece moved again'
-        || (!facts.repeats?.uncertain && !h.liveOne?.subtypes.includes(k)));
+        || (!facts.repeats?.uncertain && !facts.repeats?.instances.some((x) => x.live && bishopsHome(x))));
       if (kinds.some(([k]) => k === 'same piece moved again')) out.push('    Graded development errors only. Use the separate move counts below for board claims.');
       if (kinds.length) {
         out.push(`    By kind (each is a subtotal of the ${over ? 'total' : timesWord(n)} above, not the total; quote it as "the Nth time" only for that kind)${h.live ? ', counting this one' : ''}: ${kinds.map(([k, c]) => `${k}: ${c > COUNT_CAP ? `more than ${COUNT_CAP} times (no number)` : timesWord(c)}`).join('; ')}.`);
@@ -208,7 +209,7 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
   const r = facts.repeats;
   if (r?.instances.length || r?.uncertain) {
     const total = (xs) => r.uncertain || xs.length > COUNT_CAP ? 'give no number' : timesWord(xs.length);
-    out.push(`- Quiet repeat moves through move 12 with at least two minor pieces home, including other tags: ${total(r.instances)}. With both of their bishops home: ${total(r.instances.filter((x) => x.home.filter((p) => p.startsWith('B')).length === 2))}. Use only these move counts for board claims. Give no number with other conditions.`);
+    out.push(`- Quiet repeat moves through move 12 with at least two minor pieces home, including other tags: ${total(r.instances)}. With both of their bishops home: ${total(r.instances.filter(bishopsHome))}. Use only these move counts for board claims. Give no number with other conditions.`);
   }
   const u = facts.uncastled;
   if (u && (u.live || u.instances.length >= 2)) {
