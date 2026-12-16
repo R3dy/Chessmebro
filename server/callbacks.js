@@ -2,7 +2,7 @@
 // callbacks had a wrong detail, e.g. "13.Bc5 last game, 6.Ba6 the game before" with the games swapped, or "twice now"
 // when it was four times). Voss gets a CALLBACKS block that already says which game ("last game", "two games ago",
 // "game 3") and how many times; the verifier (verify-callbacks.js) checks what he says against the same facts.
-import { TAG_INFO } from './chess/analysis.js';
+import { TAG_INFO, retagGame } from './chess/analysis.js';
 import { outcomeDetail } from './profile.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
@@ -28,6 +28,10 @@ export const agoWords = (ago) => (ago === 0 ? 'this game' : ago === 1 ? 'last ga
 //   ply: instances in the current game count up to (not including) this ply; null = the whole game so far.
 //   tags: the tags of the move being reacted to (it counts as the next instance of those habits).
 export function callbackFacts(earlier, current, { ply = null, tags = [], san = null, label = null, tentative = [] } = {}) {
+  // games stored before #72 get the hung-piece tags they are missing (a piece left en prise when taking it was not
+  // the engine's top reply)
+  earlier = earlier.map(retagGame);
+  current = current ? retagGame(current) : current;
   const all = [...earlier.filter((g) => g && g.id !== current?.id), ...(current ? [current] : [])];
   const nums = gameNumbers(all);
   const curNum = current ? nums.get(current.id) ?? (Math.max(0, ...nums.values()) + 1) : null;

@@ -151,6 +151,9 @@ function countClaims(text) {
   for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+of\\s+(?:those|them|these|which|the\\s+\\w+)\\s+(?:were|was|are|have\\s+been)?\\s*(${PIECES})s?\\b`, 'gi'))) push(m, { n: numOf(m[1]), noun: m[2] });
   // "the third time", "the nineteenth time across our ten games"
   for (const m of text.matchAll(new RegExp(`\\b(${OW})\\s+time\\b(?:\\s+(?:across|in|over|from)\\s+(?:(?:our|your|the|these|those)\\s+)?(${NW})\\s+games\\b)?`, 'gi'))) {
+    // "I passed once, and the second time I ate it": a second chance in one episode, told in the past tense, not a
+    // running count (#75)
+    if (!m[2] && /^\s+I\s+(?:just\s+|finally\s+|simply\s+)?[a-z]+\s+(?:it|him|her)\b/i.test(text.slice(m.index + m[0].length))) continue;
     if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]), games: m[2] ? numOf(m[2]) : null, time: true });
   }
   // "the eighth queen of twenty-nine pieces", "a third bishop", "the seventeenth piece you've left hanging", "the fifth knight"
@@ -570,6 +573,14 @@ function claimChecks(text, facts, history, voss) {
 // "last game you put your queen on g4 with 7.Qg4", "last game, where 3.Bg5 handed me a bishop". These read the
 // earlier games' moves from the callback facts instead.
 // The earlier games a clause speaks of: those it names, else every earlier game.
+// The earlier games a clause names ("last game", "two games ago", "game 3"), or null when it names none or the facts
+// do not have it (then nothing on record can say).
+export function namedGames(facts, clause, sentence) {
+  if (!facts?.games?.length) return null;
+  const named = [...String(clause).matchAll(REF_RE)].map((m) => resolveRef(m[0], facts, sentence)).filter((w) => w && !w.current);
+  const games = named.flatMap((w) => w.games);
+  return games.length ? games : null;
+}
 function gamesOf(facts, clause, sentence) {
   const named = [...String(clause).matchAll(REF_RE)].map((m) => resolveRef(m[0], facts, sentence)).filter((w) => w && !w.current);
   return named.length ? named.flatMap((w) => w.games) : facts.games;

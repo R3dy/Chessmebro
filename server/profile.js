@@ -1,7 +1,7 @@
 // Player intelligence: evidence accumulated from engine-checked human moves across games.
 // No invented scores: only counts, rates with sample sizes, and concrete examples.
 import { listGames } from './store.js';
-import { TAG_INFO, CATEGORY_LABEL } from './chess/analysis.js';
+import { TAG_INFO, CATEGORY_LABEL, retagGame } from './chess/analysis.js';
 import { SAN_RE } from './chess/motifs.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
@@ -42,9 +42,10 @@ function outcomeText(t, hm, moves, played) {
   const next = (moves || []).find((m) => m.ply === hm.ply + 1);
   const took = (sq) => next && next.uci?.slice(2, 4) === sq;
   let m;
-  if (t.tag === 'hung_piece' && (m = /^(.*?) left the (\w+) on ([a-h][1-8]) en prise; best reply (\S+) wins it$/.exec(d))) {
-    const [, label, piece, sq, reply] = m;
-    if (!next) return played ? `${label} left the ${piece} on ${sq} en prise ${unknown}` : `${label} left the ${piece} on ${sq} en prise (the engine's best reply ${reply} would win it)`;
+  // "...; gxh6 wins it" (issue #72): the capture wins it, though the engine's top reply was another move
+  if (t.tag === 'hung_piece' && (m = /^(.*?) left the (\w+) on ([a-h][1-8]) en prise; (best reply )?(\S+) wins it$/.exec(d))) {
+    const [, label, piece, sq, best, reply] = m;
+    if (!next) return played ? `${label} left the ${piece} on ${sq} en prise ${unknown}` : `${label} left the ${piece} on ${sq} en prise (${best ? "the engine's best reply " : ''}${reply} would win it)`;
     return took(sq) ? `${label} left the ${piece} on ${sq} en prise; I took it with ${next.label}` : `${label} left the ${piece} on ${sq} en prise; I did not take it (I played ${next.label})`;
   }
   if (t.tag === 'dropped_pawn' && (m = /^(.*?) dropped the pawn on ([a-h][1-8]) to (\S+)$/.exec(d))) {
@@ -86,6 +87,7 @@ export function scrubUnplayed(text, played) {
 
 // all: the games to build it from (default: every stored game).
 export function buildProfile(excludeId = null, all = listGames()) {
+  all = all.map(retagGame); // games stored before #72 get the hung-piece tags they are missing
   const nums = gameNumbers(all);
   const games = all.filter((g) => g.humanMoves?.length && g.id !== excludeId);
   const evidence = [];

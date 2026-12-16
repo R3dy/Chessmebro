@@ -5,7 +5,7 @@ import { engines, scoreCp, winChances, MATE_CP } from './engine.js';
 import * as B from './chess/board.js';
 import { computeFeatures, summarizeFeatures } from './chess/features.js';
 import { factsBlock } from './chess/facts.js';
-import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens, exchangeOnSquare } from './chess/motifs.js';
+import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens, exchangeOnSquare, leftEnPrise } from './chess/motifs.js';
 import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, firmTags, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
 import { llmJson, llmStream, llmPrepare, closeBeforeTopKeys } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
@@ -429,6 +429,7 @@ export class Game {
       bestIsForcing: !!bestMove && (bestMove.captured || bestMove.tags.includes('check')), aiReply, aiThreatBefore,
       phase: fb.phase, humanFullmove, pawnsBefore: fb.pawns[human], pawnsAfter: fa.pawns[human], undevelopedAfter: fa.undeveloped[human],
       castled, label: m.label, pieceAlreadyMoved, allowsForcedMate, mateAlreadyForced, checkDevelopmentMilestone: true,
+      leftEnPrise: leftEnPrise(fenBefore, mv.san),
     };
     const tags = tagHumanMove(ctx);
     const profile = buildProfile();

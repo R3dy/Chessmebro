@@ -2,6 +2,7 @@
 // evidence tags for the player profile, significance, prediction matching, diffs.
 import { winChances, scoreCp, MATE_CP } from '../engine.js';
 import * as B from './board.js';
+import { leftEnPrise } from './motifs.js';
 
 export const TAG_INFO = {
   hung_piece: { category: 'tactical_oversights', polarity: -1, label: 'Left a piece en prise' },
@@ -71,6 +72,11 @@ export const QUICK_MARGIN = 40;
 export function firmTags(tags, cpLoss, refined) {
   if (refined) return tags || [];
   return (tags || []).filter((t) => { const min = TAG_MIN_LOSS[t.tag]; return min == null || /^By move 10\b/.test(t.detail || '') || (cpLoss ?? 0) >= min + QUICK_MARGIN; });
+}
+
+// The piece a move left en prise (motifs.js leftEnPrise), when the move cost enough for a hung piece: or null.
+export function hungByExchange(list, cpLoss) {
+  return (cpLoss ?? 0) >= TAG_MIN_LOSS.hung_piece && list?.length ? list[0] : null;
 }
 
 function addTag(list, tag, detail) { list.push({ tag, ...TAG_INFO[tag], detail }); }
@@ -144,7 +150,41 @@ export function tagHumanMove(ctx) {
     addTag(negative, 'positional_inaccuracy', `${label}: quiet move ${cpLoss} cp worse than ${bestSan}`);
   }
   if (ctx.isBest && !isForcing && cls.onlyMoveGap >= 0.06 && !tags.some((t) => t.tag === 'only_move')) addTag(tags, 'strong_quiet_move', `${label} was the strongest quiet move in a position with worse alternatives`);
+  // Issue #72: a piece left en prise is a hung piece whether or not taking it is the engine's top reply (11.Bh6 left
+  // the bishop to gxh6 for 559 cp; the top reply was 11...d3, so no tag, and every later count was one short). Added
+  // last, so the other tags stay as they were and a stored game gets the same tag on load (retagGame).
+  const enPrise = hungByExchange(ctx.leftEnPrise, cpLoss);
+  if (enPrise && !negative.some((t) => t.tag === 'hung_piece')) addTag(negative, 'hung_piece', `${label} left the ${enPrise.name} on ${enPrise.square} en prise; ${enPrise.take} wins it`);
   return [...negative, ...tags];
+}
+
+// A stored game with the hung_piece tags the rule above gives (issue #72): games saved before it have no tag on a move
+// that left a piece en prise when taking it was not the engine's top reply, so every later count was one short. Read
+// from the stored position, move and loss; the game is returned unchanged when nothing is added. Each move's result
+// is cached while its loss and tags stay the same (a live game's moves are re-graded in place).
+const retagged = new WeakMap();
+function retagMove(hm) {
+  if (!hm || typeof hm !== 'object') return hm;
+  const c = retagged.get(hm);
+  if (c && c.cpLoss === hm.cpLoss && c.tags === hm.tags) return c.out;
+  let out = hm;
+  if (hm.fenBefore && hm.san && (hm.cpLoss ?? 0) >= TAG_MIN_LOSS.hung_piece && !(hm.tags || []).some((t) => t.tag === 'hung_piece')) {
+    const p = hungByExchange(leftEnPrise(hm.fenBefore, hm.san), hm.cpLoss);
+    if (p) {
+      const tag = [];
+      addTag(tag, 'hung_piece', `${hm.label || hm.san} left the ${p.name} on ${p.square} en prise; ${p.take} wins it`);
+      const tags = hm.tags || [];
+      const k = tags.findIndex((t) => (TAG_INFO[t.tag]?.polarity ?? -1) > 0);
+      out = { ...hm, tags: k < 0 ? [...tags, ...tag] : [...tags.slice(0, k), ...tag, ...tags.slice(k)] };
+    }
+  }
+  retagged.set(hm, { cpLoss: hm.cpLoss, tags: hm.tags, out });
+  return out;
+}
+export function retagGame(g) {
+  if (!g || typeof g !== 'object' || !Array.isArray(g.humanMoves)) return g;
+  const humanMoves = g.humanMoves.map(retagMove);
+  return humanMoves.some((hm, i) => hm !== g.humanMoves[i]) ? { ...g, humanMoves } : g;
 }
 
 // How much does this moment deserve to be talked about?

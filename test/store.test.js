@@ -193,3 +193,16 @@ test('history sent per request is slim but keeps the evidence and Voss\'s replie
   assert.ok(plain.label && plain.san && plain.phase && plain.classification);
   assert.ok(JSON.stringify(h).length < 8000, `${JSON.stringify(h).length}`);
 });
+
+// #72: an untagged move that cost a hung piece's worth keeps its position, so the server can tag a piece it left en
+// prise in a game stored before the fix (game 5's 11.Bh6 in Arbiter's d86be23 run: 559 cp, no tag)
+test('history keeps the position of an untagged move that cost a piece', () => {
+  fresh();
+  const g = game('g_h3', 8003, { kb: 300 });
+  g.humanMoves[1] = { ...g.humanMoves[1], tags: [], cpLoss: 559, classification: 'blunder' };
+  store.put({ ...g, num: 1 });
+  store.put({ ...game('g_h4', 8004, { kb: 300 }), num: 2 });
+  const [h] = store.history('g_h4');
+  assert.equal(h.humanMoves[1].fenBefore.length, 50);
+  assert.equal(h.humanMoves.filter((m) => !m.tags?.length && m.fenBefore).length, 1, 'cheap untagged moves stay slim');
+});

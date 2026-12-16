@@ -6,6 +6,7 @@
 //   test/fixtures/stateless-59f3e54-games.json: the 4-game run on 59f3e54 (this branch's first cut)
 //   test/fixtures/stateless-6c04da2-games.json: Arbiter's 17-game run on 6c04da2 (g17-localstorage.json)
 //   test/fixtures/stateless-8409103-games.json: Arbiter's 10-game run on 8409103 (g10-localstorage.json)
+//   test/fixtures/stateless-d86be23-games.json: Arbiter's 10-game run on d86be23 (g10-localstorage.json)
 import fs from 'node:fs';
 import path from 'node:path';
 

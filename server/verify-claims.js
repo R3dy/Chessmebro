@@ -20,7 +20,7 @@ import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { see, idx } from './chess/board.js';
-import { earlierStood, earlierTook } from './verify-callbacks.js';
+import { earlierStood, earlierTook, namedGames } from './verify-callbacks.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
 const SQ = '[a-h][1-8]';
@@ -345,7 +345,8 @@ function recaptureChecks(text, voss, fens, history) {
 // piece attacked once and defended twice does not hang. "Hangs to <square or piece>" also names the taker: a piece
 // of that kind or on that square attacks it, or a move to that square does.
 const toSeeBoard = (board) => { const b = new Array(64).fill(null); for (const [sq, p] of Object.entries(board)) b[idx(sq)] = { t: p.type, c: p.color }; return b; };
-const hangsOn = (board, p) => see(toSeeBoard(board), idx(p.sq), other(p.color)) > 0;
+// Pins count (issue #74): a defender pinned to its king or queen does not defend, an attacker pinned to its king cannot take.
+const hangsOn = (board, p) => see(toSeeBoard(board), idx(p.sq), other(p.color), { pins: true }) > 0;
 function takerHits(board, p, taker, fen) {
   const opp = other(p.color);
   if (taker.squareOnly && !board[taker.sq]) {
@@ -358,29 +359,84 @@ function takerHits(board, p, taker, fen) {
   const from = taker.squareOnly ? [taker.sq] : piecesFor({ ...taker, color: taker.color || opp }, board).map((q) => q.sq);
   return from.some((sq) => board[sq]?.color === opp && attacksSquare(board, { ...board[sq], sq }, p.sq)) && hangsOn(board, p);
 }
-function hangingChecks(text, voss, pos, fens) {
+// Issue #73: a past-tense claim ("was hanging", "left your bishop hanging") is about a position earlier in a game, not
+// the one before the move just played. This game: every position of it on record (replayed from the moves) after a
+// move of the piece's owner, with the other side to move. An earlier game named in the clause ("last game", "two games
+// ago", "in game 3"): the positions of that game on record (callback facts); none on record, and the claim fails.
+const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+function gamePositions(history, fens, startFen) {
+  const out = fens.map((f) => ({ fen: f, board: boardOf(f) }));
+  const c = new Chess(startFen || START);
+  for (const h of history || []) {
+    try { c.move(h.san); } catch { break; }
+    out.push({ fen: c.fen(), board: boardOf(c.fen()) });
+  }
+  return out;
+}
+function earlierPositions(past, clause, sentence) {
+  const games = namedGames(past?.callbacks, clause, sentence);
+  if (!games) return null;
+  const out = [];
+  for (const g of games) for (const mv of g.moves.values()) {
+    if (!mv.human || !mv.fenBefore) continue;
+    out.push({ fen: mv.fenBefore, board: boardOf(mv.fenBefore) });
+    try { const c = new Chess(mv.fenBefore); c.move(mv.san); out.push({ fen: c.fen(), board: boardOf(c.fen()) }); } catch {}
+  }
+  return out;
+}
+// the piece can be taken there: the other side is to move
+const toMove = (fen) => String(fen).split(' ')[1];
+const EARLIER_GAME = /\b(?:games?\s+ago|(?:last|previous|prior|other)\s+(?:game|round|match)|(?:in\s+)?game\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|(?:the\s+)?game\s+before)\b/i;
+function hangingChecks(text, voss, pos, fens, history, past) {
   const out = [];
   const nps = nounPhrases(text, voss);
   const RE = /\b(?:(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)|(?:(?:still|now|just|simply|already)\s+)*(hangs|hang)(?!\s+(?:on|in|around|out|back|together|tough|over|onto|by)\b))\b/gi;
+  const claims = [];
   for (const m of text.matchAll(RE)) {
     if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
-    // "five bishops left hanging across our three games": about earlier games, not this board (verify-callbacks.js
-    // checks the count)
-    const clause = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((c) => text.lastIndexOf(c, m.index) + 1)), (text.slice(m.index).search(/[,;:—–.]/) + 1 || text.length - m.index + 1) + m.index - 1);
-    if (/\b(?:games?\s+ago|(?:last|previous)\s+game|(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games|game\s+(?:one|two|three|four|five|\d+))\b/i.test(clause)) continue;
-    const np = subjectBefore(text, nps, m.index);
+    claims.push({ at: m.index, end: m.index + m[0].length, np: subjectBefore(text, nps, m.index), past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
+  }
+  // "you left your bishop hanging (on h6)": the piece is the object of "left"
+  for (const m of text.matchAll(/\bleft\s+((?:(?!\b(?:hanging|en\s+prise)\b)[^,;:.!?])+?)\s+(hanging|en\s+prise)\b/gi)) {
+    if (/\b(?:not|n't|never)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    // the object is the whole phrase between "left" and "hanging" ("left your knight on e4 and now your bishop is
+    // hanging" is no such claim)
+    const objAt = m.index + m[0].indexOf(m[1]);
+    const np = nps.find((n) => n.at === objAt && !n.squareOnly && !text.slice(n.end, objAt + m[1].length).trim());
     if (!np?.type) continue;
-    // "if you play Nc3, your bishop hangs": a conditional is about another position
-    if (m[2] && /\b(?:if|would|will|could|might|unless|once|after|when)\b|'ll\b/i.test(text.slice(0, m.index))) continue;
     const end = m.index + m[0].length;
-    const to = /^\s+to\s+/i.exec(text.slice(end));
-    const taker = to ? npAt(nps, end + to[0].length) : null;
-    const boards = /^(?:was|were)/i.test(m[0]) && pos.before ? [pos.before] : pos.current;
-    const fen = fens[fens.length - 1];
-    const ok = boards.some((b) => piecesFor(np, b).some((p) => taker ? takerHits(b, p, taker, fen) : hangsOn(b, p)));
-    out.push({ token: text.slice(np.at, taker ? taker.end : end).trim(), ok, via: ok ? 'attacks and defenders on the board' : null });
+    const on = /^\s+on\s+([a-h][1-8])\b/i.exec(text.slice(end));
+    claims.push({ at: np.at, end: on ? end + on[0].length : end, np: on && !np.sq ? { ...np, sq: on[1].toLowerCase() } : np, past: true, hangs: false });
+  }
+  for (const c of claims) {
+    const { np } = c;
+    if (!np?.type) continue;
+    // the clause the claim stands in
+    const clause = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, c.at) + 1)), (text.slice(c.end).search(/[,;:—–.]/) + 1 || text.length - c.end + 1) + c.end - 1);
+    const sentenceRef = EARLIER_GAME.test(clause) ? clause : null;
+    // "five bishops left hanging across our three games": a count over games (verify-callbacks.js checks it)
+    if (!sentenceRef && /\b(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games\b/i.test(clause)) continue;
+    // "if you play Nc3, your bishop hangs": a conditional is about another position
+    if (c.hangs && /\b(?:if|would|will|could|might|unless|once|after|when)\b|'ll\b/i.test(text.slice(0, c.at))) continue;
+    const to = /^\s+to\s+/i.exec(text.slice(c.end));
+    const taker = to ? npAt(nps, c.end + to[0].length) : null;
+    const token = text.slice(np.at, taker ? taker.end : c.end).trim();
+    let boards;
+    if (sentenceRef) {
+      const ps = earlierPositions(past, sentenceRef, text);
+      if (!ps) { out.push({ token, ok: false, via: null }); continue; }
+      boards = ps;
+    } else if (c.past) boards = gamePositions(history, fens);
+    else { out.push({ token, ...presentHangs(pos, np, taker, fens) }); continue; }
+    const ok = boards.some(({ fen, board }) => piecesFor(np, board).some((p) => toMove(fen) !== p.color && (taker ? takerHits(board, p, taker, fen) : hangsOn(board, p))));
+    out.push({ token, ok, via: ok ? (sentenceRef ? 'positions of the earlier game on record' : 'attacks and defenders in a position of this game') : null });
   }
   return out;
+}
+function presentHangs(pos, np, taker, fens) {
+  const fen = fens[fens.length - 1];
+  const ok = pos.current.some((b) => piecesFor(np, b).some((p) => taker ? takerHits(b, p, taker, fen) : hangsOn(b, p)));
+  return { ok, via: ok ? 'attacks and defenders on the board' : null };
 }
 
 // ---- attackers --------------------------------------------------------------------------------
@@ -689,7 +745,7 @@ export function verifyClaims(sentence, { fens = [], lines = [], history = [], pa
     ...doubledChecks(text, voss, pos.current),
     ...defenderChecks(text, voss, pos),
     ...attackerChecks(text, voss, pos),
-    ...hangingChecks(text, voss, pos, fens),
+    ...hangingChecks(text, voss, pos, fens, history, past),
     ...stoppedChecks(text, voss, fens),
     ...pastGameChecks(text, voss, past),
     ...captureChecks(text, voss, history, past, pos),

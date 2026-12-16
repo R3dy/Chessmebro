@@ -293,8 +293,8 @@ const CLAIM_RES = [
   { re: new RegExp(`(?:^|\\b${BE}\\s+)(?:not\\s+|no\\s+longer\\s+)?(${AMT_RE})\\s+(${UP})(?=\\s*$|\\s*[,;:.!?…—-]|\\s+(?:and|now|here|already|still|anymore|any\\s+more|again|like\\s+this|in\\s+material|on\\s+material|before|after|since|with|overall|right\\s+now|at\\s+the\\s+end|by\\s+the\\s+end)\\b)`, 'gi'), dir: 2, amt: 1 },
   // "I'm three pieces' worth of comfortable", "a rook's worth of cushion": an amount ahead (#69)
   { re: new RegExp(`(?:^|\\b${BE}\\s+)(${UNIT_RE}(?:\\s+(?:and|plus)\\s+${UNIT_RE})*\\s+worth)\\s+of\\s+(?:comfortable|comfort|cushion|advantage|lead|edge|surplus|extra\\s+material|material)\\b`, 'gi'), up: true, amt: 1 },
-  // "my extra queen", "an extra piece"
-  { re: new RegExp(`\\b(extra|spare)\\s+(${NOUN_RE})`, 'gi'), dir: 1, amt: 2, extra: true },
+  // "my extra queen", "an extra piece", "two extra pawns"
+  { re: new RegExp(`\\b(?:(${NUM_RE})\\s+)?(extra|spare)\\s+(${NOUN_RE})`, 'gi'), dir: 2, amt: 3, extra: true },
 ];
 
 function parseAmount(s) {
@@ -360,13 +360,18 @@ export function materialClaims(sentence) {
       spec.re.lastIndex = 0;
       for (const m of clause.matchAll(spec.re)) {
         const dirWord = spec.extra || spec.up ? 'up' : m[spec.dir].toLowerCase();
-        const amt = parseAmount(spec.extra ? `a ${m[spec.amt]}` : m[spec.amt]);
+        const amt = parseAmount(spec.extra ? `${m[1] || 'a'} ${m[spec.amt]}` : m[spec.amt]);
         if (!amt) continue;
+        // "One bishop down, and I'm shopping for the next piece": a countdown of pieces taken, not a balance (#75)
+        if (!spec.extra && clause === text.split(/\s*[,;:—–]\s*/)[0] && /^\s*one\s+(?:pawn|knight|bishop|rook|queen|piece)\s+down$/i.test(clause)
+          && /\b(?:next|another|to\s+go)\b/i.test(text)) continue;
         const at = m.index + m[0].indexOf(m[spec.amt]);
         const before = subj.filter((s) => s.at < at);
         const after = subj.filter((s) => s.at >= at);
-        const side = before.length ? before[before.length - 1].who : after.length ? after[0].who : sentSubj.length === 1 ? sentSubj[0] : null;
-        claims.push({ phrase: m[0].trim(), ...amt, side, sign: /up|ahead/.test(dirWord) ? 1 : -1, negated, future, extra: !!spec.extra, noun: spec.extra ? m[spec.amt].toLowerCase().replace(/s$|'s$|s'$/, '') : null });
+        // "an extra pawn in my pocket": the owner named right after the amount (#75: "your center" came before it)
+        const pocket = spec.extra ? /^\s+(?:in|up|on)\s+(my|our|your)\b/i.exec(clause.slice(m.index + m[0].length)) : null;
+        const side = pocket ? (/^your$/i.test(pocket[1]) ? 'human' : 'voss') : before.length ? before[before.length - 1].who : after.length ? after[0].who : sentSubj.length === 1 ? sentSubj[0] : null;
+        claims.push({ phrase: m[0].trim(), ...amt, side, sign: /up|ahead/.test(dirWord) ? 1 : -1, negated, future, extra: !!spec.extra, noun: spec.extra ? m[spec.amt].toLowerCase().replace(/s$|'s$|s'$/, '') : null, count: spec.extra ? (NUMS[(m[1] || 'a').toLowerCase()] ?? Number(m[1])) : null });
       }
     }
   }
@@ -389,8 +394,9 @@ function claimHolds(c, mat, voss) {
     }
     if (c.extra && !ok) { // "my extra bishop": also true when that piece type is simply outnumbered
       const k = NOUN[c.noun];
-      if (k && k in VAL) ok = mat.counts[col][k] > mat.counts[opp][k];
-      else if (k === 'piece') ok = ['n', 'b', 'r', 'q'].reduce((s, t) => s + mat.counts[col][t] - mat.counts[opp][t], 0) > 0;
+      const n = c.count || 1;
+      if (k && k in VAL) ok = mat.counts[col][k] - mat.counts[opp][k] >= n;
+      else if (k === 'piece') ok = ['n', 'b', 'r', 'q'].reduce((s, t) => s + mat.counts[col][t] - mat.counts[opp][t], 0) >= n;
     }
     return c.negated ? !ok : ok;
   });
