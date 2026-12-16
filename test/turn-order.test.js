@@ -135,3 +135,24 @@ test('a single playable candidate goes on the board before the LLM writes anythi
   assert.equal(d.intent.predictions.likely.length, 0, 'e5 is not a legal reply here, so it was dropped');
   assert.ok(d.issues.some((x) => /dropped likely prediction "e5"/.test(x)));
 });
+
+test('a record that breaks after its plan streamed keeps the move, the plan and the spoken commentary', { timeout: 60_000 }, async () => {
+  deps.llmJson = async (role, { prompt }, { onPartial }) => {
+    const move = firstPlayable(prompt);
+    const acc = `{"chosen_move":"${move}","rationale":"centre","objectives":[{"id":"new","text":"hold the centre","status":"new","note":"","served_by_this_move":true}],`
+      + '"predictions":{"likely":[{"move":"e5","why":"mirror"}],"hope":[],"worry":[],"developing":[],"invalidated_if":["d5"]},"commentary":"Centre first. Your turn.","lesson":{"teach":false';
+    await sleep(50);
+    onPartial(acc);
+    await sleep(50);
+    throw Object.assign(new Error("Expected ':' after property name in JSON"), { meta: { provider: 'scripted', outputTokens: 400 } });
+  };
+  const g = Game.create({ humanColor: 'b', strength: 'engine' });
+  const { events, emit } = recorder();
+  await g.aiTurn(emit);
+  const d = g.rec.decisions[0];
+  assert.equal(d.intent.predictions.likely[0].move, 'e5', 'plan saved from the stream');
+  assert.equal(d.commentary, 'Centre first. Your turn.');
+  assert.ok(events.some((e) => e.type === 'speech_part' && e.kind === 'move'));
+  assert.ok(d.issues.some((x) => /broke after its plan was saved/.test(x)), d.issues.join(' / '));
+  assert.equal(d.llmMeta.outputTokens, 400, 'the call is still accounted for');
+});

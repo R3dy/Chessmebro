@@ -106,10 +106,16 @@ export async function llmJson(role, { system, prompt, schema, maxTokens, effort,
   let acc = '';
   const onText = onPartial ? (d) => { acc += d; try { onPartial(acc); } catch (e) { console.error('[onPartial]', e); } } : undefined;
   const r = await call(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onText, prepared });
-  const data = extractJson(r.text);
-  const errs = schemaErrors(schema, data);
-  if (errs.length) throw new Error(`Model JSON does not match the schema: ${errs.slice(0, 3).join('; ')}`);
-  return { data, meta: r.meta };
+  try {
+    const data = extractJson(r.text);
+    const errs = schemaErrors(schema, data);
+    if (errs.length) throw new Error(`Model JSON does not match the schema: ${errs.slice(0, 3).join('; ')}`);
+    return { data, meta: r.meta };
+  } catch (e) {
+    // The caller may already have used the streamed prefix (the deliberation saves its plan mid-stream).
+    if (process.env.OUTPLAYED_LLM_LOG) try { fs.appendFileSync(process.env.OUTPLAYED_LLM_LOG, JSON.stringify({ kind: `${kind || role}-json-error`, error: e.message, raw: r.text }) + '\n'); } catch {}
+    throw Object.assign(e, { meta: r.meta });
+  }
 }
 
 export async function llmStream(role, { system, prompt, maxTokens, effort, kind }, { signal, onText, prepared } = {}) {

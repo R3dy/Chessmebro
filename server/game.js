@@ -609,7 +609,7 @@ ${prior}`;
     if (decided) { early = decided; playMove(decided, 'engine'); }
     try {
       out = await deps.llmJson('deep', { system: this.deliberationSystem(), prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
-    } catch (e) { err = e.message; }
+    } catch (e) { err = e.message; out = e.meta ? { data: null, meta: e.meta } : null; }
     if (this.abort.signal.aborted) return null;
     lat.deliberationMs = Date.now() - tl;
     if (out?.meta) Object.assign(lat, { deliberationTtftMs: out.meta.ttftMs, deliberationOutTokens: out.meta.outputTokens });
@@ -624,7 +624,8 @@ ${prior}`;
       if (!pick) issues.push(`chosen move "${d.chosen_move}" is not an engine-verified candidate; ${fallback.san} used`);
       else if (!pick.playable) issues.push(`chosen move ${pick.san} is outside the playable tolerance (${pick.why}); ${fallback.san} used`);
       else chosen = pick;
-    } else issues.push(`LLM unavailable (${err}); ${fallback.san} played without commentary`);
+    } else if (decision) issues.push(`the record broke after its plan was saved (${err}); the move, plan and streamed commentary stand, the explanation fields are missing`);
+    else issues.push(`LLM unavailable (${err}); ${fallback.san} played with the engine's expected reply as the plan`);
     if (m && early && early !== 'invalid') {
       if (chosen !== early) issues.push(lat.moveRevealedBy === 'engine'
         ? `${early.san} was the only playable candidate and was played at once; the record named ${d?.chosen_move}`
