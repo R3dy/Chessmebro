@@ -832,7 +832,7 @@ function outcomeChecks(text, toks, facts) {
   if (!games) return [];
   const past = text.split(/;\s*(?:that|today|tonight)|\b(?:today|tonight|this game)\b/i)[0];
   const escape = /\b(?:let\s+(?:it|him|her|that|the|your|my)\b[^,;.]{0,45}\b(?:walk|escape|go|get away|off the hook|slip away|live)|spared|escaped|got away|walked (?:away|free)|survived|went free|never (?:took|captured|ate)|did(?:n't| not) (?:take|capture|eat))\b/i.exec(past);
-  const took = /\b(I|you|(?:my|your) (?:knight|rook|bishop|queen|pawn|king)) (?:(?:finally|later|eventually|then|immediately) )?(?:ate|took|captured|grabbed|pocketed) (it|that|your|my|the|a)\b/i.exec(past);
+  const took = /\b(I|you|(?:my|your) (?:knight|rook|bishop|queen|pawn|king)) (?:(?:finally|later|eventually|then|immediately) )?(?:ate|took|captured|grabbed|pocketed) (it|(?:that|your|my|the|a)(?= (?:pawn|knight|bishop|rook|queen)\b))\b/i.exec(past);
   const contrast = /\bit was ([a-h][1-8]),\s*(?:tonight|today|this game) ([a-h][1-8])\b/i.exec(text);
   if (!escape && !took && !contrast) return [];
   const humanTook = !!took && /^you/i.test(took[1]);
