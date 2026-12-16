@@ -1,0 +1,129 @@
+// Issue #88: a spoken reaction never comes back empty (retry, then a short line from the engine's grade), and max_tokens
+// leaves room for reasoning. Issue #89: the model's notes on its own writing are never spoken, and a revision replaces
+// its draft. No paid calls: the model is a stub.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.OUTPLAYED_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'outplayed-spoken-'));
+delete process.env.OUTPLAYED_STATELESS;
+const { Game, deps } = await import('../server/game.js');
+const P = await import('../server/prompts.js');
+const { selfTalk } = await import('../server/self-talk.js');
+const { SYSTEM } = await import('../server/persona.js');
+const real = { ...deps };
+after(() => { Object.assign(deps, real); fs.rmSync(process.env.OUTPLAYED_DATA_DIR, { recursive: true, force: true }); });
+
+const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+const setup = () => {
+  const g = Game.create({ humanColor: 'w', trash: 2 });
+  return { g, ctx: { fens: [START], lines: [], history: [], past: null, voss: g.rec.aiColor } };
+};
+// a stub model: each call streams the next reply ({ text, truncated }) and records what it was asked
+function stub(replies) {
+  const calls = [];
+  deps.llmStream = async (role, opts, { onText }) => {
+    calls.push(opts);
+    const r = replies[Math.min(calls.length - 1, replies.length - 1)];
+    if (r.throws) throw new Error(r.throws);
+    if (r.text) onText(r.text);
+    return { text: r.text || '', meta: { outputTokens: 304, reasoningTokens: 300, ...(r.truncated ? { truncated: true } : {}) } };
+  };
+  return calls;
+}
+
+test('max_tokens for spoken lines leaves room for reasoning the model cannot turn off', () => {
+  for (const l of ['brief', 'normal', 'major']) assert.ok(P.reactionMaxTokens(l) >= P.REASONING_ALLOWANCE + 1.3 * P.reactionWordCeiling(l), l);
+  assert.ok(P.REASONING_ALLOWANCE >= 1024, 'Opus thought for up to 383 tokens before a reaction');
+  assert.ok(P.SPOKEN_MAX_TOKENS > P.REASONING_ALLOWANCE);
+});
+
+test('an empty reaction is asked again once, with twice the tokens', async () => {
+  const { g, ctx } = setup();
+  const calls = stub([{ text: 'N', truncated: true }, { text: 'Bold, but your knight is loose now. ' }]);
+  const events = [];
+  const r = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, maxTokens: 300, fallback: 'Fine. My move.' });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls.map((c) => c.maxTokens), [300, 600]);
+  assert.equal(r.text, 'Bold, but your knight is loose now.');
+  assert.equal(r.meta.attempts, 2);
+  assert.equal(r.meta.fallback, undefined);
+  assert.deepEqual(r.entry.dropped, [{ sentence: 'N', reason: 'unfinished at max_tokens' }], 'the lost fragment stays on the record');
+  assert.equal(events.filter((e) => e.type === 'speech_start').length, 1, 'one line on screen');
+});
+
+test('a reaction still empty after the retry says the engine-based fallback line', async () => {
+  const { g, ctx } = setup();
+  const calls = stub([{ text: '', truncated: true }]);
+  const events = [];
+  const a = { classification: 'blunder' };
+  const r = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, maxTokens: 300, fallback: P.reactionFallback(a) });
+  assert.equal(calls.length, 2);
+  assert.equal(r.text, P.reactionFallback(a));
+  assert.equal(r.meta.fallback, true);
+  assert.equal(events.at(-1).text, r.text);
+  assert.ok(events.some((e) => e.type === 'speech_part'));
+  // a provider error is retried too
+  stub([{ throws: 'Endpoint returned 502' }, { text: 'Fine, a calm move. ' }]);
+  const r2 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: () => {}, verifyCtx: ctx, fallback: 'Noted. My move.' });
+  assert.equal(r2.text, 'Fine, a calm move.');
+  assert.equal(r2.error, null);
+  // every grade has a short line with no board claim, and an unknown grade still gets one
+  for (const c of ['brilliant', 'great', 'best', 'good', 'okay', 'inaccuracy', 'mistake', 'blunder', undefined]) {
+    const line = P.reactionFallback({ classification: c });
+    assert.ok(line && P.countWords(line) <= P.reactionWordBudget('brief'), String(c));
+  }
+  // without a fallback (an intro, say), an empty line stays empty and nothing is saved
+  stub([{ text: '' }]);
+  const r3 = await g.speak({ kind: 'intro', system: 's', prompt: 'p', ply: 0, emit: () => {}, verifyCtx: ctx });
+  assert.equal(r3.text, '');
+  assert.equal(r3.entry, null);
+});
+
+test('the reaction call carries its fallback line', () => {
+  assert.match(Game.prototype.reactionSpeech.toString(), /fallback: P\.reactionFallback\(a\)/);
+});
+
+// Arbiter guillemot G2 ply 7 (Opus 5.5 on OpenRouter): the draft and its critique were shown, the final line dropped.
+test('issue #89: self-commentary is never spoken, and the revision replaces the draft', async () => {
+  const { g, ctx } = setup();
+  stub([{ text: "The bishop for my knight, as expected; enjoy those two lonely bishops' worth of nothing. That's awkward wording. "
+    + "Let me craft better, 12 words or fewer, anchored to fact: they traded bishop for knight, it's a standard capture, I'll recapture, bishop pair now mine. "
+    + 'Saw it coming: you trade your bishop, I collect the bishop pair. ' }]);
+  const events = [];
+  const r = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('brief') });
+  assert.equal(r.text, 'Saw it coming: you trade your bishop, I collect the bishop pair.');
+  assert.deepEqual(r.entry.dropped.map((d) => d.reason).sort(), ['draft, replaced by the revision', 'self-commentary', 'self-commentary']);
+  const parts = events.filter((e) => e.type === 'speech_part').map((e) => e.text);
+  assert.ok(!parts.some((p) => /awkward|craft better/.test(p)), 'the notes are never emitted');
+  assert.equal(events.at(-1).text, r.text, 'the final text replaces the draft on screen');
+  // a revision label: the label goes, the new version replaces the old
+  stub([{ text: 'You trade your bishop, fine. Final: Saw it coming, and the bishop pair is mine. ' }]);
+  const r2 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: () => {}, verifyCtx: ctx });
+  assert.equal(r2.text, 'Saw it coming, and the bishop pair is mine.');
+  // a note at the end, with no revision after it: the line stands, the note goes
+  stub([{ text: 'Saw it coming, and the bishop pair is mine. Too long, should trim it under 12 words. ' }]);
+  const r3 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: () => {}, verifyCtx: ctx });
+  assert.equal(r3.text, 'Saw it coming, and the bishop pair is mine.');
+  // a line wrapped whole in quotes (guillemot G1 ply 55) loses them
+  stub([{ text: '"Saw it coming, and the bishop pair is mine." ' }]);
+  assert.equal((await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: () => {}, verifyCtx: ctx })).text, 'Saw it coming, and the bishop pair is mine.');
+});
+
+test('selfTalk flags notes about the writing, not chess talk', () => {
+  for (const s of ["That's awkward wording.", 'Let me craft better, 12 words or fewer, anchored to fact: bishop pair now mine.', 'Better phrasing needed.',
+    'Too long, should trim it under 12 words.', 'Let me rephrase that.', 'First draft, ignore it.', 'Final version below.', 'That breaks the word budget.']) assert.equal(selfTalk(s).meta, true, s);
+  // real reactions from the Opus runs (guillemot report and the issue #88 measurement)
+  for (const s of ["Bold, attacking my bishop on c5 like it owes you money.", 'One problem: your knight on e4 has zero defenders, and my knight on f6 is already staring right at it.',
+    "Not on my list: you've signed away castling forever to walk your king to f1, and your rook on h1 is still sitting there with zero backup.",
+    "Move sixteen again, and another queen strolls into my knight's reach, just like 16.Qc5 last game.", 'Grab the free pawn first, decorate later.',
+    "Before any forward jump, ask: who defends the landing square?", "That's awkward for your king.", 'You had a better line with Nf3.',
+    'Pawn moves don\'t guard pawns; check what\'s hanging first.', "Draw? Not a chance.", 'Your final rook move was the problem.']) assert.equal(selfTalk(s).meta, false, s);
+});
+
+test('the persona asks for one final version, with no remarks on the writing', () => {
+  assert.match(SYSTEM.react, /one final version only/i);
+  assert.match(SYSTEM.react, /no remarks about your own wording/i);
+});

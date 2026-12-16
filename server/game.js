@@ -18,6 +18,7 @@ import { callbackFacts, callbacksText, nextGameNumber, gameNumbers } from './cal
 import { usedCallbackPhrases, callbackVoiceText, introVoiceText, resultsText } from './voice.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
+import { selfTalk } from './self-talk.js';
 import { reverifyRecord, reviewEngine, VERIFIER_STAMP } from './saved-lines.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
 import { describeCheck, probeThreat, safetyCheck, moveFeedback, SEARCH } from './coach.js';
@@ -243,52 +244,78 @@ export class Game {
   // `wordCeiling`: a hard stop well past the length the prompt asks for. Sentences that would take the line past it
   // are dropped whole (the first sentence is always spoken), and so is an unfinished last sentence when the reply hit
   // max_tokens; nothing is cut mid-sentence. Dropped sentences are saved on the line (`dropped`) with the reason.
-  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null, wordCeiling = null, maxTokens = 1200 }) {
+  // Self-commentary (issue #89: "That's awkward wording.", "Let me craft better, 12 words or fewer: ...") is never
+  // spoken; when the model wrote a draft, judged it and wrote it again, the final version replaces the draft.
+  // A reply with nothing to say (issue #88: a model that always thinks spent max_tokens on reasoning) is asked again
+  // once with twice the tokens; if that is empty too, `fallback` (a short line built from the engine's grade) is said.
+  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null, wordCeiling = null, maxTokens = P.SPOKEN_MAX_TOKENS, fallback = null }) {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
-    const spoken = [], removed = [], checks = [], unchecked = [], dropped = [];
-    let firstSentenceMs = null, words = 0;
+    let spoken = [], words = 0, revisedAfter = false, overCeiling = false;
+    const removed = [], checks = [], unchecked = [], dropped = [];
+    let firstSentenceMs = null;
+    const say = (s) => {
+      const n = P.countWords(s);
+      if (wordCeiling && (overCeiling || (spoken.length && words + n > wordCeiling))) { overCeiling = true; dropped.push({ sentence: s, reason: 'over the word ceiling' }); return; }
+      const v = verifyText(s, verifyCtx);
+      checks.push(...v.checked);
+      if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); return; }
+      if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
+      if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
+      words += n;
+      spoken.push(s);
+      emit({ type: 'speech_part', id, kind, ply, text: s });
+    };
     const flush = (final) => {
       const { ready, rest } = takeSentences(buffer, final);
       buffer = rest;
-      for (const s of ready) {
-        const n = P.countWords(s);
-        if (wordCeiling && (dropped.length || (spoken.length && words + n > wordCeiling))) { dropped.push({ sentence: s, reason: 'over the word ceiling' }); continue; }
-        const v = verifyText(s, verifyCtx);
-        checks.push(...v.checked);
-        if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); continue; }
-        if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
-        if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
-        words += n;
-        spoken.push(s);
-        emit({ type: 'speech_part', id, kind, ply, text: s });
+      for (const raw of ready) {
+        const { text: s, meta: isMeta, restart } = selfTalk(raw);
+        if (isMeta) { dropped.push({ sentence: raw, reason: 'self-commentary' }); revisedAfter = revisedAfter || spoken.length > 0; continue; }
+        // the model judged what it had said and wrote it again: the new version replaces the draft
+        if ((revisedAfter || restart) && spoken.length) {
+          for (const d of spoken) dropped.push({ sentence: d, reason: 'draft, replaced by the revision' });
+          spoken = []; words = 0; overCeiling = false;
+        }
+        revisedAfter = false;
+        if (s) say(s);
       }
     };
-    let meta = null, error = null;
-    try {
-      const r = await deps.llmStream(role, { system, prompt, cachePrefix, maxTokens, kind }, {
-        signal: this.abort.signal, prepared,
-        onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
-      });
-      meta = r.meta;
-      // the reply ran out of tokens mid-sentence: that sentence is not spoken
-      if (meta?.truncated && buffer.trim() && !/[.!?…]["')\]]?\s*$/.test(buffer)) {
-        const { ready, rest } = takeSentences(buffer, false);
-        buffer = ready.join(' ');
-        if (buffer) buffer += ' ';
-        if (rest.trim()) dropped.push({ sentence: rest.trim(), reason: 'unfinished at max_tokens' });
-      }
-      flush(true);
-    } catch (e) { error = e.message; }
+    let meta = null, error = null, attempts = 0;
+    const empty = () => !spoken.length && !removed.length;
+    while (attempts < 2 && !this.abort.signal.aborted) {
+      attempts++;
+      try {
+        const r = await deps.llmStream(role, { system, prompt, cachePrefix, maxTokens: attempts === 1 ? maxTokens : 2 * maxTokens, kind }, {
+          signal: this.abort.signal, prepared: attempts === 1 ? prepared : null,
+          onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
+        });
+        meta = r.meta;
+        error = null;
+        // the reply ran out of tokens mid-sentence: that sentence is not spoken
+        if (meta?.truncated && buffer.trim() && !/[.!?…]["')\]]?\s*$/.test(buffer)) {
+          const { ready, rest } = takeSentences(buffer, false);
+          buffer = ready.join(' ');
+          if (buffer) buffer += ' ';
+          if (rest.trim()) dropped.push({ sentence: rest.trim(), reason: 'unfinished at max_tokens' });
+        }
+        flush(true);
+      } catch (e) { error = e.message; buffer = ''; }
+      if (!empty()) break;
+    }
     if (this.abort.signal.aborted) return null;
+    let usedFallback = false;
+    if (empty() && fallback) { buffer = `${fallback} `; flush(true); usedFallback = spoken.length > 0; if (usedFallback) error = null; }
+    if (meta || attempts > 1 || usedFallback) meta = { ...(meta || {}), ...(attempts > 1 ? { attempts } : {}), ...(usedFallback ? { fallback: true } : {}) };
     if (dropped.length && meta) meta = { ...meta, sentencesDropped: dropped.length };
     const text = spoken.join(' ').trim();
     const extra = dropped.length ? { dropped } : {};
     // A line whose every sentence was withheld is saved too (empty text, `withheld`), so its withheld count and
-    // receipts survive a reload; nothing of it is shown or put in a prompt (they read only lines with text).
+    // receipts survive a reload; nothing of it is shown or put in a prompt (they read only lines with text). So is a
+    // line that ended empty with only dropped sentences, so the loss shows in the record.
     const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed, unchecked }, meta, ...extra })
-      : removed.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', withheld: true, verification: { checks, removed, unchecked }, meta, ...extra }) : null;
+      : removed.length || dropped.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', ...(removed.length ? { withheld: true } : {}), verification: { checks, removed, unchecked }, meta, ...extra }) : null;
     emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed, unchecked }, meta, firstSentenceMs, error, ...extra });
     return { id, text, meta, firstSentenceMs, error, entry, dropped };
   }
@@ -544,6 +571,7 @@ export class Game {
     const level = a.significance.level;
     return {
       kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), wordCeiling: P.reactionWordCeiling(level), maxTokens: P.reactionMaxTokens(level),
+      fallback: P.reactionFallback(a),
       verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
         engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
         past: pastWith(this.callbacks(this.liveOpts(a)), earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) },
@@ -756,8 +784,11 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       if (text.length > talk.raw.length && text.startsWith(talk.raw)) { talk.buf += text.slice(talk.raw.length); talk.raw = text; }
       const { ready, rest } = takeSentences(talk.buf, final);
       talk.buf = rest;
-      for (const sentence of ready) {
+      for (const raw of ready) {
         if (talk.spoken.length >= talk.max) break;
+        // notes on the writing itself are never spoken (issue #89)
+        const { text: sentence, meta: selfNote } = selfTalk(raw);
+        if (selfNote || !sentence) continue;
         const v = verifyText(sentence, verifyCtx());
         talk.checks.push(...v.checked);
         if (!v.ok) { talk.removed.push({ sentence, bad: v.bad }); continue; }
