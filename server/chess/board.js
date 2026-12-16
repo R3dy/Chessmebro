@@ -122,16 +122,35 @@ function leastValuable(board, squares) {
   return best;
 }
 
+// Whether the piece on `from` may not take on `target` because of a pin: pinned to its king (the capture is illegal)
+// or to its queen by a lesser piece (the capture loses the queen), unless the capture stays on the pin's line.
+function pinStops(board, from, target) {
+  const p = board[from];
+  if (!p || p.t === 'k') return false;
+  return pinsAgainst(board, p.c).some((pin) => {
+    if (idx(pin.pinned) !== from || !(pin.absolute || pin.toPiece === 'q')) return false;
+    if (!pin.absolute && VALUES[board[target]?.t] >= VALUES.q) return false; // taking a queen is worth the queen
+    // still on the line between the pinner and the piece behind (taking the pinner included)
+    const a = idx(pin.pinner), z = idx(pin.to);
+    const df = Math.sign(fileOf(z) - fileOf(a)), dr = Math.sign(rankOf(z) - rankOf(a));
+    for (let f = fileOf(a), r = rankOf(a); onBoard(f, r) && r * 8 + f !== z; f += df, r += dr) if (r * 8 + f === target) return false;
+    return true;
+  });
+}
+
 // Static exchange evaluation: material (pawn units) that `side` expects to win by
-// initiating captures on `target`, with both sides allowed to stop. Ignores pins
-// (approximation), handles x-rays by recomputing attackers after every capture.
-export function see(board, target, side) {
+// initiating captures on `target`, with both sides allowed to stop. Handles x-rays by
+// recomputing attackers after every capture. Pins are ignored (an approximation) unless
+// `pins` is set: then a piece pinned to its king or queen takes no part (issue #74: a
+// knight pinned to the queen does not defend the d4 pawn).
+export function see(board, target, side, { pins = false } = {}) {
   const b = board.slice();
   if (!b[target]) return 0;
   const gain = [];
   let d = 0;
   let mover = side;
-  let attackers = attackersOf(b, target, mover);
+  const takers = (c) => { const all = attackersOf(b, target, c); return pins ? all.filter((s) => !pinStops(b, s, target)) : all; };
+  let attackers = takers(mover);
   let a = leastValuable(b, attackers);
   if (a < 0) return 0;
   gain[0] = VALUES[b[target].t];
@@ -144,7 +163,7 @@ export function see(board, target, side) {
     const capturedNow = b[a];
     b[target] = capturedNow; b[a] = null;
     mover = other(mover);
-    attackers = attackersOf(b, target, mover);
+    attackers = takers(mover);
     a = leastValuable(b, attackers);
     if (a < 0) break;
     d++;

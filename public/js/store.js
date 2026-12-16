@@ -258,12 +258,15 @@ export function latestActive() {
 }
 
 // An earlier game as a request carries it: the player's untagged moves only with what the profile counts (phase,
-// loss, grade); positions and engine choices only for tagged moves, which are the evidence.
+// loss, grade); positions and engine choices only for tagged moves, which are the evidence. An untagged move that cost
+// a hung piece's worth keeps its position: the server tags a piece it left en prise from it (issue #72, games stored
+// before the fix).
 // A tag goes as its name and detail; the server has the rest (label, category, polarity) in TAG_INFO.
 function slim(r) {
   const tagOf = (t) => ({ tag: t.tag, detail: t.detail });
   return { ...r, humanMoves: (r.humanMoves || []).map((m) => (m.tags?.length ? { ...m, tags: m.tags.map(tagOf) }
-    : { ply: m.ply, at: m.at, label: m.label, san: m.san, cpLoss: m.cpLoss, phase: m.phase, classification: m.classification })),
+    : { ply: m.ply, at: m.at, label: m.label, san: m.san, cpLoss: m.cpLoss, phase: m.phase, classification: m.classification,
+      ...(m.cpLoss >= 150 && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
     gameTags: (r.gameTags || []).map((t) => ({ ...t, label: undefined, category: undefined })) };
 }
 

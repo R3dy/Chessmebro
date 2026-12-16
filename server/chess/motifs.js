@@ -110,6 +110,33 @@ export function analyzeMove(fenBefore, mv) {
   };
 }
 
+// Pieces (knight or more) the mover's move leaves en prise: after it, the other side has a legal capture on the piece
+// and wins material by static exchange, pins to king or queen counted (issue #72: 11.Bh6 left the bishop to gxh6, but
+// the engine's top reply was 11...d3, so the old rule, which read only the engine's top reply, gave no tag). A piece
+// already en prise that the move leaves there counts; a capture that is a fair trade does not.
+// [{ square, piece, name, value, gain, take }] (take: the least valuable legal capture, in SAN), most valuable first.
+export function leftEnPrise(fenBefore, san) {
+  let c, m;
+  try { c = new Chess(fenBefore); m = c.move(san); } catch { return []; }
+  if (!m || c.isGameOver()) return [];
+  const board = B.parseFen(c.fen()).board;
+  const me = m.color, opp = other(me);
+  const fairTrade = m.captured && VALUES[m.captured] >= VALUES[m.piece] - 0.5;
+  const legal = c.moves({ verbose: true });
+  const out = [];
+  for (let i = 0; i < 64; i++) {
+    const p = board[i];
+    if (!p || p.c !== me || p.t === 'k' || p.t === 'p') continue;
+    const sq = sqName(i);
+    if (sq === m.to && fairTrade) continue;
+    const takes = legal.filter((x) => x.to === sq && x.color === opp).sort((x, y) => VALUES[x.piece] - VALUES[y.piece]);
+    if (!takes.length) continue;
+    const gain = B.see(board, i, opp, { pins: true });
+    if (gain > 0) out.push({ square: sq, piece: p.t, name: NAMES[p.t], value: VALUES[p.t], gain, take: takes[0].san });
+  }
+  return out.sort((x, y) => y.value - x.value || y.gain - x.gain);
+}
+
 // Convert UCI move list to SAN; stops at the first illegal move.
 export function uciLineToSan(fen, uciMoves, max = 99) {
   const chess = new Chess(fen);
