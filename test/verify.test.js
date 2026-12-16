@@ -135,3 +135,43 @@ test('game-over context: Voss\'s own next move verifies, illegal moves still fai
   assert.deepEqual(bothSides('7k/6Q1/6K1/8/8/8/8/8 b - - 0 1'), ['7k/6Q1/6K1/8/8/8/8/8 b - - 0 1']);
   assert.equal(bothSides(CLUB_FINAL)[1], '3n4/4kp2/pr4pQ/3P1bP1/8/2q2P2/R7/5B1K b - - 2 31');
 });
+
+// ---- Follow-up from the b96fb74 re-check (issue #22 comment) ----
+// Contexts below are the ones the app builds: move commentary is checked against [fenBefore, fenAfter].
+test('relations: a negated claim is checked against the position after the move, not fenBefore', () => {
+  const before = '4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29'; // bishops f5, g5: f4 hits neither
+  const s = verifyText("Your knight won't get to hit this bishop from f4.", { fens: [before, GM_PLY58], voss: 'b' });
+  assert.equal(s.ok, false);
+  assert.deepEqual(s.bad, ["Your knight won't get to hit this bishop from f4"]);
+  // true the same way: the queen left h6 for e3, which a rook on f4 does not reach
+  const ok = verifyText("Your rook won't get to hit my queen from f4.", {
+    fens: ['r1b2rk1/pp3ppp/1np4q/3pPP2/1b1P4/2N3P1/PPQ3BP/R4RK1 b - - 0 15', 'r1b2rk1/pp3ppp/1np5/3pPP2/1b1P4/2N1q1P1/PPQ3BP/R4RK1 w - - 1 16'], voss: 'b' });
+  assert.equal(ok.ok, true);
+});
+
+test('material: queen-sized amounts are "at least", within a point', () => {
+  const ok = (text, fens) => assert.equal(verifyText(text, { fens, voss: 'b' }).ok, true, text);
+  ok("Fine, but I'm still a queen up, friend.", ['3qr1k1/1pp3p1/r7/p1bnP1p1/b2p4/5N1P/1P3PP1/2R1R1K1 w - - 0 23', '3qr1k1/1pp3p1/r7/p1RnP1p1/b2p4/5N1P/1P3PP1/4R1K1 b - - 0 23']); // +13
+  ok("Fine, trade bishops, I'm still a queen up.", ['rn1q1rk1/5pp1/1p1p3p/p2PpNb1/1PP5/8/1B2BRPP/R5K1 w - - 1 21', 'rn1q1rk1/5pp1/1p1p3p/p2PpNb1/1PP5/8/4BRPP/R1B3K1 b - - 2 21']); // +8
+  ok("Respect, though you're still down two queens' worth of trouble, so don't frame this one yet.",
+    ['1rbqkb1r/p3pppp/2p2n2/8/P1P4N/2Qp1PP1/3PP2P/1qB1K2R w Kk - 1 14', '1rbqkb1r/p3pppp/2p2n2/2P5/P6N/2Qp1PP1/3PP2P/1qB1K2R b Kk - 0 14']); // -17
+  // +7 is not a queen, and smaller amounts stay exact below (+2 is not a piece; the baseline +4 "rook" test above still fails)
+  assert.equal(verifyText("I'm a queen up.", { fens: ['q3k3/8/8/8/8/8/P7/4K3 w - - 0 1'], voss: 'b' }).ok, true); // +8
+  assert.equal(verifyText("I'm a queen up.", { fens: ['q3k3/8/8/8/8/8/PP6/4K3 w - - 0 1'], voss: 'b' }).ok, false); // +7
+  assert.equal(verifyText("Now I'm a full piece up, and my queen stays off f6.",
+    { fens: ['2b2r1k/r5pp/p1q2B2/1p6/8/PQ2R3/1P3PPP/5RK1 b - - 0 29', '2b4k/r5pp/p1q2r2/1p6/8/PQ2R3/1P3PPP/5RK1 w - - 0 30'], voss: 'b' }).ok, false);
+});
+
+test('material: a generic "when you\'re a piece up" is not a claim about this board', () => {
+  const s = "When you're a whole piece up, every trade is a gift to you, so that knight gets swapped off.";
+  assert.deepEqual(materialClaims(s), []);
+  // a real "you" claim is still checked
+  assert.equal(materialClaims("You're a whole piece up.").length, 1);
+});
+
+test('move tokens: a piece letter and square where that piece stands is a location', () => {
+  const fens = ['r1b1k2r/2q1b1pp/p1p1pn2/1p6/3P4/2B2N2/PPQ2PPP/R4RK1 w kq - 2 18', 'r1b1k2r/2q1b1pp/p1p1pn2/1p1P4/8/2B2N2/PPQ2PPP/R4RK1 b kq - 0 18'];
+  assert.equal(verifyText("Wasn't on my radar, but now Bc3 is eyeing f6.", { fens, voss: 'b' }).ok, true);
+  // no bishop on d4, and Bd4 is not legal: still withheld
+  assert.equal(verifyText('Now Bd4 is eyeing f6.', { fens: [fens[1]], voss: 'b' }).ok, false);
+});

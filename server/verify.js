@@ -7,6 +7,12 @@ import { extractSanTokens } from './chess/motifs.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
+// Is a piece of the SAN letter's kind (either colour) on the token's square, e.g. "Bc3"?
+function standsOn(fen, token) {
+  const p = boardOf(fen)[token.slice(1)];
+  return !!p && p.type === token[0].toLowerCase();
+}
+
 export function buildHistory(rec) {
   return rec.moves.map((m) => ({ label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color }));
 }
@@ -36,8 +42,10 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
     }
     if (t.bareSquare) continue; // "the f7 square" is not a move claim
     const inPast = !!past?.sans.has(san);
-    const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast;
-    checked.push({ token: t.token, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : null });
+    // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
+    const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token));
+    const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here;
+    checked.push({ token: t.token, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : null });
     if (!ok) bad.push(t.token);
   }
   const mat = verifyMaterial(text, { fens, lines, voss });
@@ -159,10 +167,13 @@ function parseAmount(s) {
   if (!units) return null;
   const pointsOnly = /\bpoints?\b/.test(t) && !/\b(?:pawn|knight|bishop|rook|queen|piece|exchange)/.test(t);
   // accepted balance range for the claimant: exact for pawns and points, an understatement of at most
-  // one pawn for pieces, one to three pawns more for "and change", and ±1 for "the exchange"
+  // one pawn for pieces, one to three pawns more for "and change", and ±1 for "the exchange".
+  // Queen-sized amounts (9 or more) are rough: "a queen up" means at least 8 and "two queens' worth"
+  // at least 17. Smaller amounts stay exact below, so +3 is not "a piece and a pawn" and +4 not "a rook".
   let lo = value, hi = value;
   if (change) { lo = value + 1; hi = value + 3; }
   else if (exchange) { lo = value - 1; hi = value + 1; }
+  else if (value >= 9 && !pointsOnly) { lo = value - 1; hi = Infinity; }
   else if (!pawnsOnly && !pointsOnly) hi = value + 1;
   return { value, lo, hi, exchange, text: s.trim() };
 }
@@ -187,6 +198,8 @@ export function materialClaims(sentence) {
   const claims = [];
   for (const clause of text.split(/\s*(?:[,;:()—–]|\s-\s|\bbut\b|\bwhile\b|\bwhereas\b|\bbecause\b|\bso\b)\s*/i)) {
     if (!clause) continue;
+    // "when you're a piece up, trade": a generic "you", not a claim about this board
+    if (/^(?:when|whenever)\s+(?:you're|you\s+are|youre)\b/i.test(clause)) continue;
     const subj = subjects(clause);
     const negated = /\b(?:not|no\s+longer|never|n't)\b|n't\b/i.test(clause);
     const future = /\b(?:if|would|will|'ll|after|once|when|unless|could|might|going\s+to)\b|'ll\b/i.test(clause);
@@ -424,10 +437,18 @@ export function verifyRelations(text, { fens = [], lines = [], voss = null } = {
   const now = [...fens, ...moved].map(boardOf);
   let later = null;
   for (const c of claims) {
-    const boards = c.future ? (later ??= [...now, ...linePositions(fens, lines).map(boardOf)]) : now;
-    const results = boards.flatMap((b) => relationResults(c, b));
-    // a negated claim with no such piece is trivially true; a positive one with no such piece is false
-    const ok = c.negated ? (!results.length || results.some((r) => !r)) : results.some(Boolean);
+    let ok;
+    if (c.negated) {
+      // "your knight won't hit my bishop from f4" is about the position after the move: an earlier
+      // position where it happens to be true does not make it true (the context also holds fenBefore).
+      // A negated claim with no such piece is trivially true.
+      const results = relationResults(c, now[fens.length - 1]);
+      ok = !results.length || results.some((r) => !r);
+    } else {
+      const boards = c.future ? (later ??= [...now, ...linePositions(fens, lines).map(boardOf)]) : now;
+      // a positive claim with no such piece is false
+      ok = boards.flatMap((b) => relationResults(c, b)).some(Boolean);
+    }
     checked.push({ token: c.phrase, ok, via: ok ? 'attacks on the board' : null });
     if (!ok) bad.push(c.phrase);
   }
