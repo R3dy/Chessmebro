@@ -25,7 +25,10 @@ await page.waitForTimeout(1000);
 const targets = await page.evaluate(() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && !e.closest('[hidden]') && (!e.closest('dialog') || e.closest('dialog').open); };
   const name = (e) => `${e.tagName.toLowerCase()}${e.id ? '#' + e.id : ''}${typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\s+/).join('.') : ''}`;
-  const inter = [...new Set([...document.querySelectorAll('button, a[href], input:not([type=hidden]), select, summary, [role=button], .sent, #moves .m, label, .ver, #withheld, #caption, .replay')])].filter(vis)
+  // a one-row bubble (short line) is tapped as a whole: its text box is the target, the nearest sentence opens
+  const oneRow = (e) => { const t = e.closest('.msg .text'); return t && !t.classList.contains('rows') && getComputedStyle(t).cursor === 'pointer'; };
+  const inter = [...new Set([...document.querySelectorAll('button, a[href], input:not([type=hidden]), select, summary, [role=button], .sent, #moves .m, label, .ver, #withheld, #caption, .replay'),
+    ...[...document.querySelectorAll('.msg .text')].filter((t) => t.querySelector('.sent') && oneRow(t))])].filter(vis).filter((e) => !(e.classList.contains('sent') && oneRow(e)))
     .filter((e) => !(e.tagName === 'INPUT' && ['radio', 'checkbox'].includes(e.type) && e.closest('label')));
   return inter.map((e) => {
     const r = e.getBoundingClientRect();
@@ -78,6 +81,9 @@ await shot('.moves-card', 'moves');
 const short = page.locator('#transcript .msg.ai', { has: page.locator('.sent', { hasText: /^\s*\S+\.\s*$/ }) });
 if (await short.count()) { await short.first().scrollIntoViewIfNeeded(); await short.first().screenshot({ path: `${SHOTS}/${tag}-short-sentence.png` }); }
 await shot('.talk-panel .panel-head, .lessons-toggle', 'lessons');
+// a one-row bubble with two sentences
+const pair = page.locator('#transcript .msg.ai').filter({ has: page.locator('.sent[data-i="1"]') }).filter({ hasNot: page.locator('.sent[data-i="2"]') });
+if (await pair.count()) { const m = pair.first(); await m.scrollIntoViewIfNeeded(); await m.screenshot({ path: `${SHOTS}/${tag}-pair.png` }); }
 // a bubble with a check chip and several sentences, as it reads
 const multi = page.locator('#transcript .msg.ai:has(.ver)').filter({ has: page.locator('.sent[data-i="2"]') });
 if (await multi.count()) { const m = multi.nth(Math.min(3, (await multi.count()) - 1)); await m.scrollIntoViewIfNeeded(); await m.screenshot({ path: `${SHOTS}/${tag}-bubble.png` }); }

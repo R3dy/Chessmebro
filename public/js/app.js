@@ -7,6 +7,7 @@ import { Voice } from './voice.js';
 import { renderInspector, renderReview, renderReport, esc, squaresIn, teachBoard } from './views.js';
 import { splitSentences, receiptHtml, tally, withheldHtml } from './receipts.js';
 import { mountTeachBoards } from './teachboard.js';
+import { bubbleRows } from './receipt-checks.js';
 
 const $ = (id) => document.getElementById(id);
 const COLOR = { w: 'white', b: 'black' };
@@ -190,8 +191,12 @@ async function run(url, body) {
 }
 
 // Current game state from the server (stateless servers compute it from the browser's stored copy).
-function fetchState(id) {
-  return S.stateless ? postJson(`/api/game/${id}/state`, {}) : getJson(`/api/game/${id}`);
+async function fetchState(id) {
+  if (!S.stateless) return getJson(`/api/game/${id}`);
+  const st = await postJson(`/api/game/${id}/state`, {});
+  // the server re-checked the saved lines with a newer verifier (#44): keep its updated record
+  if (st?.sync) { onSync(st.sync); delete st.sync; }
+  return st;
 }
 
 async function resync() {
@@ -379,6 +384,9 @@ function setBubbleText(el, text) {
   if (!R) { box.textContent = text; return; }
   R.sentences = splitSentences(text);
   box.innerHTML = R.sentences.map((x, i) => `<span class="sent" role="button" tabindex="0" data-i="${i}">${esc(x)}</span>`).join(' ');
+  // On touch screens a long line (3+ sentences or over 20 words) reads one sentence per row; a short one stays on one
+  // row, so beats like "Not f3? Surprised." stay together and its whole text box is the touch target (see CSS).
+  box.classList.toggle('rows', bubbleRows(R.sentences));
   if (!R.lesson) S.lastSentence = { rid: R.id, i: R.sentences.length - 1 };
 }
 
@@ -480,7 +488,8 @@ function wireReceipts() {
     return best;
   };
   const tap = (e) => {
-    let sent = e.target.closest('.sent, .ver');
+    // a tap on a sentence, or anywhere in a one-row bubble's text box (its touch target), opens the nearest sentence
+    let sent = e.target.closest('.sent, .ver') || e.target.closest('.msg .text:not(.rows)')?.querySelector('.sent') || null;
     if (sent?.classList.contains('sent') && e.clientX != null && (e.clientX || e.clientY)) sent = nearestSentence(sent.closest('.msg'), e.clientX, e.clientY) || sent;
     const msg = sent?.closest('.msg');
     if (!sent || !msg?.dataset.rid) return;

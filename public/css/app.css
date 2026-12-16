@@ -538,10 +538,14 @@ body.playing .lat, body.playing .last-class { display: none; }
   /* #40: each sentence is its own block on touch screens, so its touch box is the full bubble width and at least 44 px
      tall (one 22.5 px line + 2 x 11 px). Neighbouring boxes overlap only in their padding, never over another
      sentence's text; a tap in the overlap goes to the nearest text (app.js nearestSentence). */
-  .msg .sent { display: block; padding: 11px 0; margin: -9px 0; }
+  /* Only long lines (3+ sentences or over 20 words, app.js bubbleRows) are split into rows. */
+  .msg .text.rows > .sent { display: block; padding: 11px 0; margin: -9px 0; }
   /* the first sentence sits 2 px clear of the check chip's 44 px box (which reaches 10 px below the meta row) */
-  .msg .text > .sent:first-child { margin-top: -3px; }
-  .msg .text > .sent:last-child { margin-bottom: -11px; }
+  .msg .text.rows > .sent:first-child { margin-top: -3px; }
+  .msg .text.rows > .sent:last-child { margin-bottom: -11px; }
+  /* A short line stays on one row ("Not f3? Surprised."): its text box is the touch target, at least 44 px tall and the
+     bubble's full width, laid out like one row of the split layout; a tap in it opens the nearest sentence. */
+  .msg.ai .text:not(.rows):has(.sent) { padding: 11px 0; margin: -3px 0 -11px; cursor: pointer; }
   /* the touch box is 44 px tall; the visible pill inside it stays small */
   .msg .meta .ver, .msg .meta .ver.part, .msg .meta .ver.warn, .withheld, .withheld.warn { position: relative; min-height: 44px; border-color: transparent; }
   .msg .meta .ver { margin: -10px 0; }

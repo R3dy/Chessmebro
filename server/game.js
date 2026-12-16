@@ -16,6 +16,7 @@ import { STATELESS } from './runtime.js';
 import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, playedRefs, bothSides } from './verify.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
+import { reverifyRecord, reviewEngine, VERIFIER_STAMP } from './saved-lines.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
 import { describeThreat, describeCheck, safetyCheck, moveFeedback } from './coach.js';
 
@@ -41,24 +42,31 @@ export function strongestReply(fen, top) {
   return { move: sans[0], why: "engine's strongest reply", source: 'engine', engine: { cp: scoreCp(l.score), loss: 0, wcLoss: 0, best: true, line: formatLine(fen, sans) } };
 }
 
+// Re-check a loaded record's saved lines with the current verifier. True when the record changed (lines or stamp).
+export function reverifySaved(rec) {
+  const stamp = rec.verifiedWith;
+  try {
+    const others = listGames().filter((g) => g.id !== rec.id);
+    reverifyRecord(rec, { others, profileText: profileSummaryText(buildProfile(), rec.id), tendencyText: P.tendencyText });
+  } catch (e) { console.warn('[reverify]', rec.id, e.message); return false; }
+  return rec.verifiedWith !== stamp;
+}
+
 export function getGame(id) {
   // Stateless: the record comes with the request, so every request gets a fresh Game around it.
   if (!STATELESS && live.has(id)) return live.get(id);
   const rec = loadGame(id);
   if (!rec) return null;
+  // Lines saved under an older verifier are checked again with the current one (#44); a line that now fails is
+  // withheld. Runs once per verifier version (the record is stamped), then the record is saved.
+  if (reverifySaved(rec)) saveGame(rec);
   const g = new Game(rec);
   if (!STATELESS) live.set(id, g);
   return g;
 }
 
-// Engine data for checking the spoken review (issue #38 / Arbiter c64b42f): the final grades of the player's moves,
-// the final evaluation, and the evaluation trajectory ("back to level by move twelve").
-export function reviewEngine(r) {
-  const last = r.evals.at(-1);
-  return { positions: r.humanMoves.map((h) => enginePosFromHuman({ refined: true, ...h })).filter(Boolean),
-    evalVoss: last ? (r.aiColor === 'w' ? last.cpWhite : -last.cpWhite) : null, subject: null,
-    evals: r.evals.map((e) => ({ ply: e.ply, label: r.moves.find((m) => m.ply === e.ply)?.label || null, cpVoss: r.aiColor === 'w' ? e.cpWhite : -e.cpWhite })) };
-}
+// Engine data for checking the spoken review (issue #38 / Arbiter c64b42f): see saved-lines.js.
+export { reviewEngine };
 
 export class Game {
   constructor(rec) {
@@ -81,6 +89,7 @@ export class Game {
       id, createdAt: now(), startFen, customStart: !!fen?.trim(), humanColor, aiColor: B.other(humanColor), trash, strength: normalizeStrength(strength),
       status: 'active', result: null, termination: null,
       moves: [], humanMoves: [], decisions: [], objectives: [], objectiveCounter: 0, transcript: [], evals: [], aiThreats: [], gameTags: [], review: null, latency: [],
+      verifiedWith: VERIFIER_STAMP, // its lines are checked live by this verifier; a later verifier re-checks them on load (#44)
     };
     const g = new Game(rec);
     if (!STATELESS) {

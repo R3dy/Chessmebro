@@ -72,3 +72,23 @@ test('no receipt wording claims a whole sentence passed or is verified', () => {
   const src = fs.readFileSync(new URL('../public/js/receipts.js', import.meta.url), 'utf8') + fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /all passed|Checked before it appeared|✓ \$\{checks\.length\} checked`/);
 });
+
+// #45: an attack check whose phrase starts with "your" (rewritten by the server: "your pawn on c4 just stares at my d5
+// pawn") was located from an earlier "d5" (in "cxd5") and swallowed a whole clause; the leftovers were glued together.
+test('a rewritten attack phrase covers only its own words; the clause before it stays under Not checked', async () => {
+  const { notChecked, locate } = await import('../public/js/receipt-checks.js');
+  const s = "I had you down for cxd5, and instead your king tiptoes back to g1, the same kind of quiet king shuffle as 33.Kh1 in game 3, while your c4 pawn just stares at my d5 pawn and doesn't take it.";
+  const checks = [{ token: 'cxd5', ok: true, via: 'legal' }, { token: '33.Kh1', ok: true, via: 'earlier game record' },
+    { token: 'your pawn on c4 just stares at my d5 pawn', ok: true, via: 'attacks on the board' }];
+  assert.equal(s.slice(...locate(s, checks[2])), 'your c4 pawn just stares at my d5 pawn');
+  assert.deepEqual(notChecked(s, checks).map((x) => x.text), ['I had you down for cxd5', 'instead your king tiptoes back to g1',
+    'the same kind of quiet king shuffle as 33.Kh1 in game 3', "doesn't take it"]);
+});
+
+test('bubbles split into rows only when long: 3+ sentences or over 20 words', async () => {
+  const { bubbleRows, splitSentences } = await import('../public/js/receipt-checks.js');
+  assert.equal(bubbleRows(splitSentences('Not f3? Surprised.')), false);
+  assert.equal(bubbleRows(splitSentences('d5.')), false);
+  assert.equal(bubbleRows(splitSentences('Not Ne5, huh? Fine, that bishop finally sees daylight. Solid choice.')), true);
+  assert.equal(bubbleRows(splitSentences('Ugh, Nbd2, the one I did not want, because it is quiet, flexible, and does not hang anything I can grab right now, sadly.')), true);
+});

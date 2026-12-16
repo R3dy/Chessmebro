@@ -63,9 +63,23 @@ export function locate(sentence, c) {
 function bySquares(sentence, token) {
   const sqs = [...new Set(String(token).match(/[a-h][1-8]/g) || [])];
   if (!sqs.length) return null;
-  const at = sqs.map((q) => { const m = new RegExp(`[A-Za-z]*${q}`).exec(sentence); return m ? [m.index, m.index + m[0].length] : null; });
-  if (at.some((x) => !x)) return null;
-  return [Math.min(...at.map((x) => x[0])), Math.max(...at.map((x) => x[1]))];
+  // every place each square is named; then the tightest stretch that names them all (#45: "d5" also occurs in an
+  // earlier "cxd5", which must not stretch the phrase over half the sentence)
+  const at = sqs.map((q) => [...sentence.matchAll(new RegExp(`[A-Za-z]*${q}`, 'g'))].map((m) => [m.index, m.index + m[0].length]));
+  if (at.some((x) => !x.length)) return null;
+  let best = null;
+  const walk = (i, lo, hi) => {
+    if (best && hi - lo >= best[1] - best[0]) return;
+    if (i === at.length) { best = [lo, hi]; return; }
+    for (const [a, b] of at[i]) walk(i + 1, Math.min(lo, a), Math.max(hi, b));
+  };
+  walk(0, Infinity, -Infinity);
+  // widen over the token's own words right next to it ("your c4 pawn … my d5 pawn" for "your pawn on c4 … d5 pawn")
+  const own = new Set(String(token).toLowerCase().match(/[a-z0-9']+/g) || []);
+  let [lo, hi] = best;
+  for (let m; (m = /([A-Za-z0-9']+)\s+$/.exec(sentence.slice(0, lo))) && own.has(m[1].toLowerCase());) lo = m.index;
+  for (let m; (m = /^\s+([A-Za-z0-9']+)/.exec(sentence.slice(hi))) && own.has(m[1].toLowerCase());) hi += m[0].length;
+  return [lo, hi];
 }
 
 // Some server tokens are put together from parts of the sentence ("c5 … lost its babysitter" without the "…", or
@@ -145,7 +159,7 @@ export function tally(receipts) {
 // "this sentence is verified", every part of the sentence that no check covers is listed as not checked (#40):
 // "Good.", "Qxe4 was juicier, though." and so on. A move check only shows the move exists, so the move name stays in
 // its clause ("Qxe4 was juicier"); a clause that is nothing but checked move names is not listed.
-const SPLIT_RE = /[,;:—–]|\.\s|[?!]\s|\s(?:and|but|so|while|because|which|then)\s/gi;
+const SPLIT_RE = /[,;:—–]|\.\s|[?!]\s|\s(?:and|but|so|while|because|which|then)\s|\u0001+/gi;
 const TRIM_LEAD = /^[\s"'“”‘’.!?…()-]*/, TRIM_END = /[\s"'“”‘’.!?…()-]+$/;
 const words = (t) => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’+#=-]*/gu) || []);
 
@@ -158,7 +172,8 @@ function claimClauses(sentence, checks = []) {
   for (const c of checks) {
     if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
     const r = locate(text, c);
-    if (r) text = `${text.slice(0, r[0])}${' '.repeat(r[1] - r[0])}${text.slice(r[1])}`;
+    // marked, not just blanked, so the words on either side of a checked phrase are never glued into one item (#45)
+    if (r) text = `${text.slice(0, r[0])}${'\u0001'.repeat(r[1] - r[0])}${text.slice(r[1])}`;
   }
   const parts = [];
   let from = 0;
@@ -222,3 +237,7 @@ export function serverUnchecked(verification, sentence) {
   const e = (verification?.unchecked || []).find((u) => String(u.sentence).trim() === String(sentence).trim());
   return e?.claims || [];
 }
+
+// Touch-screen layout of a bubble (#44 follow-up, design call): one sentence per row only for a long line (3 or more
+// sentences, or over 20 words); a short line stays on one row so its beats read together.
+export const bubbleRows = (sentences) => sentences.length >= 3 || sentences.join(' ').split(/\s+/).filter(Boolean).length > 20;
