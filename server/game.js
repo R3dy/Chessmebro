@@ -533,7 +533,8 @@ ${prior}`;
       `## CANDIDATE MOVES (engine-verified, depth ${main.depth}; eval from YOUR side)`,
       P.candidatesText(seen),
       decided ? `Only one candidate is playable this turn, so your move is ${decided.san}: it is already on the board. chosen_move must be ${decided.san}.` : null,
-      humanAnalysis ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
+      // no section when nothing matched: "No match" told the deliberation nothing it needs
+      humanAnalysis?.tendency?.length ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
     ].filter(Boolean).join('\n');
 
     emit({ type: 'thinking', stage: 'llm' });
