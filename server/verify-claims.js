@@ -19,6 +19,7 @@
 import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { extractSanTokens } from './chess/motifs.js';
+import { see, idx } from './chess/board.js';
 import { earlierStood, earlierTook } from './verify-callbacks.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
@@ -339,11 +340,29 @@ function recaptureChecks(text, voss, fens, history) {
 }
 
 // ---- hanging pieces ----------------------------------------------------------------------------
-// "your rook on e4 is hanging", "the knight's en prise": such a piece stands there and the other side attacks it
-function hangingChecks(text, voss, pos) {
+// "your rook on e4 is hanging", "the knight's en prise", "your f4 pawn still hangs to e5": such a piece stands there
+// and the other side wins material by taking it (static exchange, as the app's own en-prise facts count it), so a
+// piece attacked once and defended twice does not hang. "Hangs to <square or piece>" also names the taker: a piece
+// of that kind or on that square attacks it, or a move to that square does.
+const toSeeBoard = (board) => { const b = new Array(64).fill(null); for (const [sq, p] of Object.entries(board)) b[idx(sq)] = { t: p.type, c: p.color }; return b; };
+const hangsOn = (board, p) => see(toSeeBoard(board), idx(p.sq), other(p.color)) > 0;
+function takerHits(board, p, taker, fen) {
+  const opp = other(p.color);
+  if (taker.squareOnly && !board[taker.sq]) {
+    // "hangs to e5": a move of the other side to e5 that then wins it
+    const sides = [fen];
+    try { const f = fen.split(' '); f[1] = f[1] === 'w' ? 'b' : 'w'; f[3] = '-'; new Chess(f.join(' ')); sides.push(f.join(' ')); } catch {}
+    return sides.some((f) => { try { const c = new Chess(f); return c.moves({ verbose: true }).some((m) => m.color === opp && m.to === taker.sq && m.to !== p.sq
+      && (() => { c.move(m.san); const b = boardOf(c.fen()); c.undo(); return !!b[p.sq] && attacksSquare(b, { ...b[taker.sq], sq: taker.sq }, p.sq) && hangsOn(b, p); })()); } catch { return false; } });
+  }
+  const from = taker.squareOnly ? [taker.sq] : piecesFor({ ...taker, color: taker.color || opp }, board).map((q) => q.sq);
+  return from.some((sq) => board[sq]?.color === opp && attacksSquare(board, { ...board[sq], sq }, p.sq)) && hangsOn(board, p);
+}
+function hangingChecks(text, voss, pos, fens) {
   const out = [];
   const nps = nounPhrases(text, voss);
-  for (const m of text.matchAll(/\b(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)\b/gi)) {
+  const RE = /\b(?:(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)|(?:(?:still|now|just|simply|already)\s+)*(hangs|hang)(?!\s+(?:on|in|around|out|back|together|tough|over|onto|by)\b))\b/gi;
+  for (const m of text.matchAll(RE)) {
     if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
     // "five bishops left hanging across our three games": about earlier games, not this board (verify-callbacks.js
     // checks the count)
@@ -351,9 +370,15 @@ function hangingChecks(text, voss, pos) {
     if (/\b(?:games?\s+ago|(?:last|previous)\s+game|(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games|game\s+(?:one|two|three|four|five|\d+))\b/i.test(clause)) continue;
     const np = subjectBefore(text, nps, m.index);
     if (!np?.type) continue;
+    // "if you play Nc3, your bishop hangs": a conditional is about another position
+    if (m[2] && /\b(?:if|would|will|could|might|unless|once|after|when)\b|'ll\b/i.test(text.slice(0, m.index))) continue;
+    const end = m.index + m[0].length;
+    const to = /^\s+to\s+/i.exec(text.slice(end));
+    const taker = to ? npAt(nps, end + to[0].length) : null;
     const boards = /^(?:was|were)/i.test(m[0]) && pos.before ? [pos.before] : pos.current;
-    const ok = boards.some((b) => piecesFor(np, b).some((p) => attackersOf(b, p.sq, other(p.color)).length > 0));
-    out.push({ token: `${np.text} ${m[0]}`.trim(), ok, via: ok ? 'attacks on the board' : null });
+    const fen = fens[fens.length - 1];
+    const ok = boards.some((b) => piecesFor(np, b).some((p) => taker ? takerHits(b, p, taker, fen) : hangsOn(b, p)));
+    out.push({ token: text.slice(np.at, taker ? taker.end : end).trim(), ok, via: ok ? 'attacks and defenders on the board' : null });
   }
   return out;
 }
@@ -664,7 +689,7 @@ export function verifyClaims(sentence, { fens = [], lines = [], history = [], pa
     ...doubledChecks(text, voss, pos.current),
     ...defenderChecks(text, voss, pos),
     ...attackerChecks(text, voss, pos),
-    ...hangingChecks(text, voss, pos),
+    ...hangingChecks(text, voss, pos, fens),
     ...stoppedChecks(text, voss, fens),
     ...pastGameChecks(text, voss, past),
     ...captureChecks(text, voss, history, past, pos),

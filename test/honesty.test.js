@@ -460,3 +460,75 @@ test('the scouting report names the piece most often left en prise, from the cou
   assert.equal(ok.summary, 'You hang pieces, mostly bishops.');
   assert.deepEqual(ok.dropped, []);
 });
+
+// #69 (Arbiter, OpenRouter round 3 on f12c6f1): three kinds of claim were never checked, and four false lines were
+// shown. Each false line from the report is withheld in the context the app built for it, and a true line of the
+// same form in the same position is shown.
+test('#69: owned moves, capitalized pawn moves, material sizes and "hangs to" are checked both ways', () => {
+  const ctx = (id) => ctxOf(cases.find((x) => x.id === id));
+  const v = (s, c) => verifyText(s, c);
+  const ok = (s, c) => v(s, c).ok;
+  const line = (id) => cases.find((x) => x.id === id).sentence;
+  // 1. "my Ne6": Voss is Black; only White's Nf4 reaches e6. Black's f7 knight reaches g5, d6, e5 and h6.
+  const ne6 = ctx('f12c6f1h-g1-my-ne6-idea');
+  assert.equal(ok(line('f12c6f1h-g1-my-ne6-idea'), ne6), false);
+  assert.ok(v(line('f12c6f1h-g1-my-ne6-idea'), ne6).bad.includes('Ne6'));
+  assert.equal(ok("Bc4, and it's fine, but it doesn't stop your Ne6 idea.", ne6), true);
+  assert.equal(ok("Bc4, and it's fine, but it doesn't stop my Nd6 idea.", ne6), true);
+  assert.equal(ok("Bc4, and it's fine, but it doesn't stop your Nd6 idea.", ne6), false);
+  assert.equal(ok('Ne6 is coming.', ne6), true, 'no owner named: either side');
+  // a piece that stands there belongs to the side named
+  assert.equal(ok('My Qf6 is staying put.', ne6), true);
+  assert.equal(ok('Your Qf6 is staying put.', ne6), false);
+  // played moves keep their side
+  assert.equal(ok('My Bc4 is not the problem here.', ne6), false);
+  assert.equal(ok('Your Bc4 is not the problem here.', ne6), true);
+  // 2. capitalized pawn moves are read as pawn moves and checked
+  const fx = ctx('true-f12c6f1h-g1-fxg3-capitalized');
+  assert.equal(ok(line('true-f12c6f1h-g1-fxg3-capitalized'), fx), true);
+  assert.ok(v(line('true-f12c6f1h-g1-fxg3-capitalized'), fx).checked.some((c) => c.token === 'Fxg3' && c.ok));
+  assert.equal(ok('Fxg2, the move I was dreading.', fx), false, 'no f-pawn takes on g2');
+  assert.equal(ok('Exd5, the move I was dreading.', fx), false);
+  assert.equal(ok('Bxg3, the move I was dreading.', fx), false, 'B before a capture is a bishop: no bishop takes g3');
+  const hx = ctx('true-f12c6f1h-g1-hxg3-capitalized');
+  assert.equal(ok(line('true-f12c6f1h-g1-hxg3-capitalized'), hx), true);
+  assert.equal(ok('Gxh3 grabs the pawn.', hx), false);
+  // "B3, a quiet move": b3 is legal for White after 25...hxg3 26.Bc4 (Black to move, so also as White's next move)
+  const b3 = { ...ne6, fens: ['5r1k/1bpp1npp/1p3q2/p6R/P1B2N2/2P1r1p1/1P4P1/5RK1 w - - 1 26'] };
+  assert.equal(ok('B3, a quiet move.', b3), true);
+  assert.equal(ok('B5, a quiet move.', b3), false);
+  // 3a. material size and side: Voss (Black) was 25 up at the end of G1
+  const g1 = ctx('f12c6f1h-g1-you-were-25-up');
+  assert.equal(ok(line('f12c6f1h-g1-you-were-25-up'), g1), false);
+  assert.equal(ok('I was a clean 25 pawns up before the mate, so this one was never close.', g1), true);
+  assert.equal(ok("I'm a clean 25 pawns up.", g1), true);
+  assert.equal(ok("I'm a clean 30 pawns up.", g1), false);
+  const eight = ctx('true-f12c6f1h-g1-eight-pawns-up');
+  assert.equal(ok(line('true-f12c6f1h-g1-eight-pawns-up'), eight), true);
+  assert.equal(ok("I'm still a clean seven pawns up.", eight), false, '+8 after 23.fxg3: below nine pawns the count is exact');
+  assert.equal(ok("You're still a clean eight pawns up.", eight), false);
+  // 3b. "N pieces' worth": +3 is one piece's worth, not three
+  const worth = ctx('f12c6f1s-g2-three-pieces-worth');
+  assert.equal(ok(line('f12c6f1s-g2-three-pieces-worth'), worth), false);
+  assert.equal(ok("Pawn recaptured, and the structure is ugly, but I'm a piece's worth of comfortable.", worth), true);
+  assert.equal(ok("You're a piece's worth of comfortable.", worth), false);
+  // 3c. "X hangs (to Y)": attacked once by e5 and defended by Kg4 and Be3, f4 does not hang
+  const f4 = ctx('f12c6f1s-g2-f4-hangs-to-e5');
+  assert.equal(ok(line('f12c6f1s-g2-f4-hangs-to-e5'), f4), false);
+  assert.equal(ok('Your f4 pawn hangs.', f4), false);
+  assert.equal(ok('Your f4 pawn is hanging.', f4), false);
+  assert.equal(ok('Kg4 walks into my king zone, and your f4 pawn is attacked twice and defended twice.', f4), true);
+  assert.equal(ok('Kg4 walks into my king zone, and your c5 pawn still hangs to my bishop.', f4), false, 'Be3 defends c5');
+  // after 40.Bc3 the c5 pawn is attacked by Kd5 and Be7 and undefended; e5 is defended by Bc3
+  const c5 = ctx('true-f12c6f1s-g2-c5-still-hanging');
+  assert.equal(ok(line('true-f12c6f1s-g2-c5-still-hanging'), c5), true);
+  assert.equal(ok('Bc3 dodges my king, but your c5 pawn still hangs to my bishop.', c5), true);
+  assert.equal(ok('Bc3 dodges my king, but your c5 pawn still hangs to e7.', c5), true);
+  assert.equal(ok('Bc3 dodges my king, but your c5 pawn still hangs to my king.', c5), true);
+  assert.equal(ok('Bc3 dodges my king, but your c5 pawn still hangs to my knight.', c5), false, 'Black has no knight');
+  assert.equal(ok('Bc3 dodges my king, but your e5 pawn hangs.', c5), false, 'Bc3 defends e5');
+  assert.equal(ok('Bc3 dodges my king, but your e5 pawn is hanging.', c5), false);
+  assert.equal(ok('If you push, your f4 pawn hangs.', f4), true, 'a conditional is about another position');
+  // one move later the e5 pawn takes on f4 only after it is attacked twice: "e5 hits f4" stays true
+  assert.equal(ok(line('true-f12c6f1s-g2-e5-hits-f4'), ctx('true-f12c6f1s-g2-e5-hits-f4')), true);
+});

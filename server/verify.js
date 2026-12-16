@@ -12,10 +12,10 @@ import { NW, OW } from './numwords.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
-// Is a piece of the SAN letter's kind (either colour) on the token's square, e.g. "Bc3"?
-function standsOn(fen, token) {
+// Is a piece of the SAN letter's kind (either colour, or `color`) on the token's square, e.g. "Bc3"?
+function standsOn(fen, token, color = null) {
   const p = boardOf(fen)[token.slice(1)];
-  return !!p && p.type === token[0].toLowerCase();
+  return !!p && p.type === token[0].toLowerCase() && (!color || p.color === color);
 }
 
 // The game so far, one entry per move. `uci` lets history claims about a piece ("it has not moved since move one")
@@ -35,14 +35,39 @@ function capturedBy(m) {
 // past: moves actually played in earlier games ({ labels, sans } sets, from playedRefs) plus the evidence text.
 // words that make a move of the side not to move a threat that was stopped, not a move to be played now
 const THREAT_CTX = /\b(?:dodg\w*|avoid\w*|stop\w*|prevent\w*|off\s+the\s+table|parr\w*|kill\w*|rul\w+\s+out|took\s+away|shut\w*|block\w*|defus\w*|neutrali\w*|no\s+longer|threat\w*|sidestep\w*|swerv\w*)\b/i;
-export function verifyText(text, { fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
+// "B3, a quiet luft", "Fxg3, the move I was dreading": a pawn move written with a capital at the start of a sentence.
+// A capital that is no piece letter (A, C-H), or B before a bare rank ("B3" is no bishop move), is read as the pawn
+// move. The text is lower-cased there (same length, so spans still match) and the token is checked as a move.
+const CAP_PAWN_RE = /(?<![\w.\-])(?:[AC-H](?=x[a-h][1-8])|[A-H](?=[1-8](?:=[QRBN])?[+#!?]*(?![\w\-])))/g;
+export function lowerPawnMoves(text) {
+  const at = new Set();
+  const out = String(text).replace(CAP_PAWN_RE, (c, i) => { at.add(i); return c.toLowerCase(); });
+  return { text: out, at };
+}
+// "my Ne6", "your Qb3": a move named with an owner must be one that side can play (or played, or stands as)
+const OWNED_RE = /\b(my|our|your)\s+(?:own\s+)?$/i;
+function ownerOf(text, at, voss) {
+  if (!voss) return null;
+  const m = OWNED_RE.exec(text.slice(Math.max(0, at - 12), at));
+  return !m ? null : /your/i.test(m[1]) ? (voss === 'w' ? 'b' : 'w') : voss;
+}
+
+export function verifyText(text0, { fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
+  const { text, at: capAt } = lowerPawnMoves(text0);
   const legal = new Set(), threat = new Set();
+  const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
   for (const f of fens) {
-    try { for (const m of new Chess(f).moves()) legal.add(norm(m)); } catch {}
+    try { const c = new Chess(f); for (const m of c.moves({ verbose: true })) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
     // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
-    try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves()) threat.add(norm(m)); } catch {}
+    try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves({ verbose: true })) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
   }
   const inLines = new Set(lines.flat().map(norm));
+  // who plays each line move, where the line replays from a context position
+  const lineBy = { w: new Set(), b: new Set() };
+  for (const f of fens) for (const line of lines) {
+    if (!line?.length) continue;
+    try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
+  }
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
@@ -61,17 +86,31 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
       if (!ok) bad.push(t.raw);
       continue;
     }
-    if (t.bareSquare) continue; // "the f7 square" is not a move claim
+    if (t.bareSquare && !capAt.has(t.index)) continue; // "the f7 square" is not a move claim ("B3, a quiet move" is)
+    const shown = capAt.has(t.index) ? text0.slice(t.index, t.index + t.token.length) : t.token;
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
     // played within the next two plies of a game that has that move ("8.Nd5 ... take it with cxd5" when 8...a5 was
     // played and cxd5 only came at move 14 does not verify)
     const inPast = !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
+    const own = ownerOf(text, t.index, voss);
+    if (own) {
+      // "my Ne6 idea": that side can play it, it is in a line on that side's turn, that side played it here, or that
+      // side's piece stands there; a move only the other side can make does not count (#69)
+      const ownLegal = legalBy[own].has(san);
+      const ownLine = lineBy[own].has(san) || (inLines.has(san) && !lineBy.w.has(san) && !lineBy.b.has(san));
+      const ownHist = history.some((h) => h.san === san && h.color === own);
+      const ownHere = /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token, own));
+      const ok = ownLegal || ownLine || ownHist || inPast || ownHere;
+      checked.push({ token: shown, ok, via: ownLegal ? 'legal' : ownLine ? 'line' : ownHist ? 'history' : inPast ? 'earlier game record' : ownHere ? 'piece stands there' : null, ...(ok ? {} : { why: `not a move of ${own === voss ? 'Voss' : "the player"}'s side` }) });
+      if (!ok) bad.push(shown);
+      continue;
+    }
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token));
     const isThreat = !legal.has(san) && threat.has(san) && THREAT_CTX.test(text);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
-    checked.push({ token: t.token, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
-    if (!ok) bad.push(t.token);
+    checked.push({ token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
+    if (!ok) bad.push(shown);
   }
   const mat = verifyMaterial(text, { fens, lines, voss });
   checked.push(...mat.checked); bad.push(...mat.bad);
@@ -241,7 +280,8 @@ const NUMS = { a: 1, an: 1, one: 1, single: 1, two: 2, three: 3, four: 4, five: 
 const NOUN = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', piece: 'piece', 'minor piece': 'piece', exchange: 'x', point: 'pt' };
 const NUM_RE = `(?:a|an|one|single|two|three|four|five|six|seven|eight|nine|ten|\\d+)`;
 const NOUN_RE = `(?:minor\\s+piece|pawn|knight|bishop|rook|queen|piece|exchange|point)(?:s'|'s|s)?`;
-const UNIT_RE = `(?:(?:${NUM_RE}|the)\\s+)?(?:(?:full|whole|clean|entire|extra)\\s+)?${NOUN_RE}`;
+// "a clean 25 pawns": an adjective may also stand between "a" and the number
+const UNIT_RE = `(?:(?:${NUM_RE}|the)\\s+)?(?:(?:full|whole|clean|entire|extra)\\s+)?(?:${NUM_RE}\\s+)?${NOUN_RE}`;
 // "a piece and a pawn", "a rook and change", "two queens' worth", "the exchange and a pawn"
 const AMT_RE = `${UNIT_RE}(?:\\s+(?:and|plus)\\s+${UNIT_RE})*(?:\\s+worth)?(?:\\s+(?:and|plus)\\s+(?:some\\s+)?change)?(?:\\s+of\\s+material)?`;
 const BE = `(?:i'm|im|i\\s+am|you're|youre|you\\s+are|we're|white's|black's|white\\s+is|black\\s+is|is|are|was|were|be|been|being|stay|stays|remain|remains|still|now|already|just|only|even|clearly|easily|i|you)`;
@@ -249,8 +289,10 @@ const UP = `(?:up|ahead|down|behind)`;
 const CLAIM_RES = [
   // "I'm up a piece", "still down a rook and change", "Up a queen, I trade."
   { re: new RegExp(`(?:^|\\b${BE}\\s+)(?:not\\s+|no\\s+longer\\s+)?(?:(?:by|a\\s+full|fully)\\s+)?(${UP})\\s+(?:by\\s+)?(${AMT_RE})`, 'gi'), dir: 1, amt: 2 },
-  // "a piece and pawn up", "you're still a bishop down", "A queen down and ..."
-  { re: new RegExp(`(?:^|\\b${BE}\\s+)(?:not\\s+|no\\s+longer\\s+)?(${AMT_RE})\\s+(${UP})(?=\\s*$|\\s*[,;:.!?…—-]|\\s+(?:and|now|here|already|still|anymore|any\\s+more|again|like\\s+this|in\\s+material|on\\s+material)\\b)`, 'gi'), dir: 2, amt: 1 },
+  // "a piece and pawn up", "you're still a bishop down", "A queen down and ...", "a clean 25 pawns up before the mate"
+  { re: new RegExp(`(?:^|\\b${BE}\\s+)(?:not\\s+|no\\s+longer\\s+)?(${AMT_RE})\\s+(${UP})(?=\\s*$|\\s*[,;:.!?…—-]|\\s+(?:and|now|here|already|still|anymore|any\\s+more|again|like\\s+this|in\\s+material|on\\s+material|before|after|since|with|overall|right\\s+now|at\\s+the\\s+end|by\\s+the\\s+end)\\b)`, 'gi'), dir: 2, amt: 1 },
+  // "I'm three pieces' worth of comfortable", "a rook's worth of cushion": an amount ahead (#69)
+  { re: new RegExp(`(?:^|\\b${BE}\\s+)(${UNIT_RE}(?:\\s+(?:and|plus)\\s+${UNIT_RE})*\\s+worth)\\s+of\\s+(?:comfortable|comfort|cushion|advantage|lead|edge|surplus|extra\\s+material|material)\\b`, 'gi'), up: true, amt: 1 },
   // "my extra queen", "an extra piece"
   { re: new RegExp(`\\b(extra|spare)\\s+(${NOUN_RE})`, 'gi'), dir: 1, amt: 2, extra: true },
 ];
@@ -259,11 +301,12 @@ function parseAmount(s) {
   const t = s.toLowerCase().replace(/[’]/g, "'");
   const change = /\b(?:and|plus)\s+(?:some\s+)?change\b/.test(t);
   let value = 0, pawnsOnly = true, exchange = false, units = 0;
-  const unitRe = new RegExp(`(?:(${NUM_RE}|the)\\s+)?(?:(?:full|whole|clean|entire|extra)\\s+)?(minor\\s+piece|pawn|knight|bishop|rook|queen|piece|exchange|point)`, 'g');
+  const unitRe = new RegExp(`(?:(${NUM_RE}|the)\\s+)?(?:(?:full|whole|clean|entire|extra)\\s+)?(?:(${NUM_RE})\\s+)?(minor\\s+piece|pawn|knight|bishop|rook|queen|piece|exchange|point)`, 'g');
   let m;
   while ((m = unitRe.exec(t))) {
-    const n = m[1] && m[1] !== 'the' ? (NUMS[m[1]] ?? Number(m[1])) : 1;
-    const k = NOUN[m[2].replace(/\s+/g, ' ')];
+    const w = m[2] || m[1]; // "a clean 25 pawns": the number nearest the noun counts
+    const n = w && w !== 'the' ? (NUMS[w] ?? Number(w)) : 1;
+    const k = NOUN[m[3].replace(/\s+/g, ' ')];
     units++;
     if (k === 'x') { exchange = true; value += 2 * n; pawnsOnly = false; continue; }
     if (k === 'pt') { value += n; continue; } // points are counted exactly
@@ -316,7 +359,7 @@ export function materialClaims(sentence) {
     for (const spec of CLAIM_RES) {
       spec.re.lastIndex = 0;
       for (const m of clause.matchAll(spec.re)) {
-        const dirWord = spec.extra ? 'up' : m[spec.dir].toLowerCase();
+        const dirWord = spec.extra || spec.up ? 'up' : m[spec.dir].toLowerCase();
         const amt = parseAmount(spec.extra ? `a ${m[spec.amt]}` : m[spec.amt]);
         if (!amt) continue;
         const at = m.index + m[0].indexOf(m[spec.amt]);
