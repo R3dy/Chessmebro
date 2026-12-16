@@ -29,7 +29,9 @@ const S = {
   lastSpoken: null, reviewShown: false,
   stateless: false, streaming: 0, resyncPending: false,
   // live coaching card: which ply's "afraid of" hint is revealed, which rows are expanded, the safety check in progress
-  coach: { revealPly: null, open: new Set() }, checking: false, safety: null,
+  coach: { revealPly: null, revealed: null, open: new Set() }, checking: false, safety: null,
+  // the engine half of the Read (his threat, what he fears) per ply; it streams in before his decision record
+  reads: {},
 };
 
 // ---------------- voice ----------------
@@ -219,10 +221,15 @@ function handle(ev) {
     case 'decision': onDecision(ev.decision); break;
     case 'thinking': onThinking(ev.stage); break;
     case 'threat': {
+      (S.reads[ev.ply] ||= {}).threat = ev.threat;
+      const p = S.pending;
+      if (p && p.read == null && ev.ply === p.ply + 1) { p.read = performance.now() - p.t0; renderLatency(); }
       const d = S.decisions.find((x) => x.ply === ev.ply);
-      if (d) { d.threat = ev.threat; refreshInspector(); renderCoach(); }
+      if (d) { d.threat = ev.threat; refreshInspector(); }
+      renderCoach();
       break;
     }
+    case 'fear': (S.reads[ev.ply] ||= {}).fear = ev.fear; renderCoach(); break;
     case 'latency': S.latency.push(ev.latency); renderLatency(); refreshInspector(); break;
     case 'game_over': onGameOver(ev); break;
     case 'review': onReview(ev.review); break;
@@ -397,6 +404,7 @@ function loadState(st) {
     S.moves.push({ ...m });
   }
   S.decisions = st.decisions || [];
+  S.reads = {};
   S.humanMoves = Object.fromEntries((st.humanMoves || []).map((h) => [h.ply, h]));
   S.objectives = st.objectives || [];
   S.latency = st.latency || [];
@@ -498,6 +506,7 @@ function renderLatency() {
     ['first words', p.firstText],
     ['first audio', voice.muted || !voice.available ? 'off' : p.firstAudio],
     ['his move', p.aiMove],
+    ['his threat', p.read],
   ];
   el.innerHTML = chips.map(([k, v]) => `<span title="time from your move">${k} ${typeof v === 'string' ? v : f(v)}</span>`).join('')
     + (srv?.deliberationMs ? `<span title="LLM deliberation time">LLM ${f(srv.deliberationMs)}</span>` : '');
@@ -524,13 +533,24 @@ function coachState() {
   if (!S.game || S.game.status !== 'active') return null;
   if (S.safety) return { mode: 'safety' };
   if (S.checking) return { mode: 'checking' };
-  if (humansTurn() && !S.intentPending) {
+  // The Read shows as soon as his move is on the board, while he is still recording his plan: the engine parts
+  // (threat, fear) do not wait for the LLM.
+  if (humansTurn()) {
     const ply = S.moves.length;
     const d = S.decisions.find((x) => x.ply === ply) || null;
-    return { mode: 'turn', ply, d };
+    return { mode: 'turn', ply, d, read: S.reads[ply] || {}, pending: !!S.intentPending };
   }
   const last = [...S.moves].reverse().find((m) => m.by === 'human');
   return { mode: 'wait', a: last ? S.humanMoves[last.ply] : null, label: last?.label };
+}
+
+const coachThreat = (st) => st.d?.threat || st.read?.threat || null;
+// What he fears: the LLM's worry once the engine has audited it, else the engine's strongest reply (streamed with
+// the move). Once revealed, the answer the player saw stays put for that turn.
+function coachWorry(st) {
+  if (S.coach.revealPly === st.ply && S.coach.revealed?.ply === st.ply) return S.coach.revealed.worry;
+  const audited = st.d?.intent?.predictionCheck ? st.d.intent.predictions?.worry?.[0] : null;
+  return audited || st.read?.fear || null;
 }
 
 function renderCoach() {
@@ -563,14 +583,16 @@ function renderCoach() {
   } else {
     title.textContent = 'Your turn';
     const d = st.d;
+    const threat = coachThreat(st);
     const rows = [];
     if (S.chess.inCheck()) rows.push(row('threat full', '⚔', '<b>You are in check.</b> Every legal move must deal with it.'));
-    else if (d?.threat?.sentence) rows.push(row(`threat full${d.threat.real ? '' : ' quiet'}`, '⚔', esc(d.threat.sentence)));
-    else if (d) rows.push(row('threat full quiet', '⚔', '<span class="k">Checking his threats…</span>'));
+    else if (threat?.sentence) rows.push(row(`threat full${threat.real ? '' : ' quiet'}`, '⚔', esc(threat.sentence)));
+    else if (d || st.pending) rows.push(row('threat full quiet', '⚔', '<span class="k">Checking his threats…</span>'));
     const obj = d?.intent?.objectives?.[0]?.text;
     const weak = d?.intent?.predictions?.invalidated_if?.[0];
     if (obj) rows.push(row('plan', '♟', `<span class="k">His plan:</span> ${esc(sentence(obj))}${weak ? ` <span class="k">It breaks if:</span> ${esc(sentence(weak))}` : ''}`, 'plan'));
-    const worry = d?.intent?.predictionCheck ? d.intent.predictions?.worry?.[0] : null; // only after the engine audit
+    else if (st.pending) rows.push(row('plan', '♟', '<span class="k">His plan: he is still writing it down…</span>'));
+    const worry = coachWorry(st);
     if (worry) {
       if (S.coach.revealPly === st.ply) {
         const why = worry.source === 'engine' ? '' : ` ${esc(sentence(worry.why))}`;
@@ -588,10 +610,10 @@ function applyCoachShapes() {
   const shapes = [];
   const st = coachState();
   if (st?.mode === 'safety' && S.safety.showReply) shapes.push({ orig: S.safety.reply.from, dest: S.safety.reply.to, brush: 'red' });
-  if (st?.mode === 'turn' && st.d) {
-    const t = st.d.threat;
+  if (st?.mode === 'turn') {
+    const t = coachThreat(st);
     if (t?.real && t.uci && !S.chess.inCheck()) shapes.push({ orig: t.uci.slice(0, 2), dest: t.uci.slice(2, 4), brush: 'red' });
-    const worry = st.d.intent?.predictionCheck ? st.d.intent.predictions?.worry?.[0] : null;
+    const worry = coachWorry(st);
     if (worry && S.coach.revealPly === st.ply) {
       const m = sanSquares(S.chess.fen(), worry.move);
       if (m) shapes.push({ orig: m.from, dest: m.to, brush: 'green' });
@@ -603,7 +625,13 @@ function applyCoachShapes() {
 function wireCoach() {
   $('coach-body').addEventListener('click', (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act === 'reveal') { S.coach.revealPly = S.moves.length; renderCoach(); return; }
+    if (act === 'reveal') {
+      const st = coachState();
+      S.coach.revealPly = S.moves.length;
+      S.coach.revealed = st?.mode === 'turn' ? { ply: st.ply, worry: coachWorry(st) } : null;
+      renderCoach();
+      return;
+    }
     if (act === 'show' && S.safety) { S.safety.showReply = true; renderCoach(); return; }
     if (act === 'back') { resolveSafety(false); return; }
     if (act === 'play') { resolveSafety(true); return; }
@@ -729,7 +757,7 @@ async function startGame({ color, fen, strength }) {
   voice.stop();
   voice.staleBefore = -1;
   Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), lessonShown: new Set(), reviewShown: false, toasted: new Set(), inspFollow: true,
-    coach: { revealPly: null, open: new Set() }, checking: false, safety: null });
+    coach: { revealPly: null, revealed: null, open: new Set() }, checking: false, safety: null, reads: {} });
   $('lat').innerHTML = '';
   $('last-class').textContent = ''; $('last-class').className = 'last-class';
   $('caption').textContent = '';
