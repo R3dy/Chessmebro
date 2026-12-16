@@ -380,7 +380,7 @@ footer .fl a{display:inline-flex;align-items:center;min-height:44px}
 </div>
 
 <div class="timing" aria-label="When each part of the Read appears">
-<div class="t"><small>His threat</small><p>What he'd play if you passed. Engine only, about half a second after his move.</p></div>
+<div class="t"><small>His threat</small><p>What he'd play if you passed. Engine only, within about a second of his move.</p></div>
 <div class="f"><small>He fears</small><p>Your strongest reply, from the engine, at the same moment. Tap to reveal it.</p></div>
 <div class="p"><small>His plan</small><p>His objective and what would break it, once he has written it down.</p></div>
 <div class="y"><small>You</small><p>One plain sentence on the move you just played, from the engine's grade.</p></div>
@@ -581,7 +581,7 @@ const thinking = (t = 'Voss is thinking…') => { card(`<div class="card"><p cla
 const yours = (t = 'Your move') => { st.textContent = 'Replay'; st.classList.remove('think'); card(`<div class="card"><p class="status you">${t}</p></div>`); };
 const live = () => { st.textContent = 'Replay'; st.classList.remove('think'); };
 const CHK = '<span class="chk"><i></i>Safety check</span>';
-// The Read: rows in the app's four colours. Threat and fear are engine output (about half a second after his move);
+// The Read: rows in the app's four colours. Threat and fear are engine output (within about a second of his move);
 // the plan arrives when he has written it down.
 const LBL = {threat: 'His threat', fear: 'He fears', plan: 'His plan', you: 'You'};
 let read = [];

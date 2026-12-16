@@ -103,7 +103,7 @@ After `vercel link`, `npx vercel build` produces the exact deployment output.
 
 - **Moves:** drag or click. While Voss is still writing down his plan (a second or two after his move appears), you can premove.
 - **New game:** pick your colour and trash-talk level. Optionally paste a FEN.
-- **Live coaching (under the board):** the point of OUTPLAYED is help *during* the game, so the card under the board shows only what you need to choose your move. Everything in it is checked by the engine. His threat and what he fears come from the engine alone and appear about half a second after his move, before the board unlocks; his plan follows when he has written it down:
+- **Live coaching (under the board):** the point of OUTPLAYED is help *during* the game, so the card under the board shows only what you need to choose your move. Everything in it is checked by the engine. His threat and what he fears come from the engine alone and appear within about a second of his move, before the board unlocks; his plan follows when he has written it down:
   - **His threat:** what Voss would play if you passed (a null-move probe), in one sentence, with a red arrow on the board.
   - **What he's afraid of:** tap "Can you see what he's afraid of?" to reveal the move he fears (green arrow): at first the engine's strongest reply for you, then his own worried-about move once the engine has confirmed it is strong. A move you have revealed stays put for that turn.
   - **His plan:** his current objective and what would break it. Tap to read the whole line.
@@ -223,6 +223,8 @@ node playtest/game1.mjs
 ```
 
 They call the configured LLM for real (they cost tokens) and write to `playtest/out/` and `playtest/shots/`.
+
+`playtest/engine-agreement.mjs run` checks the deployed engine (lite network, stateless) against a stored Stockfish 19 full-network reference: the threat probe and the safety check, 5 runs per case, on a fixed position set. It needs no network and no LLM. Run it nightly and on changes to the engine or the code that reads it (`server/coach.js`, `server/engine.js`, `server/game.js`, the Stockfish files). It is not a per-merge gate: it takes about 9 minutes on 16 cores and longer on a small machine. Its searches are time-based, so it prints the search depths it reached. It exits 0 when clean and 1 when a disagreement counts. A disagreement counts only when the same case fails in at least 2 of its runs; one flip is listed as flaky. After an engine or network upgrade, regenerate the reference (`reference`, then `settle`) first.
 
 ## Acceptance playtest results
 

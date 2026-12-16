@@ -109,6 +109,8 @@ export const SEARCH = STATELESS ? {
   confirm: { movetime: 600 },
   base: { movetime: 300 },
 };
+// Voss ahead by at least this much (his side): a warning about a mate first checks that the mate is not already forced.
+const RECHECK_LOST_CP = 200;
 // Within 90 cp of the 150 cp warning line (and not in a game already decided either way).
 const nearWarn = (v) => v.drop >= 60 && v.wcDrop >= 0.04;
 // Some piece of the side that moved can be won by static exchange after the move, and could not before it. A capture
@@ -164,6 +166,17 @@ export async function safetyCheck({ fen, from, to, promotion, baseCp, threat }) 
     if (again?.warn) v = again;
   }
   if (!v.warn) return { warn: false, ...(recheck ? { recheck } : {}) };
+  // "Allows mate" from a position that is already mate against the player breaks the rule above, but a short baseline
+  // can miss that mate (Arbiter's live check of e64ff80, s43: 28.Nc3 was warned "lets him start a mating attack" with a
+  // baseline of +27 pawns; the lite network's deeper search, and the full network, see mate on the board). So when Voss
+  // is already ahead, measure the position before the move again, deeper, before warning about a mate. If Voss already
+  // mates there, every move allows it: stay quiet. Not when he is not ahead: a hidden forced mate is unlikely there, and
+  // the second search would delay the commonest warning ("allows checkmate in one") by up to a second.
+  if (v.allowsMate && baseCp >= RECHECK_LOST_CP) {
+    const before = await engines.helper.analyze(fen, { multipv: 1, ...SEARCH.confirm });
+    const l0 = before?.lines?.[0];
+    if (l0 && isForcedMateCp(-scoreCp(l0.score))) return { warn: false, alreadyLost: true };
+  }
   const line = v.line, allowsMate = v.allowsMate;
 
   const sans = uciLineToSan(fenAfter, line.pv, 6);

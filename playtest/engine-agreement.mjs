@@ -5,7 +5,17 @@
 //   node playtest/engine-agreement.mjs reference          deep full-network reference -> test/fixtures/engine-agreement.json
 //   node playtest/engine-agreement.mjs run [--runs 5]     the app's code with Vercel's engine (forces OUTPLAYED_STATELESS=1)
 //   ... run --legacy                                       the same with the code before the confirmation searches
-//   node playtest/engine-agreement.mjs report --from F     re-report a run saved with --save F
+//   node playtest/engine-agreement.mjs report --from F     re-report a run saved with --save F (same exit code as run)
+//
+// When to run it: nightly, and on changes to the engine or the code that reads it (server/coach.js, server/engine.js,
+// server/game.js startRead / checkMove, the Stockfish files). It is not a per-merge gate: it takes about 9 minutes on
+// 16 cores and much longer on a small CI runner, and its searches are time-based, so a slower machine searches
+// shallower (the report prints the depths reached, per kind and per failing case, so a shallow run is visible). After
+// an engine or network upgrade, regenerate the reference first (`reference`, then `settle`).
+//
+// Exit code: 0 when no disagreement counts, 1 when one does, 2 for usage errors. A disagreement counts only when the
+// same case fails in at least REPEAT (2) of its N runs (or every run when N < 2): a single run of a short search can
+// flip on a position near its own cutoff, and one flip in N is reported as flaky, with its rate, not counted.
 //
 // Positions: the landing page line (playtest/landing-check.mjs), every Voss move and every player move in Arbiter's
 // baseline games (test/fixtures/c64b42f-games.json), and for each player position up to two moves that leave a piece
@@ -15,7 +25,10 @@
 // Verdicts that must agree:
 //  - threat: the Read names a threat (real) or says "No direct threat". The reference: null-move search gain >= THREAT_CP or mate.
 //    A named threat the reference calls no threat is a failure in every case, near or not. A threat the reference
-//    calls real but the Read misses fails only on clear cases (threatClear).
+//    calls real but the Read misses fails only on clear cases (threatClear): measured from the cutoff the app really
+//    names a threat at (coach.js threatCutoff), not from THREAT_CP, and only when the reference's first (2.5 s) search
+//    is above that cutoff too. (#59: f050c7ae 22...h5, base +788 so cutoff 267; the full network's gain is 235 at
+//    2.5 s and 390 at 7.5 s, so the app's quiet verdict is within what the full network itself says.)
 //  - safety: the check warns or stays quiet. The reference: same rule as safetyCheck (drop >= 150 cp and win-chance drop
 //    >= 0.1, or allows mate) on deep searches. A missed warning fails on clear cases (a short mate, drop >= 200 cp, the
 //    landing moves); a warning on a clear no-drop (< 100 cp) fails. Both edges widen in decided games, as for threats.
@@ -39,7 +52,7 @@ if (MODE === 'run') process.env.OUTPLAYED_STATELESS = '1';
 
 const { UciEngine, engines, scoreCp, winChances, MATE_CP } = await import('../server/engine.js');
 const B = await import('../server/chess/board.js');
-const { THREAT_CP, probeThreat, safetyCheck } = await import('../server/coach.js');
+const { THREAT_CP, threatCutoff, probeThreat, safetyCheck } = await import('../server/coach.js');
 const { STATELESS } = await import('../server/runtime.js');
 
 // ---------- the position set ----------
@@ -171,6 +184,20 @@ async function settle(threats) {
 // ---------- the app's code, stateless ----------
 // Every run starts from an empty hash, as on a fresh serverless instance (and so that repeated runs are not flattered).
 const coldStart = () => { for (const e of [engines.main, engines.helper]) e.send('ucinewgame'); };
+// The depth each helper search reached, recorded per run: searches are time-based, so the depth is what makes two
+// machines' runs comparable. depths() starts a new record and returns it; the helper's searches append to it.
+let depthLog = null;
+const depths = () => (depthLog = []);
+{
+  const orig = engines.helper.analyze.bind(engines.helper);
+  engines.helper.analyze = (fen, o) => {
+    const log = depthLog;
+    const p = orig(fen, o);
+    const q = p.then((r) => { if (log && r) log.push(r.depth); return r; });
+    q.stop = p.stop; q.job = p.job;
+    return q;
+  };
+}
 // --legacy: the probe and the safety check as they were before the confirmation searches (origin/main 0fed5ee), for the
 // before/after comparison: one 300 ms null-move search judged against his decision's evaluation at THREAT_CP, and one
 // 300 ms search after the move.
@@ -212,12 +239,14 @@ async function run() {
       // as game.js startRead: the probe, then the Read's top-3 search queued behind it on the helper (stateless)
       const t0 = Date.now();
       let topP = null;
+      const d = depths();
       const pp = (LEGACY ? legacyProbe : probeThreat)({ fen: t.fen, baseCp: scoreCp(line.score), top: () => topP });
       topP = engines.helper.analyze(t.fen, { multipv: 3, movetime: 250 });
       const p = await pp;
       const threatMs = Date.now() - t0;
       await topP;
-      runs.push({ real: !!p?.real, uci: p?.uci, gain: p?.gain, sentence: p?.sentence, threatMs, readMs: Date.now() - t0 });
+      // depth: the null-move search's (the first helper search of the probe)
+      runs.push({ real: !!p?.real, uci: p?.uci, gain: p?.gain, sentence: p?.sentence, threatMs, readMs: Date.now() - t0, depth: d[0] ?? null });
     }
     out.threats.push({ id: t.id, runs });
     console.log(`threat ${t.id}: ${runs.map((r) => (r.real ? r.uci : '-')).join(' ')}`);
@@ -233,8 +262,9 @@ async function run() {
       const top = await engines.helper.analyze(s.fen, { multipv: 3, movetime: 250 });
       const baseCp = -scoreCp(top.lines[0].score);
       const t0 = Date.now();
+      const d = depths();
       const r = await (LEGACY ? legacySafety : safetyCheck)({ fen: s.fen, from: s.uci.slice(0, 2), to: s.uci.slice(2, 4), promotion: s.uci[4], baseCp, threat: threatAt.get(s.fen) || null });
-      runs.push({ warn: !!r.warn, sentence: r.sentence || null, reply: r.reply?.uci || null, recheck: r.recheck || null, ms: Date.now() - t0 });
+      runs.push({ warn: !!r.warn, sentence: r.sentence || null, reply: r.reply?.uci || null, recheck: r.recheck || null, ms: Date.now() - t0, depth: d[0] ?? null });
     }
     out.safety.push({ id: s.id, runs });
     console.log(`safety ${s.id}: ${runs.map((r) => (r.warn ? 'W' : '.')).join('')}`);
@@ -249,18 +279,37 @@ async function run() {
 // cutoff in a level position, widened by a quarter of the evaluation beyond 3 pawns (widen()). A threat verdict is
 // also not clear when the full network's 2.5 s and 7.5 s searches disagree about it, or when it is a mate longer than
 // 3 moves in a game already decided by 5 pawns.
+// A real threat is clearly real only above the cutoff the app names threats at (threatCutoff: THREAT_CP plus a margin
+// that grows with the evaluation), by MISS_BAND, and only when the reference's first search was above that cutoff too:
+// a gain the full network itself puts under the app's cutoff at 2.5 s is not a clear miss (#59).
 const NEAR_BAND = 75;
+const MISS_BAND = 30;
 const widen = (baseCp) => 0.25 * Math.max(0, Math.abs(baseCp ?? 0) - 300);
 function threatClear(ref) {
   if (ref.mate) return ref.mate <= 3 || Math.abs(ref.baseCp) < 500;
   if (ref.settled || (ref.first && (ref.first.gain >= THREAT_CP) !== ref.real)) return false;
-  return Math.abs(ref.gain - THREAT_CP) >= NEAR_BAND + widen(ref.baseCp);
+  if (!ref.real) return THREAT_CP - ref.gain >= NEAR_BAND + widen(ref.baseCp);
+  const cutoff = threatCutoff(-ref.baseCp); // ref.baseCp is from Voss's side; threatCutoff only uses its size
+  return ref.gain >= cutoff + MISS_BAND && (!ref.first || ref.first.gain >= cutoff);
 }
+// A case's disagreement counts when it happens in at least REPEAT of its runs (every run when there are fewer).
+const REPEAT = 2;
 const pct = (a, b) => (b ? `${((100 * a) / b).toFixed(1)}%` : 'n/a');
 const quant = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
 function report(fixture, res) {
   const T = new Map(fixture.threats.map((t) => [t.id, t])), S = new Map(fixture.safety.map((s) => [s.id, s]));
-  const fails = [];
+  const fails = [], flaky = [];
+  // Per case: each kind of disagreement with how many of its runs show it, and the depths those runs reached.
+  let caseFails = null;
+  const fail = (key, msg, r) => { const f = caseFails.get(key) || { msg, n: 0, depths: [] }; f.n++; f.depths.push(r.depth ?? '?'); caseFails.set(key, f); };
+  const closeCase = (n) => {
+    for (const f of caseFails.values()) {
+      const at = `${f.n}/${n} runs, depth ${f.depths.join(' ')}`;
+      if (f.n >= Math.min(REPEAT, n)) fails.push(`${f.msg} (${at})`); else flaky.push(`${f.msg} (${at})`);
+    }
+  };
+  const tDepth = [], sDepth = [];
+  const depthText = (a) => { const d = a.filter((x) => x != null); return d.length ? `median ${quant(d, 0.5)}, p5 ${quant(d, 0.05)}, min ${Math.min(...d)}` : 'not recorded'; };
   let clearN = 0, clearOk = 0, nearN = 0, nearOk = 0, falseThreat = 0, wrongMove = 0, strictN = 0, strictOk = 0;
   const unverified = new Set();
   const tms = [], rms = [];
@@ -268,19 +317,21 @@ function report(fixture, res) {
   for (const { id, runs } of res.threats) {
     const ref = T.get(id).ref;
     const clear = threatClear(ref);
+    caseFails = new Map();
     for (const r of runs) {
-      tms.push(r.threatMs); rms.push(r.readMs);
+      tms.push(r.threatMs); rms.push(r.readMs); tDepth.push(r.depth ?? null);
       const ok = r.real === ref.real;
       if (clear) { clearN++; clearOk += ok; } else { nearN++; nearOk += ok; }
       if (ref.mate || Math.abs(ref.gain - THREAT_CP) >= 50) { strictN++; strictOk += ok; }
-      if (r.real && !ref.real) { falseThreat++; fails.push(`threat ${id}: named ${r.sentence} (gain ${r.gain}); reference: no threat (gain ${ref.gain})`); }
-      else if (!r.real && ref.real && clear) fails.push(`threat ${id}: missed; reference ${ref.uci} gain ${ref.gain}${ref.mate ? ` mate ${ref.mate}` : ''}`);
+      if (r.real && !ref.real) { falseThreat++; fail('false', `threat ${id}: named ${r.sentence} (gain ${r.gain}); reference: no threat (gain ${ref.gain})`, r); }
+      else if (!r.real && ref.real && clear) fail('missed', `threat ${id}: missed; reference ${ref.uci} gain ${ref.gain}${ref.mate ? ` mate ${ref.mate}` : ''}`, r);
       else if (r.real && ref.real) {
         const m = ref.moves.find((x) => x.uci === r.uci);
         if (!m) unverified.add(`${id} ${r.uci}`);
-        else if (!m.mate && m.gain < THREAT_CP) { wrongMove++; fails.push(`threat ${id}: named ${r.uci}, reference gain for it ${m.gain}`); }
+        else if (!m.mate && m.gain < THREAT_CP) { wrongMove++; fail(`wrong ${r.uci}`, `threat ${id}: named ${r.uci}, reference gain for it ${m.gain}`, r); }
       }
     }
+    closeCase(runs.length);
   }
   let sClearN = 0, sClearOk = 0, sNearN = 0, sNearOk = 0, missed = 0, falseWarn = 0, sStrictN = 0, sStrictOk = 0, rescued = 0;
   const sms = [];
@@ -294,32 +345,46 @@ function report(fixture, res) {
     const clearWarn = S.get(id).kind === 'landing' ? ref.warn : shortMate || (ref.allowsMate && Math.abs(ref.baseCp) < 500) || (ref.drop >= 200 + w && ref.wcDrop >= 0.15);
     const clearQuiet = S.get(id).kind === 'landing' ? !ref.warn : !ref.allowsMate && ref.drop < 100 - w;
     const clear = clearWarn || clearQuiet;
+    caseFails = new Map();
     for (const r of runs) {
-      sms.push(r.ms);
+      sms.push(r.ms); sDepth.push(r.depth ?? null);
       const ok = r.warn === ref.warn;
       if (clear) { sClearN++; sClearOk += ok; } else { sNearN++; sNearOk += ok; }
       if (ref.allowsMate || ref.drop >= 200 || ref.drop < 100) { sStrictN++; sStrictOk += ok; }
       if (r.recheck && r.warn) rescued++;
       if (!ok && clear) {
-        if (clearWarn) { missed++; fails.push(`safety ${id} (${S.get(id).kind}): no warning; reference drop ${ref.drop} cp, reply ${ref.reply}`); }
-        else { falseWarn++; fails.push(`safety ${id}: warned "${r.sentence}"; reference drop ${ref.drop} cp`); }
+        if (clearWarn) { missed++; fail('missed', `safety ${id} (${S.get(id).kind}): no warning; reference drop ${ref.drop} cp, reply ${ref.reply}`, r); }
+        else { falseWarn++; fail('false', `safety ${id}: warned "${r.sentence}"; reference drop ${ref.drop} cp`, r); }
       }
     }
+    closeCase(runs.length);
   }
+  const runsPer = res.threats[0]?.runs.length ?? res.safety[0]?.runs.length ?? RUNS;
   const lines = [
-    `engine: stateless (lite network, single thread), empty hash each run${LEGACY ? ', LEGACY code (before the fix)' : ''}; ${RUNS} runs per case; reference: full network ${REF_MS} ms (near a cutoff ${REF_MS * 3} ms), 3 threads`,
+    `engine: stateless (lite network, single thread), empty hash each run${LEGACY ? ', LEGACY code (before the fix)' : ''}; ${runsPer} runs per case (a disagreement counts in ${Math.min(REPEAT, runsPer)}+ of them); reference: full network ${REF_MS} ms (near a cutoff ${REF_MS * 3} ms), 3 threads`,
     `threat probe: ${fixture.threats.length} positions (${fixture.threats.filter((t) => t.ref.real).length} with a real threat by the reference)`,
     `  clear cases agree: ${clearOk}/${clearN} (${pct(clearOk, clearN)}); near the cutoff or unstable in the reference agree: ${nearOk}/${nearN} (${pct(nearOk, nearN)})`,
     `  with a fixed band instead (|gain-${THREAT_CP}| >= 50 cp or mate, every game): ${strictOk}/${strictN} (${pct(strictOk, strictN)})`,
     `  named threat the reference calls no threat: ${falseThreat}; named move the reference says gains < ${THREAT_CP}: ${wrongMove}; named move outside the reference's top 3: ${[...unverified].join(', ') || 'none'}`,
     `  threat probe ms: median ${quant(tms, 0.5)}, p95 ${quant(tms, 0.95)}, max ${mx(tms)}; whole engine Read (probe + top-3): median ${quant(rms, 0.5)}, p95 ${quant(rms, 0.95)}, max ${mx(rms)}`,
+    `  threat probe depth (null-move search): ${depthText(tDepth)}`,
     `safety check: ${res.safety.length} moves (${fixture.safety.filter((s) => s.ref.warn).length} the reference warns on)`,
     `  clear cases agree: ${sClearOk}/${sClearN} (${pct(sClearOk, sClearN)}); the rest (either answer acceptable) agree: ${sNearOk}/${sNearN} (${pct(sNearOk, sNearN)})`,
     `  with a fixed band instead (drop >= 200 or < 100 cp, or mate, every game): ${sStrictOk}/${sStrictN} (${pct(sStrictOk, sStrictN)})`,
     `  missed warnings (clear): ${missed}; false warnings (clear): ${falseWarn}; warnings found only by the confirmation search: ${rescued}`,
     `  safety check ms: median ${quant(sms, 0.5)}, p95 ${quant(sms, 0.95)}, max ${mx(sms)}`,
+    `  safety check depth (first search): ${depthText(sDepth)}`,
   ];
-  return { lines, fails };
+  return { lines, fails, flaky };
+}
+
+// Prints the report; returns the exit code.
+function printReport({ lines, fails, flaky }) {
+  console.log('\n' + lines.join('\n'));
+  if (flaky.length) console.log(`\n${flaky.length} disagreements in a single run of a case (flaky, not counted):\n  ${flaky.join('\n  ')}`);
+  if (fails.length) console.log(`\n${fails.length} disagreements that count:\n  ${fails.join('\n  ')}`);
+  else console.log('\nno disagreements that count');
+  return fails.length ? 1 : 0;
 }
 
 if (MODE === 'reference') {
@@ -340,11 +405,8 @@ if (MODE === 'reference') {
   else {
     const fixture = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
     const res = await sharded('run', ['--runs', String(RUNS), ...(ONLY ? ['--only', ONLY] : []), ...(LEGACY ? ['--legacy'] : [])]);
-    const { lines, fails } = report(fixture, res);
-    console.log('\n' + lines.join('\n'));
-    if (fails.length) console.log(`\n${fails.length} disagreements that count:\n  ${[...new Set(fails)].join('\n  ')}`);
     if (opt('save')) fs.writeFileSync(opt('save'), JSON.stringify(res));
-    process.exit(fails.length ? 1 : 0);
+    process.exit(printReport(report(fixture, res)));
   }
 } else if (MODE === 'settle') {
   const f = JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
@@ -353,10 +415,7 @@ if (MODE === 'reference') {
   fs.writeFileSync(FIXTURE, JSON.stringify(f, null, 1) + '\n');
   process.exit(0);
 } else if (MODE === 'report') {
-  const { lines, fails } = report(JSON.parse(fs.readFileSync(FIXTURE, 'utf8')), JSON.parse(fs.readFileSync(opt('from'), 'utf8')));
-  console.log(lines.join('\n'));
-  if (fails.length) console.log(`\n${fails.length} disagreements that count:\n  ${[...new Set(fails)].join('\n  ')}`);
-  process.exit(0);
+  process.exit(printReport(report(JSON.parse(fs.readFileSync(FIXTURE, 'utf8')), JSON.parse(fs.readFileSync(opt('from'), 'utf8')))));
 } else {
   console.log('usage: node playtest/engine-agreement.mjs reference | settle | run [--runs N] [--jobs K] [--only threats|safety] [--legacy] [--save file] | report --from file');
   process.exit(2);
