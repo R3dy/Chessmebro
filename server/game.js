@@ -147,13 +147,21 @@ export class Game {
     } catch (e) { error = e.message; }
     if (this.abort.signal.aborted) return null;
     const text = spoken.join(' ').trim();
-    const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed }, meta }) : null;
+    // A line whose every sentence was withheld is saved too (empty text, `withheld`), so its withheld count and
+    // receipts survive a reload; nothing of it is shown or put in a prompt (they read only lines with text).
+    const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed }, meta })
+      : removed.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', withheld: true, verification: { checks, removed }, meta }) : null;
     emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed }, meta, firstSentenceMs, error });
     return { id, text, meta, firstSentenceMs, error, entry };
   }
 
   emitLine({ kind, text, ply, emit, verification, meta }) {
-    if (!text) return null;
+    if (!text) {
+      if (!verification?.removed?.length) return null;
+      const w = this.addTranscript({ speaker: 'ai', kind, ply, text: '', withheld: true, verification, meta });
+      emit({ type: 'speech_end', id: w.id, kind, ply, text: '', verification, meta });
+      return null;
+    }
     const e = this.addTranscript({ speaker: 'ai', kind, ply, text, verification, meta });
     emit({ type: 'speech_start', id: e.id, kind, ply });
     for (const s of splitSentences(text)) emit({ type: 'speech_part', id: e.id, kind, ply, text: s });
@@ -331,11 +339,14 @@ export class Game {
     const pieceAlreadyMoved = this.rec.moves.slice(0, -1).some((x) => x.color === human && x.uci.slice(2, 4) === mv.from);
     const castled = !!fa.king[human]?.castled;
     const allowsForcedMate = !over && quick?.lines[0]?.score.mate > 0;
+    // Issue #29: a move cannot "allow" a mate that was already forced: the best move, the only legal move, or any
+    // move once the engine's best line already ends in mate against the player
+    const mateAlreadyForced = isBest || new Chess(fenBefore).moves().length <= 1 || best?.score?.mate < 0;
     const ctx = {
       move: { ...moveInfo, piece: mv.piece, captured: mv.captured }, cls, bestCp, playedCp, bestSan, isBest,
       bestIsForcing: !!bestMove && (bestMove.captured || bestMove.tags.includes('check')), aiReply, aiThreatBefore,
       phase: fb.phase, humanFullmove, pawnsBefore: fb.pawns[human], pawnsAfter: fa.pawns[human], undevelopedAfter: fa.undeveloped[human],
-      castled, label: m.label, pieceAlreadyMoved, allowsForcedMate, checkDevelopmentMilestone: true,
+      castled, label: m.label, pieceAlreadyMoved, allowsForcedMate, mateAlreadyForced, checkDevelopmentMilestone: true,
     };
     const tags = tagHumanMove(ctx);
     const profile = buildProfile();
@@ -677,6 +688,11 @@ ${prior}`;
       const verification = { checks: talk.checks, removed: talk.removed };
       this.addTranscript({ id: talk.id, speaker: 'ai', kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
       emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: commentary, verification, meta: out?.meta });
+    } else if (talk.removed.length) {
+      // all of it withheld: keep the record (empty text) so the withheld count survives a reload
+      const verification = { checks: talk.checks, removed: talk.removed };
+      this.addTranscript({ id: talk.id, speaker: 'ai', kind: 'move', ply: m.ply, text: '', withheld: true, verification, meta: out?.meta });
+      emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: '', verification, meta: out?.meta });
     }
     await this.predCheck;
     if (d?.lesson?.teach) r.transcript.push({ id: `t_${uid()}`, at: now(), speaker: 'system', kind: 'lesson', ply: m.ply, text: `${d.lesson.concept}: ${d.lesson.takeaway}`, category: d.lesson.category });

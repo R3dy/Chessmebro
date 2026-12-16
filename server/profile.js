@@ -17,6 +17,10 @@ export function patternLabel(count, games) {
 }
 
 // excludeId: leave one game out (the game in progress), for a profile that stays fixed while it is played.
+// Issue #29: games saved before the fix tagged "Allowed a forced mate" on the best move once mate was already forced.
+// Those moves did not allow anything; leave the tag out of the profile.
+const staleMateTag = (hm, t) => t.tag === 'allowed_mate' && (hm.isBest || ['best', 'great', 'brilliant'].includes(hm.classification) || (hm.bestCpHuman ?? 0) <= -9000);
+
 export function buildProfile(excludeId = null) {
   const games = listGames().filter((g) => g.humanMoves?.length && g.id !== excludeId);
   const evidence = [];
@@ -36,7 +40,7 @@ export function buildProfile(excludeId = null) {
     };
     for (const hm of g.humanMoves) {
       moves.push({ game: n, at: hm.at, phase: hm.phase, cpLoss: hm.cpLoss, classification: hm.classification });
-      for (const t of hm.tags || []) push(hm, t);
+      for (const t of hm.tags || []) if (!staleMateTag(hm, t)) push(hm, t);
     }
     for (const gt of g.gameTags || []) push(gt, gt);
     perGame.push(gs);

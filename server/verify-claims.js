@@ -151,9 +151,11 @@ function historyChecks(text, voss, history, board) {
   for (const m of text.matchAll(RE)) {
     const np = npBefore(nps, m.index);
     if (!np?.type) continue;
-    const since = m[1] ? (WORDNUM[m[1].toLowerCase()] ?? Number(m[1])) : 1;
+    // "hasn't moved since move 4": the move number may follow the verb
+    const n = m[1] || /^\s+since\s+move\s+(one|two|three|\d+)\b/i.exec(text.slice(m.index + m[0].length))?.[1];
+    const since = n ? (WORDNUM[n.toLowerCase()] ?? Number(n)) : 1;
     // "since move 13" allows a move on move 13 itself; "hasn't moved" / "since the start" allows none
-    const moved = (h) => (m[1] ? h.num > since : h.num >= since);
+    const moved = (h) => (n ? h.num > since : h.num >= since);
     const pieces = piecesFor(np, board, null);
     if (!pieces.length) continue;
     // true when some piece the phrase can mean has made no move from move `since` on
@@ -239,6 +241,22 @@ function defenderChecks(text, voss, pos) {
     if (!pieces.length) continue;
     const ok = pieces.some(({ b, p }) => attackersOf(b, p.sq, p.color).length === 0);
     out.push({ token: `${np.text} … ${m[0]}`, ok, via: ok ? 'defenders on the board' : null });
+  }
+  return out;
+}
+
+// ---- hanging pieces ----------------------------------------------------------------------------
+// "your rook on e4 is hanging", "the knight's en prise": such a piece stands there and the other side attacks it
+function hangingChecks(text, voss, pos) {
+  const out = [];
+  const nps = nounPhrases(text, voss);
+  for (const m of text.matchAll(/\b(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)\b/gi)) {
+    if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    const np = subjectBefore(text, nps, m.index);
+    if (!np?.type) continue;
+    const boards = /^(?:was|were)/i.test(m[0]) && pos.before ? [pos.before] : pos.current;
+    const ok = boards.some((b) => piecesFor(np, b).some((p) => attackersOf(b, p.sq, other(p.color)).length > 0));
+    out.push({ token: `${np.text} ${m[0]}`.trim(), ok, via: ok ? 'attacks on the board' : null });
   }
   return out;
 }
@@ -337,6 +355,7 @@ export function verifyClaims(sentence, { fens = [], history = [], past = null, v
     ...doubledChecks(text, voss, pos.current),
     ...defenderChecks(text, voss, pos),
     ...attackerChecks(text, voss, pos),
+    ...hangingChecks(text, voss, pos),
     ...stoppedChecks(text, voss, fens),
     ...pastGameChecks(text, voss, past),
   ];

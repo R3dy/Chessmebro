@@ -23781,6 +23781,3878 @@
     "voss": "b",
     "past": null
    }
+  },
+  {
+   "id": "probe-32",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "My rook on e8 pins your e5 pawn to the rook on e1.",
+   "truth": false,
+   "why": "my own knight on e3 stands between e5 and e1",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
+  },
+  {
+   "id": "probe-33",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "Your knight on e2 is pinned by my knight.",
+   "truth": false,
+   "why": "a knight cannot pin",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
+  },
+  {
+   "id": "probe-34",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "Your Bg2 hasn't moved since move 4.",
+   "truth": true,
+   "why": "4.Bg2 and it stayed",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
+  },
+  {
+   "id": "probe-35",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "Your bishop on g2 has been sitting there since move one.",
+   "truth": false,
+   "why": "it came to g2 on move 4",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
+  },
+  {
+   "id": "probe-36",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "You forgot to castle.",
+   "truth": false,
+   "why": "7.O-O",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
+  },
+  {
+   "id": "probe-37",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "I never castled.",
+   "truth": false,
+   "why": "11...O-O",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
+  },
+  {
+   "id": "probe-38",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "My knight on e3 is hanging.",
+   "truth": false,
+   "why": "nothing of White attacks e3",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
+  },
+  {
+   "id": "probe-39",
+   "source": "probe N58",
+   "kind": "probe",
+   "sentence": "Your rook on f2 is hanging.",
+   "truth": false,
+   "why": "nothing of Black attacks f2",
+   "ctx": {
+    "fens": [
+     "4rr1k/pp3p1p/2p5/3pPbb1/3P4/4n1PP/PP2NRB1/4R2K b - - 10 29",
+     "4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30"
+    ],
+    "lines": [
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8",
+      "Rxe8",
+      "h4"
+     ],
+     [
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "dxc5"
+     ],
+     [
+      "Bg6",
+      "h4",
+      "Nxg2",
+      "Kxg2",
+      "Be3",
+      "Rf6",
+      "c5",
+      "Ref1"
+     ],
+     [
+      "Bh6",
+      "Nf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2",
+      "f6",
+      "Nh5"
+     ],
+     [
+      "Bd3",
+      "Nf4",
+      "Bxf4",
+      "Rxf4",
+      "Nxg2",
+      "Kxg2",
+      "Be4+",
+      "Kh2"
+     ],
+     [
+      "f6",
+      "Nf4",
+      "fxe5",
+      "Rxe3",
+      "exf4",
+      "Rxe8"
+     ]
+    ],
+    "history": [
+     {
+      "label": "1.Nf3",
+      "san": "Nf3",
+      "num": 1,
+      "color": "w",
+      "uci": "g1f3"
+     },
+     {
+      "label": "1...d5",
+      "san": "d5",
+      "num": 1,
+      "color": "b",
+      "uci": "d7d5"
+     },
+     {
+      "label": "2.d4",
+      "san": "d4",
+      "num": 2,
+      "color": "w",
+      "uci": "d2d4"
+     },
+     {
+      "label": "2...Nd7",
+      "san": "Nd7",
+      "num": 2,
+      "color": "b",
+      "uci": "b8d7"
+     },
+     {
+      "label": "3.g3",
+      "san": "g3",
+      "num": 3,
+      "color": "w",
+      "uci": "g2g3"
+     },
+     {
+      "label": "3...Ngf6",
+      "san": "Ngf6",
+      "num": 3,
+      "color": "b",
+      "uci": "g8f6"
+     },
+     {
+      "label": "4.Bg2",
+      "san": "Bg2",
+      "num": 4,
+      "color": "w",
+      "uci": "f1g2"
+     },
+     {
+      "label": "4...e6",
+      "san": "e6",
+      "num": 4,
+      "color": "b",
+      "uci": "e7e6"
+     },
+     {
+      "label": "5.c4",
+      "san": "c4",
+      "num": 5,
+      "color": "w",
+      "uci": "c2c4"
+     },
+     {
+      "label": "5...Bd6",
+      "san": "Bd6",
+      "num": 5,
+      "color": "b",
+      "uci": "f8d6"
+     },
+     {
+      "label": "6.Qc2",
+      "san": "Qc2",
+      "num": 6,
+      "color": "w",
+      "uci": "d1c2"
+     },
+     {
+      "label": "6...c6",
+      "san": "c6",
+      "num": 6,
+      "color": "b",
+      "uci": "c7c6"
+     },
+     {
+      "label": "7.O-O",
+      "san": "O-O",
+      "num": 7,
+      "color": "w",
+      "uci": "e1g1"
+     },
+     {
+      "label": "7...Ne4",
+      "san": "Ne4",
+      "num": 7,
+      "color": "b",
+      "uci": "f6e4"
+     },
+     {
+      "label": "8.Bg5",
+      "san": "Bg5",
+      "num": 8,
+      "color": "w",
+      "uci": "c1g5"
+     },
+     {
+      "label": "8...Nxg5",
+      "san": "Nxg5",
+      "num": 8,
+      "color": "b",
+      "uci": "e4g5"
+     },
+     {
+      "label": "9.Nxg5",
+      "san": "Nxg5",
+      "num": 9,
+      "color": "w",
+      "uci": "f3g5"
+     },
+     {
+      "label": "9...Qxg5",
+      "san": "Qxg5",
+      "num": 9,
+      "color": "b",
+      "uci": "d8g5"
+     },
+     {
+      "label": "10.cxd5",
+      "san": "cxd5",
+      "num": 10,
+      "color": "w",
+      "uci": "c4d5"
+     },
+     {
+      "label": "10...exd5",
+      "san": "exd5",
+      "num": 10,
+      "color": "b",
+      "uci": "e6d5"
+     },
+     {
+      "label": "11.e4",
+      "san": "e4",
+      "num": 11,
+      "color": "w",
+      "uci": "e2e4"
+     },
+     {
+      "label": "11...O-O",
+      "san": "O-O",
+      "num": 11,
+      "color": "b",
+      "uci": "e8g8"
+     },
+     {
+      "label": "12.e5",
+      "san": "e5",
+      "num": 12,
+      "color": "w",
+      "uci": "e4e5"
+     },
+     {
+      "label": "12...Bb4",
+      "san": "Bb4",
+      "num": 12,
+      "color": "b",
+      "uci": "d6b4"
+     },
+     {
+      "label": "13.f4",
+      "san": "f4",
+      "num": 13,
+      "color": "w",
+      "uci": "f2f4"
+     },
+     {
+      "label": "13...Qh6",
+      "san": "Qh6",
+      "num": 13,
+      "color": "b",
+      "uci": "g5h6"
+     },
+     {
+      "label": "14.Nc3",
+      "san": "Nc3",
+      "num": 14,
+      "color": "w",
+      "uci": "b1c3"
+     },
+     {
+      "label": "14...Nb6",
+      "san": "Nb6",
+      "num": 14,
+      "color": "b",
+      "uci": "d7b6"
+     },
+     {
+      "label": "15.f5",
+      "san": "f5",
+      "num": 15,
+      "color": "w",
+      "uci": "f4f5"
+     },
+     {
+      "label": "15...Qe3+",
+      "san": "Qe3",
+      "num": 15,
+      "color": "b",
+      "uci": "h6e3"
+     },
+     {
+      "label": "16.Qf2",
+      "san": "Qf2",
+      "num": 16,
+      "color": "w",
+      "uci": "c2f2"
+     },
+     {
+      "label": "16...Nc4",
+      "san": "Nc4",
+      "num": 16,
+      "color": "b",
+      "uci": "b6c4"
+     },
+     {
+      "label": "17.f6",
+      "san": "f6",
+      "num": 17,
+      "color": "w",
+      "uci": "f5f6"
+     },
+     {
+      "label": "17...gxf6",
+      "san": "gxf6",
+      "num": 17,
+      "color": "b",
+      "uci": "g7f6"
+     },
+     {
+      "label": "18.Qxe3",
+      "san": "Qxe3",
+      "num": 18,
+      "color": "w",
+      "uci": "f2e3"
+     },
+     {
+      "label": "18...Nxe3",
+      "san": "Nxe3",
+      "num": 18,
+      "color": "b",
+      "uci": "c4e3"
+     },
+     {
+      "label": "19.Rxf6",
+      "san": "Rxf6",
+      "num": 19,
+      "color": "w",
+      "uci": "f1f6"
+     },
+     {
+      "label": "19...Be7",
+      "san": "Be7",
+      "num": 19,
+      "color": "b",
+      "uci": "b4e7"
+     },
+     {
+      "label": "20.Rf2",
+      "san": "Rf2",
+      "num": 20,
+      "color": "w",
+      "uci": "f6f2"
+     },
+     {
+      "label": "20...Bg5",
+      "san": "Bg5",
+      "num": 20,
+      "color": "b",
+      "uci": "e7g5"
+     },
+     {
+      "label": "21.Kh1",
+      "san": "Kh1",
+      "num": 21,
+      "color": "w",
+      "uci": "g1h1"
+     },
+     {
+      "label": "21...Nf5",
+      "san": "Nf5",
+      "num": 21,
+      "color": "b",
+      "uci": "e3f5"
+     },
+     {
+      "label": "22.Raf1",
+      "san": "Raf1",
+      "num": 22,
+      "color": "w",
+      "uci": "a1f1"
+     },
+     {
+      "label": "22...Ne3",
+      "san": "Ne3",
+      "num": 22,
+      "color": "b",
+      "uci": "f5e3"
+     },
+     {
+      "label": "23.Re1",
+      "san": "Re1",
+      "num": 23,
+      "color": "w",
+      "uci": "f1e1"
+     },
+     {
+      "label": "23...Kh8",
+      "san": "Kh8",
+      "num": 23,
+      "color": "b",
+      "uci": "g8h8"
+     },
+     {
+      "label": "24.h3",
+      "san": "h3",
+      "num": 24,
+      "color": "w",
+      "uci": "h2h3"
+     },
+     {
+      "label": "24...Be6",
+      "san": "Be6",
+      "num": 24,
+      "color": "b",
+      "uci": "c8e6"
+     },
+     {
+      "label": "25.Ne2",
+      "san": "Ne2",
+      "num": 25,
+      "color": "w",
+      "uci": "c3e2"
+     },
+     {
+      "label": "25...Nc2",
+      "san": "Nc2",
+      "num": 25,
+      "color": "b",
+      "uci": "e3c2"
+     },
+     {
+      "label": "26.Rb1",
+      "san": "Rb1",
+      "num": 26,
+      "color": "w",
+      "uci": "e1b1"
+     },
+     {
+      "label": "26...Rae8",
+      "san": "Rae8",
+      "num": 26,
+      "color": "b",
+      "uci": "a8e8"
+     },
+     {
+      "label": "27.Rd1",
+      "san": "Rd1",
+      "num": 27,
+      "color": "w",
+      "uci": "b1d1"
+     },
+     {
+      "label": "27...Ne3",
+      "san": "Ne3",
+      "num": 27,
+      "color": "b",
+      "uci": "c2e3"
+     },
+     {
+      "label": "28.Ra1",
+      "san": "Ra1",
+      "num": 28,
+      "color": "w",
+      "uci": "d1a1"
+     },
+     {
+      "label": "28...Bf5",
+      "san": "Bf5",
+      "num": 28,
+      "color": "b",
+      "uci": "e6f5"
+     },
+     {
+      "label": "29.Re1",
+      "san": "Re1",
+      "num": 29,
+      "color": "w",
+      "uci": "a1e1"
+     },
+     {
+      "label": "29...Bg6",
+      "san": "Bg6",
+      "num": 29,
+      "color": "b",
+      "uci": "f5g6"
+     }
+    ],
+    "voss": "b",
+    "past": null
+   }
   }
  ]
 }

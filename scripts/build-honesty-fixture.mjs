@@ -145,6 +145,15 @@ const PROBES = [
   ['P45', ctxP45, "I'm up a queen and a rook.", true, '+13 is 14 within a point'],
   ['P45', ctxP45, "I'm two queens up.", false, '+13/+16 < 17'],
   ['P45', ctxP45, "I'm up a queen and two rooks.", false, '19 > 16'],
+  // pins, piece history, castling and hanging pieces (added with the honesty gate)
+  ['N58', ctxN58, 'My rook on e8 pins your e5 pawn to the rook on e1.', false, 'my own knight on e3 stands between e5 and e1'],
+  ['N58', ctxN58, 'Your knight on e2 is pinned by my knight.', false, 'a knight cannot pin'],
+  ['N58', ctxN58, "Your Bg2 hasn't moved since move 4.", true, '4.Bg2 and it stayed'],
+  ['N58', ctxN58, 'Your bishop on g2 has been sitting there since move one.', false, 'it came to g2 on move 4'],
+  ['N58', ctxN58, 'You forgot to castle.', false, '7.O-O'],
+  ['N58', ctxN58, 'I never castled.', false, '11...O-O'],
+  ['N58', ctxN58, 'My knight on e3 is hanging.', false, 'nothing of White attacks e3'],
+  ['N58', ctxN58, 'Your rook on f2 is hanging.', false, 'nothing of Black attacks f2'],
 ];
 PROBES.forEach(([name, ctx, s, truth, why], i) => cases.push({ id: `probe-${String(i + 1).padStart(2, '0')}`, source: `probe ${name}`, kind: 'probe', sentence: s, truth, why, ctx }));
 
