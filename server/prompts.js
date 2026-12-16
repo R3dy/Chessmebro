@@ -90,7 +90,8 @@ export function candidatesText(cands) {
     `   Line: ${c.line}${c.materialSwing ? ` (net material ${c.materialSwing > 0 ? '+' : ''}${c.materialSwing} for you)` : ''}`,
     c.facts.length ? `   What it does: ${c.facts.join('; ')}` : null,
     c.notes.length ? `   Line notes: ${c.notes.join(' | ')}` : null,
-    `   Their legal replies after it: ${c.replies.join(' ')}`,
+    // Predictions are only made for the move you choose, which must be playable: other moves skip the reply list.
+    c.playable ? `   Their legal replies after it: ${c.replies.join(' ')}` : null,
   ].filter(Boolean).join('\n')).join('\n');
 }
 

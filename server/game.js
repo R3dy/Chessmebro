@@ -6,7 +6,7 @@ import * as B from './chess/board.js';
 import { computeFeatures, summarizeFeatures } from './chess/features.js';
 import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens } from './chess/motifs.js';
 import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
-import { llmJson, llmStream } from './llm/index.js';
+import { llmJson, llmStream, llmPrepare } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
 import { buildProfile, profileSummaryText, tendencyMatches } from './profile.js';
 import { saveGame, loadGame } from './store.js';
@@ -18,7 +18,7 @@ import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
 import { describeThreat, safetyCheck, moveFeedback } from './coach.js';
 
 // Swappable in tests (a scripted, timed LLM stream); production always uses the real provider.
-export const deps = { llmJson };
+export const deps = { llmJson, llmPrepare };
 
 // Enough engine candidates for the human-like strength levels to have real alternatives.
 const CAND_MULTIPV = 5;
@@ -115,7 +115,7 @@ export class Game {
 
   // ---------------- speech ----------------
   // Streams a spoken line sentence by sentence; each sentence is fact-checked before it is emitted.
-  async speak({ kind, system, prompt, ply, emit, verifyCtx, role = 'fast', t0 = Date.now() }) {
+  async speak({ kind, system, prompt, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null }) {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
@@ -136,7 +136,7 @@ export class Game {
     let meta = null, error = null;
     try {
       const r = await llmStream(role, { system, prompt, maxTokens: 1200, kind }, {
-        signal: this.abort.signal,
+        signal: this.abort.signal, prepared,
         onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
       });
       meta = r.meta;
@@ -214,6 +214,7 @@ export class Game {
     if (lastMove?.by === 'ai' && !this.rec.decisions.some((d) => d.ply === lastMove.ply)) throw new Error('Voss has not recorded his plan for his last move.');
     const t0 = Date.now();
     const lat = { ply: null, receivedAt: t0 };
+    let pre = null;
     try {
       const fenBefore = this.fen;
       const piece = this.chess.get(from);
@@ -226,6 +227,8 @@ export class Game {
       const fenAfter = this.fen;
       const over = this.chess.isGameOver();
       const settings = getSettings();
+      // Start both LLM calls' processes now, so their start-up overlaps the engine search (CLI provider only).
+      if (!over) pre = { reaction: deps.llmPrepare('fast', { system: SYSTEM.react }), deliberation: deps.llmPrepare('deep', { system: SYSTEM.deliberate, schema: DELIBERATION_SCHEMA }) };
 
       // 1) engine: ponder result for the position they moved from; quick look + intention probe after it
       const ponderP = this.stopPonder(fenBefore);
@@ -243,7 +246,7 @@ export class Game {
 
       // 2) immediate spoken reaction (runs while the deliberation is prepared)
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
-        : this.speak({ kind: 'reaction', system: SYSTEM.react, prompt: this.reactionPrompt(a), ply: m.ply, emit, t0,
+        : this.speak({ kind: 'reaction', system: SYSTEM.react, prompt: this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
@@ -263,7 +266,7 @@ export class Game {
       this.rec.humanMoves.push(a);
       emit({ type: 'analysis', ply: m.ply, analysis: publicAnalysis(a), final: true });
       this.save();
-      const res = await this.aiTurn(emit, { humanAnalysis: a, main, t0, reactionP });
+      const res = await this.aiTurn(emit, { humanAnalysis: a, main, t0, reactionP, prepared: pre?.deliberation });
       const r = await reactionP;
       Object.assign(lat, { reactionFirstSentenceMs: r?.firstSentenceMs, reactionTtftMs: r?.meta?.ttftMs, reactionTotalMs: r?.meta?.totalMs, ...(res?.lat || {}) });
       this.rec.latency.push(lat);
@@ -271,6 +274,8 @@ export class Game {
       this.save();
     } finally {
       this.busy = false;
+      pre?.reaction?.cancel();
+      pre?.deliberation?.cancel();
     }
   }
 
@@ -418,7 +423,7 @@ export class Game {
     return out;
   }
 
-  async aiTurn(emit, { humanAnalysis = null, main = null, t0 = Date.now(), reactionP = null } = {}) {
+  async aiTurn(emit, { humanAnalysis = null, main = null, t0 = Date.now(), reactionP = null, prepared = null } = {}) {
     const r = this.rec;
     const fen = this.fen;
     const lat = {};
@@ -430,11 +435,16 @@ export class Game {
     const best = cands[0];
     const strength = strengthOf(r.strength || 'engine');
     const seen = cands.filter((c) => !c.unseen);
+    const playable = cands.filter((c) => c.playable);
+    // One playable candidate means the engine has already decided the move: it goes on the board now, and the
+    // LLM only writes the plan, the commentary and the record around it.
+    const decided = playable.length === 1 ? playable[0] : null;
 
     // A grandmaster resigns lost positions.
     const prevAi = [...r.decisions].reverse()[0];
     if (best.cp <= -900 && (prevAi?.evalCp ?? 0) <= -900 && r.moves.length > 20) return this.aiResign(emit);
 
+    const tp = Date.now();
     const feats = computeFeatures(fen);
     const profile = buildProfile();
     const lastIntent = prevAi?.intent || null;
@@ -461,6 +471,7 @@ export class Game {
       `## CANDIDATE MOVES (engine-verified, depth ${main.depth}; eval from YOUR side)`,
       strength.engine ? null : `You are playing at "${strength.name}" strength: these are the moves you saw at the board this turn. A stronger move may exist that you did not spot, so never call your move the best move, the engine move or the only move.`,
       P.candidatesText(seen),
+      decided ? `Only one candidate is playable this turn, so your move is ${decided.san}: it is already on the board. chosen_move must be ${decided.san}.` : null,
       '## OPPONENT PROFILE (recorded evidence)',
       profileSummaryText(profile, r.id),
       humanAnalysis ? `Tendency match for their last move:\n${P.tendencyText(humanAnalysis.tendency)}` : null,
@@ -472,6 +483,7 @@ export class Game {
     emit({ type: 'thinking', stage: 'llm' });
     const tl = Date.now();
     lat.llmStartMs = tl - t0;
+    lat.promptMs = tl - tp;
     const fenBefore = fen;
     const issues = [];
     let out = null, err = null, early = null, m = null, decision = null, read = null;
@@ -575,7 +587,7 @@ export class Game {
       }
       if (!m || early === 'invalid') return;
       if (!decision) {
-        const k = acc.search(/"lesson"\s*:/);
+        const k = recordCut(acc);
         if (k < 0) return;
         let dd = null;
         try { dd = JSON.parse(acc.slice(0, k).replace(/,\s*$/, '') + '}'); } catch { return; }
@@ -585,8 +597,9 @@ export class Game {
       const c = partialJsonString(acc, 'commentary');
       if (c) feedCommentary(c.text, false);
     };
+    if (decided) { early = decided; playMove(decided, 'engine'); }
     try {
-      out = await deps.llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial });
+      out = await deps.llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
     } catch (e) { err = e.message; }
     if (this.abort.signal.aborted) return null;
     lat.deliberationMs = Date.now() - tl;
@@ -604,7 +617,9 @@ export class Game {
       else chosen = pick;
     } else issues.push(`LLM unavailable (${err}); ${fallback.san} played without commentary`);
     if (m && early && early !== 'invalid') {
-      if (chosen !== early) issues.push(`move ${early.san} was revealed from the streamed decision; final record differs`);
+      if (chosen !== early) issues.push(lat.moveRevealedBy === 'engine'
+        ? `${early.san} was the only playable candidate and was played at once; the record named ${d?.chosen_move}`
+        : `move ${early.san} was revealed from the streamed decision; final record differs`);
       chosen = early;
     } else if (!m) playMove(chosen, d ? 'final' : 'fallback');
     if (!decision) { recordDecision(d, chosen); lat.recordedBy = 'final'; } else lat.recordedBy = 'stream';
@@ -616,6 +631,14 @@ export class Game {
     sayQueued();
     const commentary = talk.spoken.join(' ');
     if (talk.removed.length) issues.push(`withheld ${talk.removed.length} commentary sentence(s) with unverifiable claims: ${talk.removed.map((x) => x.bad.join(',')).join('; ')}`);
+    if (lat.recordedBy === 'stream' && d) {
+      // The explanation is written after the plan was saved; fill it in. The move, objectives and predictions stay
+      // exactly as recorded before the player could reply.
+      Object.assign(decision, { assessment: d.assessment || decision.assessment, keyCharacteristics: d.key_characteristics || decision.keyCharacteristics,
+        rationale: decision.rationale === '(engine fallback)' ? d.rationale || decision.rationale : decision.rationale,
+        llmCandidatesOutsideList: (d.candidates || []).filter((x) => !cands.some((c) => norm(c.san) === norm(x.move))).map((x) => x.move) });
+      for (const c of decision.candidates) c.llm ||= (d.candidates || []).find((x) => norm(x.move) === norm(c.san)) || null;
+    }
     Object.assign(decision, { lesson: d?.lesson || null, commentary, verification: talk.checks, llmMeta: out?.meta || null, error: err, complete: true });
     if (talk.started) {
       const verification = { checks: talk.checks, removed: talk.removed };
@@ -906,13 +929,25 @@ export class Game {
   }
 }
 
-// Structural check of the streamed record before it is persisted early.
+// Structural check of the streamed record before it is persisted early: the move and the whole plan
+// (objectives + predictions) must be complete. The explanation fields may still be streaming.
 const OBJ_STATUS = ['new', 'continue', 'achieved', 'adjusted', 'abandoned'];
-function validRecordPrefix(dd) {
+export function validRecordPrefix(dd) {
   const preds = dd?.predictions;
   const list = (a) => Array.isArray(a) && a.every((x) => x && typeof x.move === 'string');
   return !!dd && Array.isArray(dd.objectives) && dd.objectives.every((o) => o && typeof o.id === 'string' && typeof o.text === 'string' && OBJ_STATUS.includes(o.status))
-    && !!preds && list(preds.likely) && list(preds.hope) && list(preds.worry) && typeof dd.chosen_move === 'string' && dd.assessment && typeof dd.assessment === 'object';
+    && !!preds && list(preds.likely) && list(preds.hope) && list(preds.worry) && typeof dd.chosen_move === 'string';
+}
+
+// Where the streamed record's plan ends: the first top-level field after "predictions" (commentary in the current
+// schema order; lesson in the old one). Returns -1 while the plan is still streaming.
+const AFTER_PLAN = /"(commentary|lesson|assessment|key_characteristics|candidates)"\s*:/g;
+export function recordCut(acc) {
+  const p = acc.search(/"predictions"\s*:/);
+  if (p < 0) return -1;
+  AFTER_PLAN.lastIndex = p;
+  const mm = AFTER_PLAN.exec(acc);
+  return mm ? mm.index : -1;
 }
 
 // Decode the (possibly unfinished) JSON string value of `key` from a streamed JSON prefix.

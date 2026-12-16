@@ -15,6 +15,13 @@ async function* sseLines(res) {
   }
 }
 
+// Anthropic models behind OpenRouter only cache with an explicit breakpoint. Mark the static system prompt (the
+// per-turn user message is new every time, so caching it would only add write cost).
+export function systemContent(cfg, system) {
+  if (cfg.provider === 'openrouter' && /^anthropic\//.test(cfg.model || '')) return [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
+  return system;
+}
+
 export async function complete(cfg, req, { onText, signal } = {}) {
   const t0 = Date.now();
   let ttft = null;
@@ -25,7 +32,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
     : req.prompt;
   const body = {
     model: cfg.model,
-    messages: [{ role: 'system', content: req.system }, { role: 'user', content: user }],
+    messages: [{ role: 'system', content: systemContent(cfg, req.system) }, { role: 'user', content: user }],
     max_tokens: req.maxTokens || 4000,
     stream: true,
   };
@@ -63,6 +70,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
   }
   return {
     text,
-    meta: { provider: cfg.provider || 'openai', model, ttftMs: ttft, totalMs: Date.now() - t0, inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens },
+    meta: { provider: cfg.provider || 'openai', model, ttftMs: ttft, totalMs: Date.now() - t0, inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens,
+      cacheRead: usage?.prompt_tokens_details?.cached_tokens, cacheWrite: usage?.prompt_tokens_details?.cache_write_tokens, costUsd: usage?.cost },
   };
 }

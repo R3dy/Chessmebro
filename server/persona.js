@@ -60,7 +60,8 @@ Work like a grandmaster, using the verified data in the message:
 11. Predict their reply using only moves from the legal-reply list of your chosen candidate: likely replies, the natural-looking reply you hope for (it must be a real mistake by the engine's numbers), the reply that worries you most (a genuinely strong reply for them, usually the engine's expected reply after your move or close to it in eval; it may also be one of your likely replies; never a move that loses material or worsens their position; the engine checks it and discards weak ones), the opportunities you are developing, and concrete conditions that would invalidate your plan (e.g. "if they play ...f5 and close the diagonal").
 12. Decide whether this moment holds a transferable lesson (it appears on its own lesson card, separate from anything spoken). Teach when their move was a real mistake or blunder, ignored a threat, or hung material, or when your own move demonstrates a principle worth naming; routine moves get teach=false. Roughly one lesson every few moves is right. Do not repeat a concept you already taught this game unless they just repeated the same mistake, and then say so in the takeaway.
 COMMENTARY: what you say out loud as you play your move. When the message says a separate spoken reaction to their move is being delivered, that reaction already covers what their move did, whether you predicted it, and the habit that would have prevented a mistake. Then your commentary must NOT restate their mistake, NOT mention what you had predicted, and NOT repeat the habit. (This only limits the commentary; still fill in the lesson field whenever step 12 calls for it.) Talk about YOUR move: what it does, the plan it serves, or a callback to how an earlier move of yours set it up. Length must follow the significance guidance (silent means an empty string). If an objective is achieved thanks to earlier moves, you may call back to them using the exact move labels from the objective record.
-Be terse: respect the word limits in the schema descriptions. Your private reasoning should be short and decisive; the engine has already done the calculation.`,
+Be terse: respect the word limits in the schema descriptions. Your private reasoning should be short and decisive; the engine has already done the calculation.
+RECORD ORDER: your record is acted on while it streams. Work through steps 1-12 in your head, then write it in schema order: chosen_move first (it goes on the board at once), then rationale, objectives and predictions (they are saved before your opponent can reply, and nothing you write after them changes them), then commentary and lesson, and last the assessment, key characteristics and candidate notes that document the decision you already made.`,
 
   react: `${PERSONA}
 
@@ -111,7 +112,21 @@ export const LESSON_CATEGORIES = ['tactics', 'threat_awareness', 'calculation', 
   'piece_activity', 'planning', 'prophylaxis', 'initiative', 'endgame', 'conversion', 'none'];
 
 const d = (description, schema = str) => ({ ...schema, description });
+// Property order is the streaming order (see RECORD ORDER above): the move first, so it reaches the board as soon as
+// the model starts writing; then the plan the player's reply is graded against; then speech; then the explanation.
 export const DELIBERATION_SCHEMA = obj({
+  chosen_move: d('SAN of a PLAYABLE candidate'),
+  rationale: d('<=25 words: why this move, tied to your objectives'),
+  objectives: d('your active objectives after this move (max 3), reusing existing ids; "new" for new ones', { type: 'array', items: obj({ id: str, text: d('<=12 words, concrete chess goal'), status: { type: 'string', enum: ['new', 'continue', 'achieved', 'adjusted', 'abandoned'] }, note: d('<=10 words'), served_by_this_move: { type: 'boolean' } }) }),
+  predictions: obj({
+    likely: d('1-2 replies', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
+    hope: d('0-1 reply', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
+    worry: d('0-1 reply', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
+    developing: d('0-2 items, <=10 words each', strArr),
+    invalidated_if: d('1-2 concrete conditions, <=10 words each', strArr),
+  }),
+  commentary: d('spoken words as you play your move; length per significance guidance; empty string if silent'),
+  lesson: obj({ teach: { type: 'boolean' }, category: { type: 'string', enum: LESSON_CATEGORIES }, concept: d('<=8 words; empty if teach=false'), takeaway: d('<=20 words, a transferable habit; empty if teach=false') }),
   assessment: obj({
     what_changed: d('<=15 words, concrete'),
     expected: d('<=12 words, consistent with the recorded prediction match'),
@@ -124,18 +139,6 @@ export const DELIBERATION_SCHEMA = obj({
   }),
   key_characteristics: d('2-3 items, <=10 words each', strArr),
   candidates: d('2-3 candidates you seriously weighed, chosen move first', { type: 'array', items: obj({ move: str, strategic: d('<=10 words'), tactical: d('<=10 words') }) }),
-  chosen_move: d('SAN of a PLAYABLE candidate'),
-  rationale: d('<=25 words: why this move, tied to your objectives'),
-  objectives: d('your active objectives after this move (max 3), reusing existing ids; "new" for new ones', { type: 'array', items: obj({ id: str, text: d('<=12 words, concrete chess goal'), status: { type: 'string', enum: ['new', 'continue', 'achieved', 'adjusted', 'abandoned'] }, note: d('<=10 words'), served_by_this_move: { type: 'boolean' } }) }),
-  predictions: obj({
-    likely: d('1-2 replies', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
-    hope: d('0-1 reply', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
-    worry: d('0-1 reply', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
-    developing: d('0-2 items, <=10 words each', strArr),
-    invalidated_if: d('1-2 concrete conditions, <=10 words each', strArr),
-  }),
-  lesson: obj({ teach: { type: 'boolean' }, category: { type: 'string', enum: LESSON_CATEGORIES }, concept: d('<=8 words; empty if teach=false'), takeaway: d('<=20 words, a transferable habit; empty if teach=false') }),
-  commentary: d('spoken words as you play your move; length per significance guidance; empty string if silent'),
 });
 
 export const REVIEW_SCHEMA = obj({

@@ -7,9 +7,15 @@ import * as claudeCli from './claudeCli.js';
 // OpenRouter speaks the OpenAI-compatible /chat/completions API
 const impl = { anthropic, openai, openrouter: openai, 'claude-cli': claudeCli };
 
+// With no fast model set, spoken lines (reactions, intro, Q&A, game-over) go to the same family's Sonnet when the
+// main model is the default Opus: they are 1-4 sentences from verified facts, and Sonnet 5.5 is half the price and
+// quicker to first word. Any other main model keeps the old rule (fast = main).
+export const DEFAULT_FAST = { 'claude-opus-5-5': 'claude-sonnet-5-5', 'anthropic/claude-opus-5.5': 'anthropic/claude-sonnet-5.5' };
+export function fastModelFor(s) { return s.fastModel || DEFAULT_FAST[s.model] || s.model; }
+
 function cfgFor(role) {
   const s = getSettings();
-  const model = role === 'fast' ? (s.fastModel || s.model) : s.model;
+  const model = role === 'fast' ? fastModelFor(s) : s.model;
   const effort = role === 'fast' ? s.fastEffort : s.effort;
   return { provider: s.provider, endpoint: s.provider === 'anthropic' && !s.endpoint ? '' : resolvedEndpoint(s), apiKey: resolvedKey(s).key,
     model, effort, refusalFallback: s.refusalFallback,
@@ -64,16 +70,50 @@ async function call(role, req, opts) {
   } catch (e) { logCall(role, req, null, e, t0); throw e; }
 }
 
-// onPartial(accumulatedJsonText) lets callers act on fields as soon as they stream in.
-export async function llmJson(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onPartial } = {}) {
-  let acc = '';
-  const onText = onPartial ? (d) => { acc += d; try { onPartial(acc); } catch (e) { console.error('[onPartial]', e); } } : undefined;
-  const r = await call(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onText });
-  return { data: extractJson(r.text), meta: r.meta };
+// Start a provider's call before its prompt is ready (only the CLI provider has start-up work to hide).
+// Pass the handle to llmJson/llmStream as `prepared`; release an unused one with handle.cancel().
+export function llmPrepare(role, { system, schema, effort }) {
+  try {
+    if (!isConfigured()) return null;
+    const cfg = cfgFor(role);
+    const p = impl[cfg.provider];
+    return p?.prepare ? p.prepare(cfg, { system, schema, effort: effort || cfg.effort }) : null;
+  } catch (e) { console.warn('[llm prepare]', e.message); return null; }
 }
 
-export async function llmStream(role, { system, prompt, maxTokens, effort, kind }, { signal, onText } = {}) {
-  return call(role, { system, prompt, maxTokens, effort, kind }, { signal, onText });
+// Minimal JSON Schema check (object/array/string/boolean/integer, required, enum) for providers that return
+// JSON as plain text. A record that does not fit is an error, so the caller's fallback runs.
+export function schemaErrors(schema, v, at = '$') {
+  if (!schema) return [];
+  if (schema.enum && !schema.enum.includes(v)) return [`${at} not one of ${schema.enum.join('|')}`];
+  switch (schema.type) {
+    case 'object': {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return [`${at} is not an object`];
+      const errs = (schema.required || []).filter((k) => !(k in v)).map((k) => `${at}.${k} missing`);
+      for (const [k, sub] of Object.entries(schema.properties || {})) if (k in v) errs.push(...schemaErrors(sub, v[k], `${at}.${k}`));
+      return errs;
+    }
+    case 'array': return Array.isArray(v) ? v.flatMap((x, i) => schemaErrors(schema.items, x, `${at}[${i}]`)) : [`${at} is not an array`];
+    case 'string': return typeof v === 'string' ? [] : [`${at} is not a string`];
+    case 'boolean': return typeof v === 'boolean' ? [] : [`${at} is not a boolean`];
+    case 'integer': return Number.isInteger(v) ? [] : [`${at} is not an integer`];
+    default: return [];
+  }
+}
+
+// onPartial(accumulatedJsonText) lets callers act on fields as soon as they stream in.
+export async function llmJson(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onPartial, prepared } = {}) {
+  let acc = '';
+  const onText = onPartial ? (d) => { acc += d; try { onPartial(acc); } catch (e) { console.error('[onPartial]', e); } } : undefined;
+  const r = await call(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onText, prepared });
+  const data = extractJson(r.text);
+  const errs = schemaErrors(schema, data);
+  if (errs.length) throw new Error(`Model JSON does not match the schema: ${errs.slice(0, 3).join('; ')}`);
+  return { data, meta: r.meta };
+}
+
+export async function llmStream(role, { system, prompt, maxTokens, effort, kind }, { signal, onText, prepared } = {}) {
+  return call(role, { system, prompt, maxTokens, effort, kind }, { signal, onText, prepared });
 }
 
 export async function testConnection() {

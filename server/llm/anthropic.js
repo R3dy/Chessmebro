@@ -8,7 +8,7 @@ function makeClient(cfg) {
   return new Anthropic({ apiKey: cfg.apiKey || undefined, baseURL: cfg.endpoint || undefined, maxRetries: 1, timeout: 120_000 });
 }
 
-function buildParams(cfg, { system, prompt, schema, maxTokens, effort }) {
+export function buildParams(cfg, { system, prompt, schema, maxTokens, effort }) {
   const output_config = {};
   if (effort && effort !== 'auto') output_config.effort = effort;
   if (schema) output_config.format = { type: 'json_schema', schema };
