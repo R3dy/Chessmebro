@@ -14,7 +14,8 @@ import { saveGame, loadGame, listGames } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
 import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
-import { callbackFacts, callbacksText, nextGameNumber } from './callbacks.js';
+import { callbackFacts, callbacksText, nextGameNumber, gameNumbers } from './callbacks.js';
+import { usedCallbackPhrases, callbackVoiceText, introVoiceText, resultsText } from './voice.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
 import { reverifyRecord, reviewEngine, VERIFIER_STAMP } from './saved-lines.js';
@@ -180,6 +181,31 @@ export class Game {
   save() { saveGame(this.rec); }
   // What Voss may say about earlier games (callbacks.js), from the other recorded games. ply/tags/san: see callbackFacts.
   callbacks(opts) { return callbackFacts(listGames().filter((g) => g.id !== this.rec.id), this.rec, opts); }
+  // How he has already flagged repeats, this game (before `ply`) and in the last few games (voice.js).
+  callbackVoice(ply = Infinity) { return callbackVoiceText(usedCallbackPhrases(this.rec, listGames().filter((g) => g.id !== this.rec.id), { ply })); }
+  // The intro call (also used by scripts/callback-voice.mjs): the angle turns from game to game (voice.js).
+  introSpeech() {
+    const profile = buildProfile();
+    const history = profileSummaryText(profile, this.rec.id);
+    const cb = this.callbacks({ ply: 0 });
+    const others = listGames().filter((g) => g.id !== this.rec.id);
+    const results = resultsText(others, this.rec, gameNumbers([...others, this.rec]));
+    const habit = cb.habits.some((h) => h.instances.length >= 2) || (cb.uncastled?.instances.length || 0) >= 2;
+    const voice = introVoiceText(this.rec, others, { num: cb.current?.num, has: { moment: cb.games.length > 0, habit, result: !!results }, results });
+    const prompt = [
+      `You play ${P.C[this.rec.aiColor]}; your opponent plays ${P.C[this.rec.humanColor]}.${this.rec.customStart ? ` The game starts from a custom position (FEN ${this.rec.startFen}).` : ''}`,
+      P.trashLine(this.rec.trash),
+      `This is game number ${cb.current.num} you have recorded against this player.`,
+      this.rec.customStart ? `## FACTS (computed from the board)\n${this.facts()}` : null,
+      '## PLAYER HISTORY (recorded evidence)',
+      history,
+      '## CALLBACKS (the only earlier-game facts you may cite)',
+      callbacksText(cb),
+      'Rules for what you say about earlier games: a piece was won only where the evidence says "I took it"; "en prise" means it could have been taken, and "I did not take it" means it was not. Quote only moves written in CALLBACKS, with the game and count written there.',
+      voice,
+    ].filter(Boolean).join('\n');
+    return { kind: 'intro', system: SYSTEM.intro, prompt, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastWith(cb, earlierPlayed(this.rec.id), history, results || ''), voss: this.rec.aiColor } };
+  }
   // The move being reacted to: its tags count toward a habit only once they are firm (see firmTags).
   liveOpts(a) {
     const firm = firmTags(a.tags, a.cpLoss, a.refined);
@@ -285,21 +311,7 @@ export class Game {
   // The intro streams on the new-game request but never holds up a move (Arbiter, 35ad6ba: a 7.2 s cold intro delayed
   // the player's first move). onReady fires as soon as the player may move: at once, or after Voss's first move.
   async start(emit, { onReady } = {}) {
-    const profile = buildProfile();
-    const history = profileSummaryText(profile, this.rec.id);
-    const cb = this.callbacks({ ply: 0 });
-    const prompt = [
-      `You play ${P.C[this.rec.aiColor]}; your opponent plays ${P.C[this.rec.humanColor]}.${this.rec.customStart ? ` The game starts from a custom position (FEN ${this.rec.startFen}).` : ''}`,
-      P.trashLine(this.rec.trash),
-      `This is game number ${cb.current.num} you have recorded against this player.`,
-      this.rec.customStart ? `## FACTS (computed from the board)\n${this.facts()}` : null,
-      '## PLAYER HISTORY (recorded evidence)',
-      history,
-      '## CALLBACKS (the only earlier-game facts you may cite)',
-      callbacksText(cb),
-      'Rules for what you say about earlier games: a piece was won only where the evidence says "I took it"; "en prise" means it could have been taken, and "I did not take it" means it was not. Quote only moves written in CALLBACKS, with the game and count written there.',
-    ].filter(Boolean).join('\n');
-    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastWith(cb, earlierPlayed(this.rec.id), history), voss: this.rec.aiColor } });
+    const intro = this.speak({ ...this.introSpeech(), ply: 0, emit });
     // Voss's first move and its commentary do not wait for the intro either; the intro's line opened first.
     if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit));
     else this.startPonder();
@@ -557,6 +569,7 @@ export class Game {
       P.tendencyText(a.tendency),
       '## CALLBACKS (the only earlier-game facts you may cite)',
       callbacksText(this.callbacks(this.liveOpts(a))),
+      this.callbackVoice(a.ply),
     ].filter(Boolean).join('\n');
     return { prompt: log.join('') + turn, cachePrefix: log };
   }
@@ -652,6 +665,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       decided ? `Only one candidate is playable this turn, so your move is ${decided.san}: it is already on the board. chosen_move must be ${decided.san}.` : null,
       // no section when nothing matched: "No match" told the deliberation nothing it needs
       humanAnalysis?.tendency?.length ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
+      sig.level !== 'silent' ? this.callbackVoice() : null,
     ].filter(Boolean).join('\n');
 
     emit({ type: 'thinking', stage: 'llm' });
@@ -1038,6 +1052,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       '## LESSONS YOU TAUGHT DURING THE GAME', lessons.join('\n') || 'none',
       '## PLAYER HISTORY ACROSS GAMES', profileSummaryText(profile, r.id),
       '## CALLBACKS (the only earlier-game facts you may cite; counts include this game)', callbacksText(this.callbacks()),
+      this.callbackVoice(),
       `Valid ply numbers: 1-${r.moves.length}. Their moves are on plies: ${hm.map((h) => h.ply).join(', ')}.`,
     ].join('\n');
     let out, err;

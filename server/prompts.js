@@ -143,8 +143,8 @@ export function tendencyText(matches) {
   if (!matches?.length) return 'No match with previously recorded tendencies.';
   const times = (n) => (['zero times', 'once', 'twice'][n] || `${n} times`);
   const ord = (n) => (['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'][n] || `${n}th`);
-  // no exact running count above five (#77): "again", "another one"
-  const count = (m) => (m.priorCount + 1 > COUNT_CAP ? `this move is another one (more than ${COUNT_CAP} times; give no number: say "again" or "you keep doing this")` : `this move is the ${ord(m.priorCount + 1)} time; ${times(m.priorCount)} before it`);
+  // no exact running count above five (#77); the wording is his (voice.js)
+  const count = (m) => (m.priorCount + 1 > COUNT_CAP ? `this move is another one (more than ${COUNT_CAP} times; give no number; say it is a repeat in your own words)` : `this move is the ${ord(m.priorCount + 1)} time; ${times(m.priorCount)} before it`);
   return matches.map((m) => `${m.label} — ${count(m)}${m.instances.length < m.priorCount ? ` (the ${m.instances.length} most recent below)` : ''}: ${m.instances.map((i) => `${i.where}: ${i.detail}`).join(' | ')}`).join('\n');
 }
 
