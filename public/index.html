@@ -28,7 +28,7 @@
   </header>
 
   <div id="config-banner" class="banner" hidden>
-    <p><b>Voss needs a model before he can talk.</b> This site has no shared key, so connect your own: sign in with OpenRouter (you approve a key and can set a spending limit there; usage is billed to your OpenRouter account), or paste a key you already have.</p>
+    <p><b>Voss needs a model before he can talk.</b> This site has no shared key, so connect your own: sign in with OpenRouter (you approve a key and can set a spending limit there; usage is billed to your OpenRouter account), or paste a key you already have.<span class="cost">A game costs about $1 to $2 on the default model (Claude Opus 5.5) at a normal pace, more for long games; you can set a spending cap on OpenRouter.</span></p>
     <div class="banner-acts">
       <button type="button" class="btn primary" id="banner-openrouter">Sign in with OpenRouter</button>
       <a class="btn ghost" href="/settings.html">Use my own key</a>
@@ -169,7 +169,7 @@
         <textarea id="fen-input" rows="2" placeholder="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"></textarea>
         <div class="hint">The side to move in the FEN decides who starts. Leave empty for the normal starting position.</div>
       </details>
-      <div class="needkey" id="new-needkey" hidden>No model is connected yet. <button type="button" class="linkbtn" id="new-openrouter">Sign in with OpenRouter</button> first, or start anyway: he still moves, but he can't talk or plan.</div>
+      <div class="needkey" id="new-needkey" hidden>No model is connected yet. <button type="button" class="linkbtn" id="new-openrouter">Sign in with OpenRouter</button> first, or start anyway: he still moves, but he can't talk or plan.<span class="cost">A game costs about $1 to $2 on the default model (Claude Opus 5.5) at a normal pace, more for long games; you can set a spending cap on OpenRouter.</span></div>
       <div class="dlg-err" id="new-err"></div>
       <div class="dlg-actions">
         <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>

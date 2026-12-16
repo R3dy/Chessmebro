@@ -8,6 +8,7 @@
 import crypto from 'node:crypto';
 import { STATELESS, runWithContext } from './runtime.js';
 import { getSettings, saveSettings, seal, unseal, canSeal, OPENROUTER_DEFAULT_MODEL } from './settings.js';
+import { publicOrigin } from './public-url.js';
 
 export const OPENROUTER_AUTH_URL = 'https://openrouter.ai/auth';
 export const OPENROUTER_KEYS_URL = 'https://openrouter.ai/api/v1/auth/keys';
@@ -21,13 +22,6 @@ const cookieKey = () => (STATELESS ? undefined : LOCAL_KEY); // undefined = the 
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 export const challengeFor = (verifier) => b64url(crypto.createHash('sha256').update(verifier).digest());
-
-function publicOrigin(req) {
-  const fixed = (process.env.OUTPLAYED_PUBLIC_URL || '').trim().replace(/\/+$/, '');
-  if (fixed) return fixed;
-  const proto = String(req.get('x-forwarded-proto') || req.protocol || 'http').split(',')[0].trim();
-  return `${proto === 'https' ? 'https' : 'http'}://${req.get('x-forwarded-host')?.split(',')[0].trim() || req.get('host')}`;
-}
 
 function readCookie(req, name) {
   for (const part of String(req.headers.cookie || '').split(';')) {

@@ -186,8 +186,17 @@ async function run(url, body) {
     S.resyncPending = true;
   } finally {
     S.streaming--;
+    streamDone();
     if (S.resyncPending && !S.streaming && !ctrl.signal.aborted) { S.resyncPending = false; resync(); }
   }
+}
+
+// A fear that never arrived (engine error, aborted stream) stops loading once no stream is open.
+function streamDone() {
+  if (S.streaming) return;
+  let changed = false;
+  for (const r of Object.values(S.reads)) if (r.fearDue) { r.fearDue = false; changed = true; }
+  if (changed) renderCoach();
 }
 
 // Current game state from the server (stateless servers compute it from the browser's stored copy).
@@ -239,7 +248,7 @@ function handle(ev) {
       renderCoach();
       break;
     }
-    case 'fear': (S.reads[ev.ply] ||= {}).fear = ev.fear; renderCoach(); break;
+    case 'fear': Object.assign(S.reads[ev.ply] ||= {}, { fear: ev.fear, fearDue: false }); renderCoach(); break;
     case 'latency': S.latency.push(ev.latency); renderLatency(); refreshInspector(); break;
     case 'game_over': onGameOver(ev); break;
     case 'review': onReview(ev.review); break;
@@ -259,6 +268,8 @@ function onMoveEvent(ev) {
   // the rival's move
   try { S.chess.move({ from: ev.uci.slice(0, 2), to: ev.uci.slice(2, 4), promotion: ev.uci[4] }); } catch { resync(); return; }
   S.moves.push({ ply: ev.ply, san: ev.san, uci: ev.uci, color: COLOR[S.game.aiColor][0], by: 'ai', label: ev.label });
+  // the engine's fear for this position streams in a moment later; until then "He fears" shows a loading state
+  (S.reads[ev.ply] ||= {}).fearDue = true;
   S.thinking = null;
   S.intentPending = !!ev.intentPending;
   $('avatar').classList.remove('thinking');
@@ -770,7 +781,10 @@ function lensContent(lens, st) {
   }
   if (lens === 'fear') {
     const worry = coachWorry(st);
-    if (!worry) return { status: st.d ? 'none' : '…', src: '', shapes: [], html: `<span class="coach-muted">${st.d ? 'He has not named a move he is afraid of here.' : '<span class="spinner"></span>Looking for what he fears…'}</span>` };
+    if (!worry) {
+      const none = st.d && !st.read?.fearDue;
+      return { status: none ? 'none' : '…', src: '', shapes: [], html: `<span class="coach-muted">${none ? 'He has not named a move he is afraid of here.' : '<span class="spinner"></span>Looking for what he fears…'}</span>` };
+    }
     if (S.coach.revealPly !== st.ply) {
       return { status: 'find it', src: '', shapes: [], html: `<div>Can you see the move he's afraid of? Look for it on the board first.</div>
         <div class="coach-actions"><button type="button" class="btn ghost" data-act="reveal">Show me</button></div>` };
@@ -1023,6 +1037,7 @@ async function startGame({ color, fen, strength }) {
       handle(ev);
     }, { signal: ctrl.signal }).finally(() => {
       S.streaming--;
+      streamDone();
       ready();
       if (S.resyncPending && !S.streaming && !ctrl.signal.aborted) { S.resyncPending = false; resync(); }
     });
