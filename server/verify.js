@@ -1,6 +1,7 @@
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
-// and every stated material balance must match the board (see verifyMaterial below).
+// every stated material balance must match the board (see verifyMaterial below), and every stated
+// attack, defence or check must hold on the board (see verifyRelations below).
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 
@@ -41,6 +42,8 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
   }
   const mat = verifyMaterial(text, { fens, lines, voss });
   checked.push(...mat.checked); bad.push(...mat.bad);
+  const rel = verifyRelations(text, { fens, lines, voss });
+  checked.push(...rel.checked); bad.push(...rel.bad);
   return { checked, bad, ok: bad.length === 0 };
 }
 
@@ -248,4 +251,201 @@ export function verifyMaterial(text, { fens = [], lines = [], voss = null } = {}
     if (!ok) bad.push(c.phrase);
   }
   return { checked, bad };
+}
+
+// ---- Attack, defence and check claims ---------------------------------------------------------
+// A sentence that says a named piece attacks, hits, guards, defends, protects or covers a named
+// square or piece, or checks the king ("your knight on f4 hits my bishop", "the queen guards f5
+// and e8", "your queen checking it from h6"), is checked against the board. Only a piece noun with
+// an optional owner and square, a short run of allowed helper words, one of those verbs and a list
+// of squares or pieces is parsed; anything else (past tense, questions, "nothing guards f3",
+// "my knight defends the king") is not a claim here and passes. A parsed claim passes when it holds
+// for some reading in some position of the context: either owner when none is named, any piece of
+// the named kind when no square is named, and also positions after a move named in the sentence and,
+// for future or conditional claims, along the verified lines. "From <square>" puts the piece on that
+// square, so "your knight won't hit my bishop from f4" is checked as a knight standing on f4.
+
+const PIECE_TYPE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
+const R_SQ = '[a-h][1-8]';
+const R_PIECE = '(pawn|knight|bishop|rook|queen|king)(?:s)?';
+const R_OWNER = "(my|our|your|white's|black's|white|black|the|this|that|his)";
+// helper words allowed between the piece and the verb; anything else (a comma, "was", "in") ends the parse
+const R_FILL = "(?:\\s+(?:is|are|now|still|already|also|just|alone|both|then|can|can't|cannot|could|couldn't|will|won't|would|wouldn't|'ll|get|gets|to|not|never|no|longer|takes|back|and|does|doesn't|do|don't|going|suddenly|simply|currently|there|here|really|actually|clearly|easily|even)){0,6}";
+const R_VERB = '(attack(?:s|ing)?|hit(?:s|ting)?|guard(?:s|ing)?|defend(?:s|ing)?|protect(?:s|ing)?|cover(?:s|ing)?|check(?:s|ing)?|gives?\\s+check|giving\\s+check)';
+const RELATION_RE = new RegExp(`\\b(?:${R_OWNER}\\s+)?${R_PIECE}(?:'s)?(?:\\s+(?:on|from|at|in)\\s+(${R_SQ}))?(${R_FILL})\\s+${R_VERB}\\b`, 'gi');
+const TARGET_RE = new RegExp(`\\s*(?:both\\s+)?(?:(${R_SQ})\\b(?![-=])|(?:${R_OWNER}\\s+)?${R_PIECE}(?:\\s+on\\s+(${R_SQ}))?\\b)`, 'yi');
+// ", and" starts a new clause, so it does not continue a list
+const TARGET_SEP_RE = /\s*,(?!\s*and\b)\s*|\s+and\s+|\s*&\s*/y;
+// a later list item must end the clause or be followed by a word that keeps the list going, so
+// "hits f7 and my knight takes" does not read "my knight" as a second target
+const TARGET_END_RE = /(?=\s*$|\s*[,.;:!?)—–]|\s+(?:and|at|from|too|now|both|simultaneously|together|as|for|while|with)\b)/y;
+const CHECK_OBJ_RE = /\s+(?:it|him|me|you|(?:my|your|the|his|white's|black's)\s+king)\b/yi;
+const FROM_RE = new RegExp(`(?:\\s+(?:at\\s+once|now|too|again|already|still|instantly))*\\s+from\\s+(${R_SQ})\\b`, 'yi');
+
+function ownerColor(word, voss) {
+  const w = (word || '').toLowerCase();
+  const human = voss === 'w' ? 'b' : voss === 'b' ? 'w' : null;
+  if (w === 'my' || w === 'our') return voss || null;
+  if (w === 'your') return human;
+  if (w.startsWith('white')) return 'w';
+  if (w.startsWith('black')) return 'b';
+  return null;
+}
+
+// Parse the attack, defence and check claims in one sentence.
+export function relationClaims(sentence, voss = null) {
+  const text = String(sentence).replace(/[’]/g, "'");
+  if (/\?/.test(text)) return []; // questions assert nothing
+  const claims = [];
+  for (const m of text.matchAll(RELATION_RE)) {
+    const [, owner, noun, onSq, fill, verbRaw] = m;
+    const verb = verbRaw.toLowerCase();
+    const isCheck = /check/.test(verb);
+    // bare "check" is a verb only after "to" ("is check", "in check" are not claims)
+    if (verb === 'check' && !/\bto$/i.test(fill.trim())) continue;
+    // "no knight checks", "any rook attacks": a quantifier, not one piece
+    if (!owner && /\b(?:no|any|every|each|neither|without)\s*$/i.test(text.slice(0, m.index))) continue;
+    let pos = m.index + m[0].length;
+    const targets = [];
+    let checkObj = false;
+    if (isCheck) {
+      CHECK_OBJ_RE.lastIndex = pos;
+      const o = CHECK_OBJ_RE.exec(text);
+      if (o) { pos = CHECK_OBJ_RE.lastIndex; checkObj = true; }
+    } else {
+      let bad = false;
+      for (;;) {
+        TARGET_RE.lastIndex = pos;
+        const t = TARGET_RE.exec(text);
+        if (!t) break;
+        if (t[1]) targets.push({ squares: [t[1].toLowerCase()] });
+        else {
+          const type = PIECE_TYPE[t[3].toLowerCase()];
+          if (type === 'k') { bad = true; break; } // "defends the king" is usually not about one square
+          targets.push({ type, sq: t[4]?.toLowerCase() || null, color: ownerColor(t[2], voss) });
+        }
+        pos = TARGET_RE.lastIndex;
+        TARGET_SEP_RE.lastIndex = pos;
+        if (!TARGET_SEP_RE.exec(text)) break;
+        const sepEnd = TARGET_SEP_RE.lastIndex;
+        TARGET_RE.lastIndex = sepEnd;
+        if (!TARGET_RE.test(text)) break; // "hits f7 and wins": the list ends here
+        TARGET_END_RE.lastIndex = TARGET_RE.lastIndex;
+        if (!TARGET_END_RE.test(text)) break;
+        pos = sepEnd;
+      }
+      if (bad || !targets.length) continue;
+    }
+    FROM_RE.lastIndex = pos;
+    const from = FROM_RE.exec(text);
+    const fromSq = from ? from[1].toLowerCase() : null;
+    if (onSq && fromSq && onSq.toLowerCase() !== fromSq) continue;
+    // "your rook checks" is often the noun; a check claim needs an object or a square
+    if (isCheck && !checkObj && !onSq && !fromSq) continue;
+    const clauseStart = Math.max(0, ...[',', ';', ':', '—', '–'].map((c) => text.lastIndexOf(c, m.index) + 1));
+    const lead = text.slice(clauseStart, m.index);
+    claims.push({
+      phrase: text.slice(m.index, from ? FROM_RE.lastIndex : pos).trim(),
+      type: PIECE_TYPE[noun.toLowerCase()],
+      color: ownerColor(owner, voss),
+      sq: (onSq || fromSq || '').toLowerCase() || null,
+      kind: isCheck ? 'check' : /attack|hit/.test(verb) ? 'attack' : 'defend',
+      targets,
+      negated: /\b(?:not|never|no\s+longer|cannot)\b|n't\b/i.test(fill),
+      future: /\b(?:if|would|will|'ll|after|once|when|unless|could|might|going\s+to)\b|'ll\b|won't|wouldn't|couldn't/i.test(lead + fill),
+    });
+  }
+  return claims;
+}
+
+function boardOf(fen) {
+  const board = {};
+  const rows = String(fen).split(' ')[0].split('/');
+  rows.forEach((row, i) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) { f += Number(ch); continue; }
+      board['abcdefgh'[f] + (8 - i)] = { type: ch.toLowerCase(), color: ch === ch.toLowerCase() ? 'b' : 'w' };
+      f++;
+    }
+  });
+  return board;
+}
+
+// Does a piece of `type` and `color` standing on `from` attack `to` (other pieces block as on the board)?
+function attacksSquare(board, { type, color, sq: from }, to) {
+  if (from === to) return false;
+  const fx = from.charCodeAt(0) - 97, fy = Number(from[1]) - 1, tx = to.charCodeAt(0) - 97, ty = Number(to[1]) - 1;
+  const dx = tx - fx, dy = ty - fy, ax = Math.abs(dx), ay = Math.abs(dy);
+  if (type === 'p') return ax === 1 && dy === (color === 'w' ? 1 : -1);
+  if (type === 'n') return (ax === 1 && ay === 2) || (ax === 2 && ay === 1);
+  if (type === 'k') return Math.max(ax, ay) === 1;
+  const straight = dx === 0 || dy === 0, diag = ax === ay;
+  if (!((type === 'r' && straight) || (type === 'b' && diag) || (type === 'q' && (straight || diag)))) return false;
+  const sx = Math.sign(dx), sy = Math.sign(dy);
+  for (let x = fx + sx, y = fy + sy; x !== tx || y !== ty; x += sx, y += sy) {
+    if (board[String.fromCharCode(97 + x) + (y + 1)]) return false;
+  }
+  return true;
+}
+
+// One result per reading (attacking piece) in this position: true when every target is attacked.
+function relationResults(c, board) {
+  const colors = c.color ? [c.color] : ['w', 'b'];
+  let subjects;
+  if (c.sq) {
+    const occ = board[c.sq];
+    const cols = !c.color && occ?.type === c.type ? [occ.color] : colors;
+    subjects = cols.map((color) => ({ type: c.type, color, sq: c.sq }));
+  } else {
+    subjects = Object.entries(board).filter(([, p]) => p.type === c.type && colors.includes(p.color)).map(([sq, p]) => ({ ...p, sq }));
+  }
+  return subjects.map((s) => {
+    const opp = s.color === 'w' ? 'b' : 'w';
+    const targets = c.kind === 'check'
+      ? [{ squares: Object.keys(board).filter((q) => board[q].type === 'k' && board[q].color === opp) }]
+      : c.targets.map((t) => t.squares ? t : {
+        squares: t.sq ? [t.sq] : Object.keys(board).filter((q) => board[q].type === t.type && board[q].color === (t.color || (c.kind === 'attack' ? opp : s.color))),
+      });
+    return targets.every((t) => t.squares.some((q) => attacksSquare(board, s, q)));
+  });
+}
+
+export function verifyRelations(text, { fens = [], lines = [], voss = null } = {}) {
+  const checked = [], bad = [];
+  if (!fens.length) return { checked, bad };
+  const claims = relationClaims(text, voss);
+  if (!claims.length) return { checked, bad };
+  // positions after a move named in the sentence ("Qxd6 and the queen guards f5")
+  const moved = [];
+  for (const f of fens) for (const t of extractSanTokens(text)) {
+    try { const c = new Chess(f); c.move(t.token); moved.push(c.fen()); } catch {}
+  }
+  const now = [...fens, ...moved].map(boardOf);
+  let later = null;
+  for (const c of claims) {
+    const boards = c.future ? (later ??= [...now, ...linePositions(fens, lines).map(boardOf)]) : now;
+    const results = boards.flatMap((b) => relationResults(c, b));
+    // a negated claim with no such piece is trivially true; a positive one with no such piece is false
+    const ok = c.negated ? (!results.length || results.some((r) => !r)) : results.some(Boolean);
+    checked.push({ token: c.phrase, ok, via: ok ? 'attacks on the board' : null });
+    if (!ok) bad.push(c.phrase);
+  }
+  return { checked, bad };
+}
+
+// The position with the other side to move, when that is a legal position (the side to move is not in
+// check). Used where only a final position is known, so a player's own next moves can be verified.
+export function bothSides(fen) {
+  const out = [fen];
+  try {
+    if (new Chess(fen).inCheck()) return out;
+    const p = fen.split(' ');
+    p[1] = p[1] === 'w' ? 'b' : 'w';
+    p[3] = '-';
+    const flipped = p.join(' ');
+    new Chess(flipped);
+    out.push(flipped);
+  } catch {}
+  return out;
 }

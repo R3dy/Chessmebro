@@ -3,7 +3,7 @@
 // the kept ones are true claims from the same games, so the check does not over-withhold.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyText, scrubText, materialClaims } from '../server/verify.js';
+import { verifyText, scrubText, materialClaims, relationClaims, bothSides } from '../server/verify.js';
 
 // Voss played Black in all three baseline games.
 const GM_PLY28 = 'rkb4r/pp2bppp/2n2n2/8/2P2P2/P1N1p3/1PN1P1BP/3RK2R w K - 5 15';
@@ -70,4 +70,68 @@ test('material: figures of speech and other uses of up/down are not claims', () 
     assert.deepEqual(materialClaims(s), [], s);
   // without the speaker's colour a claim cannot be attributed, so it is not checked
   assert.equal(verifyText("I'm up a rook.", { fens: [GM_PLY29] }).ok, true);
+});
+
+// ---- Attack, defence and check claims (issue #22) ----
+// The withheld sentences are the real false claims from the 2026-12-16 regression games (Voss Black).
+const GM_PLY58 = '4rr1k/pp3p1p/2p3b1/3pP1b1/3P4/4n1PP/PP2NRB1/4R2K w - - 11 30';
+const CLUB_PLY48 = '1r1nnrk1/5pp1/pP1q4/2pP1bPQ/8/2P2P2/1P6/R3RB1K w - - 0 25';
+const CLUB_FINAL = '3n4/4kp2/pr4pQ/3P1bP1/8/2q2P2/R7/5B1K w - - 2 31';
+
+test('relations: the false attack, defence and check claims from the regression run are withheld', () => {
+  // from f4 the knight attacks g6, where the bishop is
+  const a = verifyText("Your knight won't get to hit this bishop from f4.", { fens: [GM_PLY58], voss: 'b' });
+  assert.equal(a.ok, false);
+  assert.deepEqual(a.bad, ["Your knight won't get to hit this bishop from f4"]);
+  // neither queen guards f5 or e8
+  const b = verifyText('The queen takes back and guards f5 and e8 at once.', { fens: [CLUB_PLY48], voss: 'b' });
+  assert.equal(b.ok, false);
+  assert.deepEqual(b.bad, ['The queen takes back and guards f5 and e8']);
+  // the king on e7 is not in check from h6 (checked against the game-over context)
+  const c = scrubText("You resign with my king strolling around on e7 and your queen checking it from h6, and honestly I can't blame you. Good game.",
+    { fens: bothSides(CLUB_FINAL), voss: 'b' });
+  assert.equal(c.text, 'Good game.');
+  assert.deepEqual(c.removed[0].bad, ['your queen checking it from h6']);
+});
+
+test('relations: true claims on the same boards are kept', () => {
+  const ok = (text, fens) => assert.equal(verifyText(text, { fens, voss: 'b' }).ok, true, text);
+  ok('Your knight on f4 would hit this bishop.', [GM_PLY58]);
+  ok('My rook on f8 guards e8.', [GM_PLY58]);
+  ok('My rook guards e8, and your queen hits f7.', [CLUB_PLY48]);
+  ok("Your queen can't hit my bishop on f5.", [CLUB_PLY48]);
+  ok('Your queen on h6 hits my pawn on g6.', [CLUB_FINAL]);
+  ok('My queen attacks f3 and your king is next.', [CLUB_FINAL]);
+  ok('My queen gives check from f3.', [CLUB_FINAL]);
+  ok('Checkmate, and the knight on c4 is guarding my queen.', ['8/8/1q6/8/2n5/8/8/k1K5 w - - 0 1']);
+  // a move named in the sentence counts: after Qxd6 the queen guards f8, before it does not
+  const before = '1r1nnrk1/5pp1/pP1B4/2pPqbPQ/8/2P2P2/1P6/R3RB1K b - - 0 24';
+  ok('Qxd6 and the queen guards f8.', [before]);
+  assert.equal(verifyText('The queen guards f8.', { fens: [before], voss: 'b' }).ok, false);
+});
+
+test('relations: only confident parses are checked', () => {
+  const none = (text) => assert.deepEqual(relationClaims(text, 'b'), [], text);
+  none('No knight checks for you.'); // "checks" is a noun here
+  none("Now I just keep my bishop clear of your rook checks.");
+  none('Nothing guards f3.');
+  none('Was your queen guarding e8?');
+  none('My knight was guarding e3 last move.'); // past tense
+  none('My knight defends the king.'); // general defence, not one square
+  none('Your king is in check.');
+  // a list stops at a new clause
+  const [c] = relationClaims('Pawn hits my knight, and my knight was leaving anyway.', 'b');
+  assert.equal(c.targets.length, 1);
+  const [d] = relationClaims('My bishop hits f7 and my knight takes.', 'b');
+  assert.equal(d.targets.length, 1);
+});
+
+test('game-over context: Voss\'s own next move verifies, illegal moves still fail', () => {
+  const line = "I'm three points up with Qxf3+ waiting to rip open your king.";
+  assert.equal(verifyText(line, { fens: [CLUB_FINAL], voss: 'b' }).ok, false); // White to move: not legal here
+  assert.equal(verifyText(line, { fens: bothSides(CLUB_FINAL), voss: 'b' }).ok, true);
+  assert.equal(verifyText('Qxa2 was always coming.', { fens: bothSides(CLUB_FINAL), voss: 'b' }).ok, false);
+  // a side in check (checkmate) cannot have the move passed to the other side
+  assert.deepEqual(bothSides('7k/6Q1/6K1/8/8/8/8/8 b - - 0 1'), ['7k/6Q1/6K1/8/8/8/8/8 b - - 0 1']);
+  assert.equal(bothSides(CLUB_FINAL)[1], '3n4/4kp2/pr4pQ/3P1bP1/8/2q2P2/R7/5B1K b - - 2 31');
 });
