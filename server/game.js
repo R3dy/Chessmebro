@@ -252,33 +252,43 @@ export class Game {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
-    let spoken = [], words = 0, revisedAfter = false, overCeiling = false;
+    let spoken = [], words = 0, revisionPending = false, overCeiling = false;
     const removed = [], checks = [], unchecked = [], dropped = [];
     let firstSentenceMs = null;
+    // A brief reaction asks for one sentence. A later chunk can replace it (#89), and
+    // speech_part goes straight to both the live bubble and irreversible browser speech.
+    const brief = kind === 'reaction' && wordCeiling === P.reactionWordCeiling('brief');
+    const sendPart = (text) => {
+      if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
+      emit({ type: 'speech_part', id, kind, ply, text });
+    };
     const say = (s) => {
       const n = P.countWords(s);
-      if (wordCeiling && (overCeiling || (spoken.length && words + n > wordCeiling))) { overCeiling = true; dropped.push({ sentence: s, reason: 'over the word ceiling' }); return; }
+      // A replacement gets a fresh budget. Keep the verified line until a candidate fits and passes verification.
+      if (wordCeiling && spoken.length && (revisionPending ? n > wordCeiling : overCeiling || words + n > wordCeiling)) {
+        if (!revisionPending) overCeiling = true;
+        dropped.push({ sentence: s, reason: 'over the word ceiling' });
+        return;
+      }
       const v = verifyText(s, verifyCtx);
       checks.push(...v.checked);
       if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); return; }
+      if (revisionPending) {
+        for (const d of spoken) dropped.push({ sentence: d, reason: 'draft, replaced by the revision' });
+        spoken = []; words = 0; overCeiling = false; revisionPending = false;
+      }
       if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
-      if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
       words += n;
       spoken.push(s);
-      emit({ type: 'speech_part', id, kind, ply, text: s });
+      if (!brief) sendPart(s);
     };
     const flush = (final) => {
       const { ready, rest } = takeSentences(buffer, final);
       buffer = rest;
       for (const raw of ready) {
         const { text: s, meta: isMeta, restart } = selfTalk(raw);
-        if (isMeta) { dropped.push({ sentence: raw, reason: 'self-commentary' }); revisedAfter = revisedAfter || spoken.length > 0; continue; }
-        // the model judged what it had said and wrote it again: the new version replaces the draft
-        if ((revisedAfter || restart) && spoken.length) {
-          for (const d of spoken) dropped.push({ sentence: d, reason: 'draft, replaced by the revision' });
-          spoken = []; words = 0; overCeiling = false;
-        }
-        revisedAfter = false;
+        if ((isMeta || restart) && spoken.length) revisionPending = true;
+        if (isMeta) { dropped.push({ sentence: raw, reason: 'self-commentary' }); continue; }
         if (s) say(s);
       }
     };
@@ -306,9 +316,10 @@ export class Game {
     }
     if (this.abort.signal.aborted) return null;
     let usedFallback = false;
-    if (empty() && fallback) { buffer = `${fallback} `; flush(true); usedFallback = spoken.length > 0; if (usedFallback) error = null; }
+    if (!spoken.length && fallback) { buffer = `${fallback} `; flush(true); usedFallback = spoken.length > 0; if (usedFallback) error = null; }
     if (meta || attempts > 1 || usedFallback) meta = { ...(meta || {}), ...(attempts > 1 ? { attempts } : {}), ...(usedFallback ? { fallback: true } : {}) };
     if (dropped.length && meta) meta = { ...meta, sentencesDropped: dropped.length };
+    if (brief) for (const sentence of spoken) sendPart(sentence);
     const text = spoken.join(' ').trim();
     const extra = dropped.length ? { dropped } : {};
     // A line whose every sentence was withheld is saved too (empty text, `withheld`), so its withheld count and

@@ -6,6 +6,7 @@
 //            replaces anything said before it.
 //   text: the sentence to speak (a line wrapped whole in quotes loses them).
 const META = [
+  /^don['’]t open with move[?!.]?$/i,
   /\b(?:wording|phrasing|rephras\w*|reword\w*)\b/i,
   /\b(?:let me|let's|i'll|i will|i should|i need to|need to)\s+(?:craft|try (?:again|that again|once more)|rephrase|reword|rewrite|redo|revise|tighten|trim|shorten|cut (?:it|that|this) down|fix (?:that|this)|write (?:it|that|a better|something))\b/i,
   /\b\d+ words?\b|\bwords? or (?:fewer|less)\b|\bword (?:count|budget|limit|ceiling)\b|\b(?:over|under|within) (?:the )?(?:word )?budget\b/i,
@@ -16,13 +17,17 @@ const META = [
 ];
 const RESTART = /^(?:final(?: line| version| answer)?|revised(?: line| version)?|revision|better|take two|try again|again|rewrite|redo)\s*[:—–-]\s*/i;
 
+function unquote(text) {
+  const q = /^["“]([^"“”]+)["”]([.!?…]?)$/.exec(text);
+  if (!q) return text;
+  const inner = q[1].trim();
+  return inner + (/[.!?…]$/.test(inner) ? '' : q[2]);
+}
+
 export function selfTalk(sentence) {
-  let text = String(sentence).trim();
-  let restart = false;
-  const m = RESTART.exec(text);
-  if (m) { text = text.slice(m[0].length).trim(); restart = true; }
-  if (META.some((re) => re.test(text))) return { text: '', meta: true, restart };
-  const q = /^["“](.+)["”]([.!?…]?)$/.exec(text);
-  if (q && !/["“”]/.test(q[1])) text = q[1] + (/[.!?…]$/.test(q[1]) ? '' : q[2]);
-  return { text, meta: false, restart };
+  let text = unquote(String(sentence).trim());
+  const label = RESTART.exec(text);
+  if (label) text = unquote(text.slice(label[0].length).trim());
+  const meta = META.some((re) => re.test(text));
+  return { text: meta ? '' : text, meta, restart: !!label };
 }

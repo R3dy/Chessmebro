@@ -28,8 +28,9 @@ function stub(replies) {
     calls.push(opts);
     const r = replies[Math.min(calls.length - 1, replies.length - 1)];
     if (r.throws) throw new Error(r.throws);
-    if (r.text) onText(r.text);
-    return { text: r.text || '', meta: { outputTokens: 304, reasoningTokens: 300, ...(r.truncated ? { truncated: true } : {}) } };
+    if (r.chunks) for (const chunk of r.chunks) onText(chunk);
+    else if (r.text) onText(r.text);
+    return { text: r.chunks?.join('') || r.text || '', meta: { outputTokens: 304, reasoningTokens: 300, ...(r.truncated ? { truncated: true } : {}) } };
   };
   return calls;
 }
@@ -89,15 +90,15 @@ test('the reaction call carries its fallback line', () => {
 // Arbiter guillemot G2 ply 7 (Opus 5.5 on OpenRouter): the draft and its critique were shown, the final line dropped.
 test('issue #89: self-commentary is never spoken, and the revision replaces the draft', async () => {
   const { g, ctx } = setup();
-  stub([{ text: "The bishop for my knight, as expected; enjoy those two lonely bishops' worth of nothing. That's awkward wording. "
-    + "Let me craft better, 12 words or fewer, anchored to fact: they traded bishop for knight, it's a standard capture, I'll recapture, bishop pair now mine. "
-    + 'Saw it coming: you trade your bishop, I collect the bishop pair. ' }]);
+  stub([{ chunks: ["The bishop for my knight, as expected; enjoy those two lonely bishops' worth of nothing. ", "That's awkward wording. "
+    + "Let me craft better, 12 words or fewer, anchored to fact: they traded bishop for knight, it's a standard capture, I'll recapture, bishop pair now mine. ",
+    'Saw it coming: you trade your bishop, I collect the bishop pair. '] }]);
   const events = [];
   const r = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('brief') });
   assert.equal(r.text, 'Saw it coming: you trade your bishop, I collect the bishop pair.');
   assert.deepEqual(r.entry.dropped.map((d) => d.reason).sort(), ['draft, replaced by the revision', 'self-commentary', 'self-commentary']);
   const parts = events.filter((e) => e.type === 'speech_part').map((e) => e.text);
-  assert.ok(!parts.some((p) => /awkward|craft better/.test(p)), 'the notes are never emitted');
+  assert.deepEqual(parts, [r.entry.text], 'only the final sentence reaches the live bubble and speech queue');
   assert.equal(events.at(-1).text, r.text, 'the final text replaces the draft on screen');
   // a revision label: the label goes, the new version replaces the old
   stub([{ text: 'You trade your bishop, fine. Final: Saw it coming, and the bishop pair is mine. ' }]);
@@ -110,6 +111,65 @@ test('issue #89: self-commentary is never spoken, and the revision replaces the 
   // a line wrapped whole in quotes (guillemot G1 ply 55) loses them
   stub([{ text: '"Saw it coming, and the bishop pair is mine." ' }]);
   assert.equal((await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 7, emit: () => {}, verifyCtx: ctx })).text, 'Saw it coming, and the bishop pair is mine.');
+});
+
+test('issue #89 G11 ply 25: both drafting instructions stay out of speech and the transcript', async () => {
+  const { g, ctx } = setup();
+  for (const move of 'd4 Nf6 h4 c6 Nf3 d5 Ng5 h6 Nf3 Qb6 c4 Bf5 e3 e6 Ng5 Bb4+ Nc3 hxg5 h5 Nbd7 cxd5 cxd5 Bd2 O-O f3'.split(' ')) g.chess.move(move);
+  ctx.fens = [g.chess.fen()];
+  const line = 'f3 pawn move, king still on e1, f1 bishop at home.';
+  for (const question of ["Don't open with move?", '"Don’t open with move?"', "“Don't open with move?”"]) {
+    const notes = ['Brief, ≤12 words.', question];
+    stub([{ chunks: [line + ' ', notes[0] + ' ', notes[1]] }]);
+    const events = [];
+    const r = await g.speak({ kind: 'reaction', ply: 25, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('brief') });
+    assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), [line]);
+    assert.equal(events.at(-1).text, line);
+    assert.equal(r.entry.text, line);
+    assert.deepEqual(r.entry.dropped, notes.map((sentence) => ({ sentence, reason: 'self-commentary' })));
+  }
+  assert.equal(selfTalk('“Don’t open the file.”').text, 'Don’t open the file.');
+  assert.equal(selfTalk('"Don’t open with move orders you don’t know."').text, 'Don’t open with move orders you don’t know.');
+});
+
+test('a rejected revision keeps the verified brief line until another sentence passes', async () => {
+  const ceiling = P.reactionWordCeiling('brief');
+  const tooLong = 'Very '.repeat(ceiling) + 'bold.';
+  for (const [chunks, expected] of [
+    [['Bold move. ', 'Don’t open with move? ', 'Qxh7 is mate.'], 'Bold move.'],
+    [['Bold move. ', 'Final: Qxh7 is mate. ', 'My turn.'], 'My turn.'],
+    [['Bold move. ', 'Final: ' + tooLong], 'Bold move.'],
+    [['Qxh7 is mate.'], 'Noted.'],
+  ]) {
+    const { g, ctx } = setup();
+    stub([{ chunks }]);
+    const events = [];
+    const r = await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: ceiling, fallback: 'Noted.' });
+    assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), [expected]);
+    assert.equal(events.at(-1).text, expected);
+    assert.deepEqual(g.rec.transcript.map((t) => t.text), [expected]);
+    assert.equal(!!r.meta.fallback, expected === 'Noted.');
+    assert.equal(r.dropped.some((d) => d.sentence === 'Bold move.'), expected === 'My turn.');
+    if (chunks.join('').includes('Qxh7')) assert.deepEqual(r.entry.verification.removed.map((v) => v.sentence), ['Qxh7 is mate.']);
+  }
+});
+
+test('normal and major reactions stream before the next chunk arrives', async () => {
+  for (const level of ['normal', 'major']) {
+    const { g, ctx } = setup();
+    const parts = [];
+    let early;
+    deps.llmStream = async (role, opts, { onText }) => {
+      onText('Bold move. ');
+      early = parts.slice();
+      onText('My turn.');
+      return { meta: {} };
+    };
+    await g.speak({ kind: 'reaction', ply: 1, emit: (e) => { if (e.type === 'speech_part') parts.push(e.text); },
+      verifyCtx: ctx, wordCeiling: P.reactionWordCeiling(level) });
+    assert.deepEqual(early, ['Bold move.'], level);
+    assert.deepEqual(parts, ['Bold move.', 'My turn.'], level);
+  }
 });
 
 test('selfTalk flags notes about the writing, not chess talk', () => {
