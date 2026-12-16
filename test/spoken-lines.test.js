@@ -218,6 +218,21 @@ test('normal and major reactions preserve hyphenated advice but stop at real rew
   }
 });
 
+test('a hyphen immediately before a quoted revision is a delimiter even across chunks', async () => {
+  for (const level of ['brief', 'normal', 'major']) {
+    for (const quoted of ['“My turn.”', '"My turn."']) {
+      const { g, ctx } = setup();
+      stub([{ chunks: ['Bold move. ', 'Final', '-', quoted] }]);
+      const events = [];
+      await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling(level) });
+      const expected = level === 'brief' ? 'My turn.' : 'Bold move.';
+      assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), [expected]);
+      assert.equal(events.at(-1).text, expected);
+      assert.deepEqual(g.rec.transcript.map((t) => t.text), [expected]);
+    }
+  }
+});
+
 test('a late rewrite cannot replace or repeat already streamed reaction sentences', async () => {
   for (const level of ['normal', 'major']) {
     for (const rewrite of [
