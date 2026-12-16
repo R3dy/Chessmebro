@@ -183,19 +183,21 @@ export class Game {
 
   // ---------------- speech ----------------
   // Streams a spoken line sentence by sentence; each sentence is fact-checked before it is emitted.
-  // `wordBudget`: sentences that would take the line past it are not spoken (the first sentence always is).
-  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null, wordBudget = null }) {
+  // `wordCeiling`: a hard stop well past the length the prompt asks for. Sentences that would take the line past it
+  // are dropped whole (the first sentence is always spoken), and so is an unfinished last sentence when the reply hit
+  // max_tokens; nothing is cut mid-sentence. Dropped sentences are saved on the line (`dropped`) with the reason.
+  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null, wordCeiling = null, maxTokens = 1200 }) {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
-    const spoken = [], removed = [], checks = [], unchecked = [];
-    let firstSentenceMs = null, words = 0, overBudget = 0;
+    const spoken = [], removed = [], checks = [], unchecked = [], dropped = [];
+    let firstSentenceMs = null, words = 0;
     const flush = (final) => {
       const { ready, rest } = takeSentences(buffer, final);
       buffer = rest;
       for (const s of ready) {
         const n = P.countWords(s);
-        if (wordBudget && (overBudget || (spoken.length && words + n > wordBudget))) { overBudget++; continue; }
+        if (wordCeiling && (dropped.length || (spoken.length && words + n > wordCeiling))) { dropped.push({ sentence: s, reason: 'over the word ceiling' }); continue; }
         const v = verifyText(s, verifyCtx);
         checks.push(...v.checked);
         if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); continue; }
@@ -208,22 +210,30 @@ export class Game {
     };
     let meta = null, error = null;
     try {
-      const r = await deps.llmStream(role, { system, prompt, cachePrefix, maxTokens: 1200, kind }, {
+      const r = await deps.llmStream(role, { system, prompt, cachePrefix, maxTokens, kind }, {
         signal: this.abort.signal, prepared,
         onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
       });
       meta = r.meta;
+      // the reply ran out of tokens mid-sentence: that sentence is not spoken
+      if (meta?.truncated && buffer.trim() && !/[.!?…]["')\]]?\s*$/.test(buffer)) {
+        const { ready, rest } = takeSentences(buffer, false);
+        buffer = ready.join(' ');
+        if (buffer) buffer += ' ';
+        if (rest.trim()) dropped.push({ sentence: rest.trim(), reason: 'unfinished at max_tokens' });
+      }
       flush(true);
     } catch (e) { error = e.message; }
     if (this.abort.signal.aborted) return null;
+    if (dropped.length && meta) meta = { ...meta, sentencesDropped: dropped.length };
     const text = spoken.join(' ').trim();
+    const extra = dropped.length ? { dropped } : {};
     // A line whose every sentence was withheld is saved too (empty text, `withheld`), so its withheld count and
     // receipts survive a reload; nothing of it is shown or put in a prompt (they read only lines with text).
-    const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed, unchecked }, meta })
-      : removed.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', withheld: true, verification: { checks, removed, unchecked }, meta }) : null;
-    if (overBudget && meta) meta = { ...meta, sentencesOverBudget: overBudget };
-    emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed, unchecked }, meta, firstSentenceMs, error });
-    return { id, text, meta, firstSentenceMs, error, entry };
+    const entry = text ? this.addTranscript({ id, speaker: 'ai', kind, ply, text, verification: { checks, removed, unchecked }, meta, ...extra })
+      : removed.length ? this.addTranscript({ id, speaker: 'ai', kind, ply, text: '', withheld: true, verification: { checks, removed, unchecked }, meta, ...extra }) : null;
+    emit({ type: 'speech_end', id, kind, ply, text, verification: { checks, removed, unchecked }, meta, firstSentenceMs, error, ...extra });
+    return { id, text, meta, firstSentenceMs, error, entry, dropped };
   }
 
   emitLine({ kind, text, ply, emit, verification, meta }) {
@@ -337,10 +347,7 @@ export class Game {
 
       // 2) immediate spoken reaction (runs while the deliberation is prepared)
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
-        : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction, wordBudget: P.reactionWordBudget(a.significance.level),
-          verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
-            engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
-            past: pastWith(this.callbacks(this.liveOpts(a)), earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
+        : this.speak({ ...this.reactionSpeech(a, { fenBefore, fenAfter, over }), ply: m.ply, emit, t0, prepared: pre?.reaction });
 
       if (over) {
         this.rec.humanMoves.push(a);
@@ -487,6 +494,17 @@ export class Game {
     return safetyCheck({ fen: this.fen, from, to, promotion, baseCp, threat });
   }
 
+  // What Game.speak needs for the spoken reaction to the player's move `a` (also used by scripts/reaction-length.mjs).
+  reactionSpeech(a, { fenBefore, fenAfter, over = false }) {
+    const level = a.significance.level;
+    return {
+      kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), wordCeiling: P.reactionWordCeiling(level), maxTokens: P.reactionMaxTokens(level),
+      verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
+        engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
+        past: pastWith(this.callbacks(this.liveOpts(a)), earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) },
+    };
+  }
+
   // Returns { prompt, cachePrefix }: the game log (stable, cacheable) first, then this move's part.
   reactionPrompt(a) {
     const r = this.rec;
@@ -495,7 +513,7 @@ export class Game {
       '## NOW',
       `Your opponent just played ${a.label}.`,
       P.recentOpeners(r),
-      `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}, ${P.reactionWordBudget(a.significance.level)} words at most.`,
+      `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length budget: ${P.reactionLength(a.significance.level)}.`,
       '## VERIFIED FACTS ABOUT THEIR MOVE',
       P.humanMoveBlock(a),
       '## FACTS (computed from the board after their move)',

@@ -80,6 +80,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
       provider: 'anthropic', model: msg.model, ttftMs: ttft, totalMs: Date.now() - t0,
       inputTokens: msg.usage?.input_tokens, outputTokens: msg.usage?.output_tokens,
       cacheRead: msg.usage?.cache_read_input_tokens, cacheWrite: msg.usage?.cache_creation_input_tokens,
+      ...(msg.stop_reason === 'max_tokens' ? { truncated: true } : {}),
     },
   };
 }

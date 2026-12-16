@@ -138,6 +138,10 @@ const CALLBACKS = [
   [2, 'reaction', 11, "That's the second time a bishop of yours has wandered onto a square I can just take, after 9.Be3 last game, so here's your homework: before you let go of any piece, ask \"what attacks this square, and who's guarding it?\"", true, '9.Be3 in game 1, and 6.Bb5 makes two'],
   [2, 'reaction', 11, "That's the third time a bishop of yours has wandered onto a square I can just take, after 9.Be3 last game.", false, 'it is the second time'],
   [2, 'reaction', 25, "Well, that's a third bishop wandering onto an unguarded square, after 9.Be3 last game and 6.Bb5 earlier today, and I was sitting here sweating about Nxb5.", true, '9.Be3, 6.Bb5, 13.Bc5'],
+  // #65: a possessive game reference ("last game's 9.Be3") belongs to the move after it, not the one before
+  [2, 'reaction', 25, "That's a third bishop on an unguarded square, counting this game's 6.Bb5 and last game's 9.Be3.", true, "possessive refs belong to the move after them"],
+  [2, 'reaction', 25, "Counting last game's 9.Be3 and this game's 6.Bb5, that's three.", true, 'same, reversed'],
+  [2, 'reaction', 25, "Counting this game's 9.Be3 and last game's 6.Bb5, that's three.", false, 'games swapped'],
   [3, 'intro', 0, "Game three, and I've got my eye on your bishops, because in game 2 you parked one on b5 with 6.Bb5 where it could simply be taken, and in game 1 your 9.Be3 did the same thing.", true, 'right game for each move'],
   [3, 'intro', 0, "Game three, and I've got my eye on your bishops, because in game 1 you parked one on b5 with 6.Bb5 where it could simply be taken.", false, '6.Bb5 was in game 2'],
   [3, 'reaction', 11, "That's game one's 9.Be3, game two's 6.Bb5 and 13.Bc5, and now this: four bishops in three games.", true, 'exact'],

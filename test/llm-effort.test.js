@@ -15,7 +15,8 @@ const openai = await import('../server/llm/openai.js');
 const { saveSettings } = await import('../server/settings.js');
 const { llmStream, llmJson } = await import('../server/llm/index.js');
 const { Game, deps } = await import('../server/game.js');
-const { reactionWordBudget, countWords } = await import('../server/prompts.js');
+const { reactionWordBudget, reactionWordCeiling, reactionMaxTokens, countWords } = await import('../server/prompts.js');
+const { SYSTEM } = await import('../server/persona.js');
 const real = { ...deps };
 
 // A mock /chat/completions endpoint: records each body; `reject(body)` returns an error text to answer 400 with.
@@ -31,6 +32,8 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const text = body.response_format ? '{"ok":true}' : 'Fine move.';
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+    // a max_tokens below 20 stands for a reply that ran out of tokens
+    if (body.max_tokens < 20) res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 7, completion_tokens_details: { reasoning_tokens: 3 } } })}\n\n`);
     res.end('data: [DONE]\n\n');
   });
@@ -127,25 +130,51 @@ test('the settings reach OpenRouter: Effort and Fast effort, by role and kind', 
   assert.deepEqual(bodies.slice(3).map((b) => b.reasoning), [{ effort: 'low' }, { effort: 'low' }], 'Sonnet 5.5 cannot disable thinking');
 });
 
-test('reactions are cut at the same word budget on every model', async () => {
-  assert.deepEqual([reactionWordBudget('brief'), reactionWordBudget('normal'), reactionWordBudget('major')], [12, 30, 50]);
+// Arbiter 4db1ad1: cutting reactions at the 12/30/50-word budget (PR #63) dropped 62 sentences and left Voss flatter.
+// The budget is now asked for in the prompt and sizes max_tokens; the server never cuts a sentence, and past a hard
+// ceiling of twice the budget it drops whole trailing sentences and saves them on the line.
+test('reaction length: budget in the prompt, max_tokens with headroom, whole sentences dropped only past the ceiling', async () => {
+  assert.deepEqual(['brief', 'normal', 'major'].map(reactionWordBudget), [12, 30, 50]);
+  assert.deepEqual(['brief', 'normal', 'major'].map(reactionWordCeiling), [24, 60, 100]);
+  for (const l of ['brief', 'normal', 'major']) assert.ok(reactionMaxTokens(l) >= 2 * 1.3 * reactionWordCeiling(l), l);
+  assert.doesNotMatch(SYSTEM.react, /cut off/, 'the model is asked to write to the budget, not told the server cuts');
+  assert.match(SYSTEM.react, /one clause at most/);
   const g = Game.create({ humanColor: 'w', trash: 2 });
   // a Sonnet-length reaction: 3 sentences, 46 words
   const long = 'That knight hop is exactly the kind of move I was hoping you would avoid today. '
     + 'It leaves your queen side a little thin and I can already feel the pressure building there. '
     + 'Still, you have time to regroup if you find the right plan quickly.';
   assert.equal(countWords(long), 46);
-  deps.llmStream = async (role, opts, { onText }) => { onText(long + ' '); return { text: long, meta: {} }; };
+  let sent = null;
+  deps.llmStream = async (role, opts, { onText }) => { sent = opts; onText(long + ' '); return { text: long, meta: {} }; };
   const ctx = { fens: [g.rec.moves.at(-1)?.fenAfter || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'], lines: [], history: [], past: null, voss: g.rec.aiColor };
+  // within the normal ceiling (60): spoken whole, nothing cut
+  const r = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: () => {}, verifyCtx: ctx, wordCeiling: reactionWordCeiling('normal'), maxTokens: reactionMaxTokens('normal') });
+  assert.equal(r.text, long);
+  assert.deepEqual(r.dropped, []);
+  assert.equal(sent.maxTokens, reactionMaxTokens('normal'));
+  // past the brief ceiling (24): the first sentence (16 words) is spoken, the rest dropped whole and saved
   const events = [];
-  const r = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordBudget: 30 });
-  assert.ok(countWords(r.text) <= 30, r.text);
-  assert.equal(r.text, 'That knight hop is exactly the kind of move I was hoping you would avoid today.');
-  assert.equal(events.at(-1).meta.sentencesOverBudget, 2);
-  // the first sentence is always spoken, even past a brief budget
-  const r2 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: () => {}, verifyCtx: ctx, wordBudget: 12 });
+  const r2 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: reactionWordCeiling('brief') });
   assert.equal(r2.text, 'That knight hop is exactly the kind of move I was hoping you would avoid today.');
-  // no budget (intro, game over): untouched
-  const r3 = await g.speak({ kind: 'intro', system: 's', prompt: 'p', ply: 0, emit: () => {}, verifyCtx: ctx });
-  assert.equal(countWords(r3.text), 46);
+  assert.deepEqual(r2.entry.dropped.map((d) => d.sentence), ['It leaves your queen side a little thin and I can already feel the pressure building there.', 'Still, you have time to regroup if you find the right plan quickly.']);
+  assert.equal(r2.entry.dropped[0].reason, 'over the word ceiling');
+  assert.equal(events.at(-1).meta.sentencesDropped, 2);
+  assert.equal(events.at(-1).dropped.length, 2);
+  // a reply that hit max_tokens mid-sentence: the unfinished sentence is dropped, not spoken
+  deps.llmStream = async (role, opts, { onText }) => { onText('Bold. '); onText('And now your knight on'); return { text: '', meta: { truncated: true } }; };
+  const r3 = await g.speak({ kind: 'reaction', system: 's', prompt: 'p', ply: 1, emit: () => {}, verifyCtx: ctx, wordCeiling: 24 });
+  assert.equal(r3.text, 'Bold.');
+  assert.deepEqual(r3.entry.dropped, [{ sentence: 'And now your knight on', reason: 'unfinished at max_tokens' }]);
+  // no ceiling (intro, game over): untouched
+  deps.llmStream = async (role, opts, { onText }) => { onText(long + ' '); return { text: long, meta: {} }; };
+  const r4 = await g.speak({ kind: 'intro', system: 's', prompt: 'p', ply: 0, emit: () => {}, verifyCtx: ctx });
+  assert.equal(countWords(r4.text), 46);
+});
+
+test('the OpenAI-compatible provider marks a reply cut off by max_tokens', async () => {
+  bodies = []; reject = () => null; openai.resetReasoningRejected();
+  const cfg = { provider: 'openrouter', endpoint, apiKey: 'k', model: 'anthropic/claude-haiku-5.5' };
+  assert.equal((await openai.complete(cfg, { system: 'S', prompt: 'P', maxTokens: 10 })).meta.truncated, true);
+  assert.equal((await openai.complete(cfg, { system: 'S', prompt: 'P', maxTokens: 300 })).meta.truncated, undefined);
 });

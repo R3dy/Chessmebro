@@ -28,11 +28,21 @@ export function trashLine(level) {
 
 const LENGTH = { silent: 'say nothing (empty commentary)', brief: 'a few words, at most ~12', normal: '1-2 sentences', major: '2-4 sentences' };
 export const lengthGuide = (level) => LENGTH[level] || LENGTH.normal;
-// Spoken reactions: the same word budget for every model (Arbiter e64ff80: Sonnet averaged 45.5 words a reaction,
-// Haiku 39.8, Opus 28.8). The prompt states it and Game.speak stops at it, so a model that runs long is cut at a
-// sentence boundary instead of talking over the player's next move.
+// Spoken reactions: a word budget per significance level, the same on every model. The prompt states it and it sizes
+// max_tokens; the model ends its own sentences. Arbiter 4db1ad1: cutting at the budget (PR #63) dropped 62 sentences
+// and left Voss flatter, since Sonnet and Haiku do not write to a cap. Game.speak steps in only past a hard ceiling
+// of twice the budget, and then drops whole trailing sentences and records them.
 export const REACTION_WORDS = { brief: 12, normal: 30, major: 50 };
 export const reactionWordBudget = (level) => REACTION_WORDS[level] || REACTION_WORDS.normal;
+export const reactionWordCeiling = (level) => 2 * reactionWordBudget(level);
+// about 1.3 tokens a word, so the ceiling fits twice over, plus room for reasoning on models that cannot turn it off
+export const reactionMaxTokens = (level) => 256 + 4 * reactionWordBudget(level);
+const REACTION_LENGTH = {
+  brief: 'one sentence, 12 words or fewer',
+  normal: '1-2 sentences, 30 words or fewer',
+  major: '2-4 sentences, 50 words or fewer',
+};
+export const reactionLength = (level) => REACTION_LENGTH[level] || REACTION_LENGTH.normal;
 export const countWords = (s) => (String(s).match(/[A-Za-z0-9][\w'’.+#=-]*/g) || []).length;
 
 export function recentLines(rec, n = 6) {
@@ -90,7 +100,7 @@ export function predictionText(intent, match) {
       concerned: 'They played the reply you were WORRIED about.',
       hoped: 'They played the reply you HOPED for.',
       expected: match.engineExpected && !match.likely ? 'They played the engine\'s expected reply (you did not list it yourself).' : 'They played one of the replies you EXPECTED.',
-      surprise: 'They played something you did NOT predict. Be honest about the surprise.',
+      surprise: 'They played something you did NOT predict. Admit the surprise in a clause at most, then talk about the move itself.',
     }[match.status];
     if (s) lines.push(`RESULT: ${s}`);
   }

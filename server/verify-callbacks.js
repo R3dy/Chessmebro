@@ -69,7 +69,8 @@ function attribute(text, facts, history) {
     const stop = toks[i + 1]?.start ?? text.length;
     tk.joined = i > 0 && /^\s*(?:,|and|or|&|,\s*and)?\s*$/i.test(text.slice(toks[i - 1].end, tk.start));
     // after the move: "13.Bc5 last game", "4.Qa4+ from last game", "9.Be3 in game one" (same clause, within 3 words)
-    const after = refs.find((r) => !r.used && r.start >= tk.end && r.end <= stop && /^[\s]*(?:[\w']+\s+){0,3}$/.test(text.slice(tk.end, r.start)) && !/[,;:.!?—–(]/.test(text.slice(tk.end, r.start)));
+    // (not a possessive one: in "this game's 8.Ne4 and last game's 16.Qg4", "last game's" is 16.Qg4's game, #65)
+    const after = refs.find((r) => !r.used && !/^['’]s\b/.test(text.slice(r.end)) && r.start >= tk.end && r.end <= stop && /^[\s]*(?:[\w']+\s+){0,3}$/.test(text.slice(tk.end, r.start)) && !/[,;:.!?—–(]/.test(text.slice(tk.end, r.start)));
     if (after) { after.used = true; tk.ref = after; return; }
     // before it: "in game 2 you parked one on b5 with 6.Bb5", "game two's 6.Bb5"
     const from = toks[i - 1]?.end ?? 0;

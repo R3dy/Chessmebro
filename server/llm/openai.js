@@ -75,13 +75,14 @@ export async function complete(cfg, req, { onText, signal } = {}) {
   }
   let text = '';
   let usage = null;
-  let model = cfg.model;
+  let model = cfg.model, finish = null;
   for await (const data of sseLines(res)) {
     if (data === '[DONE]') break;
     let j;
     try { j = JSON.parse(data); } catch { continue; }
     if (j.usage) usage = j.usage;
     if (j.model) model = j.model;
+    if (j.choices?.[0]?.finish_reason) finish = j.choices[0].finish_reason;
     const d = j.choices?.[0]?.delta?.content;
     if (d) {
       if (ttft == null) ttft = Date.now() - t0;
@@ -93,6 +94,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
     text,
     meta: { provider: cfg.provider || 'openai', model, ttftMs: ttft, totalMs: Date.now() - t0, inputTokens: usage?.prompt_tokens, outputTokens: usage?.completion_tokens,
       cacheRead: usage?.prompt_tokens_details?.cached_tokens, cacheWrite: usage?.prompt_tokens_details?.cache_write_tokens, costUsd: usage?.cost,
-      reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens, reasoning: reasoning.reasoning || reasoning.reasoning_effort },
+      reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens, reasoning: reasoning.reasoning || reasoning.reasoning_effort,
+      ...(finish === 'length' ? { truncated: true } : {}) },
   };
 }
