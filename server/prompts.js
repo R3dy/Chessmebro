@@ -36,8 +36,24 @@ export const lengthGuide = (level) => LENGTH[level] || LENGTH.normal;
 export const REACTION_WORDS = { brief: 12, normal: 30, major: 50 };
 export const reactionWordBudget = (level) => REACTION_WORDS[level] || REACTION_WORDS.normal;
 export const reactionWordCeiling = (level) => 2 * reactionWordBudget(level);
-// about 1.3 tokens a word, so the ceiling fits twice over, plus room for reasoning on models that cannot turn it off
-export const reactionMaxTokens = (level) => 256 + 4 * reactionWordBudget(level);
+// Room for reasoning on models that cannot turn it off (issue #88). Opus 5.5 on OpenRouter thinks before some spoken
+// lines whatever is asked (no reasoning setting turns it off or caps it: reasoning.max_tokens 1 still thought for 266
+// tokens), and at 304 max_tokens 7 of 37 reactions ended with nothing but reasoning. max_tokens only caps; a reply
+// that does not think uses none of this.
+export const REASONING_ALLOWANCE = 2048;
+// about 1.3 tokens a word, so the ceiling fits twice over, on top of the reasoning allowance
+export const reactionMaxTokens = (level) => REASONING_ALLOWANCE + 4 * reactionWordBudget(level);
+// the other spoken lines (intro, game over, resign, answers): a few sentences, plus the same allowance
+export const SPOKEN_MAX_TOKENS = REASONING_ALLOWANCE + 400;
+// Said when the model gave no reaction at all, even on a retry (issue #88): the engine's grade of the move, in his
+// voice, with no board claim beyond it.
+const FALLBACK = {
+  brilliant: 'Brilliant. I did not want to see that.', great: 'Great move. Now I actually have to think.',
+  best: 'Best move. Fine, my turn.', good: 'Solid. My turn.', okay: 'Fine. My move.',
+  inaccuracy: 'Playable, but you just made my life easier.', mistake: "That's a mistake, and I intend to prove it.",
+  blunder: "That's a blunder. Thank you.",
+};
+export const reactionFallback = (a) => FALLBACK[a?.classification] || 'Noted. My move.';
 const REACTION_LENGTH = {
   brief: 'one sentence, 12 words or fewer',
   normal: '1-2 sentences, 30 words or fewer',

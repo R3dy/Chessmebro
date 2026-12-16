@@ -3,6 +3,9 @@
 // "He threatens d4" after 3.Bc4 (full engine: no direct threat) and 4...Nxe4 passing the safety check in 2 of 5 runs.
 // playtest/engine-agreement.mjs measures this over a fixed position set; these tests pin the rules and the two cases.
 process.env.OUTPLAYED_STATELESS = '1';
+// issue #90: searches spend a node budget (the lite engine's speed on an idle machine) instead of wall-clock time, so a
+// busy machine searches as deep as an idle one and every run gives the same verdict
+process.env.OUTPLAYED_ENGINE_NODES_PER_MS ||= '600';
 const { test, after } = await import('node:test');
 const assert = (await import('node:assert/strict')).default;
 const { Chess } = await import('chess.js');

@@ -9,7 +9,8 @@ import http from 'node:http';
 
 process.env.OUTPLAYED_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'outplayed-effort-'));
 delete process.env.OUTPLAYED_STATELESS;
-const { effortFor, reasoningOptions, anthropicEffort } = await import('../server/llm/effort.js');
+const { effortFor, reasoningOptions, anthropicEffort, AT_ONCE } = await import('../server/llm/effort.js');
+const LOW_X = { reasoning: { effort: 'low', exclude: true } };
 const { buildParams } = await import('../server/llm/anthropic.js');
 const openai = await import('../server/llm/openai.js');
 const { saveSettings } = await import('../server/settings.js');
@@ -53,10 +54,10 @@ test('OpenRouter request fields: OpenRouter\'s reasoning parameter, mapped per m
   const or = (model) => ({ provider: 'openrouter', model });
   // Claude takes effort low..max; "none" is rejected, so off is enabled:false where thinking can be disabled
   assert.deepEqual(reasoningOptions(or('anthropic/claude-haiku-5.5'), 'low'), [{ reasoning: { effort: 'low' } }, {}]);
-  assert.deepEqual(reasoningOptions(or('anthropic/claude-haiku-5.5'), 'none'), [{ reasoning: { enabled: false } }, { reasoning: { effort: 'low' } }, {}]);
-  // Opus 5.5 and Sonnet 5.5 cannot turn thinking off: the lowest effort instead
-  assert.deepEqual(reasoningOptions(or('anthropic/claude-sonnet-5.5'), 'none'), [{ reasoning: { effort: 'low' } }, {}]);
-  assert.deepEqual(reasoningOptions(or('anthropic/claude-opus-5.5'), 'none'), [{ reasoning: { effort: 'low' } }, {}]);
+  assert.deepEqual(reasoningOptions(or('anthropic/claude-haiku-5.5'), 'none'), [{ reasoning: { enabled: false } }, LOW_X, { reasoning: { effort: 'low' } }, {}]);
+  // Opus 5.5 and Sonnet 5.5 cannot turn thinking off: the lowest effort, with the reasoning text left out (issue #88)
+  assert.deepEqual(reasoningOptions(or('anthropic/claude-sonnet-5.5'), 'none'), [LOW_X, { reasoning: { effort: 'low' } }, {}]);
+  assert.deepEqual(reasoningOptions(or('anthropic/claude-opus-5.5'), 'none'), [LOW_X, { reasoning: { effort: 'low' } }, {}]);
   assert.deepEqual(reasoningOptions(or('anthropic/claude-opus-5.5'), 'max'), [{ reasoning: { effort: 'max' } }, {}]);
   // other OpenRouter models: OpenAI-style effort, with none -> minimal -> nothing
   assert.deepEqual(reasoningOptions(or('openai/gpt-x'), 'none'), [{ reasoning: { effort: 'none' } }, { reasoning: { effort: 'minimal' } }, {}]);
@@ -99,9 +100,9 @@ test('an endpoint that rejects a reasoning field is retried with the next one do
   const cfg = { provider: 'openrouter', endpoint, apiKey: 'k', model: 'anthropic/claude-haiku-5.5' };
   const r = await openai.complete(cfg, { system: 'S', prompt: 'P', effort: 'none' });
   assert.equal(r.text, 'Fine move.');
-  assert.deepEqual(bodies.map((b) => b.reasoning), [{ enabled: false }, { effort: 'low' }]);
+  assert.deepEqual(bodies.map((b) => b.reasoning), [{ enabled: false }, LOW_X.reasoning]);
   await openai.complete(cfg, { system: 'S', prompt: 'P', effort: 'none' });
-  assert.deepEqual(bodies[2].reasoning, { effort: 'low' }, 'the rejected field is not sent again');
+  assert.deepEqual(bodies[2].reasoning, LOW_X.reasoning, 'the rejected field is not sent again');
   // an endpoint that knows no reasoning parameter at all: sent without it
   bodies = []; reject = (b) => (b.reasoning_effort ? 'Unrecognized request argument supplied: reasoning_effort' : null);
   await openai.complete({ provider: 'openai', endpoint, apiKey: 'k', model: 'old-model' }, { system: 'S', prompt: 'P', effort: 'low' });
@@ -127,7 +128,13 @@ test('the settings reach OpenRouter: Effort and Fast effort, by role and kind', 
   saveSettings({ effort: 'low' });
   await llmJson('deep', { system: 'S', prompt: 'P', schema: { type: 'object' }, kind: 'deliberation' });
   await llmStream('deep', { system: 'S', prompt: 'P', kind: 'gameover' });
-  assert.deepEqual(bodies.slice(3).map((b) => b.reasoning), [{ effort: 'low' }, { effort: 'low' }], 'Sonnet 5.5 cannot disable thinking');
+  assert.deepEqual(bodies.slice(3).map((b) => b.reasoning), [{ effort: 'low' }, LOW_X.reasoning], 'Sonnet 5.5 cannot disable thinking');
+  // issue #88: a spoken line with reasoning off asks for the line at once, in the system prompt; others are unchanged
+  const sys = (b) => (Array.isArray(b.messages[0].content) ? b.messages[0].content[0].text : b.messages[0].content);
+  assert.equal(sys(bodies[0]), 'S' + AT_ONCE);
+  assert.equal(sys(bodies[1]), 'S', 'answers keep their reasoning');
+  assert.equal(sys(bodies[2]), 'S');
+  assert.equal(sys(bodies[4]), 'S' + AT_ONCE);
 });
 
 // Arbiter 4db1ad1: cutting reactions at the 12/30/50-word budget (PR #63) dropped 62 sentences and left Voss flatter.

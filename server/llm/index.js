@@ -3,7 +3,7 @@ import { getSettings, resolvedEndpoint, resolvedKey, isConfigured } from '../set
 import * as anthropic from './anthropic.js';
 import * as openai from './openai.js';
 import * as claudeCli from './claudeCli.js';
-import { effortFor } from './effort.js';
+import { effortFor, AT_ONCE } from './effort.js';
 export { userBlocks } from './blocks.js';
 
 // OpenRouter speaks the OpenAI-compatible /chat/completions API
@@ -102,7 +102,9 @@ async function call(role, req, opts) {
   if (!p) throw new Error(`Unknown provider ${cfg.provider}`);
   const t0 = Date.now();
   try {
-    const r = await p.complete(cfg, { ...req, effort: effortFor(req.kind, req.effort || cfg.effort) }, opts);
+    const effort = effortFor(req.kind, req.effort || cfg.effort);
+    const system = effort === 'none' && req.system ? req.system + AT_ONCE : req.system;
+    const r = await p.complete(cfg, { ...req, system, effort }, opts);
     logCall(role, req, r, null, t0);
     return r;
   } catch (e) { logCall(role, req, null, e, t0); throw e; }

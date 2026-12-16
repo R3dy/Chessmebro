@@ -81,6 +81,8 @@ export class UciEngine {
   onLine(line) {
     const job = this.current;
     if (!job) return;
+    // a node-budget search stopped at its floor keeps the lines it stopped on (the engine may print more before it stops)
+    if (line.startsWith('info') && job.floor?.byNodes && job.floor.stopped) return;
     if (line.startsWith('info') && line.includes(' pv ')) {
       if (/ (lowerbound|upperbound) /.test(line)) return;
       const g = (re) => { const m = line.match(re); return m ? m[1] : null; };
@@ -90,7 +92,11 @@ export class UciEngine {
       const pv = line.split(' pv ')[1].trim().split(/\s+/);
       job.lines.set(k, { multipv: k, depth, score: { cp: cp != null ? Number(cp) : null, mate: mate != null ? Number(mate) : null }, pv,
         nodes: Number(g(/ nodes (\d+)/) || 0) });
-      if (job.floor && k === (job.opts.multipv || 1) && job.floor.timeUp && depth >= job.opts.minDepth) this.finish(job);
+      const last = k === (job.opts.multipv || 1);
+      if (job.floor?.byNodes) {
+        // node budget (tests): the floor is met once this iteration reached minDepth with the movetime's nodes spent
+        if (last && depth >= job.opts.minDepth && job.lines.get(k).nodes >= job.floor.nodes) this.finish(job);
+      } else if (job.floor && last && job.floor.timeUp && depth >= job.opts.minDepth) this.finish(job);
     } else if (line.startsWith('bestmove')) {
       const best = line.split(/\s+/)[1];
       job.bestmove = best === '(none)' ? null : best;
@@ -146,7 +152,13 @@ export class UciEngine {
     this.send(`setoption name MultiPV value ${o.multipv || 1}`);
     this.send(`position fen ${job.fen}`);
     let go = 'go';
-    if (o.minDepth && o.movetime) {
+    const n = (ms) => Math.max(1, Math.round(ms * NODES_PER_MS));
+    if (NODES_PER_MS && o.minDepth && o.movetime) {
+      job.floor = { byNodes: true, nodes: n(o.movetime), stopped: false, timers: [] };
+      go += ` nodes ${n(Math.max(o.movetime, o.maxTime || o.movetime * 3))}`;
+    } else if (NODES_PER_MS && !o.depth) {
+      go += ` nodes ${o.nodes ? Math.min(o.nodes, n(o.movetime || 1000)) : n(o.movetime || 1000)}`;
+    } else if (o.minDepth && o.movetime) {
       // no engine limit: this object stops the search (finish) once the time is up and the floor reached, or at maxTime
       const floor = { timeUp: false, stopped: false, timers: [] };
       job.floor = floor;
@@ -171,6 +183,11 @@ export class UciEngine {
 }
 
 // Locally: Stockfish 19 with its full network (99 MB, ~4 s to load) on several threads.
+// Tests (issue #90): OUTPLAYED_ENGINE_NODES_PER_MS turns every time limit (movetime, a depth floor's movetime and maxTime)
+// into a node budget at that rate, so a search does the same work however busy the machine is, and a single-threaded
+// engine gives the same verdict in every run. Never set in the app.
+const NODES_PER_MS = Number(process.env.OUTPLAYED_ENGINE_NODES_PER_MS) || 0;
+
 // Serverless (one vCPU, cold starts, 250 MB bundle limit): the lite network (1.8 MB, loads in ~0.5 s, single thread).
 // The files used on Vercel must also be listed under includeFiles in vercel.json.
 const cpus = os.availableParallelism?.() || os.cpus().length;

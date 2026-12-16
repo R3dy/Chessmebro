@@ -5,6 +5,9 @@
 // The positions run on the deployed engine (lite network, stateless); the full network's longest defences, from
 // Stockfish 19 full network at depth 56+ (5 s, 4 threads), are noted per case.
 process.env.OUTPLAYED_STATELESS = '1';
+// issue #90: searches spend a node budget (the lite engine's speed on an idle machine) instead of wall-clock time, so a
+// busy machine searches as deep as an idle one and every run gives the same verdict
+process.env.OUTPLAYED_ENGINE_NODES_PER_MS ||= '600';
 const { test, after } = await import('node:test');
 const assert = (await import('node:assert/strict')).default;
 const { engines, scoreCp } = await import('../server/engine.js');
