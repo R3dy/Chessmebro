@@ -233,7 +233,7 @@ function uncheckedClaims(text, checked, extra = []) {
 export function splitSentences(text) {
   const out = [];
   let buf = '';
-  const re = /([.!?…]+["')\]]?)(\s+)/g;
+  const re = /([.!?…]+["”')\]]?)(\s+)/g;
   let last = 0, m;
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
@@ -263,7 +263,7 @@ export function scrubText(text, ctx) {
 // Split a growing buffer into complete sentences; `rest` is the untouched tail (whitespace preserved).
 export function takeSentences(text, final = false) {
   const ready = [];
-  const re = /([.!?…]+["')\]]?)(\s+)/g;
+  const re = /([.!?…]+["”')\]]?)(\s+)/g;
   let last = 0, m;
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
