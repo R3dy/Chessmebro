@@ -21,6 +21,7 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { see, idx } from './chess/board.js';
 import { earlierStood, earlierTook, namedGames } from './verify-callbacks.js';
+import { NW, OW, numOf } from './numwords.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
 const SQ = '[a-h][1-8]';
@@ -164,8 +165,13 @@ function historyChecks(text, voss, history, board) {
     const moved = (h) => (n ? h.num > since : h.num >= since);
     const pieces = piecesFor(np, board, null);
     if (!pieces.length) continue;
-    // true when some piece the phrase can mean has made no move from move `since` on
-    const ok = pieces.some((p) => !pieceMoves(history, p.sq, p.color).some(moved));
+    // "the bishop on a6 hasn't moved" (#80): a piece named on a square it had to move to cannot mean "never moved"; it
+    // says the piece is still standing there, so it holds when that side's last move was not this piece's
+    const stillThere = !n && np.sq && /^(?:has|have|had)\s*(?:n't|\s+not)\s+(?:moved|budged)$/i.test(m[0])
+      && pieces.every((p) => p.sq[1] !== (p.type === 'p' ? (p.color === 'w' ? '2' : '7') : (p.color === 'w' ? '1' : '8')));
+    const lastOwn = (c) => [...history].reverse().find((h) => h.color === c);
+    const ok = stillThere ? pieces.some((p) => pieceMoves(history, p.sq, p.color)[0] !== lastOwn(p.color))
+      : pieces.some((p) => !pieceMoves(history, p.sq, p.color).some(moved));
     out.push({ token: `${np.text} ${m[0]}`.trim(), ok, via: ok ? 'game record' : null });
   }
   // "Nf3, the knight's first move" / "for the first time": the piece that just moved has no earlier move
@@ -732,6 +738,98 @@ function pastGameChecks(text, voss, past) {
   return out;
 }
 
+// ---- #80: small board misreads from Arbiter's run on b82f61c -----------------------------------------------
+// "your knights sit home", "my bishops are still at home": the pieces named stand on their home squares (all of them
+// for a plural, one for a singular) in the position now. Past tense and earlier games are not read here.
+const HOME = { n: { w: ['b1', 'g1'], b: ['b8', 'g8'] }, b: { w: ['c1', 'f1'], b: ['c8', 'f8'] }, r: { w: ['a1', 'h1'], b: ['a8', 'h8'] } };
+function homeChecks(text, voss, fens) {
+  const out = [];
+  if (EARLIER_GAME.test(text)) return out;
+  const RE = /\b(my|our|your|white's|black's)\s+(?:(?:two|both)\s+)?(knight|bishop|rook)(s?)(?:\s+(?:are|is|both|all|still|just|both|sit|sits|sitting|stay|stays|staying|sleep|sleeps|sleeping|rest|rests|resting|asleep|remain|remains)){1,3}\s+(?:at\s+)?home\b/gi;
+  for (const m of text.matchAll(RE)) {
+    const color = ownerColor(m[1], voss);
+    if (!color) continue;
+    const type = PIECE[m[2].toLowerCase()], squares = HOME[type][color];
+    const atHome = (b) => squares.filter((sq) => b[sq]?.type === type && b[sq].color === color).length;
+    const ok = fens.some((f) => { const n = atHome(boardOf(f)); return m[3] ? n === 2 : n >= 1; });
+    out.push({ token: m[0], ok, via: ok ? 'pieces on the board' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return out;
+}
+
+// "Third flank pawn in ten moves": how many of that side's moves (in the last N, when given) were pawn moves on the
+// flanks. Flank files are read as a, b, g, h or as a, b, c, f, g, h, by moves or by distinct pawns; the claim holds
+// when one of these readings gives exactly that number.
+function flankPawnChecks(text, voss, history) {
+  const out = [];
+  if (!history?.length) return out;
+  const RE = new RegExp(`\\b(?:(my|your|white's|black's)\\s+)?(${OW})\\s+(?:flank|wing|edge|rook|side)[-\\s]pawn(?:\\s+(?:move|push|thrust))?s?(?:\\s+in\\s+(?:the\\s+(?:last|past|first)\\s+)?(${NW})\\s+moves)?`, 'gi');
+  for (const m of text.matchAll(RE)) {
+    const n = numOf(m[2]);
+    if (!n || n < 2) continue;
+    const color = ownerColor(m[1], voss) || history.at(-1).color;
+    let mine = history.filter((h) => h.color === color && h.san && h.uci);
+    if (m[3]) mine = mine.slice(-numOf(m[3]));
+    const pawn = mine.filter((h) => /^[a-h]/.test(h.san));
+    const counts = ['abgh', 'abcfgh'].flatMap((files) => {
+      const moves = pawn.filter((h) => files.includes(h.uci[0]));
+      // a pawn that moved again is one pawn: follow it back by its squares
+      const starts = new Set();
+      for (const h of moves) { let from = h.uci.slice(0, 2); for (const g of [...moves].reverse()) if (g !== h && g.uci.slice(2, 4) === from && g.ply < h.ply) from = g.uci.slice(0, 2); starts.add(from); }
+      return [moves.length, starts.size];
+    });
+    const ok = counts.includes(n);
+    out.push({ token: m[0], ok, via: ok ? 'game record' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return out;
+}
+
+// "my castling rights went with my queen", "you've lost your castling rights": that side has no castling rights left
+// in a position of the context.
+function castlingRightsChecks(text, voss, fens) {
+  const out = [];
+  if (!voss || EARLIER_GAME.test(text) || /\b(?:games|times?)\b/i.test(text)) return out;
+  const RE = /\b(my|our|your)\s+castling\s+rights?\s+(?:(?:are|is|have|has|just|now|already|all|been)\s+)*(?:went|gone|go|goes|lost|vanished|disappeared|evaporated|died|left)\b|\b(?:lost|lose|forfeited|gave\s+up|given\s+up|kissed\s+goodbye\s+to)\s+(my|our|your)\s+castling\s+rights?\b/gi;
+  for (const m of text.matchAll(RE)) {
+    if (/\b(?:if|would|could|might|unless|will)\b[^,;.]*$/i.test(text.slice(0, m.index))) continue;
+    const color = ownerColor(m[1] || m[2], voss);
+    const rights = (f) => (String(f).split(' ')[2] || '-').split('').filter((c) => (color === 'w' ? /[KQ]/ : /[kq]/).test(c)).length;
+    const ok = fens.some((f) => rights(f) === 0);
+    out.push({ token: m[0], ok, via: ok ? 'castling rights in the position' : null, span: [m.index, m.index + m[0].length] });
+  }
+  return out;
+}
+
+// "served me your queen on f3 twice" about this game: how many of the owner's moves this game left that piece en
+// prise on that square, counted from the positions of this game. A move made out of check may or may not count ("6.Qf3
+// and 7.Bd2" are the two in game 6, 8.Nxd2 answered Qxd2+), so the number holds from the moves not made out of check
+// up to all of them.
+// verify.js lets this board count stand in for a callback count of the same words.
+function enPriseCountChecks(text, voss, history, fens) {
+  const out = [];
+  if (!history?.length || EARLIER_GAME.test(text) || /\b(?:games|across\s+our|between\s+us)\b/i.test(text)) return out;
+  const RE = new RegExp(`\\b(?:(my|your|the)\\s+)(queen|rook|bishop|knight|pawn)\\s+on\\s+([a-h][1-8])\\s+(twice|thrice|(${NW})\\s+times)\\b`, 'gi');
+  for (const m of text.matchAll(RE)) {
+    const n = numOf(m[5] || m[4]);
+    const type = PIECE[m[2].toLowerCase()], sq = m[3].toLowerCase();
+    const colors = ownerColor(m[1], voss) ? [ownerColor(m[1], voss)] : ['w', 'b'];
+    const ok = colors.some((color) => {
+      const c = new Chess(START);
+      let all = 0, chosen = 0;
+      for (const h of history) {
+        const inCheck = c.inCheck();
+        try { c.move(h.san); } catch { break; }
+        if (h.color !== color) continue;
+        const b = boardOf(c.fen());
+        if (b[sq]?.type === type && b[sq].color === color && hangsOn(b, { ...b[sq], sq })) { all++; if (!inCheck) chosen++; }
+      }
+      return n >= chosen && n <= all && all > 0;
+    });
+    out.push({ token: m[0], ok, via: ok ? 'positions of this game' : null, span: [m.index, m.index + m[0].length], kind: 'count this game' });
+  }
+  return out;
+}
+
 export function verifyClaims(sentence, { fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
@@ -756,6 +854,10 @@ export function verifyClaims(sentence, { fens = [], lines = [], history = [], pa
     ...escapedPinChecks(text, voss, pos),
     ...purposeGuardChecks(text, voss, pos),
     ...materialListChecks(text, voss, pos, fens, lines),
+    ...homeChecks(text, voss, fens),
+    ...flankPawnChecks(text, voss, history),
+    ...castlingRightsChecks(text, voss, fens),
+    ...enPriseCountChecks(text, voss, history, fens),
   ];
   for (const r of results) { checked.push(r); if (!r.ok) bad.push(r.token); }
   return { checked, bad };

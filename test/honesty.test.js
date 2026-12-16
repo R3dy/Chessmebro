@@ -846,3 +846,44 @@ test(`#75: small misreads on d86be23 (${SMALL7.length} lines)`, () => {
   }
   assert.ok(!wrong.length, wrong.join('\n'));
 });
+
+// #80: Arbiter's run on b82f61c showed five false lines outside callbacks and withheld three true ones. Each is here in
+// the context the app built for it (game 6: 5.Ba6, 6.Qf3 and 7.Bd2 left the bishop and the queen on f3 en prise and
+// the queens came off with 7...Qxd2+ 8.Nxd2 Nxf3+; game 9: 2.Nc3, then h3, a3, g3 and b4; game 12: 7.Qxd8+ Bxd8 kept
+// Black's castling rights; game 7 ended with White +10), with a counterpart of each form.
+const G8R = gamesOf('b82f61c');
+const PROFILE8 = {};
+const cb8 = (gi, kind, ply) => cb5(gi, kind, ply, G8R, PROFILE8);
+const RUN8 = [
+  // [id, game, kind, ply, sentence, truth, why]
+  ['G6-24-m1', 6, 'move', 24, 'Next comes e6, the bishops come out, and your queen-down army runs out of things to poke at.', false, 'both queens are off; White is a bishop and pawn down'],
+  ['G6-44-r1', 6, 'review', 44, '18.b4, 19.b5 and 20.bxc6 were engine-perfect, and you dragged a queen-down mess all the way back to equal.', false, 'never a queen down'],
+  ['G9-5-r0', 9, 'reaction', 5, "Didn't see h3 coming; a pawn move while your knights sit home.", false, '2.Nc3 was played'],
+  ['G9-19-r0', 9, 'reaction', 19, "Third flank pawn in ten moves, and your king's still on e1.", false, 'h3, a3, g3 and b4 make four'],
+  ['G12-13-r0', 12, 'reaction', 13, 'Called it: queens off, and my castling rights went with my queen.', false, '7...Bxd8 keeps both castling rights'],
+  ['G6-13-rW0', 6, 'reaction', 13, "But your queen on f3 is still standing next to my knight with a check available, and the bishop on a6 hasn't moved.", true, 'on a6 since 5.Ba6: "hasn\'t moved" from a square it moved to means it is still there'],
+  ['G6-44-rW0', 6, 'review', 44, "Let's be honest, I won this game on moves 5 through 8, when you left the bishop on a6 hanging and then served me your queen on f3 twice.", true, '6.Qf3 and 7.Bd2 each left the queen en prise: a count in this game, from its positions'],
+  ['G7-44-gW0', 7, 'review', 44, "I'll take the point, but you just resigned a position where you're up a full rook and more, with a bishop pair and two passed pawns.", true, '+10: "a full rook and more"'],
+  // counterparts
+  ['G6-24-piece', 6, 'move', 24, 'Next comes e6, the bishops come out, and your piece-down army runs out of things to poke at.', true, 'White -4'],
+  ['G6-24-mine', 6, 'move', 24, 'My queen-down army still holds.', false, 'Black is +4'],
+  ['G9-5-knight', 9, 'reaction', 5, "Didn't see h3 coming; a pawn move while your knight sits home.", true, 'the g1 knight'],
+  ['G9-5-mine', 9, 'reaction', 5, 'My knights sit home.', true, 'b8 and g8'],
+  ['G9-19-fourth', 9, 'reaction', 19, "Fourth flank pawn in ten moves, and your king's still on e1.", true],
+  ['G9-7-second', 9, 'reaction', 7, 'Second flank pawn already.', true, 'h3, a3'],
+  ['G12-23-castled', 12, 'reaction', 23, 'Your castling rights are gone now that you castled.', true, '12.O-O-O'],
+  ['G12-13-yours', 12, 'reaction', 13, 'You lost your castling rights with that queen trade.', false, 'White still has both'],
+  ['G6-9-a6', 6, 'reaction', 9, "The bishop on a6 hasn't moved.", false, '5.Ba6 was the move just played'],
+  ['G6-44-four', 6, 'review', 44, "Let's be honest, I won this game on moves 5 through 8, when you served me your queen on f3 four times.", false],
+  ['G6-44-knight', 6, 'review', 44, 'In this game you left your knight on f3 twice.', false],
+  ['G7-44-three', 7, 'review', 44, "You're up three rooks and more.", false, '+10'],
+  ['G7-44-two', 7, 'review', 44, "You're up two rooks and more.", true],
+];
+test(`#80: non-callback misreads on b82f61c (${RUN8.length} lines)`, () => {
+  const wrong = [];
+  for (const [id, gi, kind, ply, s, truth, why] of RUN8) {
+    const v = verifyText(s, cb8(gi, kind, ply));
+    if (v.ok !== truth) wrong.push(`  ${id} G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why || ''}) bad=${JSON.stringify(v.bad)}`);
+  }
+  assert.ok(!wrong.length, wrong.join('\n'));
+});

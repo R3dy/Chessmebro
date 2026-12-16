@@ -7,6 +7,7 @@
 //   test/fixtures/stateless-6c04da2-games.json: Arbiter's 17-game run on 6c04da2 (g17-localstorage.json)
 //   test/fixtures/stateless-8409103-games.json: Arbiter's 10-game run on 8409103 (g10-localstorage.json)
 //   test/fixtures/stateless-d86be23-games.json: Arbiter's 10-game run on d86be23 (g10-localstorage.json)
+//   test/fixtures/stateless-b82f61c-games.json: Arbiter's 14-game run on b82f61c (g14-localstorage.json)
 import fs from 'node:fs';
 import path from 'node:path';
 

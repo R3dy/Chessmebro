@@ -118,7 +118,11 @@ export function verifyText(text0, { fens = [], lines = [], history = [], past = 
   checked.push(...rel.checked); bad.push(...rel.bad);
   const more = verifyClaims(text, { fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
-  const cb = verifyCallbacks(text, { history, past, voss });
+  // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80) stands for the
+  // callback count of the same words
+  const boardCount = more.checked.filter((c) => c.kind === 'count this game' && c.ok);
+  const cb = verifyCallbacks(text, { history, past, voss })
+    .map((c) => (!c.ok && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });
   checked.push(...eng.checked); bad.push(...eng.bad);
@@ -283,7 +287,8 @@ const NOUN_RE = `(?:minor\\s+piece|pawn|knight|bishop|rook|queen|piece|exchange|
 // "a clean 25 pawns": an adjective may also stand between "a" and the number
 const UNIT_RE = `(?:(?:${NUM_RE}|the)\\s+)?(?:(?:full|whole|clean|entire|extra)\\s+)?(?:${NUM_RE}\\s+)?${NOUN_RE}`;
 // "a piece and a pawn", "a rook and change", "two queens' worth", "the exchange and a pawn"
-const AMT_RE = `${UNIT_RE}(?:\\s+(?:and|plus)\\s+${UNIT_RE})*(?:\\s+worth)?(?:\\s+(?:and|plus)\\s+(?:some\\s+)?change)?(?:\\s+of\\s+material)?`;
+// "a full rook and more" (#80): at least that much
+const AMT_RE = `${UNIT_RE}(?:\\s+(?:and|plus)\\s+${UNIT_RE})*(?:\\s+worth)?(?:\\s+(?:and|plus)\\s+(?:some\\s+)?change|\\s+(?:and|or)\\s+more(?=\\s*[,;:.!?…—–]|\\s*$))?(?:\\s+of\\s+material)?`;
 const BE = `(?:i'm|im|i\\s+am|you're|youre|you\\s+are|we're|white's|black's|white\\s+is|black\\s+is|is|are|was|were|be|been|being|stay|stays|remain|remains|still|now|already|just|only|even|clearly|easily|i|you)`;
 const UP = `(?:up|ahead|down|behind)`;
 const CLAIM_RES = [
@@ -295,11 +300,14 @@ const CLAIM_RES = [
   { re: new RegExp(`(?:^|\\b${BE}\\s+)(${UNIT_RE}(?:\\s+(?:and|plus)\\s+${UNIT_RE})*\\s+worth)\\s+of\\s+(?:comfortable|comfort|cushion|advantage|lead|edge|surplus|extra\\s+material|material)\\b`, 'gi'), up: true, amt: 1 },
   // "my extra queen", "an extra piece", "two extra pawns"
   { re: new RegExp(`\\b(?:(${NUM_RE})\\s+)?(extra|spare)\\s+(${NOUN_RE})`, 'gi'), dir: 2, amt: 3, extra: true },
+  // "your queen-down army", "a piece-up endgame" (#80)
+  { re: /\b((?:minor\s+)?(?:pawn|knight|bishop|rook|queen|piece|exchange))-(up|down)\b/gi, dir: 2, amt: 1 },
 ];
 
 function parseAmount(s) {
   const t = s.toLowerCase().replace(/[’]/g, "'");
   const change = /\b(?:and|plus)\s+(?:some\s+)?change\b/.test(t);
+  const more = /\b(?:and|or)\s+more\b/.test(t);
   let value = 0, pawnsOnly = true, exchange = false, units = 0;
   const unitRe = new RegExp(`(?:(${NUM_RE}|the)\\s+)?(?:(?:full|whole|clean|entire|extra)\\s+)?(?:(${NUM_RE})\\s+)?(minor\\s+piece|pawn|knight|bishop|rook|queen|piece|exchange|point)`, 'g');
   let m;
@@ -321,6 +329,7 @@ function parseAmount(s) {
   // at least 17. Smaller amounts stay exact below, so +3 is not "a piece and a pawn" and +4 not "a rook".
   let lo = value, hi = value;
   if (change) { lo = value + 1; hi = value + 3; }
+  else if (more) hi = Infinity;
   else if (exchange) { lo = value - 1; hi = value + 1; }
   else if (value >= 9 && !pointsOnly) { lo = value - 1; hi = Infinity; }
   else if (!pawnsOnly && !pointsOnly) hi = value + 1;

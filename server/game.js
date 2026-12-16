@@ -103,6 +103,30 @@ export function getGame(id) {
 // Engine data for checking the spoken review (issue #38 / Arbiter c64b42f): see saved-lines.js.
 export { reviewEngine };
 
+// #79: the review when the model gave none that fits the schema (after one retry): the engine's grades of the player's
+// moves only, nothing the verifier would have to check. `llmError` keeps why the written review is missing.
+export function engineReview(r, llmError = null) {
+  const hm = r.humanMoves || [];
+  const byPly = Object.fromEntries((r.moves || []).map((m) => [m.ply, m]));
+  const ref = (h) => ({ ply: h.ply, label: h.label, fenBefore: byPly[h.ply]?.fenBefore });
+  const count = (c) => hm.filter((h) => h.classification === c).length;
+  const worst = [...hm].sort((a, b) => b.cpLoss - a.cpLoss).filter((h) => h.cpLoss >= 50).slice(0, 4);
+  const best = hm.filter((h) => h.isBest);
+  const avg = hm.length ? Math.round(hm.reduce((s, h) => s + (h.cpLoss || 0), 0) / hm.length) : 0;
+  const lost = (h) => `${CLASS_LABEL[h.classification] || 'Inaccurate'}: ${h.cpLoss} cp lost; the engine preferred ${h.bestSan}${h.bestLine ? ` (${h.bestLine})` : ''}.`;
+  return {
+    engineOnly: true,
+    headline: `Result ${r.result || '*'}${r.termination ? ` (${r.termination})` : ''}. Engine summary only: the written review could not be generated.`,
+    summary: hm.length
+      ? `${hm.length} of your moves graded: ${best.length} the engine's top choice, ${count('inaccuracy')} inaccuracies, ${count('mistake')} mistakes, ${count('blunder')} blunders; average loss ${avg} cp.`
+      : 'No moves of yours to grade.',
+    keyMoments: worst.map((h) => ({ ply: h.ply, label: h.label, comment: lost(h) })),
+    strengths: best.length ? [{ text: `${best.length} move(s) matched the engine's top choice.`, refs: best.slice(0, 6).map(ref) }] : [],
+    improvements: worst.map((h) => ({ focus: `${h.label}`, why: lost(h), habit: `Set up the position before ${h.label} and find ${h.bestSan} yourself.`, refs: [ref(h)] })),
+    droppedRefs: [], llmError, at: now(),
+  };
+}
+
 export class Game {
   constructor(rec) {
     this.rec = rec;
@@ -1009,9 +1033,16 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       `Valid ply numbers: 1-${r.moves.length}. Their moves are on plies: ${hm.map((h) => h.ply).join(', ')}.`,
     ].join('\n');
     let out, err;
-    try { out = await llmJson('deep', { system: SYSTEM.review, prompt, schema: REVIEW_SCHEMA, maxTokens: 6000, kind: 'review' }, { signal: this.abort.signal }); } catch (e) { err = e.message; }
+    const ask = (p) => deps.llmJson('deep', { system: SYSTEM.review, prompt: p, schema: REVIEW_SCHEMA, maxTokens: 6000, kind: 'review' }, { signal: this.abort.signal });
+    try { out = await ask(prompt); } catch (e) { err = e.message; }
+    // #79: a reply that did not fit the schema ("$.improvements[0].plies missing") gets one retry that names the errors
+    if (!out && !this.abort.signal.aborted && /does not match the schema|did not return JSON/i.test(err || '')) {
+      const again = `${prompt}\n\nYour last reply did not fit the required JSON (${err}). Reply again with every required field: each strengths and improvements item needs "plies", an array of ply numbers (empty if none).`;
+      try { out = await ask(again); err = null; } catch (e) { err = e.message; }
+    }
     if (this.abort.signal.aborted) return;
-    if (!out) { r.review = { error: err }; this.save(); emit({ type: 'review', review: r.review }); return; }
+    // still none: a short review from the engine's grades of the moves rather than no review at all
+    if (!out) { r.review = engineReview(r, err); this.save(); emit({ type: 'review', review: r.review }); return; }
     const valid = new Set(r.moves.map((m) => m.ply));
     const byPly = Object.fromEntries(r.moves.map((m) => [m.ply, m]));
     const fix = (plies) => (plies || []).filter((p) => valid.has(p)).map((p) => ({ ply: p, label: byPly[p].label, fenBefore: byPly[p].fenBefore }));
