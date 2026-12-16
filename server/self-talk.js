@@ -17,13 +17,17 @@ const META = [
 ];
 const RESTART = /^(?:final(?: line| version| answer)?|revised(?: line| version)?|revision|better|take two|try again|again|rewrite|redo)\s*[:—–-]\s*/i;
 
+function unquote(text) {
+  const q = /^["“]([^"“”]+)["”]([.!?…]?)$/.exec(text);
+  if (!q) return text;
+  const inner = q[1].trim();
+  return inner + (/[.!?…]$/.test(inner) ? '' : q[2]);
+}
+
 export function selfTalk(sentence) {
-  let text = String(sentence).trim();
-  let restart = false;
-  const m = RESTART.exec(text);
-  if (m) { text = text.slice(m[0].length).trim(); restart = true; }
-  if (META.some((re) => re.test(text))) return { text: '', meta: true, restart };
-  const q = /^["“](.+)["”]([.!?…]?)$/.exec(text);
-  if (q && !/["“”]/.test(q[1])) text = q[1] + (/[.!?…]$/.test(q[1]) ? '' : q[2]);
-  return { text, meta: false, restart };
+  let text = unquote(String(sentence).trim());
+  const label = RESTART.exec(text);
+  if (label) text = unquote(text.slice(label[0].length).trim());
+  const meta = META.some((re) => re.test(text));
+  return { text: meta ? '' : text, meta, restart: !!label };
 }

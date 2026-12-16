@@ -118,16 +118,40 @@ test('issue #89 G11 ply 25: both drafting instructions stay out of speech and th
   for (const move of 'd4 Nf6 h4 c6 Nf3 d5 Ng5 h6 Nf3 Qb6 c4 Bf5 e3 e6 Ng5 Bb4+ Nc3 hxg5 h5 Nbd7 cxd5 cxd5 Bd2 O-O f3'.split(' ')) g.chess.move(move);
   ctx.fens = [g.chess.fen()];
   const line = 'f3 pawn move, king still on e1, f1 bishop at home.';
-  const notes = ['Brief, ≤12 words.', "Don't open with move?"];
-  stub([{ chunks: [line + ' ', notes[0] + ' ', notes[1]] }]);
-  const events = [];
-  const r = await g.speak({ kind: 'reaction', ply: 25, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('brief') });
-  assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), [line]);
-  assert.equal(events.at(-1).text, line);
-  assert.equal(r.entry.text, line);
-  assert.deepEqual(r.entry.dropped, notes.map((sentence) => ({ sentence, reason: 'self-commentary' })));
-  assert.equal(selfTalk('Don’t open the file.').meta, false);
-  assert.equal(selfTalk('Don’t open with move orders you don’t know.').meta, false);
+  for (const question of ["Don't open with move?", '"Don’t open with move?"', "“Don't open with move?”"]) {
+    const notes = ['Brief, ≤12 words.', question];
+    stub([{ chunks: [line + ' ', notes[0] + ' ', notes[1]] }]);
+    const events = [];
+    const r = await g.speak({ kind: 'reaction', ply: 25, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: P.reactionWordCeiling('brief') });
+    assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), [line]);
+    assert.equal(events.at(-1).text, line);
+    assert.equal(r.entry.text, line);
+    assert.deepEqual(r.entry.dropped, notes.map((sentence) => ({ sentence, reason: 'self-commentary' })));
+  }
+  assert.equal(selfTalk('“Don’t open the file.”').text, 'Don’t open the file.');
+  assert.equal(selfTalk('"Don’t open with move orders you don’t know."').text, 'Don’t open with move orders you don’t know.');
+});
+
+test('a rejected revision keeps the verified brief line until another sentence passes', async () => {
+  const ceiling = P.reactionWordCeiling('brief');
+  const tooLong = 'Very '.repeat(ceiling) + 'bold.';
+  for (const [chunks, expected] of [
+    [['Bold move. ', 'Don’t open with move? ', 'Qxh7 is mate.'], 'Bold move.'],
+    [['Bold move. ', 'Final: Qxh7 is mate. ', 'My turn.'], 'My turn.'],
+    [['Bold move. ', 'Final: ' + tooLong], 'Bold move.'],
+    [['Qxh7 is mate.'], 'Noted.'],
+  ]) {
+    const { g, ctx } = setup();
+    stub([{ chunks }]);
+    const events = [];
+    const r = await g.speak({ kind: 'reaction', ply: 1, emit: (e) => events.push(e), verifyCtx: ctx, wordCeiling: ceiling, fallback: 'Noted.' });
+    assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), [expected]);
+    assert.equal(events.at(-1).text, expected);
+    assert.deepEqual(g.rec.transcript.map((t) => t.text), [expected]);
+    assert.equal(!!r.meta.fallback, expected === 'Noted.');
+    assert.equal(r.dropped.some((d) => d.sentence === 'Bold move.'), expected === 'My turn.');
+    if (chunks.join('').includes('Qxh7')) assert.deepEqual(r.entry.verification.removed.map((v) => v.sentence), ['Qxh7 is mate.']);
+  }
 });
 
 test('normal and major reactions stream before the next chunk arrives', async () => {
