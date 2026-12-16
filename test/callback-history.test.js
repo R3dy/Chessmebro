@@ -257,16 +257,22 @@ async function checkSpeech(t, prior, yes, no, current = game(20, '')) {
           if (claim.kind === 'count' && text.includes('with both bishops')) {
             assert.ok(claim.token.endsWith(text.slice(text.indexOf('with both bishops'), -1)), text);
           }
-          if (claim.kind === 'earlier position' && /\btook\b/.test(text)) {
-            if (text.includes('earlier I played')) assert.ok(!claim.token.includes('3...a6'), text);
+          if (claim.kind === 'earlier position' && /\btook\b/.test(claim.token)) {
+            if (/earlier (I|you) played/.test(text)) assert.ok(!claim.token.includes('3...a6'), text);
             else if (text.includes('immediately took your bishop on c6')) {
-              const move = /\d+\.{1,3}\w+/.exec(text);
+              const move = /\d+\.{1,3}\w+/.exec(text.split(/ in reply to | following /)[0]);
               if (move) assert.ok(claim.token.endsWith(move[0]), text);
             }
             for (const tag of text.matchAll(/\bon move \w+|\bwith (?:\d+\.\.\.)?[a-h]x?[a-h]?[1-8]/g)) {
               assert.ok(claim.token.includes(tag[0]), text);
             }
           }
+        }
+        const role = /(?:in reply to|in response to|following|earlier (?:I|you) played)[: ]+[^.,]*\d+\.{1,3}\w+/.exec(text);
+        if (role) {
+          const check = evidence.find((c) => c.token === role[0]);
+          assert.equal(check?.ok, show, text);
+          assert.ok(!evidence.find((c) => c.token.includes('took')).token.includes(role[0]), text);
         }
         assert.equal(evidence.every((c) => c.ok), show, text);
         if (text.includes(' and my pawn') || text.includes(' and after ')) {
@@ -327,6 +333,48 @@ for (const [format, prior] of [['full', (g) => [g]], ['compact', (g) => browser(
     await checkSpeech(t, prior(trade), [...variants('4...dxc6'),
       line + 'with my pawn: earlier I played 3...a6.', line + 'with my pawn; earlier I played: 3...a6.'],
       [...variants('3...a6'), line + 'with your 4...dxc6.']);
+  });
+
+  test(format + ': a reply, its capture and a previous move have distinct owners and plies', async (t) => {
+    for (const color of ['w', 'b']) {
+      const trade = game(1, 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6', {}, undefined, color);
+      const [actor, own, other] = color === 'w' ? ['I', 'my', 'your'] : ['you', 'your', 'my'];
+      const line = `Last game ${actor} immediately took ${other} bishop on c6`;
+      const yes = [], no = [];
+      for (const intro of [' move: ', ' move ', ' previous move: ', ' ']) {
+        const reply = `${line} in reply to ${other}${intro}4.Bxc6.`;
+        yes.push(reply, reply.replace(' in reply', ` with ${own} 4...dxc6 in reply`));
+        no.push(reply.replace('4.Bxc6', '4...dxc6'), reply.replace('4.Bxc6', '3.Bb5'),
+          reply.replace('to ' + other, 'to ' + own), reply.replace(' in reply', ` with ${other} 4...dxc6 in reply`));
+      }
+      for (const sep of [': ', ' ']) {
+        const previous = `${line} with ${own} pawn, following ${own} previous move${sep}3...a6.`;
+        yes.push(previous);
+        no.push(previous.replace(own + ' previous', other + ' previous'), previous.replace('3...a6', '2...Nc6'),
+          previous.replace('3...a6', '4...dxc6'));
+      }
+      const earlier = `${line} with ${own} pawn: earlier ${actor} played 2...Nc6.`;
+      yes.push(earlier);
+      no.push(earlier.replace('2...Nc6', '3.Bb5'), earlier.replace('2...Nc6', '4...dxc6'));
+      const tail = `${line} in reply to ${other} move: 4.Bxc6 with ${own} move: 4...dxc6.`;
+      yes.push(tail);
+      no.push(tail.replace('4...dxc6', '3...a6'), tail.replace('to ' + other, 'to their'),
+        tail.replace('with ' + own, 'with their'));
+      const plain = `${line} in reply to ${other} Bxc6.`;
+      yes.push(plain);
+      no.push(plain.replace('Bxc6', 'dxc6'), plain.replace('to ' + other, 'to ' + own));
+      await checkSpeech(t, prior(trade), yes, no);
+    }
+  });
+
+  test(format + ': the reply can be White and cannot rely on a missing Black move', async (t) => {
+    const trade = game(1, 'e4 d5 exd5');
+    const reply = 'Last game you immediately took my pawn on d5 with your 2.exd5 in response to my move: 1...d5.';
+    await checkSpeech(t, prior(trade), [reply], [reply.replace('my move', 'your move'), reply.replace('1...d5', '2.exd5')]);
+    const missing = structuredClone(prior(trade));
+    if (missing[0].compact) delete missing[0].humanMoves[0].reply;
+    else missing[0].moves.splice(1, 1);
+    await checkSpeech(t, missing, [], [reply]);
   });
 
   test(format + ': verify the named capturer and whether the reply was immediate', async (t) => {

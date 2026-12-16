@@ -104,7 +104,7 @@ function attribute(text, facts, history) {
 // Resolve the speaker relative to the game being cited. The human's colour
 // can change between games and either side can own a numbered reference.
 function moveOwner(text, tk) {
-  const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally)\s+)?(?:(?:played|chose|tried|went for|answered with|replied with)\s+)?$/i.exec(text.slice(0, tk.start));
+  const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally)\s+)?(?:(?:played|chose|tried|went for|answered with|replied with|(?:(?:previous|earlier|last) )?move)\s*:?\s*)?$/i.exec(text.slice(0, tk.start));
   return owner ? /^(your|you)$/i.test(owner[1]) : null;
 }
 function ownedMove(g, tk, human) {
@@ -856,31 +856,72 @@ function lastGamesChecks(text, toks, facts) {
   return out;
 }
 
-const owns = (word, human) => !/^(my|your)$/i.test(word) || /^your$/i.test(word) === human;
+const owns = (word, human) => !word || /^(a|the|that)$/i.test(word)
+  || (human ? /^your$/i : /^my$/i).test(word);
+
+// Classify references by their words before interpreting punctuation.
+// A reply answers the last ply. The capturer's own previous move was
+// two plies ago, while "earlier" imposes no exact distance.
+function relatedMove(intro, humanTook) {
+  const reply = /\bin (?:reply|response) to\s+(?:(my|your|the|their|his|her)\s*)?(?:(?:previous |last )?move\s*)?[:(,—]?\s*$/i.exec(intro);
+  const prior = /\b(?:(?:following|after)\s+)?(my|your|their|his|her) (previous|last|earlier) move\s*[:(,—]?\s*$/i.exec(intro);
+  const played = /\bearlier (I|you) played\s*:?\s*$/i.exec(intro);
+  const role = reply || prior || played;
+  if (!role) return null;
+  const owner = role[1];
+  let human = !humanTook;
+  if (owner && !/^the$/i.test(owner)) {
+    human = /^(your|you)$/i.test(owner) ? true : /^(my|I)$/i.test(owner) ? false : null;
+  }
+  let offset = null;
+  if (reply) offset = 1;
+  else if (prior && !/^earlier$/i.test(prior[2])) offset = human === humanTook ? 2 : 1;
+  return { start: role.index, human, offset, reply: !!reply };
+}
 
 // A move's presence anywhere in the game does not show that it made this
 // capture. Keep even quiet SAN ("with 3...a6") as a constraint. A move
 // introducing the victim ("with 6.Bh6 and I took it ...") is a separate claim.
 function captureQualifiers(past, took, humanTook) {
-  const sans = [], numbers = [];
+  const sans = [], numbers = [], related = [];
+  const classified = new Set(), separate = [];
   let start = took.index, end = start + took[0].length;
-  const include = (m) => {
+  const include = (m, introStart = m.index) => {
+    // A trailing capture qualifier can come after the move being answered.
+    // Highlight it separately rather than giving the intervening claim credit.
+    if (related.some(({ span }) => span[0] >= end && span[1] <= introStart)) {
+      separate.push([introStart, m.index + m[0].length]);
+      return;
+    }
     start = Math.min(start, m.index);
     end = Math.max(end, m.index + m[0].length);
   };
   const nearby = (m, introStart = m.index) => {
-    const between = m.index < took.index ? past.slice(m.index + m[0].length, took.index) : past.slice(took.index + took[0].length, introStart);
+    const from = m.index < took.index ? m.index + m[0].length : took.index + took[0].length;
+    const to = m.index < took.index ? took.index : introStart;
+    let between = past.slice(from, to);
+    for (const { span } of related) {
+      if (span[0] >= from && span[1] <= to) between = between.replace(past.slice(...span), '');
+    }
     return !/\b(?:and|but|then|while|after|before)\b|[;:]/i.test(between);
   };
   for (const m of past.matchAll(SAN_RE)) {
     const intro = past.slice(0, m.index);
+    const san = norm(m[0]).replace(/\s/g, '');
+    const role = relatedMove(intro, humanTook);
+    if (role) {
+      related.push({ ...role, san, span: [role.start, m.index + m[0].length] });
+      classified.add(m.index);
+      continue;
+    }
     // The introducer belongs to the SAN. A colon directly before the
     // move introduces it, but a colon before another clause separates it.
-    const explicit = /\b(?:with|using|by playing)\s+(?:(my|your|the)\s+)?(?:move\s+)?$/i.exec(intro)
+    const explicit = /\b(?:with|using|by playing)\s+(?:(my|your|the|their|his|her)\s+)?(?:move\s*:?\s*)?$/i.exec(intro)
       || (m.index > took.index && /[,(—:]\s*$/.exec(intro));
     if (!explicit || !nearby(m, explicit.index)) continue;
-    sans.push({ san: norm(m[0]).replace(/\s/g, ''), owner: explicit[1] });
-    include(m);
+    classified.add(m.index);
+    sans.push({ san, owner: explicit[1] });
+    include(m, explicit.index);
   }
   for (const m of past.matchAll(new RegExp('\\b(on|at|by)\\s+move\\s+(' + NW + ')\\b', 'gi'))) {
     if (!nearby(m)) continue;
@@ -888,7 +929,23 @@ function captureQualifiers(past, took, humanTook) {
     include(m);
   }
   return {
-    span: [start, end], token: past.slice(start, end), explicit: sans.length + numbers.length > 0,
+    classified, hasReply: related.some((r) => r.reply), explicit: classified.size + numbers.length > 0,
+    checks(captures, games) {
+      const receipt = (span, ok) => ({ token: past.slice(...span), ok, via: ok ? 'earlier game record' : null, span, kind: 'earlier position' });
+      const checks = [[start, end], ...separate].map((span) => receipt(span, captures.length > 0));
+      // Narrow the same captures throughout. No other occurrence of a move
+      // can establish the owner or the chronology of this exchange.
+      for (const { san, human, offset, span } of related) {
+        captures = captures.filter(({ gameId, move }) => {
+          const g = games.find((game) => game.id === gameId);
+          return human != null && g && [...g.moves.values()].some((m) => m.ply < move.ply && (!offset || m.ply === move.ply - offset)
+            && (san === norm(m.label) || san === norm(m.san))
+            && ownedMove(g, { key: norm(m.label), color: m.ply % 2 ? 'w' : 'b' }, human));
+        });
+        checks.push(receipt(span, captures.length > 0));
+      }
+      return checks;
+    },
     matches: (move) => sans.every(({ san, owner }) => owns(owner, humanTook)
       && (san === norm(move.san) || san === norm(move.label)))
       && numbers.every(({ n, by }) => by ? parseInt(move.label, 10) <= n : parseInt(move.label, 10) === n),
@@ -907,7 +964,7 @@ function outcomeChecks(text, toks, facts) {
   if (!escape && !took && !contrast) return [];
   const humanTook = !!took && /^you/i.test(took[1]);
   const refs = took && captureQualifiers(past, took, humanTook);
-  const anchor = toks.find((t) => (!refs || t.start < refs.span[0] || t.start >= refs.span[1])
+  const anchor = toks.find((t) => !refs?.classified.has(t.start)
     && games.some((g) => g.moves.get(t.key)?.human === !humanTook));
   const taker = /\bwith (my|your|a|the) (knight|rook|bishop|queen|pawn|king)\b/i.exec(past);
   const object = took && took[2].toLowerCase() !== 'it' ? past.slice(took.index + took[0].length - took[2].length) : past;
@@ -927,15 +984,16 @@ function outcomeChecks(text, toks, facts) {
   // A trade needn't be a mistake. Read the victim from the board before
   // the capture. A named lead-in move also pins down the original occupant.
   if (took && !escape && (!delayed || anchor)) {
-    const ok = owners && facts.captures.some((c) => {
+    const captures = facts.captures.filter((c) => {
+      if (!owners) return false;
       const g = games.find((game) => game.id === c.gameId);
       if (!g || c.human !== humanTook || (sq && sq !== c.square) || (victim && victim !== c.victim) || !matchesCapture(c.move)) return false;
       if (!anchor) {
         if (!first) return true;
-        // Without a numbered lead-in, an immediate recapture still has a
-        // concrete start: the victim just moved onto the capture square.
+        // Either the claim specifies the move being answered, or the
+        // immediate recapture needs the victim to have just arrived.
         const previous = [...g.moves.values()].find((m) => m.ply === c.move.ply - 1);
-        return previous && previous.human !== c.human && destOf(previous.san) === c.square;
+        return previous && previous.human !== c.human && (refs.hasReply || destOf(previous.san) === c.square);
       }
       const start = g.moves.get(anchor.key);
       if (!start || start.human === humanTook) return false;
@@ -946,7 +1004,7 @@ function outcomeChecks(text, toks, facts) {
     });
     // A move can also hang a stationary piece. In that case the tag
     // below identifies the opportunity and its actual recorded reply.
-    if (ok || !first || anchor) return [{ token: refs.token, ok, via: ok ? 'earlier game record' : null, span: refs.span, kind: 'earlier position' }];
+    if (captures.length || !first || anchor) return refs.checks(captures, games);
   }
   const candidates = facts.habits.filter((h) => ['hung_piece', 'dropped_pawn'].includes(h.tag))
     .flatMap((h) => h.instances).filter((x) => games.some((g) => g.id === x.gameId) && (!anchor || norm(x.label) === anchor.key))
@@ -966,9 +1024,10 @@ function outcomeChecks(text, toks, facts) {
     if ((took || taker) && (!capture || !matchesCapture(capture))) return false;
     return true;
   });
-  const m = contrast || escape || took;
-  return [{ token: refs?.token ?? m[0], ok, via: ok ? 'earlier game record' : null,
-    span: refs?.span ?? [m.index, m.index + m[0].length], kind: 'earlier position' }];
+  if (refs) return refs.checks(ok ? candidates.map(({ x, outcome }) => ({ gameId: x.gameId, move: outcome.capture })) : [], games);
+  const m = contrast || escape;
+  return [{ token: m[0], ok, via: ok ? 'earlier game record' : null,
+    span: [m.index, m.index + m[0].length], kind: 'earlier position' }];
 }
 
 function placementChecks(text, toks, facts) {
