@@ -40,6 +40,6 @@ export function numOf(w) {
 }
 
 // Gambit's decision on #77: Voss gives an exact running count ("your fourth hung piece") only up to five, so one wrong
-// tag cannot put a wrong number in many lines. Above it the prompts give no number ("again", "another one", "you keep
-// doing this") and the count check (verify-callbacks.js) withholds any exact count above it.
+// tag cannot put a wrong number in many lines. Above it the prompts give no number (he flags the repeat in his own
+// words, voice.js) and the count check (verify-callbacks.js) withholds any exact count above it.
 export const COUNT_CAP = 5;

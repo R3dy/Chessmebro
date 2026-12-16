@@ -172,7 +172,7 @@ export function buildProfile(excludeId = null, all = listGames()) {
 }
 
 // "x4 across 3 game(s)"; above five no number (#77: Voss gives no exact running count above five)
-const capped = (t) => (t.count > COUNT_CAP ? `more than ${COUNT_CAP} times (give no number: say "again" or "you keep doing this")` : `x${t.count}`)
+const capped = (t) => (t.count > COUNT_CAP ? `more than ${COUNT_CAP} times (give no number; say it is a repeat in your own words)` : `x${t.count}`)
   + ` across ${t.games > COUNT_CAP ? `more than ${COUNT_CAP}` : t.games} game(s)`;
 // Compact text for in-game prompts.
 export function profileSummaryText(profile, currentGameId) {

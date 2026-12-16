@@ -154,11 +154,11 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
   const shown = facts.habits.filter((h) => h.live || h.instances.length >= 2).sort((a, b) => (Number(!!b.live) - Number(!!a.live)) || b.total - a.total).slice(0, max);
   for (const h of shown) {
     const n = h.total;
-    // above the cap no number is given (#77): "again", "another one", "you keep doing this"
+    // above the cap no number is given (#77); how to say it is left to him (voice.js lists what he already said)
     const over = n > COUNT_CAP;
     const gamesTxt = h.games > COUNT_CAP ? 'more than five games' : `${h.games} game${h.games === 1 ? '' : 's'}`;
     const head = over
-      ? `- ${h.label}: ${h.live ? 'this move is another one; ' : ''}more than ${COUNT_CAP} times so far, in ${gamesTxt}. Give no number for this habit or its pieces: say "again", "another one" or "you keep doing this".`
+      ? `- ${h.label}: ${h.live ? 'this move is another one; ' : ''}more than ${COUNT_CAP} times so far, in ${gamesTxt}. Give no number for this habit or its pieces: say it is a repeat in your own words.`
       : h.live
         ? `- ${h.label}: this move is the ${ordinal(n)} time (${timesWord(n)} in ${gamesTxt}, counting this one; ${timesWord(n - 1)} before it).`
         : `- ${h.label}: ${timesWord(n)} so far, in ${gamesTxt}${h.earlierGames === facts.games.length && facts.games.length >= 2 ? ` (every one of the ${facts.games.length} earlier games)` : ''}.`;
@@ -196,7 +196,7 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
   if (u && (u.live || u.instances.length >= 2)) {
     const list = [...u.instances].sort((a, b) => a.ago - b.ago).map((x) => (x.ago === 0 ? 'this game' : `game ${x.num}`));
     out.push(u.total > COUNT_CAP
-      ? `- Reached move 10 without having castled (from the moves, whatever else was developed): ${u.live ? 'this move makes it another game; ' : ''}more than ${COUNT_CAP} games (${[...(u.live ? ['this game, now'] : []), ...list].join(', ')}). Give no number for it: say "again" or "another game uncastled".`
+      ? `- Reached move 10 without having castled (from the moves, whatever else was developed): ${u.live ? 'this move makes it another game; ' : ''}more than ${COUNT_CAP} games (${[...(u.live ? ['this game, now'] : []), ...list].join(', ')}). Give no number for it: say it is a repeat in your own words.`
       : `- Reached move 10 without having castled (from the moves, whatever else was developed): ${u.live ? `this move makes it the ${ordinal(u.total)} game` : `${u.total} game${u.total === 1 ? '' : 's'}`} (${[...(u.live ? ['this game, now'] : []), ...list].join(', ')}). Quote this count for "move ten uncastled" or "move ten without castling", never a development count.`);
   }
   if (facts.tentative?.length) out.push(`The move just played may also be: ${facts.tentative.join('; ')}, on a quick look only. That is not confirmed: do not count it toward a habit or call it a repeat.`);
@@ -207,7 +207,7 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     for (const hm of lastMoves) out.push(`    ${hm.label} [a ${pieceOfSan(hm.san)} move] — ${(hm.tags || []).filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => outcomeDetail(t, hm, recordedMoves(last.rec), playedRefs([last.rec]))).join('; ')}`);
   }
   out.push(`Game numbers: this is game ${facts.current?.num ?? facts.games[0].num + 1}; ${facts.games.slice(0, 4).map((g) => `game ${g.num} = ${agoWords(g.ago)}`).join(', ')}.`);
-  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). Never give a count above five (no "the sixth time", "nine pieces", "in seven games"): where no number is written, say "again", "another one" or "you keep doing this". A count by piece or by kind is a subtotal: say "the fourth time you moved the same piece again" with that kind\'s count, never the habit\'s total with one kind\'s description; "move ten uncastled" uses the "Reached move 10 without having castled" count; and for a hung piece name the piece that was left en prise. Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
+  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). Never give a count above five (no "the sixth time", "nine pieces", "in seven games"): where no number is written, give none and say it is a repeat in words you have not used yet (see YOUR CALLBACK VOICE when given). A count by piece or by kind is a subtotal: say "the fourth time you moved the same piece again" with that kind\'s count, never the habit\'s total with one kind\'s description; "move ten uncastled" uses the "Reached move 10 without having castled" count; and for a hung piece name the piece that was left en prise. Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
   return out.join('\n');
 }
 
