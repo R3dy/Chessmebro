@@ -20,7 +20,7 @@ import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { see, idx } from './chess/board.js';
-import { earlierStood, earlierTook, namedGames } from './verify-callbacks.js';
+import { earlierStood, earlierTook, namedGames, REF_RE, resolveRef } from './verify-callbacks.js';
 import { NW, OW, numOf } from './numwords.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
@@ -144,7 +144,7 @@ function pieceMoves(history, sq, color) {
     const h = history[i];
     if (h.color !== color || !h.uci) continue;
     const from = h.uci.slice(0, 2), to = h.uci.slice(2, 4);
-    const castle = /^O-O(-O)?$/.test(h.san) ? { from: (h.san === 'O-O' ? 'h' : 'a') + from[1], to: (h.san === 'O-O' ? 'f' : 'd') + from[1] } : null;
+    const castle = /^O-O/.test(h.san) && motion(h, 'r');
     if (to === at) { moves.push(h); at = from; } else if (castle && castle.to === at) { moves.push(h); at = castle.from; }
   }
   return moves;
@@ -191,9 +191,101 @@ function historyChecks(text, voss, history, board) {
 // Concrete statements about this turn. Do not borrow a legal future move or
 // a candidate line as evidence for a piece already being somewhere.
 const moverType = (h) => /^O-O/.test(h.san) ? 'k' : /^[KQRBN]/.test(h.san) ? h.san[0].toLowerCase() : 'p';
-function turnChecks(text, voss, history, pos, fens) {
+// Resolve each side of a contrast independently. A game reference can
+// introduce a clause ("in game five, after ...") or follow its claim.
+function currentClauses(text, past) {
+  const facts = past?.callbacks || { games: [] };
+  // Preserve offsets for checks that also use the original noun phrases.
+  return text.replace(/[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while|yet|now|this game|today|tonight)\b)/gi,
+    clause => [...clause.matchAll(REF_RE)].some(m => {
+      const ref = resolveRef(m[0], facts, text);
+      return ref && !ref.current;
+    }) ? ' '.repeat(clause.length) : clause);
+}
+
+// Castling is recorded as a king move, but the rook also changes squares.
+function motion(h, type) {
+  if (!h?.uci) return null;
+  if (type === 'r' && /^O-O/.test(h.san)) {
+    const rank = h.uci[1], short = h.san === 'O-O';
+    return { from: (short ? 'h' : 'a') + rank, to: (short ? 'f' : 'd') + rank };
+  }
+  return moverType(h) === type ? { from: h.uci.slice(0, 2), to: h.uci.slice(2, 4) } : null;
+}
+
+function tradeChecks(text, history, voss, pos, fens, add) {
+  if (!/\bfor\b/i.test(text)) return;
+  const date = new RegExp(`\\bon\\s+move\\s+(${NW})`, 'i');
+  for (const m of text.matchAll(/(?:^|[,;:]\s*|\btraded\s+|\b(?:did not|didn't)\s+trade\s+)(?:a\s+)?(bishop|knight|rook|queen|pawn)\s+for\s+(?:a\s+)?(bishop|knight|rook|queen|pawn)\b/gi)) {
+    const last = history.at(-1);
+    if (!last?.uci) continue;
+    const lead = text.slice(0, m.index).split(/[;:]/).at(-1);
+    const when = date.exec(lead) || date.exec(text.slice(m.index + m[0].length).split(/[,;:]/)[0]);
+    const negation = /\b(?:never|not)\s*$/i.test(lead) || /^did/i.test(m[0]);
+    const actor = /\b(I|you)\s+(?:(?:never|did not|didn't)\s+)?$/i.exec(lead)?.[1];
+    const side = actor && voss ? (/^i$/i.test(actor) ? voss : other(voss)) : null;
+    const x = PIECE[m[1].toLowerCase()], y = PIECE[m[2].toLowerCase()];
+    // The named trader gave up X to get Y. Bare pairs have no perspective.
+    const matches = (a, b, gaveA) => (!side || side === gaveA) && a === x && b === y
+      || (!side || side !== gaveA) && a === y && b === x;
+    const completed = (second, i) => {
+      const first = history[i - 1];
+      return first?.captured && second.captured && first.color !== second.color && first.uci && second.uci
+        && first.uci.slice(2, 4) === second.uci.slice(2, 4)
+        && (!when || [first, second].some(h => (!side || h.color === side) && h.num === numOf(when[1])))
+        && matches(first.captured, second.captured, second.color);
+    };
+    let ok;
+    if (when || negation || /^traded/i.test(m[0])) {
+      ok = history.some(completed);
+    } else {
+      const to = last.uci.slice(2, 4), first = history.at(-2);
+      const recaptured = first?.captured && first.uci?.slice(2, 4) === to;
+      ok = last.captured && (recaptured ? completed(last, history.length - 1)
+        : matches(pos.after[to]?.type, last.captured, last.color) && new Chess(fens.at(-1))
+          .moves({ verbose: true }).some(reply => reply.color !== last.color && reply.to === to && reply.captured));
+    }
+    add(m, negation ? !ok : ok);
+  }
+}
+
+// Arrival ends on the move that put the piece there. Present occupancy
+// ends at the current move, even if the piece arrived several turns ago.
+function elapsedChecks(text, previous, history, voss, board, add) {
+  if (!/\bmoves?\s+later\b/i.test(text)) return;
+  const interval = new RegExp(`\\b(${NW})\\s+moves?\\s+later,?\\s+(?:it|(my|your|the|that)\\s+${PN})(?:'s|\\s+is)?\\s+(?:(parked|sitting|standing|lands?|landed|arrived|back)\\s+)?(?:on|at)\\s+(${SQ})\\b`, 'gi');
+  const dated = new RegExp(`\\b(?:on|at)\\s+move\\s+(${NW})\\s+(?:(my|your|the|that)\\s+)?${PN}\\s+(?:went|moved|landed|arrived)\\s+(?:on|at|to)\\s+(${SQ})`, 'gi');
+  for (const m of text.matchAll(interval)) {
+    const sq = m[5].toLowerCase(), p = board[sq], color = ownerColor(m[2], voss);
+    if (!p || (color && color !== p.color) || (m[3] && p.type !== PIECE[m[3].toLowerCase()])) {
+      add(m, false);
+      continue;
+    }
+    const moves = pieceMoves(history, sq, p.color);
+    const end = /^(?:land|arriv)/i.test(m[4]) ? moves[0]?.num : history.at(-1)?.num;
+    const n = numOf(m[1]);
+    const lead = text.slice(0, m.index).trim() || previous || '';
+    const label = extractSanTokens(lead).filter(t => t.numbered).at(-1);
+    const anchor = [...lead.matchAll(dated)].at(-1);
+    if (anchor && (!label || anchor.index > label.index)) {
+      const side = ownerColor(anchor[2], voss);
+      add(m, (!side || side === p.color) && p.type === PIECE[anchor[3].toLowerCase()]
+        && moves.some(h => h.num === numOf(anchor[1]) && end - h.num === n && motion(h, p.type)?.to === anchor[4].toLowerCase()));
+    } else if (label) {
+      const [, num, black] = label.raw.match(/^(\d+)\.(\.\.)?/);
+      add(m, p.color === (black ? 'b' : 'w') && moves.some(h => h.num === Number(num)
+        && h.san === label.token.replace(/[+#!?]/g, '') && end - h.num === n));
+    } else {
+      // Standalone streaming contexts have no previous sentence. A time
+      // since this piece moved cannot exceed its entire recorded journey.
+      // A plausible interval alone earns no receipt.
+      if (!moves.length || end - moves.at(-1).num < n) add(m, false);
+    }
+  }
+}
+
+function turnChecks(text, voss, history, pos, fens, previous) {
   const out = [];
-  if (PAST_GAME_RE.test(text)) return out;
   const add = (m, ok) => out.push({ token: m[0], ok: !!ok, via: ok ? 'moves and positions of this game' : null });
   const last = history.at(-1);
   for (const m of text.matchAll(/\b(?:(my|your|our|the)\s+)?(pawn|knight|bishop|rook|queen|king)(?:'s|\s+is)?\s+(?:still\s+(?:(?:sitting|standing|parked|camped)\s+)?|(?:sitting|standing|parked|camped)\s+)(?:on|at)\s+([a-h][1-8])\b/gi)) {
@@ -205,7 +297,7 @@ function turnChecks(text, voss, history, pos, fens) {
   for (const m of text.matchAll(/\b(my|your|our)\s+(pawn|knight|bishop|rook|queen|king)\s+(?:has\s+)?(?:just\s+)?(?:left|(?:stepped|moved|came|went)\s+(?:off|from)|vacated)\s+([a-h][1-8])\b/gi)) {
     const color = ownerColor(m[1], voss);
     const h = history.slice(-2).findLast(h => h.color === color);
-    if (color && last) add(m, h?.uci?.startsWith(m[3].toLowerCase()) && moverType(h) === PIECE[m[2].toLowerCase()]);
+    if (color && last) add(m, motion(h, PIECE[m[2].toLowerCase()])?.from === m[3].toLowerCase());
   }
   for (const m of text.matchAll(/\b([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8])[+#]?\s+(?:sidesteps?|dodges?|evades?|escapes?)\s+(my|your|our)\s+(rook|bishop|knight|queen|king|pawn)\b/gi)) {
     if (!pos.before || !last?.uci) continue;
@@ -225,40 +317,24 @@ function turnChecks(text, voss, history, pos, fens) {
     };
     if (color) add(m, canPush(fens[0]) && !canPush(fens.at(-1)));
   }
-  // A bare trade can be described from either side. Use the two victims
-  // of a completed exchange, or the offered capturer if a reply is pending.
-  for (const m of text.matchAll(/(?:^|[,;:]\s*|\btraded\s+)(?:a\s+)?(bishop|knight|rook|queen|pawn)\s+for\s+(?:a\s+)?(bishop|knight|rook|queen|pawn)\b/gi)) {
-    const first = history.at(-2);
-    if (!last?.uci) continue;
-    const to = last.uci.slice(2, 4);
-    const x = PIECE[m[1].toLowerCase()], y = PIECE[m[2].toLowerCase()];
-    const matches = (a, b) => (a === x && b === y) || (a === y && b === x);
-    const recaptured = first?.captured && first.color !== last.color && first.uci?.slice(2, 4) === to;
-    const offered = () => matches(pos.after[to]?.type, last.captured) && new Chess(fens.at(-1))
-      .moves({ verbose: true }).some(reply => reply.color !== last.color && reply.to === to && reply.captured);
-    add(m, last.captured && (recaptured ? matches(first.captured, last.captured) : offered()));
-  }
+  tradeChecks(text, history, voss, pos, fens, add);
   for (const m of text.matchAll(new RegExp(`\\b(?:(my|your|our)\\s+)?${PN}'s\\s+(${OW})\\s+(?:trip|journey|outing|move|hop)\\b`, 'gi'))) {
     const color = ownerColor(m[1], voss) || last?.color;
     if (!last) continue;
     const h = history.findLast(h => h.color === color);
-    const moves = h?.uci && moverType(h) === PIECE[m[2].toLowerCase()] && pieceMoves(history, h.uci.slice(2, 4), color);
+    const move = motion(h, PIECE[m[2].toLowerCase()]);
+    const moves = move && pieceMoves(history, move.to, color);
     add(m, moves?.length === numOf(m[3]));
   }
   for (const m of text.matchAll(new RegExp(`\\b(?:(my|your|our)\\s+)?(${NW})\\s+${PN}\\s+(?:trips?|visits?|hops?|journeys?)\\s+(?:to|on)\\s+(${SQ})\\b`, 'gi'))) {
     const color = ownerColor(m[1], voss) || (voss && other(voss));
-    const visits = history.filter(h => h.color === color && moverType(h) === PIECE[m[3].toLowerCase()] && h.uci?.slice(2, 4) === m[4].toLowerCase());
-    if (color) add(m, visits.length === numOf(m[2]));
+    const combined = !m[1] && (/\b(?:between us|combined|together)\s*,?\s*$/i.test(text.slice(0, m.index))
+      || /^\s+(?:between us|combined|in total)\b/i.test(text.slice(m.index + m[0].length)));
+    const visits = history.filter(h => (combined || h.color === color)
+      && motion(h, PIECE[m[3].toLowerCase()])?.to === m[4].toLowerCase());
+    if (combined || color) add(m, visits.length === numOf(m[2]));
   }
-  // The launch may be in the previous sentence. Trace the current occupant
-  // back to its first move, excluding moves of its same-colour twin.
-  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+moves?\\s+later,?\\s+(?:it|(my|your|the|that)\\s+${PN})(?:'s|\\s+is)?\\s+(?:(?:parked|sitting|standing|lands?|landed|back)\\s+)?(?:on|at)\\s+(${SQ})\\b`, 'gi'))) {
-    const sq = m[4].toLowerCase(), p = pos.after[sq];
-    const moves = p && pieceMoves(history, sq, p.color);
-    const color = ownerColor(m[2], voss);
-    add(m, moves?.length >= 2 && (!color || p.color === color) && (!m[3] || p.type === PIECE[m[3].toLowerCase()])
-      && moves[0].num - moves.at(-1).num === numOf(m[1]));
-  }
+  elapsedChecks(text, previous, history, voss, pos.after, add);
   return out;
 }
 
@@ -310,13 +386,42 @@ function doubledChecks(text, voss, boards) {
 
 // ---- defenders --------------------------------------------------------------------------------
 const GUARD = '(?:babysitter|guard|guardian|defender|protector|protection|backup|support|bodyguard|cover)';
-function defenderChecks(text, voss, pos, history, fens) {
+// Separate the actor in "your bishop recaptures my knight" from the
+// victim. "With the bishop" and "pull that bishop away" name the mover.
+function recaptureLoss(lead, voss, history, fen, board, target, sole) {
+  const last = history.at(-1), to = last?.uci?.slice(2, 4);
+  if (!to || !last.captured || last.color === target.color) return false;
+  const guards = attackersOf(board, target.sq, target.color);
+  if (!guards.length || (sole && guards.length !== 1)) return false;
+  const condition = lead.slice(lead.search(/\bif\b/i));
+  const verb = /\b(?:recaptures?|takes?\s+back)\b/i.exec(condition);
+  const subject = condition.slice(0, verb.index);
+  const tail = condition.slice(verb.index + verb[0].length);
+  const actor = /\b(you|I)\b/i.exec(subject)?.[1];
+  if (actor && voss && (/^i$/i.test(actor) ? voss : other(voss)) !== target.color) return false;
+  const movers = nounPhrases(subject, voss).filter(n => n.type);
+  for (const np of nounPhrases(tail, voss)) {
+    if (np.squareOnly) {
+      if (np.sq !== to) return false;
+    } else if (/\b(?:with|pull|move|using)\s*$/i.test(tail.slice(0, np.at))) {
+      movers.push(np);
+    } else if (!piecesFor(np, board, last.color).some(p => p.sq === to)) return false;
+  }
+  const chess = new Chess(fen);
+  return guards.some(from => {
+    if (!movers.every(np => piecesFor(np, board, target.color).some(p => p.sq === from))) return false;
+    return chess.moves({ square: from, verbose: true }).some(move => move.captured && move.color === target.color
+      && move.to === to && attackersOf(boardOf(move.after), target.sq, target.color).length < guards.length);
+  });
+}
+
+function defenderChecks(text, voss, pos, history, fens, current) {
   const out = [];
   const nps = nounPhrases(text, voss);
   const targetsFor = (np, board) => np.squareOnly ? (board[np.sq] ? [{ sq: np.sq, ...board[np.sq] }] : []) : piecesFor(np, board);
   for (const m of text.matchAll(/\b(?:only|solely)\s+(?:held(?:\s+together)?|guarded|protected|defended|covered|supported)\s+by\s+/gi)) {
     const target = subjectBefore(text, nps, m.index), guard = npAt(nps, m.index + m[0].length);
-    if (!target || !guard || PAST_GAME_RE.test(text)) continue;
+    if (!target || !guard || !current[m.index]?.trim()) continue;
     const board = /\b(?:was|were|had)\b/i.test(text.slice(target.end, m.index)) ? pos.before : pos.after;
     const ok = !!board && piecesFor(target, board).some(t => {
       const defenders = attackersOf(board, t.sq, t.color);
@@ -326,7 +431,7 @@ function defenderChecks(text, voss, pos, history, fens) {
   }
   for (const m of text.matchAll(/\b(?:guards?|defends?|protects?|covers?)\s+(?:absolutely\s+)?(?:nothing|no\s+(?:pieces?|pawns?))\b/gi)) {
     const np = subjectBefore(text, nps, m.index);
-    if (!np || PAST_GAME_RE.test(text)) continue;
+    if (!np || !current[m.index]?.trim()) continue;
     const ok = piecesFor(np, pos.after).some(p => !Object.entries(pos.after).some(([sq, t]) =>
       t.color === p.color && (!/pawns?/i.test(m[0]) || t.type === 'p') && attacksSquare(pos.after, p, sq)));
     out.push({ token: text.slice(np.at, m.index + m[0].length), ok, via: ok ? 'defence on the board' : null });
@@ -341,25 +446,10 @@ function defenderChecks(text, voss, pos, history, fens) {
     for (const { m, np } of [...lost, ...blocked]) {
       if (!np) continue;
       const sole = /\b(?:only|last)\b/i.test(m[0]);
-      const lead = text.slice(0, np.at);
+      const lead = current.slice(0, np.at);
       const conditional = /\bif\b[^;.!?]*\b(?:recaptures?|takes?\s+back)\b/i.test(lead);
       const ok = targetsFor(np, pos.after).some((t) => {
-        if (conditional) {
-          // The guard moves on the *next* ply. Require a legal recapture
-          // by that very guard, and check for replacement defenders.
-          const guards = attackersOf(pos.after, t.sq, t.color);
-          const last = history.at(-1);
-          if (!last?.captured || last.color === t.color || (sole && guards.length !== 1)) return false;
-          const actor = /\bif\s+(you|I)\b/i.exec(lead)?.[1];
-          if (actor && voss && (actor.toLowerCase() === 'i' ? voss : other(voss)) !== t.color) return false;
-          const named = npBefore(nps, np.at);
-          const chess = new Chess(fens.at(-1));
-          return guards.some(from => {
-            if (named && !piecesFor(named, pos.after, t.color).some(p => p.sq === from)) return false;
-            return chess.moves({ square: from, verbose: true }).some(move => move.captured && move.color === t.color
-              && move.to === last.uci?.slice(2, 4) && attackersOf(boardOf(move.after), t.sq, t.color).length < guards.length);
-          });
-        }
+        if (conditional && current[m.index]?.trim()) return recaptureLoss(lead, voss, history, fens.at(-1), pos.after, t, sole);
         const before = attackersOf(pos.before, t.sq, t.color).length;
         const after = attackersOf(pos.after, t.sq, t.color).length;
         return sole ? before === 1 && after === 0 : after < before;
@@ -991,19 +1081,20 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { previous = '', fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return { checked, bad }; // a question asserts nothing
   const pos = positions({ fens, text });
+  const current = currentClauses(text, past);
   const results = [
     ...pinChecks(text, voss, pos.current),
     ...historyChecks(text, voss, history, pos.after),
-    ...turnChecks(text, voss, history, pos, fens),
+    ...turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past)),
     ...castleChecks(text, voss, history),
     ...doubledChecks(text, voss, pos.current),
-    ...defenderChecks(text, voss, pos, history, fens),
+    ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
     ...stoppedChecks(text, voss, fens),

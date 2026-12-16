@@ -104,7 +104,7 @@ export function reverifyLine(e, ctx) {
   const checks = [], unchecked = [], spoken = [];
   for (const s of splitSentences(e.text || '')) {
     if (removedSet.has(s)) continue;
-    const v = verifyText(s, ctx);
+    const v = verifyText(s, { ...ctx, previous: spoken.at(-1) });
     checks.push(...v.checked);
     if (!v.ok) { removed.push({ sentence: s, bad: v.bad, rechecked: true }); continue; }
     if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });

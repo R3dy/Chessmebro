@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { lineContext, reverifyLine } from '../server/saved-lines.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
@@ -100,4 +102,85 @@ test('a sidestep must actually evade the named attacker', () => {
   const fen = 'r6k/8/8/8/N7/8/8/7K w - - 0 1';
   check(position('Nb6', fen), 'Nb6 dodges my rook.', true);
   check(position('a5', fen.replace('N7', 'P7')), 'a5 dodges my rook.', false);
+});
+
+test('conditional recapture binds the actor, victim and destination', () => {
+  const ctx = position('Nxe3', '6k1/8/8/5n2/8/4P3/1P6/2B4K b - - 0 1');
+  for (const [action, ok] of [
+    ['you recapture on e3', true], ['you recapture on d4', false],
+    ['your bishop recaptures my knight', true], ['your bishop recaptures my rook', false],
+    ['my bishop recaptures your knight', false], ['your rook recaptures my knight', false],
+    ['you take back on d4 with the bishop', false], ['you take back on e3 with the bishop', true],
+  ]) check(ctx, 'If ' + action + ', your b2 pawn loses its only guard.', ok);
+});
+
+test('free material binds the recipient and deadline including numbered moves', () => {
+  const ctx = position('e4 e5 Nf3 Nc6 Bc4 Nd4 Nxe5 d6', undefined, 'w');
+  check(ctx, 'A free pawn for me by move four.', true);
+  check(ctx, 'A free pawn for you by move four.', false);
+  check(ctx, 'By move three, I got a free pawn.', false);
+  check(ctx, 'By move four, I got a free pawn.', true);
+  check(ctx, '4.Nxe5 got me a free pawn by move three.', false);
+  check(ctx, '4.Nxe5 got me a free pawn by move four.', true);
+});
+
+test('callback scope ends when the speaker returns to this game', () => {
+  const games = JSON.parse(readFileSync(new URL('./fixtures/stateless-8409103-games.json', import.meta.url))).games;
+  const ctx = lineContext(games[5], { kind: 'intro', ply: 0 }, { others: games.slice(0, 5) });
+  check(ctx, 'In game five after 2.h4 your pawn is still on e4.', true);
+  check(ctx, 'In the prior game after 2.h4 your pawn is still on e4.', true);
+  const now = position('Nf3 d5 Nd4 e5 Nb3 Nf6 e3 Be7 d3');
+  check(now, 'Last game you won, but now your knight is still on b3.', true);
+  check(now, 'Last game you won, but now your knight is still on f3.', false);
+});
+
+test('elapsed moves use an explicit anchor, then arrival or current occupancy', () => {
+  const ctx = position('Nf3 d5 Nd4 e5 Nb3 Nf6 e3 Be7 d3');
+  const start = 'On move two your knight went to d4, and ';
+  check(ctx, start + 'one move later it landed on b3.', true);
+  check(ctx, start + 'two moves later it landed on b3.', false);
+  check(ctx, start + 'three moves later it is sitting on b3.', true);
+  check(ctx, start + 'one move later it is sitting on b3.', false);
+  check(ctx, start.replace('d4', 'd5') + 'one move later it landed on b3.', false);
+  for (const n of ['Two', 'Four']) {
+    const v = verifyText(n + ' moves later, your knight is sitting on b3.', ctx);
+    assert.ok(!v.checked.some(c => c.ok && /moves later/i.test(c.token)));
+    assert.ok(v.unchecked.some(c => c.kind === 'elapsed moves'));
+  }
+  const line = { text: 'Remember 2.Nd4? One move later it landed on b3.' };
+  const saved = reverifyLine(line, ctx);
+  assert.equal(saved.text, line.text);
+  assert.ok(saved.verification.checks.some(c => c.ok && /move later/.test(c.token)));
+  assert.equal(reverifyLine({ text: line.text.replace('One', 'Two') }, ctx).text, 'Remember 2.Nd4?');
+});
+
+test('dated and negated trades check the right pair of captures', () => {
+  const ctx = position('e4 d5 exd5 Qxd5 Nc3');
+  check(ctx, 'On move two you traded a pawn for a pawn.', true);
+  check(ctx, 'On move two you traded a bishop for a pawn.', false);
+  check(ctx, 'On move three you traded a pawn for a pawn.', false);
+  check(ctx, 'I never traded a knight for a pawn.', true);
+  check(ctx, 'I never traded a pawn for a pawn.', false);
+  check(ctx, "I didn't trade a bishop for a pawn.", true);
+  check(ctx, "I didn't trade a pawn for a pawn.", false);
+});
+
+test('both halves of castling count as departures and visits', () => {
+  const ctx = position('e4 e5 Nf3 Nc6 Bc4 Nf6 O-O');
+  check(ctx, 'Your rook just left h1.', true);
+  check(ctx, 'Your rook just left a1.', false);
+  check(ctx, 'Your king just left e1.', true);
+  check(ctx, 'One rook visit to f1.', true);
+  check(ctx, 'Two rook visits to f1.', false);
+  check(ctx, 'One rook visit to g1.', false);
+});
+
+test('combined visits count both players without changing owned counts', () => {
+  const ctx = position('Nf3 Nf6 Ng5 Ne4 Nc3 Nxg5 Nd5 Nf3+');
+  check(ctx, 'Between us, two knight visits to f3.', true);
+  check(ctx, 'Between us, one knight visit to f3.', false);
+  check(ctx, 'Two knight visits to f3 combined.', true);
+  check(ctx, 'Three knight visits to f3 combined.', false);
+  check(ctx, 'My one knight visit to f3.', true);
+  check(ctx, 'Your two knight visits to f3.', false);
 });

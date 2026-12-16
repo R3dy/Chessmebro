@@ -53,7 +53,7 @@ function ownerOf(text, at, voss) {
   return !m ? null : /your/i.test(m[1]) ? (voss === 'w' ? 'b' : 'w') : voss;
 }
 
-export function verifyText(text0, { fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { previous = '', fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const legal = new Set(), threat = new Set();
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
@@ -119,7 +119,7 @@ export function verifyText(text0, { fens = [], lines = [], history = [], past = 
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  const more = verifyClaims(text, { fens, lines, history, past, voss });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
@@ -189,6 +189,7 @@ function earlierDetailGuard(text0, checked, past) {
 // Claim words that no check covered (issue #34): the receipts must not call a sentence "all passed" when its
 // attack, pin, material, best-move or evaluation claim was never parsed. Each is { text, kind, why? }.
 const CLAIM_WORDS = [
+  ['elapsed moves', /\bmoves?\s+later\b/gi],
   ['attack', /\b(?:attack(?:s|ed|ing)?|hit(?:s|ting)?|eye(?:s|ing)?|star(?:e|es|ing)\s+(?:at|down|right\s+back)|look(?:s|ing)?\s+at|aim(?:s|ing)?\s+at|target(?:s|ing)?|threat(?:en|ens|ening)?)\b/gi],
   ['defence', /\b(?:defend(?:s|ed|ing)?|guard(?:s|ed|ing)?|protect(?:s|ed|ing)?|cover(?:s|ed|ing)?|backup|undefended|unprotected)\b/gi],
   ['pin / fork / skewer', /\b(?:pin(?:s|ned|ning)?|fork(?:s|ed|ing)?|skewer(?:s|ed|ing)?|discovered)\b/gi],
@@ -253,7 +254,7 @@ export function splitSentences(text) {
 export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
   for (const s of splitSentences(text)) {
-    const v = verifyText(s, ctx);
+    const v = verifyText(s, { ...ctx, previous: kept.at(-1) });
     checks.push(...v.checked);
     if (v.ok) { kept.push(s); if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked }); } else removed.push({ sentence: s, bad: v.bad });
   }
