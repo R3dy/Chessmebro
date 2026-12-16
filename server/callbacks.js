@@ -7,16 +7,17 @@ import { outcomeDetail } from './profile.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
 export { gameNumbers, nextGameNumber } from './game-numbers.js';
-
-const PIECE = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
-export const pieceOfSan = (san) => (/^O-O/.test(san || '') ? 'king' : PIECE[String(san || '')[0]] || 'pawn');
+import { pieceOfSan, pieceOfTag, piecesOfTag, SUBTYPES, subtypeOf, homePiecesOf } from './habit-kinds.js';
+export { pieceOfSan, pieceOfTag, piecesOfTag, SUBTYPES, subtypeOf, homePiecesOf } from './habit-kinds.js';
 const played = (g) => (g?.humanMoves?.length || 0) > 0;
 const keyOf = (label) => { const m = String(label || '').match(/^(\d+)\.(\.\.)?(.*)$/); return m ? `${m[1]}${m[2] ? '...' : '.'}${m[3].replace(/[+#!?]/g, '')}` : null; };
 
-const ORD = ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth'];
+const ORD = ['zeroth', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth', 'eleventh', 'twelfth',
+  'thirteenth', 'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth', 'nineteenth'];
+const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
 const WORD = ['zero', 'once', 'twice', 'three times', 'four times', 'five times', 'six times', 'seven times', 'eight times', 'nine times', 'ten times'];
 export const timesWord = (n) => WORD[n] || `${n} times`;
-export const ordinal = (n) => ORD[n] || `${n}th`;
+export const ordinal = (n) => ORD[n] || (n < 100 && n % 10 === 0 ? `${TENS[n / 10].replace(/y$/, 'ieth')}` : n < 100 ? `${TENS[Math.floor(n / 10)]}-${ORD[n % 10]}` : `${n}th`);
 export const agoWords = (ago) => (ago === 0 ? 'this game' : ago === 1 ? 'last game' : `${['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][ago] || ago} games ago`);
 
 // The facts: the earlier games (most recent first) with every move of theirs on record, and each weakness of theirs
@@ -53,17 +54,25 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     const h = habits.get(t.tag) || { tag: t.tag, label: info.label, instances: [] };
     habits.set(t.tag, h);
     const next = (g === current ? current.moves || [] : recordedMoves(g)).find((m) => m.ply === hm.ply + 1);
-    h.instances.push({ gameId: g.id, num, ago, label: hm.label, san: hm.san, piece: pieceOfSan(hm.san), ply: hm.ply, current: isCurrent,
+    h.instances.push({ gameId: g.id, num, ago, label: hm.label, san: hm.san, piece: pieceOfTag(t, hm.san), pieces: piecesOfTag(t, hm, next), mover: pieceOfSan(hm.san), subtype: subtypeOf(t),
+      home: homePiecesOf(t), ply: hm.ply, current: isCurrent,
       fenBefore: hm.fenBefore || null, reply: next ? { san: next.san, uci: next.uci || null } : null,
       detail: g === current ? outcomeDetail(t, hm, current.moves || []) : outcomeDetail(t, hm, recordedMoves(g), playedRefs([g])) });
   };
   for (const gg of games) for (const hm of gg.rec.humanMoves || []) for (const t of hm.tags || []) add(gg.rec, gg.num, gg.ago, hm, t);
   if (current) for (const hm of current.humanMoves || []) if (ply == null || hm.ply < ply) for (const t of hm.tags || []) add(current, curNum, 0, hm, t);
-  const liveTags = new Set(tags.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => t.tag));
+  const liveList = tags.filter((t) => TAG_INFO[t.tag]?.polarity < 0);
+  const liveTags = new Set(liveList.map((t) => t.tag));
+  const liveHm = current?.humanMoves?.find((x) => x.ply === ply) || null;
   for (const tag of liveTags) {
     const h = habits.get(tag) || { tag, label: TAG_INFO[tag].label, instances: [] };
     habits.set(tag, h);
     h.live = true;
+    // the move being reacted to, once per habit, with each kind it is (10.Bb5 can be both "uncastled at move 10" and
+    // "same piece moved again")
+    const mine = liveList.filter((t) => t.tag === tag);
+    h.liveOne = { piece: pieceOfTag(mine[0], san), pieces: piecesOfTag(mine[0], { san, fenBefore: liveHm?.fenBefore || null }, null), mover: san ? pieceOfSan(san) : null, subtypes: mine.map(subtypeOf).filter(Boolean),
+      home: mine.map(homePiecesOf).find(Boolean) || null, label, san };
   }
   for (const h of habits.values()) {
     h.earlier = h.instances.filter((x) => x.ago > 0).length;
@@ -73,7 +82,8 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     h.earlierGames = new Set(h.instances.filter((x) => x.ago > 0).map((x) => x.gameId)).size;
   }
   return { games, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
-    habits: [...habits.values()], liveTags: [...liveTags], livePiece: san ? pieceOfSan(san) : null, liveMoveNo: label ? parseInt(label, 10) || null : null,
+    habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
+    liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
     tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
 }
 
@@ -82,21 +92,30 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
 export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
   if (!facts?.games.length) return 'No earlier games are recorded, so there is nothing from earlier games to cite.';
   const out = [];
-  const shown = facts.habits.filter((h) => h.live || h.instances.length >= 2).sort((a, b) => (b.live - a.live) || b.total - a.total).slice(0, max);
+  const shown = facts.habits.filter((h) => h.live || h.instances.length >= 2).sort((a, b) => (Number(!!b.live) - Number(!!a.live)) || b.total - a.total).slice(0, max);
   for (const h of shown) {
     const n = h.total;
     const head = h.live
       ? `- ${h.label}: this move is the ${ordinal(n)} time (${timesWord(n)} in ${h.games} game${h.games === 1 ? '' : 's'}, counting this one; ${timesWord(n - 1)} before it).`
       : `- ${h.label}: ${timesWord(n)} so far, in ${h.games} game${h.games === 1 ? '' : 's'}${h.earlierGames === facts.games.length && facts.games.length >= 2 ? ` (every one of the ${facts.games.length} earlier games)` : ''}.`;
-    // by piece, so "four of those were bishops" comes from the record
+    // by piece, so "four of those were bishops" comes from the record: for a hung piece, the piece left en prise
     const byPiece = {};
-    for (const x of h.instances) byPiece[x.piece] = (byPiece[x.piece] || 0) + 1;
-    if (h.live && facts.livePiece) byPiece[facts.livePiece] = (byPiece[facts.livePiece] || 0) + 1;
+    for (const x of h.instances) for (const p of x.pieces) byPiece[p] = (byPiece[p] || 0) + 1;
+    if (h.live && h.liveOne) for (const p of h.liveOne.pieces) byPiece[p] = (byPiece[p] || 0) + 1;
     const split = Object.entries(byPiece).sort((a, b) => b[1] - a[1]).map(([p, k]) => `${k} ${p}${k === 1 ? '' : 's'}`).join(', ');
-    out.push(`${head} By piece${h.live ? ', counting this one' : ''}: ${split}.`);
+    const pieceHead = h.tag === 'hung_piece' ? 'By the piece left en prise (not always the piece that moved; one move can leave two pieces en prise, so these may add up to more than the total)' : 'By the piece that moved';
+    out.push(`${head} ${pieceHead}${h.live ? ', counting this one' : ''}: ${split}.`);
+    // by kind: each a subtotal of the total above, never to be quoted as the total
+    if (SUBTYPES[h.tag]) {
+      const kinds = subtypeCounts(h);
+      if (kinds.length) {
+        out.push(`    By kind (each is a subtotal of the ${timesWord(n)} above, not the total; quote it as "the Nth time" only for that kind)${h.live ? ', counting this one' : ''}: ${kinds.map(([k, c]) => `${k}: ${timesWord(c)}`).join('; ')}.`);
+      }
+    }
     const inst = [...h.instances].sort((a, b) => a.ago - b.ago || b.ply - a.ply);
     for (const x of inst.slice(0, perHabit)) {
-      out.push(`    ${x.ago === 0 ? 'earlier this game' : `${agoWords(x.ago)} (game ${x.num})`}: ${x.label}${x.detail ? ` — ${x.detail}` : ''} [a ${x.piece} move]`);
+      const what = x.pieces.length > 1 ? `the ${x.pieces.join(' and the ')} left en prise; the move was a ${x.mover} move` : x.piece !== x.mover ? `the ${x.piece} left en prise; the move was a ${x.mover} move` : `a ${x.mover} move`;
+      out.push(`    ${x.ago === 0 ? 'earlier this game' : `${agoWords(x.ago)} (game ${x.num})`}: ${x.label}${x.detail ? ` — ${x.detail}` : ''} [${what}${x.subtype ? `; ${x.subtype}` : ''}]`);
     }
     if (inst.length > perHabit) out.push(`    (and ${inst.length - perHabit} earlier)`);
   }
@@ -109,6 +128,14 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     for (const hm of lastMoves) out.push(`    ${hm.label} [a ${pieceOfSan(hm.san)} move] — ${(hm.tags || []).filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => outcomeDetail(t, hm, recordedMoves(last.rec), playedRefs([last.rec]))).join('; ')}`);
   }
   out.push(`Game numbers: this is game ${facts.current?.num ?? facts.games[0].num + 1}; ${facts.games.slice(0, 4).map((g) => `game ${g.num} = ${agoWords(g.ago)}`).join(', ')}.`);
-  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
+  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). A count by piece or by kind is a subtotal: say "the fourth time you reached move ten uncastled" with that kind\'s count, never the habit\'s total with one kind\'s description, and for a hung piece name the piece that was left en prise. Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
   return out.join('\n');
+}
+
+// Instances per kind of a habit (SUBTYPES), counting the move being reacted to, most first.
+export function subtypeCounts(h) {
+  const c = {};
+  for (const x of h.instances) if (x.subtype) c[x.subtype] = (c[x.subtype] || 0) + 1;
+  if (h.live) for (const k of h.liveOne?.subtypes || []) c[k] = (c[k] || 0) + 1;
+  return Object.entries(c).sort((a, b) => b[1] - a[1]);
 }

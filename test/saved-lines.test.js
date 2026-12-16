@@ -50,8 +50,12 @@ test('lines that still hold are kept as they were, and a stamped record is not c
   const id = 'g_20261216080907_88da6ee3';
   const before = intro(games.find((g) => g.id === id));
   const e = intro(getGame(id).rec);
-  assert.equal(e.text, before.text);
-  assert.ok(!e.withheld);
+  // #25 (6c04da2 fix): "in game 2 it was 8.Nd5, and both times a pawn just walked up and ate it" is now checked
+  // against game 2's own moves, and it is false there (8...a5, and the knight left with 9.Nf4); the rest still holds
+  const wrong = 'In game 3 you parked one on d4 with 8.Nd4, and in game 2 it was 8.Nd5, and both times a pawn just walked up and ate it.';
+  assert.ok(before.text.includes(wrong));
+  assert.equal(e.text, before.text.replace(` ${wrong}`, ''));
+  assert.ok(e.verification.removed.some((r) => r.sentence === wrong && r.bad.includes('pawn just walked up and ate it')));
   const saved = loadGame(id);
   assert.equal(reverifyRecord(saved, {}), 0, 'already checked by this verifier');
 });
