@@ -13,6 +13,8 @@ import { buildProfile } from './profile.js';
 import { generateReport, cachedReport } from './report.js';
 import { RIVAL, TRASH_LEVELS } from './persona.js';
 import { STRENGTHS, DEFAULT_STRENGTH } from './strength.js';
+import { publicOrigin, absolutePreviewUrls } from './public-url.js';
+import fs from 'node:fs';
 
 const ACCESS_CODE = process.env.OUTPLAYED_ACCESS_CODE || '';
 const sameSecret = (a, b) => {
@@ -33,6 +35,12 @@ app.use('/vendor/chess.js', express.static(nm('chess.js/dist/esm')));
 // /launch/ was a second landing page (PR #15, closed); the one landing page is /landing/ (VISION.md v1 line 9).
 // vercel.json has the same redirect for the deployed site.
 app.get(['/launch', '/launch/', '/launch/*rest'], (req, res) => res.redirect(302, '/landing/'));
+// The landing page's link-preview URLs must be absolute (#51): fill in this site's origin. The Vercel build writes
+// them into the static file instead (scripts/vendor.mjs), since the CDN serves /landing/ there.
+const LANDING = path.join(ROOT, 'public/landing/index.html');
+app.get(['/landing/', '/landing/index.html'], (req, res) => {
+  res.type('html').set('Cache-Control', 'no-cache').send(absolutePreviewUrls(fs.readFileSync(LANDING, 'utf8'), publicOrigin(req)));
+});
 app.use(express.static(path.join(ROOT, 'public')));
 
 app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, strengths: STRENGTHS.map(({ id, name, desc }) => ({ id, name, desc })), defaultStrength: DEFAULT_STRENGTH, stateless: STATELESS, needAccess: !!ACCESS_CODE }));
@@ -181,5 +189,12 @@ app.post('/api/report', async (req, res) => {
 });
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+// Anything else is not a page: a real 404 with a way back to the game (public/404.html; Vercel serves the same file).
+const NOT_FOUND = path.join(ROOT, 'public/404.html');
+app.use((req, res) => {
+  res.status(404);
+  if (req.method === 'GET' || req.method === 'HEAD') return res.sendFile(NOT_FOUND);
+  res.json({ error: 'Not found' });
+});
 
 export default app;

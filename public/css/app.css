@@ -91,6 +91,7 @@ button, a, input, select, label, summary { -webkit-tap-highlight-color: transpar
 .banner { background: linear-gradient(90deg, rgba(139,108,255,.16), rgba(91,140,255,.10)); border-bottom: 1px solid rgba(139,108,255,.35);
   padding: 12px var(--pad); font-size: 14px; line-height: 1.45; }
 .banner p { margin: 0; max-width: 72ch; }
+.banner .cost, .needkey .cost { display: block; margin-top: 4px; color: var(--muted); }
 .banner-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .banner-acts .btn { min-height: 44px; flex: 1 1 auto; }
 .banner-err { margin-top: 8px !important; color: #ffb4c2; }
@@ -302,7 +303,7 @@ ul.tight { margin: 4px 0; padding-left: 18px; } ul.tight li { margin: 2px 0; }
 .seg span { display: block; text-align: center; padding: 12px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); font-weight: 700; cursor: pointer; }
 .seg input:checked + span { border-color: var(--violet); box-shadow: 0 0 0 1px var(--violet), 0 0 20px rgba(139,108,255,.3); }
 .seg input:focus-visible + span { outline: 2px solid var(--cyan); outline-offset: 2px; }
-details summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+details summary { cursor: pointer; color: var(--muted); font-size: 14px; line-height: 20px; padding: 12px 0; } /* a 44 px tap target */
 textarea { width: 100%; margin-top: 8px; background: #0b0e15; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font-family: ui-monospace, monospace; font-size: 16px; }
 .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .dlg-err { color: var(--bad); font-size: 13px; min-height: 18px; margin-top: 8px; }
@@ -439,7 +440,7 @@ textarea { width: 100%; margin-top: 8px; background: #0b0e15; color: var(--text)
   .ask .btn { min-height: 0; }
   .insp-tabs button { min-height: 0; padding: 6px 10px; font-size: 12px; }
   .insp-nav select { font-size: 13px; padding: 4px 8px; }
-  details summary { font-size: 13px; padding: 0; }
+  details summary { font-size: 13px; }
   textarea { font-size: 12px; }
   .promo button { min-height: 0; }
   cg-board square.move-dest:hover { background: rgba(34,211,238,.35); }

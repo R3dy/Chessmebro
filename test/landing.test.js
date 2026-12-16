@@ -7,10 +7,15 @@ import fs from 'node:fs';
 const html = fs.readFileSync(new URL('../public/landing/index.html', import.meta.url), 'utf8');
 const text = html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ' ').replace(/<[^>]+>/g, ' ');
 
+// The one dollar figure allowed: the measured model cost of a game, paid to OpenRouter, not a price for OUTPLAYED.
+const COST = 'A game costs about $1 to $2 on the default model (Claude Opus 5.5) at a normal pace, more for long games; you can set a spending cap on OpenRouter.';
+
 test('landing page claims nothing v1 does not build', () => {
+  assert.equal(text.split(COST).length, 2, 'the model-cost line appears once, word for word');
+  const rest = text.replace(COST, ' ');
   for (const re of [/\bduels?\b/i, /\breels?\b/i, /daily read/i, /\bthe climb\b/i, /\belo\b/i, /\brating/i, /\$\d/, /\bprice|pricing|subscri/i,
     /app store|google play|download the app/i, /\baccount(s)? (sync|sign[- ]?up)/i, /\brivals\b/i, /every word/i]) {
-    assert.doesNotMatch(text, re, `landing page mentions ${re}`);
+    assert.doesNotMatch(rest, re, `landing page mentions ${re}`);
   }
 });
 
