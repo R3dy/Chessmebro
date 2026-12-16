@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { splitSentences as serverSplit, scrubText } from '../server/verify.js';
-import { splitSentences, assignChecks, claimKind, tally } from '../public/js/receipt-checks.js';
+import fs from 'node:fs';
+import { splitSentences, assignChecks, claimKind, tally, uncheckedClaims } from '../public/js/receipt-checks.js';
 
 test('the browser splits sentences exactly like the server', () => {
   for (const t of [
@@ -44,4 +45,25 @@ test('claim kinds and per-game tally', () => {
     ['c', { verification: { checks: [], removed: [{ sentence: 'y', bad: ['a1', 'b2'] }] } }],
   ]);
   assert.deepEqual(tally(receipts), { checked: 2, withheldSentences: 2, withheldClaims: 3 });
+});
+
+// Issue #34: a sentence whose only checked token is a move name must not read as verified.
+test('claims nobody checked are listed as not checked', () => {
+  const s1 = "Okay, Re1 check wasn't on my list, and it's the best move on the board: you dodged my rook trade by making my king answer first.";
+  const u1 = uncheckedClaims(s1, [{ token: 'Re1', ok: true, via: 'legal' }]);
+  assert.ok(u1.some((x) => /best move on the board/.test(x)), 'the "best move" claim is flagged');
+  const s2 = "That's the third quiet detour tonight after 7.Bg5 and 10.e5, and my d3 pawn is still sitting there undefended, waiting for you to notice it.";
+  assert.ok(uncheckedClaims(s2, [{ token: '7.Bg5' }, { token: '10.e5' }]).some((x) => /undefended/.test(x)));
+  for (const s of ['Re2, and my rook plants itself right next to the knight on b2 so your rook on b1 is just staring at a protected piece.',
+    'Your queen parked on the one square my knight on d3 already hits, with nothing behind it.']) {
+    assert.ok(uncheckedClaims(s, [{ token: 'Re2' }]).length > 0, s);
+  }
+  // a checked attack phrase is not reported as unchecked
+  assert.deepEqual(uncheckedClaims('Your knight hits my bishop.', [{ token: 'Your knight hits my bishop', ok: true, via: 'attacks on the board' }]), []);
+  assert.deepEqual(uncheckedClaims('Fine.', []), []);
+});
+
+test('no receipt wording claims a whole sentence passed or is verified', () => {
+  const src = fs.readFileSync(new URL('../public/js/receipts.js', import.meta.url), 'utf8') + fs.readFileSync(new URL('../public/js/app.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /all passed|Checked before it appeared|✓ \$\{checks\.length\} checked`/);
 });

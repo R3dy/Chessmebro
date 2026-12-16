@@ -191,10 +191,10 @@ cg-board square.check { background: radial-gradient(ellipse at center, rgba(255,
 .cg-wrap coords.files { left: 0; bottom: 0; height: auto; }
 .cg-wrap coords.files coord { text-align: right; padding: 0 3px 1px 0; }
 .cg-wrap coords.ranks coord, .cg-wrap coords.files coord { color: rgba(16,19,27,.7); }
-.toast-layer { position: absolute; inset: 0; pointer-events: none; display: grid; place-items: center; }
+.toast-layer { position: absolute; inset: 0; z-index: 13; pointer-events: none; display: grid; place-items: center; }
 .class-toast { padding: 8px 18px; border-radius: 14px; font-weight: 900; font-size: 22px; letter-spacing: .03em; backdrop-filter: blur(6px); animation: toast 1.8s ease forwards; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
 @keyframes toast { 0% { transform: scale(.6); opacity: 0 } 15% { transform: scale(1.08); opacity: 1 } 25% { transform: scale(1) } 80% { opacity: 1 } 100% { opacity: 0; transform: translateY(-20px) } }
-.gameover { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; background: rgba(7,9,14,.55); backdrop-filter: blur(2px); border-radius: 8px; }
+.gameover { position: absolute; inset: 0; z-index: 12; /* above the pieces (z 2) and a dragged piece (z 11) */ display: grid; place-items: center; padding: 12px; background: rgba(7,9,14,.55); backdrop-filter: blur(2px); border-radius: 8px; }
 .gameover .box { text-align: center; padding: 18px 20px; background: rgba(16,19,27,.9); border: 1px solid var(--line); border-radius: 16px; }
 .gameover .box .btn { margin: 4px 2px 0; }
 .gameover .big { font-size: 28px; font-weight: 900; font-style: italic; letter-spacing: .04em; }
@@ -522,3 +522,30 @@ body.playing .lat, body.playing .last-class { display: none; }
 [data-arrow] { cursor: pointer; }
 [data-arrow].on { outline: 1px solid var(--cyan); border-radius: 4px; background: rgba(34,211,238,.08); }
 #receipt-body { padding-top: 8px; }
+
+/* ---------- receipts: say what was checked and what was not (issue #34) ---------- */
+.rc-verdict.part { color: #bcd3ff; background: rgba(112,167,255,.12); }
+.rc-h { margin: 14px 0 4px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; }
+.rc-h.ck { color: #6ee7b7; }
+.rc-h.nc { color: #fcd34d; }
+.rc-unchecked { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 6px; }
+.rc-unchecked li { padding: 6px 10px; border-left: 3px solid rgba(251,191,36,.6); background: rgba(251,191,36,.06); border-radius: 0 8px 8px 0; font-size: 14px; line-height: 1.45; }
+.msg .meta .ver.part, .withheld { color: #bcd3ff; border-color: rgba(112,167,255,.35); }
+.withheld.warn { color: var(--warn); border-color: rgba(251,191,36,.45); }
+
+/* ---------- touch targets: at least 44 px tall on touch screens (padding / negative margins keep the layout) ---------- */
+@media (hover: none), (pointer: coarse) {
+  .msg .sent { padding: 12px 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  /* the touch box is 44 px tall; the visible pill inside it stays small */
+  .msg .meta .ver, .msg .meta .ver.part, .msg .meta .ver.warn, .withheld, .withheld.warn { position: relative; min-height: 44px; border-color: transparent; }
+  .msg .meta .ver { margin: -10px 0; }
+  .withheld { margin-top: -7px; margin-bottom: -7px; }
+  .msg .meta .ver::before, .withheld::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 26px; transform: translateY(-50%);
+    border: 1px solid currentColor; border-radius: 999px; opacity: .45; pointer-events: none; }
+  .msg .replay { min-width: 44px; min-height: 44px; margin: -12px -10px -12px auto; }
+  .moves-card { padding-top: 0; padding-bottom: 0; }
+  .moves { align-items: center; }
+  .moves .m { display: inline-flex; align-items: center; min-height: 44px; }
+  .btn, .voice-row select, .coach-actions .btn { min-height: 44px; }
+  .caption { min-height: 44px; }
+}

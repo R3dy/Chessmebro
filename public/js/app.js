@@ -34,7 +34,7 @@ const S = {
   // the engine half of the Read (his threat, what he fears) per ply; it streams in before his decision record
   reads: {},
   // the Read's selected lens (your pick, kept across turns) and a one-off pick for the current coach state
-  lens: 'threat', lensPick: null,
+  lens: 'threat', lensPick: null, lensClosed: null,
   // every line Voss has said this game, by transcript id: what the receipts are built from
   receipts: new Map(), rcBoards: [], lastSentence: null,
 };
@@ -394,7 +394,8 @@ function finalizeBubble(el, text, verification) {
     chip.className = `ver${removed.length ? ' warn' : ''}`;
     chip.dataset.i = '0';
     if (removed.length) chip.textContent = `⚠ ${removed.length} withheld`;
-    else if (checks.length) chip.textContent = `✓ ${checks.length} checked`;
+    // scoped on purpose: the chip says how much was checked, never that the line is verified
+    else if (checks.length) { chip.textContent = `${checks.length} checked · rest not`; chip.classList.add('part'); }
     if (chip.textContent) meta.appendChild(chip);
   }
   renderWithheld();
@@ -462,8 +463,25 @@ function renderWithheld() {
 }
 
 function wireReceipts() {
+  // On touch screens each sentence has a 44 px tall touch box, so boxes on neighbouring lines overlap. A tap opens the
+  // sentence whose text (the box minus its padding) is nearest the finger, not whichever box happens to be on top.
+  const nearestSentence = (msg, x, y) => {
+    let best = null, bestD = Infinity;
+    for (const el of msg.querySelectorAll('.sent')) {
+      const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+      for (const r of el.getClientRects()) {
+        const top = r.top + pad, bottom = r.bottom - pad;
+        const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+        const dy = y < top ? top - y : y > bottom ? y - bottom : 0;
+        const d = dx * dx + dy * dy;
+        if (d < bestD) { bestD = d; best = el; }
+      }
+    }
+    return best;
+  };
   const tap = (e) => {
-    const sent = e.target.closest('.sent, .ver');
+    let sent = e.target.closest('.sent, .ver');
+    if (sent?.classList.contains('sent') && e.clientX != null && (e.clientX || e.clientY)) sent = nearestSentence(sent.closest('.msg'), e.clientX, e.clientY) || sent;
     const msg = sent?.closest('.msg');
     if (!sent || !msg?.dataset.rid) return;
     if (sent.classList.contains('ver') && sent.classList.contains('warn')) { openWithheld(); return; }
@@ -556,7 +574,7 @@ function renderMoves() {
     const a = S.humanMoves[m.ply];
     const ann = a ? ANN[a.classification] || '' : '';
     const cls = a ? `ann-${a.classification}` : '';
-    const title = a ? `${a.classLabel}${a.isBest ? ', the engine\'s first choice' : `. The engine's first choice was ${a.bestSan}`}` : m.by === 'ai' ? 'Voss\'s move' : '';
+    const title = a ? `${a.classLabel}${a.isBest ? ', the engine\'s first choice' : ` (the engine's first choice was ${a.bestSan})`}` : m.by === 'ai' ? 'Voss\'s move' : '';
     el.insertAdjacentHTML('beforeend', `<span class="m${i === S.moves.length - 1 ? ' last' : ''}" role="button" tabindex="0" data-ply="${m.ply}" data-note="${esc(`${m.label}: ${title}`)}">${esc(m.san)}${ann ? `<sup class="${cls}">${ann}</sup>` : ''}</span>`);
   });
   // the list is a grid on wide screens and a single swipeable line on phones: follow the latest move either way
@@ -676,7 +694,10 @@ function coachState() {
 
 // Which lens is showing: on your turn, the one you picked last (his threat by default); while your move is being
 // checked or he is replying, your own lens, until you tap another one.
+// null = the player closed the open lens by tapping it again (the four lenses stay visible; the readout folds away).
+// The safety warning cannot be folded away: its Take back / Play it anyway buttons live there.
 function currentLens(st) {
+  if (S.lensClosed === st.key && st.mode !== 'safety') return null;
   if (S.lensPick?.key === st.key) return S.lensPick.lens;
   return st.mode === 'turn' ? S.lens : 'you';
 }
@@ -775,6 +796,8 @@ function renderCoach() {
     b.setAttribute('aria-pressed', String(k === lens));
     b.querySelector('.ls').textContent = lensContent(k, st).status;
   }
+  $('readout').hidden = !lens;
+  if (!lens) { applyCoachShapes(); return; }
   const c = lensContent(lens, st);
   $('readout').className = `readout ${lens}`;
   $('coach-title').querySelector('span').textContent = LENS_NAME[lens];
@@ -791,7 +814,8 @@ function applyCoachShapes() {
   const pin = S.inspOpen && S.inspArrow ? arrowShape(S.inspArrow) : null;
   if (pin) { S.cg.setAutoShapes([pin]); return; }
   const st = coachState();
-  S.cg.setAutoShapes(st ? lensContent(currentLens(st), st).shapes : []);
+  const lens = st && currentLens(st);
+  S.cg.setAutoShapes(lens ? lensContent(lens, st).shapes : []);
 }
 
 function wireCoach() {
@@ -799,6 +823,9 @@ function wireCoach() {
     const k = e.target.closest('button[data-lens]')?.dataset.lens;
     const st = coachState();
     if (!k || !st) return;
+    // tapping the open lens closes it; tapping any lens opens that one
+    if (k === currentLens(st) && st.mode !== 'safety') { S.lensClosed = st.key; renderCoach(); return; }
+    S.lensClosed = null;
     if (st.mode === 'turn') S.lens = k;
     S.lensPick = { key: st.key, lens: k };
     renderCoach();
@@ -952,7 +979,7 @@ async function startGame({ color, fen, strength }) {
   voice.stop();
   voice.staleBefore = -1;
   Object.assign(S, { pending: null, clientLat: {}, speech: new Map(), lessonShown: new Set(), reviewShown: false, toasted: new Set(), inspFollow: true,
-    coach: { revealPly: null, revealed: null }, checking: false, safety: null, reads: {}, lensPick: null, receipts: new Map(), lastSentence: null });
+    coach: { revealPly: null, revealed: null }, checking: false, safety: null, reads: {}, lensPick: null, lensClosed: null, receipts: new Map(), lastSentence: null });
   renderWithheld();
   $('lat').innerHTML = '';
   $('last-class').textContent = ''; $('last-class').className = 'last-class';
