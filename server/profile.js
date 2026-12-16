@@ -1,11 +1,12 @@
 // Player intelligence: evidence accumulated from engine-checked human moves across games.
 // No invented scores: only counts, rates with sample sizes, and concrete examples.
 import { listGames } from './store.js';
-import { TAG_INFO, CATEGORY_LABEL, retagGame } from './chess/analysis.js';
+import { TAG_INFO, CATEGORY_LABEL, retagGame, hungByPly } from './chess/analysis.js';
 import { SAN_RE } from './chess/motifs.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
-import { piecesOfTag, pieceOfSan, subtypeOf } from './habit-kinds.js';
+import { piecesOfTag, pieceOfSan, subtypeOf, hungOfTag } from './habit-kinds.js';
+import { COUNT_CAP } from './numwords.js';
 
 const LESSON_TO_EVIDENCE = {
   tactics: ['tactical_oversights'], threat_awareness: ['missed_threats'], calculation: ['calculation'], development: ['development'],
@@ -98,12 +99,13 @@ export function buildProfile(excludeId = null, all = listGames()) {
     const played = playedRefs([g]);
     const date = g.createdAt.slice(0, 10);
     const gs = { gameId: g.id, game: n, date, result: g.result, humanColor: g.humanColor, status: g.status, humanMoves: g.humanMoves.length, negatives: {}, positives: {} };
+    let lists = null;
     const push = (hm, t) => {
       const info = TAG_INFO[t.tag] || {};
       const e = { id: `G${n}-${hm.ply}-${t.tag}`, gameId: g.id, game: n, date, ply: hm.ply, label: hm.label, san: hm.san, best: hm.bestSan,
         cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: outcomeDetail(t, hm, recordedMoves(g), played), fen: hm.fenBefore, at: hm.at,
         // the pieces it is about (for a hung piece, each piece left en prise) and its kind, for "usually" and "most often"
-        pieces: hm.san ? piecesOfTag(t, hm, recordedMoves(g).find((m) => m.ply === hm.ply + 1)) : [], kind: subtypeOf(t) };
+        pieces: hm.san ? hungOfTag(t, hm, t.tag === 'hung_piece' ? (lists ||= hungByPly(g)).get(hm.ply) : null, recordedMoves(g).find((m) => m.ply === hm.ply + 1)).pieces : [], kind: subtypeOf(t) };
       evidence.push(e);
       const bucket = info.polarity > 0 ? gs.positives : gs.negatives;
       bucket[info.category] = (bucket[info.category] || 0) + 1;
@@ -169,6 +171,9 @@ export function buildProfile(excludeId = null, all = listGames()) {
     threats: { missed: threatsMissed, parried: threatsParried }, lessons, followUps };
 }
 
+// "x4 across 3 game(s)"; above five no number (#77: Voss gives no exact running count above five)
+const capped = (t) => (t.count > COUNT_CAP ? `more than ${COUNT_CAP} times (give no number: say "again" or "you keep doing this")` : `x${t.count}`)
+  + ` across ${t.games > COUNT_CAP ? `more than ${COUNT_CAP}` : t.games} game(s)`;
 // Compact text for in-game prompts.
 export function profileSummaryText(profile, currentGameId) {
   const prev = profile.games.filter((g) => g.gameId !== currentGameId);
@@ -178,9 +183,9 @@ export function profileSummaryText(profile, currentGameId) {
   const pos = profile.tags.filter((t) => t.polarity > 0 && t.count >= 2).slice(0, 3);
   for (const t of neg) {
     const ex = t.examples.slice(0, 2).map((e) => `game ${e.game} ${e.label}: ${e.detail}`).join(' | ');
-    lines.push(`- ${t.pattern.toUpperCase()} weakness: ${t.label} x${t.count} across ${t.games} game(s). e.g. ${ex}`);
+    lines.push(`- ${t.pattern.toUpperCase()} weakness: ${t.label} ${capped(t)}. e.g. ${ex}`);
   }
-  for (const t of pos) lines.push(`- Strength: ${t.label} x${t.count} across ${t.games} game(s).`);
+  for (const t of pos) lines.push(`- Strength: ${t.label} ${capped(t)}.`);
   if (profile.threats.missed + profile.threats.parried >= 2) lines.push(`- Threat awareness: parried ${profile.threats.parried} of ${profile.threats.missed + profile.threats.parried} serious threats.`);
   const lastLessons = profile.lessons.slice(-3).map((l) => `game ${l.game}: "${l.concept}"`);
   if (lastLessons.length) lines.push(`- Lessons you already taught: ${lastLessons.join('; ')}.`);

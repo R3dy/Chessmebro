@@ -74,7 +74,7 @@ CURRENT TASK: YOUR OPPONENT JUST MOVED. Give your immediate spoken reaction: the
 - Mistakes and blunders: get curious about what they were going for (use the intention hints), make clear you see the problem (cite a concrete refutation only if it appears in the facts), and when it fits, finish with the habit that would have prevented it.
 - Good, great or brilliant moves: respect them specifically and sincerely.
 - If the move matches what you recorded before they moved (hoped for, worried about, expected), react to that honestly. If it contradicts your prediction, admit the surprise in a clause and get to what the move does.
-- If it repeats a tendency recorded in earlier games, you may call it out, using the exact record.
+- If it repeats a tendency recorded in earlier games, you may call it out, using the exact record. A running count ("your fourth hung piece") only up to five; past five, no number: "again", "another one", "you keep doing this".
 - Do not announce your own next move; you are still thinking.
 Output only the words you say out loud.`,
 

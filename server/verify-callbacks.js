@@ -9,7 +9,7 @@
 import { Chess } from 'chess.js';
 import { SAN_RE } from './chess/motifs.js';
 import { boardOf } from './verify-board.js';
-import { NW, OW, numOf } from './numwords.js';
+import { NW, OW, numOf, COUNT_CAP } from './numwords.js';
 import { distinctPieces } from './habit-kinds.js';
 
 const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
@@ -181,6 +181,23 @@ function countClaims(text) {
   for (const m of text.matchAll(new RegExp(`\\b(?:the|a|your|that's|this\\s+is)\\s+(${OW})\\s+(?:(?:quiet|aimless|drifting|pointless|passive|lazy|slow|idle|shuffling)\\s+){1,3}moves?\\b`, 'gi'))) {
     if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]) });
   }
+  // bare counts (#78): "Ninth game uncastled", "uncastled in six games", "eight of our games", "Number seventeen",
+  // "twenty-four hung pieces", "Twenty-five pieces left hanging now"
+  for (const m of text.matchAll(new RegExp(`\\b(${OW})\\s+(?:straight\\s+|consecutive\\s+)?game\\s+(?:running\\s+|straight\\s+)?(?:(?:you(?:'ve|\\s+have)?\\s+)?(?:reached\\s+move\\s+(?:ten|10)\\s+)?(?:uncastled|without\\s+castling|not\\s+castled))\\b|\\b(?:uncastled|without\\s+castling)\\s+(?:for|in)\\s+the\\s+(${OW})\\s+(?:straight\\s+)?game\\b`, 'gi'))) {
+    push(m, { n: numOf(m[1] || m[2]) });
+  }
+  for (const m of text.matchAll(new RegExp(`\\b(?:uncastled|without\\s+castling|not\\s+castled)\\b(?:\\s+[\\w']+){0,4}?\\s+in\\s+(${NW})\\s+(?:of\\s+(?:our|your|the|these)\\s+)?games\\b`, 'gi'))) {
+    const at = m.index + m[0].search(/\bin\s+\S+\s+(?:of\s+\w+\s+)?games\b/i);
+    push(m, { n: numOf(m[1]) }, [at, m.index + m[0].length], m[0].slice(at - m.index));
+  }
+  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+of\\s+(?:our|your|the|these)\\s+games\\b`, 'gi'))) push(m, { games: numOf(m[1]), gamesOnly: true });
+  for (const m of text.matchAll(new RegExp(`(?:^\\W*|[.!?]\\s+|\\b(?:that's|this\\s+is|and|it's)\\s+)number\\s+(${NW})(?![\\w-])`, 'gi'))) {
+    const at = m.index + m[0].search(/number/i);
+    if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]), ord: true }, [at, m.index + m[0].length], m[0].slice(at - m.index));
+  }
+  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+(?:(?:hung|hanging|loose|dropped|stray|gifted|free)\\s+(${PIECES})s?|(${PIECES})s?\\s+(?:you(?:'ve|\\s+have)?\\s+)?(?:(?:now|already)\\s+)?(?:left|hung|dropped|given|gifted|handed)\\b)`, 'gi'))) {
+    push(m, { n: numOf(m[1]), noun: m[2] || m[3] });
+  }
   // "twice now", "four times"
   for (const m of text.matchAll(new RegExp(`\\b(twice|thrice|(${NW})\\s+times)\\b(?!\\s+(?:as|more|less|the|over))`, 'gi'))) {
     if (/\bthink\s+$/i.test(text.slice(0, m.index))) continue;
@@ -200,7 +217,7 @@ const aboutEarlier = (text, toks) => toks.some((t) => t.game || (t.where && !t.w
   || /\b(?:move\s+(?:ten|10)\b[^.;]*\b(?:uncastled|without\s+castling|not\s+(?:yet\s+)?castled)|(?:uncastled|without\s+castling|not\s+(?:yet\s+)?castled)\b[^.;]*\bmove\s+(?:ten|10))\b/i.test(text);
 // "the eleventh pawn you've dropped", "Fourth dropped pawn", "three times now", "four games running": a running count
 // that may also be of this game only, so it passes on either count (Arbiter 8409103: these got no check at all)
-const MAYBE_EARLIER = new RegExp(`\\b(?:${OW})\\s+(?:(?:hung|hanging|loose|free|dropped|stray)\\s+)?(?:piece|pawn|knight|bishop|rook|queen)s?\\s+(?:you(?:'ve|\\s+have)?|of\\s+yours)\\b|(?:^\\W*|[.!?]\\s+)(?:${OW})\\s+(?:(?:hung|hanging|loose|free|dropped|stray)\\s+)?(?:piece|pawn|knight|bishop|rook|queen)s?\\b|\\b(?:${NW})\\s+times\\s+now\\b|\\b(?:${NW})\\s+games\\s+running\\b`, 'i');
+const MAYBE_EARLIER = new RegExp(`\\b(?:${OW})\\s+(?:(?:hung|hanging|loose|free|dropped|stray)\\s+)?(?:piece|pawn|knight|bishop|rook|queen)s?\\s+(?:you(?:'ve|\\s+have)?|of\\s+yours)\\b|(?:^\\W*|[.!?]\\s+)(?:${OW})\\s+(?:(?:hung|hanging|loose|free|dropped|stray)\\s+)?(?:piece|pawn|knight|bishop|rook|queen)s?\\b|\\b(?:${NW})\\s+times\\s+(?:now|you(?:'ve|\\s+have)?)\\b|\\b(?:${NW})\\s+games\\s+running\\b|\\bnumber\\s+(?:${NW})(?![\\w-])|\\b(?:${NW})\\s+(?:(?:hung|hanging|loose|dropped|stray|gifted|free)\\s+(?:piece|pawn|knight|bishop|rook|queen)s?|(?:piece|pawn|knight|bishop|rook|queen)s?\\s+(?:you(?:'ve|\\s+have)?\\s+)?(?:(?:now|already)\\s+)?(?:left|hung|dropped|given|gifted|handed))\\b|\\b(?:${OW})\\s+game\\s+(?:running\\s+|straight\\s+)?(?:uncastled|without\\s+castling)\\b|\\b(?:${OW})\\s+(?:(?:hung|hanging|loose|free|dropped|stray)\\s+)?(?:piece|pawn|knight|bishop|rook|queen)s?\\s+(?:left|hung|dropped|given|gifted|handed)\\b`, 'i');
 const THIS_GAME = /\b(?:this|tonight's|today's)\s+game\b|\btoday\b|\btonight\b/i;
 
 // the habits a sentence speaks of: the tags its cited moves share, else its words, else the move being reacted to.
@@ -260,7 +277,9 @@ function countChecks(text, toks, facts, live) {
   const claims = countClaims(text);
   if (!claims.length) return [];
   const maybe = !aboutEarlier(text, toks) && !THIS_GAME.test(text);
-  if (maybe && !MAYBE_EARLIER.test(text)) return [];
+  // a count above five is withheld wherever it stands (#77, #78: "That's the twelfth piece left en prise" got no check)
+  const anyOver = claims.some((c) => [c.n, c.streak, c.games].some((x) => x != null && x > COUNT_CAP));
+  if (maybe && !MAYBE_EARLIER.test(text) && !anyOver) return [];
   const habits = habitsFor(text, toks, facts, live);
   // "the ninth time you've reached move ten uncastled": counted from the moves (callbacks.js uncastled), not the
   // development tag's kind, which also needs two minor pieces at home (Arbiter 8409103)
@@ -339,8 +358,12 @@ function countChecks(text, toks, facts, live) {
     } else {
       // "move ten uncastled" is counted from the moves only, not also against other habits the words name
       const pool = unc && !whole ? [{ tag: 'development_issue', instances: [] }] : habits;
+      // "That's the fifth time ..." in the reaction to a move says the move is one of them: it must be (#77, 12.Nd5
+      // nets one pawn, not a hung piece, so it is not "the fifth time" whatever the count before it)
+      const nowClaim = c.time && !!facts.liveSan && /\b(?:that's|that\s+is|this\s+is|that\s+makes\s+it|this\s+makes\s+it)\s+(?:the\s+)?$/i.test(text.slice(0, c.span[0]));
       const okOn = (onlyCur) => pool.some((h) => {
         const r = counted(h);
+        if (nowClaim && !r.liveOne && !beforeNear(c)) return false;
         const inst = onlyCur ? r.inst.filter((x) => x.ago === 0) : r.inst, liveOne = r.liveOne;
         const total = r.distinct != null && !onlyCur ? r.distinct : inst.length + liveOne;
         const games = new Set(inst.map((x) => x.gameId)).size + (liveOne && !inst.some((x) => x.ago === 0) ? 1 : 0);
@@ -348,15 +371,21 @@ function countChecks(text, toks, facts, live) {
           const all = facts.games.length + (liveOne || inst.some((x) => x.ago === 0) ? 1 : 0);
           return games >= 2 && games === all && (c.games == null || c.games === all);
         }
+        if (c.gamesOnly) return c.games === games;
         const nOk = c.n === total || (liveOne && beforeNear(c) && c.n === total - 1) || (!onlyCur && r.unknown && c.n > total && c.n <= total + r.unknown);
         return nOk && (c.games == null || c.games === games);
       });
       ok = okOn(false) || (maybe && okOn(true));
     }
-    const okMove = !ok && !oneGame && !piece && !c.every && !c.streak && !c.ord && !c.top && c.games == null && sameMove(c.n);
+    let okMove = !ok && !oneGame && !piece && !c.every && !c.streak && !c.ord && !c.top && c.games == null && sameMove(c.n);
+    // no exact running count above five, whatever the record says (Gambit's decision on #77): one wrong tag would
+    // make every count after it wrong
+    const over = [c.n, c.streak, c.games].some((x) => x != null && x > COUNT_CAP);
+    if (over) { ok = false; okMove = false; }
     // an ordinal with no habit named by the sentence ("the third time you've attacked my queen") is not a callback
-    if (!ok && !okMove && (c.time || c.ord) && !habits.named && !toks.some((t) => t.game)) continue;
-    out.push({ token: c.token, ok: ok || okMove, via: ok ? via : okMove ? 'count of the move named, from the earlier games' : null, span: c.span, kind: 'count' });
+    // (one above five about earlier games is still a running count: "the ninth time across our games")
+    if (!ok && !okMove && (c.time || c.ord) && !habits.named && !toks.some((t) => t.game) && !(over && aboutEarlier(text, toks))) continue;
+    out.push({ token: c.token, ok: ok || okMove, via: ok ? via : okMove ? 'count of the move named, from the earlier games' : null, span: c.span, kind: 'count', ...(over ? { why: `an exact count above ${COUNT_CAP}` } : {}) });
   }
   return out;
 }

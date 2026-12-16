@@ -115,7 +115,8 @@ export function analyzeMove(fenBefore, mv) {
 // the engine's top reply was 11...d3, so the old rule, which read only the engine's top reply, gave no tag). A piece
 // already en prise that the move leaves there counts; a capture that is a fair trade does not.
 // [{ square, piece, name, value, gain, take }] (take: the least valuable legal capture, in SAN), most valuable first.
-export function leftEnPrise(fenBefore, san) {
+// minGain: the least static-exchange gain that counts (pawn units; hungPieces in analysis.js asks for 1.5, #77).
+export function leftEnPrise(fenBefore, san, { minGain = 0 } = {}) {
   let c, m;
   try { c = new Chess(fenBefore); m = c.move(san); } catch { return []; }
   if (!m || c.isGameOver()) return [];
@@ -132,7 +133,7 @@ export function leftEnPrise(fenBefore, san) {
     const takes = legal.filter((x) => x.to === sq && x.color === opp).sort((x, y) => VALUES[x.piece] - VALUES[y.piece]);
     if (!takes.length) continue;
     const gain = B.see(board, i, opp, { pins: true });
-    if (gain > 0) out.push({ square: sq, piece: p.t, name: NAMES[p.t], value: VALUES[p.t], gain, take: takes[0].san });
+    if (gain > 0 && gain >= minGain) out.push({ square: sq, piece: p.t, name: NAMES[p.t], value: VALUES[p.t], gain, take: takes[0].san });
   }
   return out.sort((x, y) => y.value - x.value || y.gain - x.gain);
 }

@@ -74,12 +74,71 @@ export function firmTags(tags, cpLoss, refined) {
   return (tags || []).filter((t) => { const min = TAG_MIN_LOSS[t.tag]; return min == null || /^By move 10\b/.test(t.detail || '') || (cpLoss ?? 0) >= min + QUICK_MARGIN; });
 }
 
-// The piece a move left en prise (motifs.js leftEnPrise), when the move cost enough for a hung piece: or null.
-export function hungByExchange(list, cpLoss) {
-  return (cpLoss ?? 0) >= TAG_MIN_LOSS.hung_piece && list?.length ? list[0] : null;
+// ---- hung pieces (#77): one rule for the live tag, the re-tag of stored games and the counts ----
+// A piece (knight or more) is hung by a move when, after it, the opponent can take it and win at least 1.5 pawns that
+// hold after the exchange (static exchange, a defender pinned to its king or queen not counted), and the move cost at
+// least 150 cp. Arbiter (b82f61c) found tags the board does not bear out, each one making every later count one high:
+//  - 13.Nd2 "knight on d2 en prise; best reply Nxd2": d2 was guarded three times (Nxd2 Bxd2 is a trade; the engine's
+//    line played Qh5+ in between, and the old rule counted the capture as won);
+//  - 12.Ng5 named the b5 knight (Bxb5 Bxb5, a trade); the knight hung was on g5 (hxg5 Qxg5 nets two);
+//  - 17.Qg1 and 18.f4 "left the bishop on d5 en prise": 16.Bd5 was the engine's best move, an offer the opponent
+//    declined, and taking it gains nothing more after 17.Qg1 or 18.f4 than before. A piece still standing where the
+//    player's previous move left it en prise is hung again only if that move hung it, or if the opponent's best
+//    reply (or actual reply) now takes it.
+export const HUNG_MIN_GAIN = 1.5;
+const destOf = (san) => (String(san || '').replace(/[+#!?]/g, '').match(/([a-h][1-8])(?:=[QRBN])?$/) || [])[1] || null;
+const takesOn = (san) => (/x/.test(String(san || '')) ? destOf(san) : null);
+// fenBefore, san: the player's move. line: the opponent's best line after it (SANs), reply: the opponent's actual reply
+// (SAN), prev: { fenBefore, san, hung } the player's previous move in the game and the squares it hung.
+// [{ square, piece, name, value, gain, take, best }] most valuable first (best: the best line's first move takes it).
+export function hungPieces(fenBefore, san, { cpLoss = 0, line = null, reply = null, prev = null } = {}) {
+  if ((cpLoss ?? 0) < TAG_MIN_LOSS.hung_piece || !fenBefore || !san) return [];
+  let list = leftEnPrise(fenBefore, san, { minGain: HUNG_MIN_GAIN });
+  if (!list.length) return list;
+  const first = takesOn(line?.[0]);
+  const now = first || takesOn(reply);
+  const moved = destOf(san);
+  if (prev?.fenBefore && prev?.san) {
+    const offered = leftEnPrise(prev.fenBefore, prev.san, { minGain: HUNG_MIN_GAIN });
+    list = list.filter((p) => p.square === moved || p.square === now || (prev.hung || []).includes(p.square)
+      || !offered.some((o) => o.square === p.square && o.piece === p.piece));
+  }
+  return list.map((p) => ({ ...p, best: p.square === first ? line[0] : null }))
+    .sort((x, y) => y.value - x.value || Number(!!y.best) - Number(!!x.best) || y.gain - x.gain);
+}
+const hungDetail = (label, p) => `${label} left the ${p.name} on ${p.square} en prise; ${p.best ? `best reply ${p.best}` : p.take} wins it`;
+// The pieces each of the player's moves in a game record hung, by ply (hungPieces, each move read with the one before
+// it). Each move's result is cached while its loss, line and previous move stay the same (live moves are re-graded).
+const hungMemo = new WeakMap();
+export function hungByPly(g) {
+  const out = new Map();
+  if (!g || !Array.isArray(g.humanMoves)) return out;
+  const replyOf = (ply) => (g.moves || []).find((m) => m.ply === ply + 1)?.san || null;
+  let prev = null;
+  for (const hm of [...g.humanMoves].sort((a, b) => a.ply - b.ply)) {
+    if (!hm || typeof hm !== 'object') continue;
+    // the engine's best reply: the stored line, else (a compact record from the browser) the reply a stored tag names
+    const named = (hm.tags || []).map((t) => /\bbest reply (\S+) wins it\b|\ballowed (?!a forced)([^\s,(]+)/.exec(String(t.detail || ''))).find(Boolean);
+    const line = hm.aiReply?.sans || (named ? [named[1] || named[2]] : null);
+    const reply = replyOf(hm.ply) || hm.reply?.san || null;
+    const p = prev && prev.ply === hm.ply - 2 ? prev : null;
+    const c = hungMemo.get(hm);
+    let list;
+    const key = line ? line.join(' ') : null;
+    if (c && c.cpLoss === hm.cpLoss && c.line === key && c.reply === reply && c.prev === p?.list && c.fen === hm.fenBefore) list = c.list;
+    else {
+      list = hungPieces(hm.fenBefore, hm.san, { cpLoss: hm.cpLoss, line, reply, prev: p && { fenBefore: p.fenBefore, san: p.san, hung: p.list.map((x) => x.square) } });
+      hungMemo.set(hm, { cpLoss: hm.cpLoss, line: key, reply, prev: p?.list, fen: hm.fenBefore, list });
+    }
+    out.set(hm.ply, list);
+    prev = { ply: hm.ply, fenBefore: hm.fenBefore, san: hm.san, list };
+  }
+  return out;
 }
 
-function addTag(list, tag, detail) { list.push({ tag, ...TAG_INFO[tag], detail }); }
+function addTag(list, tag, detail, extra = null) { list.push({ tag, ...TAG_INFO[tag], detail, ...(extra || {}) }); }
+// the pieces a hung_piece tag stands for (callbacks.js counts each by piece), the tag's own piece first
+const hungExtra = (main, hung) => ({ pieces: [main, ...hung.filter((p) => p.square !== main.square && p.best)].map((p) => ({ square: p.square, name: p.name, best: p.best || null })) });
 
 // ctx: everything we know about one human move (see game.js)
 export function tagHumanMove(ctx) {
@@ -95,8 +154,14 @@ export function tagHumanMove(ctx) {
   }
   // material left en prise and taken advantage of by the engine's best reply
   const replyMotifs = (aiReply?.motifs || []).filter((t) => ['fork', 'pin', 'skewer', 'discovered_attack'].includes(t));
-  if (cpLoss >= 150 && aiReply?.capturedValue >= 3 && aiReply.capturedWasHanging) {
-    addTag(negative, 'hung_piece', `${label} left the ${aiReply.capturedName} on ${aiReply.captureSquare} en prise; best reply ${aiReply.san} wins it`);
+  // the pieces this move hung (hungPieces, #77); from the position when it is known
+  const hung = ctx.fenBefore ? hungPieces(ctx.fenBefore, move.san, { cpLoss, line: aiReply?.sans || null, prev: ctx.prevMove || null })
+    : cpLoss < TAG_MIN_LOSS.hung_piece ? []
+      : ctx.leftEnPrise ? ctx.leftEnPrise.filter((p) => p.gain >= HUNG_MIN_GAIN)
+        : aiReply?.capturedWasHanging && aiReply.capturedValue >= 3 ? [{ square: aiReply.captureSquare, name: aiReply.capturedName, value: aiReply.capturedValue }] : [];
+  const hungByReply = aiReply?.captureSquare ? hung.find((p) => p.square === aiReply.captureSquare) : null;
+  if (cpLoss >= 150 && aiReply?.capturedValue >= 3 && hungByReply) {
+    addTag(negative, 'hung_piece', hungDetail(label, { ...hungByReply, best: aiReply.san }), hungExtra(hungByReply, hung));
   } else if (cpLoss >= 150 && replyMotifs.length) {
     // the real damage is the tactic, even if its first move happens to take a pawn
     addTag(negative, 'walked_into_tactic', `${label} allowed ${aiReply.san} (${replyMotifs.join(', ')})`);
@@ -152,38 +217,41 @@ export function tagHumanMove(ctx) {
   if (ctx.isBest && !isForcing && cls.onlyMoveGap >= 0.06 && !tags.some((t) => t.tag === 'only_move')) addTag(tags, 'strong_quiet_move', `${label} was the strongest quiet move in a position with worse alternatives`);
   // Issue #72: a piece left en prise is a hung piece whether or not taking it is the engine's top reply (11.Bh6 left
   // the bishop to gxh6 for 559 cp; the top reply was 11...d3, so no tag, and every later count was one short). Added
-  // last, so the other tags stay as they were and a stored game gets the same tag on load (retagGame).
-  const enPrise = hungByExchange(ctx.leftEnPrise, cpLoss);
-  if (enPrise && !negative.some((t) => t.tag === 'hung_piece')) addTag(negative, 'hung_piece', `${label} left the ${enPrise.name} on ${enPrise.square} en prise; ${enPrise.take} wins it`);
+  // last, so the other tags stay as they were; a stored game gets the same tag on load (retagGame, same hungPieces).
+  if (hung.length && !negative.some((t) => t.tag === 'hung_piece')) addTag(negative, 'hung_piece', hungDetail(label, hung[0]), hungExtra(hung[0], hung));
   return [...negative, ...tags];
 }
 
-// A stored game with the hung_piece tags the rule above gives (issue #72): games saved before it have no tag on a move
-// that left a piece en prise when taking it was not the engine's top reply, so every later count was one short. Read
-// from the stored position, move and loss; the game is returned unchanged when nothing is added. Each move's result
-// is cached while its loss and tags stay the same (a live game's moves are re-graded in place).
+// A stored game with the hung_piece tags the rule above gives, read with the same function (hungByPly): games saved
+// before #72 have no tag on a move that left a piece en prise when taking it was not the engine's top reply (every
+// later count one short), and games saved before #77 have tags on pieces that were not hung (every later count one
+// high). A tag on a piece that was hung is kept as stored; one on the wrong square names the piece hung; one where
+// nothing was hung is dropped. Moves without a stored position are left as they are. The game is returned unchanged
+// when nothing changes.
 const retagged = new WeakMap();
-function retagMove(hm) {
-  if (!hm || typeof hm !== 'object') return hm;
+function retagMove(hm, list) {
+  if (!hm || typeof hm !== 'object' || !hm.fenBefore || !hm.san) return hm;
   const c = retagged.get(hm);
-  if (c && c.cpLoss === hm.cpLoss && c.tags === hm.tags) return c.out;
+  if (c && c.list === list && c.tags === hm.tags) return c.out;
+  const tags = hm.tags || [];
+  const had = tags.filter((t) => t.tag === 'hung_piece');
+  const sqOf = (t) => (/\bleft the \w+ on ([a-h][1-8]) en prise\b/.exec(String(t.detail || '')) || [])[1] || null;
   let out = hm;
-  if (hm.fenBefore && hm.san && (hm.cpLoss ?? 0) >= TAG_MIN_LOSS.hung_piece && !(hm.tags || []).some((t) => t.tag === 'hung_piece')) {
-    const p = hungByExchange(leftEnPrise(hm.fenBefore, hm.san), hm.cpLoss);
-    if (p) {
-      const tag = [];
-      addTag(tag, 'hung_piece', `${hm.label || hm.san} left the ${p.name} on ${p.square} en prise; ${p.take} wins it`);
-      const tags = hm.tags || [];
-      const k = tags.findIndex((t) => (TAG_INFO[t.tag]?.polarity ?? -1) > 0);
-      out = { ...hm, tags: k < 0 ? [...tags, ...tag] : [...tags.slice(0, k), ...tag, ...tags.slice(k)] };
-    }
-  }
-  retagged.set(hm, { cpLoss: hm.cpLoss, tags: hm.tags, out });
+  const right = had.find((t) => list.some((p) => p.square === sqOf(t)));
+  if (right && had.length === 1) out = hm;
+  else if (list.length) {
+    const tag = right ? [right] : (() => { const x = []; addTag(x, 'hung_piece', hungDetail(hm.label || hm.san, list[0])); return x; })();
+    const rest = tags.filter((t) => t.tag !== 'hung_piece');
+    const k = rest.findIndex((t) => (TAG_INFO[t.tag]?.polarity ?? -1) > 0);
+    out = { ...hm, tags: k < 0 ? [...rest, ...tag] : [...rest.slice(0, k), ...tag, ...rest.slice(k)] };
+  } else if (had.length) out = { ...hm, tags: tags.filter((t) => t.tag !== 'hung_piece') };
+  retagged.set(hm, { list, tags: hm.tags, out });
   return out;
 }
 export function retagGame(g) {
   if (!g || typeof g !== 'object' || !Array.isArray(g.humanMoves)) return g;
-  const humanMoves = g.humanMoves.map(retagMove);
+  const byPly = hungByPly(g);
+  const humanMoves = g.humanMoves.map((hm) => retagMove(hm, byPly.get(hm?.ply) || []));
   return humanMoves.some((hm, i) => hm !== g.humanMoves[i]) ? { ...g, humanMoves } : g;
 }
 
