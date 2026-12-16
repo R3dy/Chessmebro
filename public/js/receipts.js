@@ -73,7 +73,7 @@ const squares = (t) => [...new Set(String(t).match(/[a-h][1-8]/g) || [])];
 // Where the evidence for one check can be found again in the browser's records.
 function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
-  const san = norm(String(c.token).replace(/^\d+\.(\.\.)?/, ''));
+  const san = norm(String(c.token).replace(/^\d+\.(\.\.)?\s*/, ''));
   if (!c.ok) {
     if (kind === 'callback') return 'Does not match the record of your earlier games.';
     return kind === 'move' ? `Not legal in ${ctx.positions.map((p) => p.name).join(' or ')}, not in any engine line he was given, and not a move played in this game.`
@@ -82,7 +82,8 @@ function evidence(c, ctx, S, R) {
   }
   if (kind === 'callback') return `Matches the record of your earlier games${c.via ? ` (${esc(c.via)})` : ''}.`;
   if (c.via === 'legal') {
-    const p = ctx.positions.find((x) => legalIn(x.fen, san));
+    const p = c.origin ? ctx.positions.find(x => x.fen === c.origin) : ctx.positions.find(x => legalIn(x.fen, san));
+    if (c.origin && !p) return { text: 'A legal move in the stated variation.', board: { fen: c.origin, san } };
     return p ? { text: `A legal move in ${p.name}.`, board: { fen: p.fen, san } } : 'A legal move in the position he was talking about.';
   }
   if (c.via === 'line') {
@@ -185,11 +186,8 @@ export function receiptHtml(R, idx, S, boardSpec) {
     <p>${unchecked.length ? 'Only the items under “Checked” were tested. The claims under “Not checked” are his own words: nobody verified them.' : 'Only the items under “Checked” were tested. The rest of the sentence is his own words and was not verified.'}</p>`;
   let board = '';
   const rows = checks.map((c) => {
-    const san = norm(String(c.token).replace(/^\d+\.(?:\.\.)?/, ''));
-    const variation = checks.find(x => x.variation && norm(x.variation.moves[0]) === san)?.variation;
-    const origin = variation && moveCtx.positions.find(p => p.fen === variation.origin);
     const context = claimKind(c) === 'move' ? moveCtx : ctx;
-    const ev = evidence(c, origin ? { ...context, positions: [origin] } : context, S, R);
+    const ev = evidence(c, context, S, R);
     let text = typeof ev === 'string' ? ev : ev.text;
     if (c.ok && claimKind(c) === 'move') text += ' <span class="note">This only shows the move exists; what he says about it is not checked.</span>';
     if (!board && typeof ev === 'object' && ev.board) board = boardSpec(ev.board);

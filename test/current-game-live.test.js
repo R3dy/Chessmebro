@@ -286,6 +286,11 @@ for (const [human, score, actual, push, capture, reply, uci, gain, loss, before,
     const sequence = await verifyLive(g, 'answer', both + ' ' + early, false, 'Why not ' + capture + '?');
     assert.equal(sequence.end.text, both);
     assert.match(sequence.html, current);
+    const illegal = `If I play ${capture} now, I would be up ${gain}.`;
+    const punctuated = both.replace(capture, capture + ',').replace(reply, reply + ',');
+    const leading = illegal.replace('If I', 'Now, if I').replace(' now,', ',');
+    const result = await verifyLive(g, 'answer', illegal + ' ' + leading + ' ' + punctuated, false, 'Why not ' + capture + '?');
+    assert.equal(result.end.text, punctuated);
     assert.equal(end.text, first + ' ' + second);
     for (const html of receipts) {
       assert.ok(html.includes('position after ' + before));
@@ -307,3 +312,45 @@ test('repeated checks use individual occurrences without hiding opinion', async 
     if (text.includes('reason')) assert.match(uncheckedHtml(html), /for good reason/);
   }
 });
+
+for (const [human, score, actual, push, san, uci, number, word, dots, prior, current] of [
+  ['w', 'e4 e5 Nf3 Nc6 Bc4 Nd4 Nxe5', 'd6', 'Nxf7', 'Nf6', 'g8f6', 4, 'four', '...', '4.Nxe5', '5.Nxf7'],
+  ['b', 'a3 e5 e4 Nf6 Nc3 Bc5 Nd5 Nxe4', 'd3', 'Nxf2', 'Nf3', 'g1f3', 5, 'five', '.', '4...Nxe4', '5...Nxf2'],
+]) {
+  test(san + ' uses the named turn and preserves both origins in either clause order', async t => {
+    const { g } = await live('move', 'Your move.', false, score, human, actual);
+    const fen = g.fen;
+    g.pushMove(g.chess.move(push), 'human', fen);
+    t.mock.method(engines.helper, 'analyze', async () => ({ lines: [{ pv: [uci], score: { cp: 0 } }] }));
+    const ask = text => verifyLive(g, 'answer', text, false, 'Why not ' + san + '?');
+    const old = `If I had played ${san}, you would be up one point`;
+    const now = `After ${san} now you would be up two points`;
+    const numbered = `After ${number}${dots}${san}, you would be up one point`;
+    const dated = `After ${san} on move ${word}, you would be up one point`;
+    const leading = `On move ${word}, if I played ${san}, you would be up one point`;
+    const valid = [numbered, dated, leading, `After ${san}, you would be up two points`, now];
+    const invalid = [
+      numbered.replace('one point', 'two points'), dated.replace('one point', 'two points'),
+      numbered.replace(dots, dots === '.' ? '...' : '.'),
+      dated.replace(word, 'nine'), dated.replace(word, 'nine').replace('one point', 'two points'),
+      numbered.replace(number + dots, '9' + dots).replace('one point', 'two points'),
+      dated.replace(san, number + 1 + dots + san),
+      dated.replace('on move', 'now on move'), old.replace('If I', 'If you'),
+      now.replace('two points', 'one point'), leading.replace('one point', 'two points'),
+    ];
+    const sentences = xs => xs.join('. ') + '.';
+    const { end, receipts } = await ask(sentences([...valid, ...invalid]));
+    assert.equal(end.text, sentences(valid));
+    assert.equal(end.verification.removed.length, invalid.length);
+    receipts.forEach((html, i) => assert.ok(html.includes('A legal move in the position after ' + (i < 3 ? prior : current))));
+    for (const [a, b, labels] of [[old, now, [prior, current]], [now, old, [current, prior]]]) {
+      const text = a + ', but ' + b[0].toLowerCase() + b.slice(1) + '.';
+      const { html, end, assigned } = await ask(text);
+      assert.equal(end.text, text);
+      const moves = assigned.shown[0].filter(c => c.token === san);
+      assert.deepEqual(moves.map(c => c.span[0]), [text.indexOf(san), text.lastIndexOf(san)]);
+      assert.deepEqual(moves.map(c => c.origin), assigned.shown[0].filter(c => c.variation).map(c => c.variation.origin));
+      assert.deepEqual([...html.matchAll(/A legal move in the position after ([\d.]+Nx[ef]\d)/g)].map(m => m[1]), labels);
+    }
+  });
+}
