@@ -387,6 +387,10 @@ function setBubbleText(el, text) {
   // On touch screens a long line (3+ sentences or over 20 words) reads one sentence per row; a short one stays on one
   // row, so beats like "Not f3? Surprised." stay together and its whole text box is the touch target (see CSS).
   box.classList.toggle('rows', bubbleRows(R.sentences));
+  // the one-row text box is a tap target in its own right (#48): with a click listener of its own, the browser's touch
+  // adjustment no longer pulls taps on its padding onto the Replay or chip buttons next to it. The transcript's
+  // listener does the work (nearest sentence).
+  if (!box.dataset.tap) { box.dataset.tap = '1'; box.addEventListener('click', () => {}); }
   if (!R.lesson) S.lastSentence = { rid: R.id, i: R.sentences.length - 1 };
 }
 

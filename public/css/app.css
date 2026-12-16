@@ -552,9 +552,21 @@ body.playing .lat, body.playing .last-class { display: none; }
   /* the first sentence sits 2 px clear of the check chip's 44 px box (which reaches 10 px below the meta row) */
   .msg .text.rows > .sent:first-child { margin-top: -3px; }
   .msg .text.rows > .sent:last-child { margin-bottom: -11px; }
-  /* A short line stays on one row ("Not f3? Surprised."): its text box is the touch target, at least 44 px tall and the
-     bubble's full width, laid out like one row of the split layout; a tap in it opens the nearest sentence. */
-  .msg.ai .text:not(.rows):has(.sent) { padding: 11px 0; margin: -3px 0 -11px; cursor: pointer; }
+  /* A short line stays on one row ("Not f3? Surprised."), lessons included (#49): its text box is the touch target, at
+     least 44 px tall and the bubble's full width; a tap in it opens the nearest sentence. The box starts 4 px below the
+     44 px boxes of the check chip and Replay (they reach 10 px below the 24 px meta row; the 14 px top margin collapses
+     with the meta row's 4 px), so none of its top belongs to them (#48). Touch adjustment pulls a tap within about 2 px
+     of a button onto it, hence 4 px rather than 1 (the box also has its own click listener, app.js setBubbleText, so
+     it counts as a tap target). The rest of its height sits under the text, inside the bubble's bottom padding and at
+     most 9.5 px into the 10 px gap to the next bubble. */
+  .msg .text:not(.rows):has(.sent) { padding: 2px 0 19.5px; margin: 14px 0 -19.5px; cursor: pointer; }
+  /* Touch adjustment skips a target that holds other targets, so the box would lose taps on its padding to Replay or
+     the chip next to it. Its sentences are therefore not hit-tested on their own (they stay focusable for keyboards):
+     every tap lands on the box, and the box opens the nearest sentence. */
+  .msg .text:not(.rows):has(.sent) > .sent { pointer-events: none; }
+  /* ...and the box's bottom stays 5.5 px clear of the next bubble's Replay box (which reaches 1 px into that bubble's
+     top): the bubble gets 4 px more bottom padding, so the box reaches only 5.5 px into the 10 px gap. */
+  .msg:has(> .text:not(.rows) > .sent) { padding-bottom: 14px; }
   /* the touch box is 44 px tall; the visible pill inside it stays small */
   .msg .meta .ver, .msg .meta .ver.part, .msg .meta .ver.warn, .withheld, .withheld.warn { position: relative; min-height: 44px; border-color: transparent; }
   .msg .meta .ver { margin: -10px 0; }

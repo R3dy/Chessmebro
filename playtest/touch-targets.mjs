@@ -52,6 +52,7 @@ let tries = 0, right = 0; const misses = [];
 const sents = await page.$$('#transcript .msg.ai .sent');
 for (const el of sents) {
   await el.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
   const want = await el.evaluate((n) => n.textContent.trim());
   // each line of the sentence's text (from a Range, so inline and block layouts are measured alike)
   const pts = await el.evaluate((n) => {
@@ -75,6 +76,48 @@ for (const el of sents) {
   }
 }
 
+// one-row bubbles (#48, #49): taps at the corners and top edge of the text box, and 1-2 px into the first line under the
+// Replay and chip columns. Right = the receipt of the sentence nearest the finger opens (not Replay, not the chip).
+const box = { tries: 0, right: 0, misses: [] };
+const oneRows = await page.$$('#transcript .msg .text:has(.sent):not(.rows)');
+for (const t of oneRows) {
+  await t.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400); // the transcript scrolls smoothly: measure once it has settled
+  const spots = await t.evaluate((n) => {
+    const r = n.getBoundingClientRect();
+    const rg = document.createRange(); rg.selectNodeContents(n);
+    const first = [...rg.getClientRects()].filter((x) => x.width > 2)[0];
+    const msg = n.closest('.msg');
+    const col = (sel) => { const e = msg.querySelector(sel); if (!e) return null; const b = e.getBoundingClientRect(); return b.left + b.width / 2; };
+    const pts = [['top-left', r.left + 3, r.top + 1], ['top-centre', r.left + r.width / 2, r.top + 1], ['top-right', r.right - 3, r.top + 1],
+      ['bottom-left', r.left + 3, r.bottom - 1], ['bottom-right', r.right - 3, r.bottom - 1]];
+    for (const [name, sel] of [['replay', '.replay'], ['chip', '.ver']]) {
+      const x = col(sel);
+      if (x != null && first && x > r.left && x < r.right) for (const dy of [1, 2]) pts.push([`line1+${dy} under ${name}`, x, first.top + dy]);
+    }
+    // the sentence nearest each point
+    const sents = [...n.querySelectorAll('.sent')];
+    return pts.map(([name, x, y]) => {
+      let best = null, bd = Infinity;
+      for (const s of sents) for (const q of s.getClientRects()) {
+        const dx = x < q.left ? q.left - x : x > q.right ? x - q.right : 0, dy = y < q.top ? q.top - y : y > q.bottom ? y - q.bottom : 0;
+        if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = s.textContent.trim(); }
+      }
+      return { name, x, y, want: best };
+    });
+  });
+  for (const p of spots) {
+    if (p.y < 0 || p.y > 844) continue;
+    box.tries++;
+    const hit = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? e.className || e.tagName : null; }, [p.x, p.y]);
+    await page.touchscreen.tap(p.x, p.y);
+    const got = await page.waitForSelector('#dlg-receipt[open], #dlg-withheld[open]', { timeout: 1200 }).then(() => page.evaluate(() => document.querySelector('#dlg-receipt[open] #receipt-body .rc-quote')?.textContent.replace(/^“|”$/g, '').trim() || 'withheld dialog')).catch(() => null);
+    if (got === p.want) box.right++; else box.misses.push({ spot: p.name, hit, want: p.want.slice(0, 30), got: got?.slice(0, 30) ?? 'nothing (Replay or no target)' });
+    await page.evaluate(() => { document.getElementById('receipt-close')?.click(); for (const d of document.querySelectorAll('dialog[open]')) d.close(); });
+    await page.waitForTimeout(100);
+  }
+}
+
 // screenshots: the move list, a bubble with a one-word sentence, the lessons toggle and the trash-talk slider
 const shot = async (sel, file) => { const l = page.locator(sel).first(); if (!await l.count()) return; await l.scrollIntoViewIfNeeded(); await l.screenshot({ path: `${SHOTS}/${tag}-${file}.png` }); };
 await shot('.moves-card', 'moves');
@@ -89,7 +132,7 @@ const multi = page.locator('#transcript .msg.ai:has(.ver)').filter({ has: page.l
 if (await multi.count()) { const m = multi.nth(Math.min(3, (await multi.count()) - 1)); await m.scrollIntoViewIfNeeded(); await m.screenshot({ path: `${SHOTS}/${tag}-bubble.png` }); }
 const trash = page.locator('#trash');
 if (await trash.count()) { const box = await trash.evaluate((n) => n.closest('.card, section, div')?.id || ''); await trash.scrollIntoViewIfNeeded(); await page.locator('#trash').locator('xpath=..').screenshot({ path: `${SHOTS}/${tag}-trash.png` }); }
-const res = { tag, logs, groups, edgeTaps: { tries, right, misses: misses.slice(0, 20) } };
+const res = { tag, logs, groups, edgeTaps: { tries, right, misses: misses.slice(0, 20) }, oneRowBoxTaps: { bubbles: oneRows.length, tries: box.tries, right: box.right, misses: box.misses.slice(0, 30), missCount: box.misses.length } };
 fs.writeFileSync(`${SHOTS}/${tag}.json`, JSON.stringify(res, null, 1));
 console.log(JSON.stringify(res, null, 1));
 await browser.close();
