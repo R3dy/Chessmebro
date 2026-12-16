@@ -22,9 +22,21 @@ test('OpenRouter: Anthropic models get an explicit breakpoint on the system prom
   assert.equal(systemContent({ provider: 'openai', model: 'anthropic/claude-opus-5.5' }, 'SYS'), 'SYS');
 });
 
-test('fast model: Sonnet 5.5 by default when the main model is Opus 5.5; an explicit choice always wins', () => {
-  assert.equal(fastModelFor({ model: 'claude-opus-5-5', fastModel: '' }), 'claude-sonnet-5-5');
-  assert.equal(fastModelFor({ model: 'anthropic/claude-opus-5.5', fastModel: '' }), 'anthropic/claude-sonnet-5.5');
-  assert.equal(fastModelFor({ model: 'claude-opus-5-5', fastModel: 'claude-opus-5-5' }), 'claude-opus-5-5');
+test('fast model: the main model by default; an explicit choice always wins', () => {
+  assert.equal(fastModelFor({ model: 'claude-opus-5-5', fastModel: '' }), 'claude-opus-5-5');
+  assert.equal(fastModelFor({ model: 'anthropic/claude-opus-5.5', fastModel: '' }), 'anthropic/claude-opus-5.5');
+  assert.equal(fastModelFor({ model: 'claude-opus-5-5', fastModel: 'claude-sonnet-5-5' }), 'claude-sonnet-5-5');
   assert.equal(fastModelFor({ model: 'my-local-model', fastModel: '' }), 'my-local-model');
+});
+
+test('OUTPLAYED_FAST_MODEL still sets the fast model', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const fs = await import('node:fs');
+  const dir = fs.mkdtempSync(`${os.tmpdir()}/outplayed-fast-`);
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e',
+    "const { getSettings } = await import('./server/settings.js'); const { fastModelFor } = await import('./server/llm/index.js'); console.log(fastModelFor(getSettings()));"],
+  { env: { ...process.env, OUTPLAYED_DATA_DIR: dir, OUTPLAYED_FAST_MODEL: 'claude-sonnet-5-5', OUTPLAYED_MODEL: 'claude-opus-5-5' }, encoding: 'utf8' });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(out.trim(), 'claude-sonnet-5-5');
 });

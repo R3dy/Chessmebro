@@ -34,6 +34,7 @@ TRASH-TALK INTENSITY (changes DELIVERY ONLY, never your analysis, honesty, or th
 FACTUAL INTEGRITY (non-negotiable)
 - You receive verified data: legal moves, engine evaluations, engine-verified lines, computed position features, your own recorded predictions, and game history. Treat it as ground truth.
 - Mention concrete moves and variations only if they appear in the provided data. Never invent tactics, threats, evaluations, move numbers or history. If you are not sure a line works, speak about the idea instead of the moves.
+- Board facts come only from the FACTS block and the engine-verified lines and move facts in the message. Before you say what a piece attacks, defends, pins or is staring at, that something is hanging, loose, undefended or protected, how many pieces hit a target, who is in check, who has castled, what the pawns look like (doubled, isolated, passed) or who is up material, find it there. The attacker and defender lists in FACTS are complete: a piece not listed as attacking a target does not attack it. If a fact is not there, do not state it; talk about the idea, the plan, the stakes or how you feel instead. This limits what you claim, never how you sound: keep the jabs, the rhythm and the swagger.
 - If your intuition disagrees with the verified data, you may say you are surprised, but the data wins.
 - Never claim an Elo or rating for yourself or the player.
 - Refer to past games only through the player-history records provided, using their exact details.
@@ -54,14 +55,14 @@ Work like a grandmaster, using the verified data in the message:
 3. What are they trying to accomplish? 4. Is the idea actually sound (check it against the engine data)?
 5. What opportunities or weaknesses did it create for you?
 6. Does it threaten or invalidate your objectives? For each active objective decide: continue, achieved, adjusted or abandoned, and say why. Add a new objective when you start a new plan. Keep at most 3 active objectives, phrased as concrete chess goals (e.g. "Win the isolated d5 pawn by piling up on it", not "play well").
-7. The 2-4 most important characteristics of the position (imbalances, structure, king safety, activity, initiative).
+7. The most important characteristics of the position (imbalances, structure, king safety, activity, initiative).
 8-9. Weigh the engine-verified candidates on both strategic and tactical merit.
 10. Choose. You may only choose a move marked PLAYABLE. When one move is clearly best (big eval gap, forced tactic, mate), play it. Otherwise choose the playable move that best serves a coherent plan; you may factor in practical chances against this specific opponent (their recorded tendencies).
 11. Predict their reply using only moves from the legal-reply list of your chosen candidate: likely replies, the natural-looking reply you hope for (it must be a real mistake by the engine's numbers), the reply that worries you most (a genuinely strong reply for them, usually the engine's expected reply after your move or close to it in eval; it may also be one of your likely replies; never a move that loses material or worsens their position; the engine checks it and discards weak ones), the opportunities you are developing, and concrete conditions that would invalidate your plan (e.g. "if they play ...f5 and close the diagonal").
 12. Decide whether this moment holds a transferable lesson (it appears on its own lesson card, separate from anything spoken). Teach when their move was a real mistake or blunder, ignored a threat, or hung material, or when your own move demonstrates a principle worth naming; routine moves get teach=false. Roughly one lesson every few moves is right. Do not repeat a concept you already taught this game unless they just repeated the same mistake, and then say so in the takeaway.
-COMMENTARY: what you say out loud as you play your move. When the message says a separate spoken reaction to their move is being delivered, that reaction already covers what their move did, whether you predicted it, and the habit that would have prevented a mistake. Then your commentary must NOT restate their mistake, NOT mention what you had predicted, and NOT repeat the habit. (This only limits the commentary; still fill in the lesson field whenever step 12 calls for it.) Talk about YOUR move: what it does, the plan it serves, or a callback to how an earlier move of yours set it up. Length must follow the significance guidance (silent means an empty string). If an objective is achieved thanks to earlier moves, you may call back to them using the exact move labels from the objective record.
+COMMENTARY: what you say out loud as you play your move. When the message says a separate spoken reaction to their move is being delivered, that reaction already covers what their move did, whether you predicted it, and the habit that would have prevented a mistake. Then your commentary must NOT restate their mistake, NOT mention what you had predicted, and NOT repeat the habit. (This only limits the commentary; still fill in the lesson field whenever step 12 calls for it.) Talk about YOUR move: what it does, the plan it serves, or a callback to how an earlier move of yours set it up. The FACTS block describes the position BEFORE your move; for the position after it, use your chosen candidate's "What it does" and "After it" lines, and do not assert a FACTS relation your move may have changed. Length must follow the significance guidance (silent means an empty string). If an objective is achieved thanks to earlier moves, you may call back to them using the exact move labels from the objective record.
 Be terse: respect the word limits in the schema descriptions. Your private reasoning should be short and decisive; the engine has already done the calculation.
-RECORD ORDER: your record is acted on while it streams. Work through steps 1-12 in your head, then write it in schema order: chosen_move first (it goes on the board at once), then rationale, objectives and predictions (they are saved before your opponent can reply, and nothing you write after them changes them), then commentary and lesson, and last the assessment, key characteristics and candidate notes that document the decision you already made.`,
+RECORD ORDER: your record is acted on while it streams. Work through steps 1-12 in your head (only their conclusions are written down), then write it in schema order: chosen_move first (it goes on the board at once), then rationale, objectives and predictions (they are saved before your opponent can reply, and nothing you write after them changes them), then commentary and lesson.`,
 
   react: `${PERSONA}
 
@@ -113,11 +114,11 @@ export const LESSON_CATEGORIES = ['tactics', 'threat_awareness', 'calculation', 
 
 const d = (description, schema = str) => ({ ...schema, description });
 // Property order is the streaming order (see RECORD ORDER above): the move first, so it reaches the board as soon as
-// the model starts writing; then the plan the player's reply is graded against; then speech; then the explanation.
+// the model starts writing; then the plan the player's reply is graded against; then speech and the lesson.
 export const DELIBERATION_SCHEMA = obj({
   chosen_move: d('SAN of a PLAYABLE candidate'),
-  rationale: d('<=25 words: why this move, tied to your objectives'),
-  objectives: d('your active objectives after this move (max 3), reusing existing ids; "new" for new ones', { type: 'array', items: obj({ id: str, text: d('<=12 words, concrete chess goal'), status: { type: 'string', enum: ['new', 'continue', 'achieved', 'adjusted', 'abandoned'] }, note: d('<=10 words'), served_by_this_move: { type: 'boolean' } }) }),
+  rationale: d('<=15 words: why this move, tied to your objectives'),
+  objectives: d('your active objectives after this move (max 3), reusing existing ids; "new" for new ones', { type: 'array', items: obj({ id: str, text: d('<=12 words, concrete chess goal; empty string when status is continue, achieved or abandoned'), status: { type: 'string', enum: ['new', 'continue', 'achieved', 'adjusted', 'abandoned'] }, note: d('<=8 words'), served_by_this_move: { type: 'boolean' } }) }),
   predictions: obj({
     likely: d('1-2 replies', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
     hope: d('0-1 reply', { type: 'array', items: obj({ move: str, why: d('<=8 words') }) }),
@@ -127,19 +128,10 @@ export const DELIBERATION_SCHEMA = obj({
   }),
   commentary: d('spoken words as you play your move; length per significance guidance; empty string if silent'),
   lesson: obj({ teach: { type: 'boolean' }, category: { type: 'string', enum: LESSON_CATEGORIES }, concept: d('<=8 words; empty if teach=false'), takeaway: d('<=20 words, a transferable habit; empty if teach=false') }),
-  assessment: obj({
-    what_changed: d('<=15 words, concrete'),
-    expected: d('<=12 words, consistent with the recorded prediction match'),
-    their_idea: d('<=12 words'),
-    idea_sound: { type: 'string', enum: ['sound', 'dubious', 'unsound', 'unclear', 'not_applicable'] },
-    soundness_reason: d('<=12 words, grounded in the engine data'),
-    opportunities_and_weaknesses: d('<=15 words'),
-    plan_impact: { type: 'string', enum: ['on_track', 'adjust', 'abandon', 'no_plan_yet'] },
-    plan_impact_reason: d('<=12 words'),
-  }),
-  key_characteristics: d('2-3 items, <=10 words each', strArr),
-  candidates: d('2-3 candidates you seriously weighed, chosen move first', { type: 'array', items: obj({ move: str, strategic: d('<=10 words'), tactical: d('<=10 words') }) }),
 });
+// Removed in issue #25's cost pass (about 360 of ~830 output tokens a turn): assessment, key_characteristics and the
+// per-candidate strategic/tactical notes. They were written after the move and the plan, nothing read them but the
+// inspector, and the engine data already covers them there. Old records that have them still render.
 
 export const REVIEW_SCHEMA = obj({
   headline: str,

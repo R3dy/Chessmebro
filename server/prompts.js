@@ -84,15 +84,27 @@ export function tendencyText(matches) {
   return matches.map((m) => `${m.label} — happened ${m.priorCount} time(s) before: ${m.instances.map((i) => `${i.where}: ${i.detail}`).join(' | ')}`).join('\n');
 }
 
+// The player's legal replies differ little from one candidate to the next, and SAN lists cost many tokens, so
+// later candidates list only how their replies differ from the first playable one's.
+function repliesText(c, base) {
+  if (!base || base === c) return c.replies.join(' ');
+  const have = new Set(c.replies), had = new Set(base.replies);
+  const plus = c.replies.filter((x) => !had.has(x)), minus = base.replies.filter((x) => !have.has(x));
+  if (plus.length + minus.length > 12) return c.replies.join(' ');
+  return `as after ${base.san}${plus.length ? `, plus ${plus.join(' ')}` : ''}${minus.length ? `, minus ${minus.join(' ')}` : ''}${plus.length || minus.length ? '' : ' (identical)'}`;
+}
+
 export function candidatesText(cands) {
+  const base = cands.find((c) => c.playable);
   return cands.map((c, i) => [
     `${i + 1}. ${c.san} | eval ${c.mate != null ? (c.mate > 0 ? `mate in ${c.mate}` : `mated in ${-c.mate}`) : pawns(c.cp)} | ${c.playable ? 'PLAYABLE' : `not playable (${c.why})`}`,
     `   Line: ${c.line}${c.materialSwing ? ` (net material ${c.materialSwing > 0 ? '+' : ''}${c.materialSwing} for you)` : ''}`,
     // Moves you cannot play only need their eval and line (for "why not" comparisons); details are for playable ones.
     c.playable && c.facts.length ? `   What it does: ${c.facts.join('; ')}` : null,
+    c.playable && c.after?.length ? `   After it: ${c.after.join(' ')}` : null,
     c.playable && c.notes.length ? `   Line notes: ${c.notes.join(' | ')}` : null,
     // Predictions are only made for the move you choose, which must be playable: other moves skip the reply list.
-    c.playable ? `   Their legal replies after it: ${c.replies.join(' ')}` : null,
+    c.playable ? `   Their legal replies after it: ${repliesText(c, base)}` : null,
   ].filter(Boolean).join('\n')).join('\n');
 }
 

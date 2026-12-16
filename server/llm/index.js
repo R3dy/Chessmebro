@@ -7,11 +7,10 @@ import * as claudeCli from './claudeCli.js';
 // OpenRouter speaks the OpenAI-compatible /chat/completions API
 const impl = { anthropic, openai, openrouter: openai, 'claude-cli': claudeCli };
 
-// With no fast model set, spoken lines (reactions, intro, Q&A, game-over) go to the same family's Sonnet when the
-// main model is the default Opus: they are 1-4 sentences from verified facts, and Sonnet 5.5 is half the price and
-// quicker to first word. Any other main model keeps the old rule (fast = main).
-export const DEFAULT_FAST = { 'claude-opus-5-5': 'claude-sonnet-5-5', 'anthropic/claude-opus-5.5': 'anthropic/claude-sonnet-5.5' };
-export function fastModelFor(s) { return s.fastModel || DEFAULT_FAST[s.model] || s.model; }
+// With no fast model set, spoken lines (reactions, intro, Q&A, game-over, resign) use the main model. A Sonnet
+// default was tried after PR #26 and reverted: its short reactions were blander and it stated more false board
+// relations (issue #25). OUTPLAYED_FAST_MODEL or the settings page still pick a different model.
+export function fastModelFor(s) { return s.fastModel || s.model; }
 
 function cfgFor(role) {
   const s = getSettings();
@@ -29,8 +28,45 @@ function extractJson(text) {
   const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
   try { return JSON.parse(t); } catch {}
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
-  if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
+  if (a >= 0 && b > a) {
+    try { return JSON.parse(t.slice(a, b + 1)); } catch (e) {
+      const fixed = closeBeforeTopKeys(t.slice(a));
+      if (fixed !== t.slice(a)) try { return JSON.parse(fixed); } catch {}
+      throw e;
+    }
+  }
   throw new Error('Model did not return JSON');
+}
+
+// The deliberation record sometimes leaves "predictions" unclosed and writes "commentary" inside it (2 of 60 turns
+// in the issue #25 runs); the plan then failed to parse. When one of these top-level-only keys appears nested,
+// close the open objects and arrays in front of it. Returns the text unchanged when nothing needed closing.
+const TOP_ONLY = /^"(commentary|lesson)"\s*:/;
+export function closeBeforeTopKeys(text) {
+  const stack = [];
+  let out = '', inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      out += ch;
+      if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      if (stack.length > 1 && TOP_ONLY.test(text.slice(i, i + 20)) && /,\s*$/.test(out)) {
+        out = out.replace(/,\s*$/, '');
+        while (stack.length > 1) out += stack.pop() === '{' ? '}' : ']';
+        out += ',';
+      }
+      inStr = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[') stack.push(ch);
+    else if (ch === '}' || ch === ']') stack.pop();
+    out += ch;
+  }
+  return out;
 }
 
 import fs from 'node:fs';

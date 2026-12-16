@@ -209,6 +209,8 @@ export function diffFeatures(fb, fa, mover) {
     }
     const pa = fa.pawns[c], pbs = fb.pawns[c];
     for (const k of ['isolated', 'backward']) for (const s of pa[k]) if (!pbs[k].includes(s)) out.push(`${C[c]} now has a ${k} pawn on ${s}.`);
+    for (const fl of pa.doubled) if (!pbs.doubled.includes(fl)) out.push(`${C[c]} now has doubled ${fl}-pawns.`);
+    for (const fl of pbs.doubled) if (!pa.doubled.includes(fl)) out.push(`${C[c]} no longer has doubled ${fl}-pawns.`);
     for (const s of pa.passed) if (!pbs.passed.some((x) => x.square === s.square)) out.push(`${C[c]} has a new passed pawn on ${s.square}.`);
   }
   const newOpen = fa.files.open.filter((x) => !fb.files.open.includes(x));
