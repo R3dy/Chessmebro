@@ -14,8 +14,10 @@ const fs = require('fs');
 let input = '';
 const started = Date.now();
 process.stdin.on('data', (d) => input += d).on('end', () => {
-  fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), ttl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL, waitedMs: Date.now() - started, input }) + '\\n');
-  const out = input.includes('JSON') ? '{"chosen_move":"e4","n":1}' : 'Nice move.';
+  const msg = JSON.parse(input).message;
+  const text = msg.content.map((b) => b.text).join('');
+  fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), ttl: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL, waitedMs: Date.now() - started, input, msg }) + '\\n');
+  const out = text.includes('JSON') ? '{"chosen_move":"e4","n":1}' : 'Nice move.';
   for (const ch of [out.slice(0, 5), out.slice(5)]) console.log(JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: ch } } }));
   console.log(JSON.stringify({ type: 'result', is_error: false, result: out, num_turns: 1, usage: { input_tokens: 3, output_tokens: 9 }, total_cost_usd: 0.001, modelUsage: { 'claude-opus-5-5': { outputTokens: 9 } } }));
 });
@@ -69,4 +71,17 @@ test('schemaErrors catches missing fields, wrong types and bad enums', () => {
   assert.ok(schemaErrors(schema, { chosen_move: 'e4' }).some((e) => /n missing/.test(e)));
   assert.ok(schemaErrors(schema, { chosen_move: 4, n: 1 }).length);
   assert.ok(schemaErrors({ type: 'string', enum: ['a'] }, 'b').length);
+});
+
+test('the prompt goes in as a stream-json user message; a game log gets a breakpoint on its last block', async () => {
+  await cli.complete(cfg, { system: 'SYS3', prompt: 'plain', effort: 'low' });
+  let c = calls().at(-1);
+  assert.ok(c.args.join(' ').includes('--input-format stream-json'));
+  assert.deepEqual(c.msg, { role: 'user', content: [{ type: 'text', text: 'plain' }] });
+  const log = ['## THIS GAME\n', '1.e4 (them)\n'];
+  await cli.complete(cfg, { system: 'SYS3', prompt: `${log.join('')}## NOW\nreact`, cachePrefix: log, effort: 'low' });
+  c = calls().at(-1);
+  assert.deepEqual(c.msg.content.map((b) => !!b.cache_control), [false, true, false]);
+  assert.deepEqual(c.msg.content[1].cache_control, { type: 'ephemeral' }, 'same 5-minute TTL as the CLI\'s own breakpoints');
+  assert.equal(c.ttl, '5m');
 });

@@ -33,6 +33,31 @@ export function recentLines(rec, n = 6) {
   return ls.length ? ls.map((t) => `- "${t.text}"`).join('\n') : '(nothing yet)';
 }
 
+// The stable, append-only part of the reaction and deliberation prompts (issue #25 cost): the game's constants, then
+// one block per ply, oldest first, with what Voss said at that ply. A ply's block does not change once the ply is
+// over, so each call's blocks are a prefix of the next call's. Providers that support it put a cache breakpoint after
+// the last block; the next call reads everything up to there from the cache and writes only the new plies.
+// `uptoPly`: the last ply whose move and spoken lines are final (the move being reacted to goes in the per-move part).
+export function gameLogBlocks(rec, uptoPly) {
+  const said = new Map();
+  for (const t of rec.transcript) {
+    if (t.speaker !== 'ai' || !t.text || !(t.ply <= uptoPly)) continue;
+    if (!said.has(t.ply)) said.set(t.ply, []);
+    said.get(t.ply).push(t.text);
+  }
+  const quote = (ply) => said.get(ply).map((x) => `"${x}"`).join(' ');
+  const head = ['## THIS GAME', `You play ${C[rec.aiColor]}; your opponent plays ${C[rec.humanColor]}.`,
+    rec.customStart ? `The game started from a custom position: ${rec.startFen}` : null,
+    '## GAME LOG (every move before the current one, oldest first, with what you said; never repeat a line, joke shape or opener from it)'];
+  const blocks = [head.filter(Boolean).join('\n') + '\n'];
+  if (said.has(0)) blocks.push(`Before the first move you said: ${quote(0)}\n`);
+  for (const m of rec.moves) {
+    if (m.ply > uptoPly) break;
+    blocks.push(`${m.label} (${m.by === 'ai' ? 'you' : 'them'})${said.has(m.ply) ? ` — you said: ${quote(m.ply)}` : ''}\n`);
+  }
+  return blocks;
+}
+
 export function predictionText(intent, match) {
   if (!intent) return 'No prediction recorded (this is your first decision or the game was loaded).';
   const p = intent.predictions;

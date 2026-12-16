@@ -8,6 +8,9 @@
 //   cache-writes the whole first turn and adds a round trip (and its schema retries could take 20 s).
 // - Cache writes use the 5-minute TTL (CLAUDE_CODE_PROMPT_CACHE_TTL), not the CLI's default 1 hour: every
 //   prompt here is new per turn, so a 1-hour write (2x input price) is never read back.
+// - The prompt goes in as a stream-json user message. With a game log (cachePrefix), the log is content blocks with
+//   a cache breakpoint on the last one (5-minute TTL, like the CLI's own breakpoints here), so each call reads the
+//   log from the cache and writes only the new plies and the per-move part.
 // - prepare() starts the process before the prompt is ready (during the engine search); the CLI's start-up
 //   (0.5-3 s) then overlaps the search, and the request goes out the moment the prompt is written.
 import { spawn } from 'node:child_process';
@@ -15,6 +18,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { userBlocks } from './blocks.js';
 
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'outplayed-cli-'));
 
@@ -38,7 +42,7 @@ function argsFor(cfg, req) {
   const system = req.schema ? jsonSystem(req.system, req.schema) : req.system;
   const args = ['-p', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
     '--system-prompt-file', systemFile(system), '--tools', '', '--strict-mcp-config', '--setting-sources', '',
-    '--no-session-persistence', '--disable-slash-commands', '--model', cfg.model];
+    '--no-session-persistence', '--disable-slash-commands', '--input-format', 'stream-json', '--model', cfg.model];
   if (req.effort && req.effort !== 'auto') args.push('--effort', req.effort);
   return args;
 }
@@ -120,8 +124,14 @@ export async function complete(cfg, req, { onText, signal, prepared } = {}) {
           cacheWrite1h: u.cache_creation?.ephemeral_1h_input_tokens, timeToRequestMs: result.time_to_request_ms, costUsd: result.total_cost_usd, prewarmed: st === prepared?.st },
       });
     });
-    st.p.stdin.end(req.prompt);
+    st.p.stdin.end(userMessage(req.prompt, req.cachePrefix));
   });
+}
+
+// One stream-json user message: the game log as cached blocks when there is one, otherwise the prompt as one block.
+export function userMessage(prompt, cachePrefix) {
+  const content = userBlocks(prompt, cachePrefix) || [{ type: 'text', text: prompt }];
+  return JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
 }
 
 // modelUsage lists every model the CLI used, including its own small internal calls (often listed first),

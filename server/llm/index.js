@@ -3,6 +3,7 @@ import { getSettings, resolvedEndpoint, resolvedKey, isConfigured } from '../set
 import * as anthropic from './anthropic.js';
 import * as openai from './openai.js';
 import * as claudeCli from './claudeCli.js';
+export { userBlocks } from './blocks.js';
 
 // OpenRouter speaks the OpenAI-compatible /chat/completions API
 const impl = { anthropic, openai, openrouter: openai, 'claude-cli': claudeCli };
@@ -138,10 +139,10 @@ export function schemaErrors(schema, v, at = '$') {
 }
 
 // onPartial(accumulatedJsonText) lets callers act on fields as soon as they stream in.
-export async function llmJson(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onPartial, prepared } = {}) {
+export async function llmJson(role, { system, prompt, cachePrefix, schema, maxTokens, effort, kind }, { signal, onPartial, prepared } = {}) {
   let acc = '';
   const onText = onPartial ? (d) => { acc += d; try { onPartial(acc); } catch (e) { console.error('[onPartial]', e); } } : undefined;
-  const r = await call(role, { system, prompt, schema, maxTokens, effort, kind }, { signal, onText, prepared });
+  const r = await call(role, { system, prompt, cachePrefix, schema, maxTokens, effort, kind }, { signal, onText, prepared });
   try {
     const data = extractJson(r.text);
     const errs = schemaErrors(schema, data);
@@ -154,8 +155,8 @@ export async function llmJson(role, { system, prompt, schema, maxTokens, effort,
   }
 }
 
-export async function llmStream(role, { system, prompt, maxTokens, effort, kind }, { signal, onText, prepared } = {}) {
-  return call(role, { system, prompt, maxTokens, effort, kind }, { signal, onText, prepared });
+export async function llmStream(role, { system, prompt, cachePrefix, maxTokens, effort, kind }, { signal, onText, prepared } = {}) {
+  return call(role, { system, prompt, cachePrefix, maxTokens, effort, kind }, { signal, onText, prepared });
 }
 
 export async function testConnection() {

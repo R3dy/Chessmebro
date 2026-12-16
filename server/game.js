@@ -118,7 +118,7 @@ export class Game {
 
   // ---------------- speech ----------------
   // Streams a spoken line sentence by sentence; each sentence is fact-checked before it is emitted.
-  async speak({ kind, system, prompt, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null }) {
+  async speak({ kind, system, prompt, cachePrefix, ply, emit, verifyCtx, role = 'fast', t0 = Date.now(), prepared = null }) {
     const id = `t_${uid()}`;
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
@@ -138,7 +138,7 @@ export class Game {
     };
     let meta = null, error = null;
     try {
-      const r = await deps.llmStream(role, { system, prompt, maxTokens: 1200, kind }, {
+      const r = await deps.llmStream(role, { system, prompt, cachePrefix, maxTokens: 1200, kind }, {
         signal: this.abort.signal, prepared,
         onText: (d) => { buffer += d; if (/[.!?…]["')\]]?\s/.test(buffer)) flush(false); },
       });
@@ -255,7 +255,7 @@ export class Game {
 
       // 2) immediate spoken reaction (runs while the deliberation is prepared)
       const reactionP = a.significance.level === 'silent' ? Promise.resolve(null)
-        : this.speak({ kind: 'reaction', system: SYSTEM.react, prompt: this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
+        : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             past: pastRefs(P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
@@ -400,11 +400,13 @@ export class Game {
     return safetyCheck({ fen: this.fen, from, to, promotion, baseCp, threat });
   }
 
+  // Returns { prompt, cachePrefix }: the game log (stable, cacheable) first, then this move's part.
   reactionPrompt(a) {
     const r = this.rec;
-    return [
-      '## SITUATION',
-      `You are ${P.C[r.aiColor]}. Your opponent (${P.C[r.humanColor]}) just played ${a.label}. Moves so far: ${P.movesText(r)}`,
+    const log = P.gameLogBlocks(r, a.ply - 1);
+    const turn = [
+      '## NOW',
+      `Your opponent just played ${a.label}.`,
       P.trashLine(r.trash),
       `Significance of this moment: ${a.significance.level} (${a.significance.why.join(', ') || 'routine'}). Length: ${P.lengthGuide(a.significance.level)}.`,
       '## VERIFIED FACTS ABOUT THEIR MOVE',
@@ -415,9 +417,8 @@ export class Game {
       P.predictionText([...r.decisions].reverse().find((d) => d.ply === a.ply - 1)?.intent, a.prediction),
       '## RECORDED TENDENCIES (previous games / earlier this game)',
       P.tendencyText(a.tendency),
-      '## WHAT YOU SAID RECENTLY (do not repeat yourself)',
-      P.recentLines(r),
     ].join('\n');
+    return { prompt: log.join('') + turn, cachePrefix: log };
   }
 
   // ---------------- AI move ----------------
@@ -479,11 +480,11 @@ ${prior}`;
     const profile = buildProfile();
     const lastIntent = prevAi?.intent || null;
     const sig = humanAnalysis?.significance || { level: r.moves.length === 0 ? 'brief' : 'normal', why: ['your move'] };
-    const prompt = [
-      '## GAME',
-      `You play ${P.C[r.aiColor]}; your opponent plays ${P.C[r.humanColor]}. You are to move (move ${new Chess(fen).moveNumber()}). Phase: ${feats.phase}.`,
-      r.customStart ? `The game started from a custom position: ${r.startFen}` : null,
-      `Moves so far: ${P.movesText(r)}`,
+    // The game log is the stable, cacheable part; their last move (if any) and everything about this turn follow it.
+    const log = P.gameLogBlocks(r, humanAnalysis ? r.moves.length - 1 : r.moves.length);
+    const prompt = log.join('') + [
+      '## NOW',
+      `You are to move (move ${new Chess(fen).moveNumber()}). Phase: ${feats.phase}.`,
       P.trashLine(r.trash),
       `Commentary significance for this move: ${sig.level} (${(sig.why || []).join(', ') || 'routine'}). Length: ${P.lengthGuide(sig.level)}. Even when the reaction was silent you may say something short if your own move is notable.`,
       humanAnalysis && sig.level !== 'silent'
@@ -503,8 +504,6 @@ ${prior}`;
       P.candidatesText(seen),
       decided ? `Only one candidate is playable this turn, so your move is ${decided.san}: it is already on the board. chosen_move must be ${decided.san}.` : null,
       humanAnalysis ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
-      '## WHAT YOU SAID RECENTLY (do not repeat)',
-      P.recentLines(r),
       'Return the JSON decision record. Objective ids: reuse existing ids exactly; use "new" for a new objective.',
     ].filter(Boolean).join('\n');
 
@@ -630,7 +629,7 @@ ${prior}`;
     };
     if (decided) { early = decided; playMove(decided, 'engine'); }
     try {
-      out = await deps.llmJson('deep', { system: this.deliberationSystem(), prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
+      out = await deps.llmJson('deep', { system: this.deliberationSystem(), prompt, cachePrefix: log, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
     } catch (e) { err = e.message; out = e.meta ? { data: null, meta: e.meta } : null; }
     if (this.abort.signal.aborted) return null;
     lat.deliberationMs = Date.now() - tl;

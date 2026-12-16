@@ -1,4 +1,6 @@
 // OpenAI-compatible /chat/completions provider (for any gateway or self-hosted endpoint).
+import { userBlocks } from './blocks.js';
+
 let jsonSchemaUnsupported = new Set();
 
 async function* sseLines(res) {
@@ -22,6 +24,12 @@ export function systemContent(cfg, system) {
   return system;
 }
 
+// The same for the user message: the game log is cached up to its last block (see userBlocks).
+export function userContent(cfg, prompt, cachePrefix) {
+  if (cfg.provider === 'openrouter' && /^anthropic\//.test(cfg.model || '')) return userBlocks(prompt, cachePrefix) || prompt;
+  return prompt;
+}
+
 export async function complete(cfg, req, { onText, signal } = {}) {
   const t0 = Date.now();
   let ttft = null;
@@ -32,7 +40,7 @@ export async function complete(cfg, req, { onText, signal } = {}) {
     : req.prompt;
   const body = {
     model: cfg.model,
-    messages: [{ role: 'system', content: systemContent(cfg, req.system) }, { role: 'user', content: user }],
+    messages: [{ role: 'system', content: systemContent(cfg, req.system) }, { role: 'user', content: user === req.prompt ? userContent(cfg, user, req.cachePrefix) : user }],
     max_tokens: req.maxTokens || 4000,
     stream: true,
   };
