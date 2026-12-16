@@ -71,7 +71,10 @@ export function tagHumanMove(ctx) {
   const cpLoss = cls.cpLoss;
   const isForcing = move.captured || move.tags.includes('check');
   const negative = [];
-  if (ctx.allowsForcedMate) { addTag(negative, 'allowed_mate', `${label} allowed a forced mate (${aiReply?.text || ''})`); }
+  if (ctx.allowsForcedMate && !ctx.mateAlreadyForced) {
+    const line = aiReply?.line || (aiReply?.sans || []).join(' ');
+    addTag(negative, 'allowed_mate', `${label} allowed a forced mate${line ? ` (${line})` : ''}`);
+  }
   // material left en prise and taken advantage of by the engine's best reply
   const replyMotifs = (aiReply?.motifs || []).filter((t) => ['fork', 'pin', 'skewer', 'discovered_attack'].includes(t));
   if (cpLoss >= 150 && aiReply?.capturedValue >= 3 && aiReply.capturedWasHanging) {

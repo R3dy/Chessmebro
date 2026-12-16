@@ -440,8 +440,9 @@ function addHiddenReceipt(id, kind, ply, verification) {
   renderWithheld();
 }
 
-// His move commentary is only saved in the transcript when at least one sentence survived. When all of it was
-// withheld, the decision record still notes it ("withheld N commentary sentence(s) ...: Nf3,Bb5; Qh5").
+// A line whose every sentence was withheld is saved in the transcript with empty text (see Game.speak). Games saved
+// before that only note withheld move commentary in the decision record ("withheld N commentary sentence(s) ...:
+// Nf3,Bb5; Qh5"); that note is used when the transcript has no move line for the ply.
 function syncDecisionWithheld(d) {
   const issue = (d.issues || []).find((x) => /^withheld \d+ commentary sentence/.test(x));
   if (!issue) return;
@@ -520,6 +521,8 @@ function loadState(st) {
   if (!S.transcript.length) tr.innerHTML = '<div class="empty">Voss is getting ready…</div>';
   for (const t of S.transcript) {
     if (t.speaker === 'system' && t.kind === 'lesson') { S.lessonShown.add(t.ply); addBubble({ speaker: 'system', kind: 'lesson', text: t.text, category: t.category }); }
+    // a line whose every sentence was withheld: no bubble, but its withheld claims still count
+    else if (t.speaker === 'ai' && !t.text) { if (t.verification?.removed?.length) addHiddenReceipt(t.id, t.kind, t.ply, t.verification); }
     else addBubble({ id: t.id, speaker: t.speaker, kind: t.kind, ply: t.ply, text: t.text, verification: t.verification });
   }
   for (const d of S.decisions) syncDecisionWithheld(d);

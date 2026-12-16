@@ -19,7 +19,7 @@ v1 ships when every line is green, measured by a repeatable run, not a one-off:
 1. **Gated public URL.** chessmebro.vercel.app is live; v1 needs an access code or per-player OpenRouter sign-in so strangers can't drain our key.
 2. **Real providers proven.** At least one direct API provider (Anthropic or OpenRouter) has played 5 full games live. Today only the CLI provider has.
 3. **Fast enough to feel live.** On the deployed site: the read visible ≤ 1 s after Voss's move; Voss's move ≤ 4 s after yours (p50), ≤ 8 s (p90). Today: 6.1–8.0 s to his move, locally, via CLI.
-4. **Engine-honest.** 0 shown sentences that fail an engine check across the regression games; withheld-sentence rate tracked per run.
+4. **Engine-honest.** The known-false regression set in npm test shows 0 false and 0 true withheld, and live regression runs show at most 1 false shown sentence per 100, measured over at least 300 shown sentences.
 5. **Phone-first game screen.** The four-colour read (threat / fear / plan / you) always visible and tappable at 390 px, no hover-only UI, no console errors.
 6. **Player-facing receipts.** Any shown sentence can be opened to see the engine check behind it (gap 2.7, size S).
 7. **Cost known.** Tokens and dollars per game measured per provider/strength, so free limits can be set later.
