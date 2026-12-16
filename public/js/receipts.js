@@ -5,14 +5,14 @@
 // checked unless a server check says so.
 import { Chess } from '/vendor/chess.js/chess.js';
 import { esc } from './views.js';
-import { norm, claimKind, assignChecks, tally, uncheckedClaims } from './receipt-checks.js';
+import { norm, claimKind, assignChecks, tally, notChecked, serverUnchecked } from './receipt-checks.js';
 
 export { splitSentences, tally } from './receipt-checks.js';
 
 const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAMES = { p: 'pawns', n: 'knights', b: 'bishops', r: 'rooks', q: 'queens' };
 
-const KIND_LABEL = { move: 'Move', material: 'Material', relation: 'Attack / defence / check' };
+const KIND_LABEL = { move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation' };
 
 // ---------------- positions and lines behind a line of speech ----------------
 // fen after each ply (index 0 = start position), replayed from the moves the browser has.
@@ -71,7 +71,7 @@ function material(fen) {
 const squares = (t) => [...new Set(String(t).match(/[a-h][1-8]/g) || [])];
 
 // Where the evidence for one check can be found again in the browser's records.
-function evidence(c, ctx, S) {
+function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
   const san = norm(String(c.token).replace(/^\d+\.(\.\.)?/, ''));
   if (!c.ok) {
@@ -100,6 +100,12 @@ function evidence(c, ctx, S) {
     const p = ctx.positions.at(-1);
     return p ? `Matches the material on the board in ${p.name}: ${esc(material(p.fen).text)}.` : 'Matches the material on the board.';
   }
+  if (c.via === 'engine verdict') return bestEvidence(c, S, R);
+  if (c.via === 'engine evaluation') {
+    return 'Matches the engine\'s evaluation of the position. The rule: “winning” needs at least +1.5 for that side, “better” +0.4, “losing” −1.5, “lost” −3, and “equal” or “level” within ±0.8.';
+  }
+  if (c.via === 'game record') return 'Matches the record of this game.';
+  if (['defenders on the board', 'pin on the board', 'pawns on the board'].includes(c.via)) return `Holds on the board in ${ctx.positions.map((p) => p.name).join(' or ')}.`;
   if (c.via === 'attacks on the board') {
     const sq = squares(c.token);
     const f = ctx.facts.filter((x) => sq.some((s) => x.includes(s))).slice(0, 3);
@@ -108,9 +114,26 @@ function evidence(c, ctx, S) {
   return 'Passed the check.';
 }
 
+// A best / only / top-move claim was checked by the server against the engine's ranking (server/verify-engine.js).
+// Show the engine's choice for the move the claim is about, when this browser has it.
+function bestEvidence(c, S, R) {
+  const san = norm(String(c.token).split(':')[0]);
+  const rule = 'Moves the engine rates within 0.1 pawns of its top choice also count as best; “only move” also needs a clear gap to the next move.';
+  const h = R.kind === 'reaction' ? S.humanMoves?.[R.ply] : null;
+  if (h && norm(h.san) === san) {
+    return `The engine's verdict on <b>${esc(h.label)}</b>: ${h.isBest ? 'its top choice.' : `its top choice was <b>${esc(h.bestSan)}</b>.`} ${rule}`;
+  }
+  const d = S.decisions?.find((x) => x.ply === R.ply) || S.decisions?.find((x) => x.candidates?.some((k) => norm(k.san) === san));
+  const cand = d?.candidates?.find((k) => norm(k.san) === san);
+  if (d && cand) return `The engine's ranking for <b>${esc(d.label)}</b>: ${norm(d.engineBest) === san ? `${esc(cand.san)} was its top choice.` : `its top choice was <b>${esc(d.engineBest)}</b>.`} ${rule}`;
+  return `Checked against the engine's ranking of the moves in that position. ${rule}`;
+}
+
 const VIA_LABEL = {
   legal: 'legal move', line: 'engine line', history: 'played this game', 'earlier game record': 'earlier games',
   'piece stands there': 'piece is there', 'material on the board': 'board material', 'attacks on the board': 'board attacks',
+  'engine verdict': 'engine ranking', 'engine evaluation': 'engine evaluation', 'game record': 'game record',
+  'defenders on the board': 'board defenders', 'pin on the board': 'board pin', 'pawns on the board': 'board pawns',
 };
 
 // ---------------- rendering ----------------
@@ -124,7 +147,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
   }
   if (R.live) {
     return `${head}<div class="rc-verdict part">Being checked</div>
-      <p>Move names, material counts and attack, defence or check statements are checked before a sentence is shown. Everything else is his own words. The detailed receipt arrives when he finishes this line.</p>`;
+      <p>Move names, material counts, attack, defence or check statements, and best-move or winning / losing claims the checker can pin down are checked before a sentence is shown. Everything else is his own words. The detailed receipt arrives when he finishes this line.</p>`;
   }
   if (!R.verification) {
     return `${head}<div class="rc-verdict none">No check record</div><p>No verification record was saved for this line, so nothing in it can be shown as checked.</p>`;
@@ -134,13 +157,14 @@ export function receiptHtml(R, idx, S, boardSpec) {
   const checks = shown[idx] || [];
   const failed = checks.filter((c) => !c.ok);
   // what was NOT checked: clauses that sound like claims, and move-like words the checker did not test
-  const tested = new Set(checks.map((c) => norm(String(c.token).replace(/^\d+\.(\.\.)?/, ''))));
+  const tested = new Set(checks.map((c) => norm(String(c.token).split(':')[0].replace(/^\d+\.(\.\.)?/, ''))));
   const skipped = [...new Set((sentence.match(/(?<![\w.])(?:\d+\.(?:\.\.)?)?(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?)[+#]?(?![\w])/g) || [])
     .filter((t) => !tested.has(norm(t.replace(/^\d+\.(\.\.)?/, '')))))];
-  const unchecked = uncheckedClaims(sentence, checks);
+  // the server's own unchecked list merged with the clause detection, so the receipt never disagrees with the verifier
+  const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence));
   const what = (n, kind) => `${n} ${kind}${n > 1 ? 's' : ''}`;
   const counts = Object.entries(checks.reduce((m, c) => { const k = claimKind(c); m[k] = (m[k] || 0) + 1; return m; }, {}))
-    .map(([k, n]) => what(n, { move: 'move name', material: 'material count', relation: 'attack / defence statement' }[k])).join(', ');
+    .map(([k, n]) => what(n, { move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation' }[k])).join(', ');
   // The headline never calls a sentence verified or passed as a whole: it says what was checked and that the rest was not.
   let verdict;
   if (failed.length) verdict = `<div class="rc-verdict bad">✕ ${what(failed.length, 'claim')} failed the check</div>`;
@@ -150,7 +174,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
     <p>${unchecked.length ? 'Only the items under “Checked” were tested. The claims under “Not checked” are his own words: nobody verified them.' : 'Only the items under “Checked” were tested. The rest of the sentence is his own words and was not verified.'}</p>`;
   let board = '';
   const rows = checks.map((c) => {
-    const ev = evidence(c, ctx, S);
+    const ev = evidence(c, ctx, S, R);
     let text = typeof ev === 'string' ? ev : ev.text;
     if (c.ok && claimKind(c) === 'move') text += ' <span class="note">This only shows the move exists; what he says about it is not checked.</span>';
     if (!board && typeof ev === 'object' && ev.board) board = boardSpec(ev.board);
@@ -160,14 +184,14 @@ export function receiptHtml(R, idx, S, boardSpec) {
   }).join('');
   const usesBoard = checks.some((c) => !c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via));
   const positions = usesBoard ? `<p class="note">Positions it was checked against: ${ctx.positions.map((p) => esc(p.name)).join('; ')}.</p>` : '';
-  const notChecked = unchecked.length || skipped.length ? `<h4 class="rc-h nc">Not checked</h4><ul class="rc-unchecked">
-    ${unchecked.map((u) => `<li>“${esc(u)}”</li>`).join('')}
+  const notCheckedList = unchecked.length || skipped.length ? `<h4 class="rc-h nc">Not checked</h4><ul class="rc-unchecked">
+    ${unchecked.map((u) => `<li>“${esc(u.text)}”${u.kinds.length || u.whys.length ? ` <span class="note">${esc([...u.kinds, ...u.whys].join(' · '))}</span>` : ''}</li>`).join('')}
     ${skipped.length ? `<li>${skipped.map((t) => `<span class="mono">${esc(t)}</span>`).join(', ')} <span class="note">(named, but not tested as a move)</span></li>` : ''}</ul>` : '';
   const checkedList = rows ? `<h4 class="rc-h ck">Checked</h4><ul class="rc-claims">${rows}</ul>` : '';
   const removed = R.verification.removed || [];
   const wh = removed.length ? `<h4>Withheld from this line (${removed.length})</h4><ul class="tight">${removed.map((r) => `<li>“${esc(r.sentence)}” <span class="note">failed: ${esc((r.bad || []).join(', '))}</span></li>`).join('')}</ul>
     <p class="note">Withheld sentences were never shown or spoken.</p>` : '';
-  return `${head}${verdict}${checkedList}${positions}${notChecked}${board}${wh}`;
+  return `${head}${verdict}${checkedList}${positions}${notCheckedList}${board}${wh}`;
 }
 
 export function withheldHtml(receipts, S) {
@@ -177,6 +201,6 @@ export function withheldHtml(receipts, S) {
     items.push(`<li>“${esc(r.sentence)}” <span class="note">${esc(R.kindName)}${R.label ? ` · ${esc(R.label)}` : ''} · failed: ${esc((r.bad || []).join(', '))}</span></li>`);
   }
   return `<div class="rc-verdict ${t.withheldClaims ? 'bad' : 'part'}">${t.withheldClaims} claim${t.withheldClaims === 1 ? '' : 's'} withheld · ${t.checked} check${t.checked === 1 ? '' : 's'} passed</div>
-    <p>Before a sentence is shown or spoken, every move it names must be legal in a relevant position, appear in an engine line, have been played in this game, or appear in the record of your earlier games; every material, attack, defence or check claim must match the board. A sentence with a claim that fails is withheld: you never see or hear it. Anything else he says (best moves, plans, threats he describes) is not checked; each sentence's receipt lists what was and was not.</p>
+    <p>Before a sentence is shown or spoken, every move it names must be legal in a relevant position, appear in an engine line, have been played in this game, or appear in the record of your earlier games; every material, attack, defence or check claim must match the board; a best-move or winning / losing claim must match the engine when the checker can tell which move or side it is about. A sentence with a claim that fails is withheld: you never see or hear it. Anything else he says (plans, threats he describes, claims the checker cannot pin down) is not checked; each sentence's receipt lists what was and was not.</p>
     ${items.length ? `<h4>Withheld sentences</h4><ul class="tight">${items.join('')}</ul>` : '<p class="note">Nothing has been withheld this game.</p>'}`;
 }

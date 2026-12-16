@@ -47,7 +47,9 @@ for (const [name, vp, mobile] of [['390', { width: 390, height: 844 }, true], ['
     return { covered, zBox, zPiece, piecesAbove: zPiece >= zBox };
   });
   // the commentary panel as it reads with the line chips
-  await page.locator('#transcript .msg.ai:has(.ver)').nth(2).scrollIntoViewIfNeeded();
+  const withChips = page.locator('#transcript .msg.ai:has(.ver)');
+  const nChips = await withChips.count();
+  if (nChips) await withChips.nth(Math.min(2, nChips - 1)).scrollIntoViewIfNeeded();
   await page.locator('.talk-panel').screenshot({ path: `${SHOTS}/${tag}-${name}-transcript.png` });
   // tap targets
   res.targets = await page.evaluate((T) => Object.fromEntries(Object.entries(T).map(([k, sel]) => {
@@ -61,7 +63,18 @@ for (const [name, vp, mobile] of [['390', { width: 390, height: 844 }, true], ['
     const el = page.locator('#transcript .sent', { hasText: frag }).first();
     if (!await el.count()) { res.receipts[frag] = 'not found'; continue; }
     await el.scrollIntoViewIfNeeded();
-    const pt = await el.evaluate((n) => { const r = n.getClientRects()[0]; return { x: r.left + Math.min(r.width / 2, 30), y: (r.top + r.bottom) / 2 }; });
+    // tap the fragment's own words (not a move chip at the start of the sentence)
+    const pt = await el.evaluate((n, f) => {
+      const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+      for (let t; (t = w.nextNode());) {
+        const i = t.data.indexOf(f.split(' ').at(-1));
+        if (i < 0) continue;
+        const rg = document.createRange(); rg.setStart(t, i); rg.setEnd(t, i + 1);
+        const r = rg.getClientRects()[0];
+        if (r) return { x: r.left + r.width / 2, y: (r.top + r.bottom) / 2 };
+      }
+      const r = n.getClientRects()[0]; return { x: r.left + Math.min(r.width / 2, 30), y: (r.top + r.bottom) / 2 };
+    }, frag);
     if (mobile) await page.touchscreen.tap(pt.x, pt.y); else await page.mouse.click(pt.x, pt.y);
     await page.waitForSelector('#dlg-receipt[open]');
     await page.waitForTimeout(300);

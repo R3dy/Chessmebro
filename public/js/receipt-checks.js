@@ -22,13 +22,75 @@ export function splitSentences(text) {
 export function claimKind(c) {
   if (['legal', 'line', 'history', 'earlier game record', 'piece stands there'].includes(c.via)) return 'move';
   if (c.via === 'material on the board') return 'material';
-  if (c.via === 'attacks on the board') return 'relation';
+  if (['attacks on the board', 'defenders on the board', 'pin on the board', 'pawns on the board'].includes(c.via)) return 'relation';
+  if (c.via === 'game record') return 'record';
+  // engine checks (server/verify-engine.js): "Nd2: the best move" and "I'm winning"
+  if (c.via === 'engine verdict' || /^\S+: (?:not )?.*\b(?:best|strongest|only|top)\b/i.test(c.token || '')) return 'best';
+  if (c.via === 'engine evaluation') return 'evaluation';
   if (SAN_RE.test(String(c.token).trim())) return 'move';
   return MATERIAL_RE.test(c.token) && !/\b(?:attack|hit|guard|defend|protect|cover|check)/i.test(c.token) ? 'material' : 'relation';
 }
+const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// The words of a check as they appear in the sentence. Engine checks carry their own span and a token like
+// "Re1: not the best move" (the move, then the phrase); "your knight … with zero backup" names its two ends.
+const phraseOf = (c) => String(c.token || '').replace(/^[^\s:]+:\s*/, '').replace(/^not\s+/i, '').trim();
+export function locate(sentence, c) {
+  const s = String(sentence || ''), low = s.toLowerCase();
+  if (Array.isArray(c.span) && c.span[1] <= s.length) {
+    const ph = phraseOf(c).toLowerCase();
+    if (!ph || low.slice(c.span[0], c.span[1]).includes(ph)) return [c.span[0], c.span[1]];
+    return null;
+  }
+  const t = String(c.token || '').trim();
+  if (!t) return null;
+  if (t.includes('…')) {
+    const parts = t.toLowerCase().split(/\s*…\s*/).filter(Boolean);
+    const a = low.indexOf(parts[0]);
+    if (a < 0) return null;
+    const b = low.indexOf(parts.at(-1), a);
+    if (b >= 0) return [a, b + parts.at(-1).length];
+    // "Nf5 … My best reply": the server names the move first, whatever the word order in the sentence
+    const at = parts.map((p) => [low.indexOf(p), p.length]);
+    return at.some(([i]) => i < 0) ? null : [Math.min(...at.map(([i]) => i)), Math.max(...at.map(([i, n]) => i + n))];
+  }
+  const m = new RegExp(SAN_RE.test(t) ? `(^|[^A-Za-z0-9.])(${esc(t)})(?![A-Za-z0-9])` : `()(${esc(t)})`, 'i').exec(s);
+  if (m) return [m.index + m[1].length, m.index + m[1].length + m[2].length];
+  return SAN_RE.test(t) ? null : wordsInOrder(s, t) || bySquares(s, t);
+}
+
+// Last resort for tokens the server rewrote ("Bc3 is eyeing f6" checked as "the bishop on c3 is eyeing f6"): the
+// stretch of the sentence from the first to the last square the token names, when the sentence names them all.
+function bySquares(sentence, token) {
+  const sqs = [...new Set(String(token).match(/[a-h][1-8]/g) || [])];
+  if (!sqs.length) return null;
+  const at = sqs.map((q) => { const m = new RegExp(`[A-Za-z]*${q}`).exec(sentence); return m ? [m.index, m.index + m[0].length] : null; });
+  if (at.some((x) => !x)) return null;
+  return [Math.min(...at.map((x) => x[0])), Math.max(...at.map((x) => x[1]))];
+}
+
+// Some server tokens are put together from parts of the sentence ("c5 … lost its babysitter" without the "…", or
+// "Bishop 's" for "Bishop's"): find the token's words in order, close together.
+function wordsInOrder(sentence, token) {
+  const words = String(token).toLowerCase().replace(/[’]/g, "'").replace(/\s+'/g, "'").match(/[a-z0-9'+#=-]+/g) || [];
+  if (!words.length) return null;
+  const low = sentence.toLowerCase().replace(/[’]/g, "'");
+  for (let start = low.indexOf(words[0]); start >= 0; start = low.indexOf(words[0], start + 1)) {
+    let at = start + words[0].length, ok = true;
+    for (const w of words.slice(1)) {
+      const i = low.indexOf(w, at);
+      if (i < 0 || i - at > 40) { ok = false; break; }
+      at = i + w.length;
+    }
+    if (ok && at - start <= token.length * 2 + 40) return [start, at];
+  }
+  return null;
+}
+
 // How many times a claim's token occurs in a sentence (move tokens as whole words, phrases as substrings).
-const occurrences = (sentence, token) => {
-  const t = String(token || '').trim();
+const occurrences = (sentence, check) => {
+  if (Array.isArray(check.span) || String(check.token || '').includes('…')) return locate(sentence, check) ? 1 : 0;
+  const t = String(check.token || '').trim();
+  if (!SAN_RE.test(t) && !new RegExp(esc(t), 'i').test(sentence)) return locate(sentence, check) ? 1 : 0;
   if (!t) return 0;
   const re = SAN_RE.test(t) ? new RegExp(`(^|[^A-Za-z0-9.])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`, 'gi')
     : new RegExp(t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
@@ -43,20 +105,24 @@ export function assignChecks(sentences, verification) {
   const rem = verification?.removed || [];
   const removed = rem.map((r) => r.sentence);
   const shown = sentences.map(() => []), withheld = removed.map(() => []);
-  const room = (list, got, i, token) => occurrences(list[i], token) > got[i].filter((c) => c.token === token).length;
-  const find = (list, got, from, token, ok = () => true) => {
-    for (let i = from; i < list.length; i++) if (ok(i) && room(list, got, i, token)) return i;
-    for (let i = 0; i < Math.min(from, list.length); i++) if (ok(i) && room(list, got, i, token)) return i;
+  const room = (list, got, i, c) => occurrences(list[i], c) > got[i].filter((x) => x.token === c.token).length;
+  const find = (list, got, from, c, ok = () => true) => {
+    for (let i = from; i < list.length; i++) if (ok(i) && room(list, got, i, c)) return i;
+    for (let i = 0; i < Math.min(from, list.length); i++) if (ok(i) && room(list, got, i, c)) return i;
     return -1;
   };
   let cs = 0, cr = 0;
   for (const c of verification?.checks || []) {
     if (c.ok) {
-      const i = find(sentences, shown, cs, c.token);
+      const i = find(sentences, shown, cs, c);
       if (i >= 0) { shown[i].push(c); cs = i; continue; }
     }
-    const j = find(removed, withheld, cr, c.token, (k) => c.ok || (rem[k].bad || []).includes(c.token));
-    if (j >= 0) { withheld[j].push(c); cr = j; }
+    const j = find(removed, withheld, cr, c, (k) => c.ok || (rem[k].bad || []).includes(c.token));
+    if (j >= 0) { withheld[j].push(c); cr = j; continue; }
+    // not found anywhere (a token the server rewrote beyond recognition): checks are recorded in sentence order, so it
+    // belongs with the check before it. A failing check still only goes to a withheld sentence.
+    if (!c.ok) { const k = rem.findIndex((r) => (r.bad || []).includes(c.token)); if (k >= 0) withheld[k].push(c); else if (removed.length) withheld[Math.min(cr, removed.length - 1)].push(c); }
+    else if (sentences.length) shown[Math.min(cs, sentences.length - 1)].push(c);
   }
   return { shown, withheld };
 }
@@ -81,22 +147,62 @@ export function tally(receipts) {
 // unchecked, never as wrong.
 const CLAIM_RE = new RegExp(String.raw`\b(?:best|only (?:move|way|defen[cs]e)|win(?:s|ning)?|los(?:e|es|ing)|lost|blunder\w*|mistake\w*|hang(?:s|ing)?|undefended|unprotected|unguarded|loose|free|threat\w*|attack\w*|hit(?:s|ting)?|guard\w*|defend\w*|protect\w*|cover\w*|pin(?:s|ned)?|fork\w*|skewer\w*|trap\w*|mate|checkmate|check(?:s|ing)?|up|down|ahead|behind|advantage|equal|better|worse|strong(?:er|est)?|weak(?:er|ness|nesses)?|dominat\w*|control\w*|eye(?:s|ing)?|star(?:e|es|ing)|aim(?:s|ing)?|target\w*|forced?|tempo|exchange|sacrific\w*|open(?:s|ing)? (?:the )?(?:file|diagonal|line)|outpost|passed pawn|material|queen|rook|bishop|knight|pawn|piece|king|[a-h][1-8])\b`, 'i');
 
-// Clauses of the sentence that make a claim about the game and that no check covered.
-export function uncheckedClaims(sentence, checks = []) {
+// Clauses of the sentence that make a claim about the game and that no check covered, with where they sit in it.
+function claimClauses(sentence, checks = []) {
   let text = String(sentence || '');
-  // what a check covered is not "unchecked": blank out each checked token or phrase
+  // what a check covered is not "unchecked": blank out each checked token or phrase (positions are kept)
   for (const c of checks) {
-    const t = String(c.token || '').trim();
-    if (!t) continue;
-    const i = text.toLowerCase().indexOf(t.toLowerCase());
-    if (i >= 0) text = `${text.slice(0, i)}${' '.repeat(t.length)}${text.slice(i + t.length)}`;
+    const r = locate(text, c);
+    if (r) text = `${text.slice(0, r[0])}${' '.repeat(r[1] - r[0])}${text.slice(r[1])}`;
   }
-  const clauses = text.split(/[,;:—–]|\.\s|\s(?:and|but|so|while|because|which|then)\s/i);
   const out = [];
-  for (const raw of clauses) {
-    const cl = raw.replace(/\s+/g, ' ').replace(/^[\s"'“”‘’.!?]+|[\s"'“”‘’.!?]+$/g, '');
-    if (cl.split(' ').length < 2 || !CLAIM_RE.test(cl)) continue;
-    out.push(cl);
+  const SPLIT = /[,;:—–]|\.\s|\s(?:and|but|so|while|because|which|then)\s/gi;
+  let from = 0;
+  for (const m of [...text.matchAll(SPLIT), { index: text.length, 0: '' }]) {
+    const raw = text.slice(from, m.index);
+    const lead = raw.match(/^[\s"'“”‘’.!?]*/)[0].length;
+    const cl = raw.slice(lead).replace(/[\s"'“”‘’.!?]+$/, '');
+    if (cl.trim().split(/\s+/).length >= 2 && CLAIM_RE.test(cl)) out.push({ text: cl.replace(/\s+/g, ' '), start: from + lead, end: from + lead + cl.length });
+    from = m.index + m[0].length;
   }
   return out;
+}
+export const uncheckedClaims = (sentence, checks = []) => claimClauses(sentence, checks).map((c) => c.text);
+
+// The "Not checked" list for one sentence: the server's own list of claims it could not check (verification.unchecked,
+// from server/verify.js) merged with the clauses found above, without duplicates. Every claim the server lists
+// appears (inside the clause that holds it, or as the words it covers in the sentence, which then absorb the clauses
+// they overlap); nothing a check covered appears. Returns [{ text, kinds: [kind], whys: [why] }].
+export function notChecked(sentence, checks = [], serverClaims = []) {
+  const low = (t) => String(t || '').toLowerCase();
+  const inside = (clause, claim) => low(claim.text).split(/\s*…\s*/).filter(Boolean).every((p) => low(clause).includes(p));
+  const add = (it, c) => { if (c.kind && !it.kinds.includes(c.kind)) it.kinds.push(c.kind); if (c.why && !it.whys.includes(c.why)) it.whys.push(c.why); };
+  let items = claimClauses(sentence, checks).map((cl) => ({ ...cl, kinds: [], whys: [] }));
+  const rest = serverClaims.filter((c) => {
+    const it = items.find((x) => inside(x.text, c));
+    if (it) add(it, c);
+    return !it;
+  });
+  for (const c of rest) {
+    // the same words listed twice by the server (e.g. two kinds for one phrase) are one item
+    const same = items.find((x) => low(x.text) === low(c.text));
+    if (same) { add(same, c); continue; }
+    const r = locate(sentence, { token: c.text });
+    if (!r) { const it = { text: c.text, kinds: [], whys: [] }; add(it, c); items.push(it); continue; }
+    // the claim's words in the sentence, widened over every clause they touch, which it replaces
+    const hit = items.filter((x) => x.start != null && x.start < r[1] && x.end > r[0]);
+    const start = Math.min(r[0], ...hit.map((x) => x.start)), end = Math.max(r[1], ...hit.map((x) => x.end));
+    const it = { text: sentence.slice(start, end).replace(/\s+/g, ' ').trim(), start, end, kinds: [], whys: [] };
+    for (const x of hit) { x.kinds.forEach((k) => add(it, { kind: k })); x.whys.forEach((w) => add(it, { why: w })); }
+    add(it, c);
+    items = items.filter((x) => !hit.includes(x));
+    items.push(it);
+  }
+  return items.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity)).map(({ text, kinds, whys }) => ({ text, kinds, whys }));
+}
+
+// The server's unchecked claims for one shown sentence (verification.unchecked is [{ sentence, claims }]).
+export function serverUnchecked(verification, sentence) {
+  const e = (verification?.unchecked || []).find((u) => String(u.sentence).trim() === String(sentence).trim());
+  return e?.claims || [];
 }
