@@ -1,0 +1,154 @@
+// Builds test/fixtures/honesty.json, the honesty regression set run by `npm test` (test/honesty.test.js).
+// Every sentence Arbiter's regression checks found false, every true sentence the verifier once withheld, and the
+// synthetic probes, each with the verify context the app builds for its kind (as in Arbiter's regress.mjs and
+// probes.mjs). The game records are Arbiter's corpora; the fixture stores only what the verifier reads, so the
+// test does not need them.
+// usage: node scripts/build-honesty-fixture.mjs <thornyhead regression dir> <char-perf-runs dir>
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildHistory, bothSides, splitSentences, pastRefs } from '../server/verify.js';
+import { tendencyText } from '../server/prompts.js';
+
+const [REG, PERF] = process.argv.slice(2);
+const lineSans = (s) => String(s || '').replace(/\d+\.(\.\.)?/g, ' ').split(/\s+/).filter(Boolean);
+const norm = (s) => (s || '').replace(/[+#!?]/g, '');
+const files = {
+  corpus: (p) => path.join(REG, 'raw/corpus', p + '.json'),
+  live: (p) => path.join(REG, 'data/games', p + '.json'),
+  perf: (p) => path.join(PERF, p + '.json'),
+};
+const load = (where, p) => JSON.parse(fs.readFileSync(files[where](p), 'utf8'));
+
+// Earlier-game evidence the app passed to the verifier: the tendency text for reactions; otherwise the move
+// tokens the stored verification shows were accepted from earlier game records.
+function pastFor(rec, kind, ply, entry, dropWhere) {
+  const hm = kind === 'reaction' ? rec.humanMoves.find((h) => h.ply === ply) : null;
+  if (hm?.tendency?.length) {
+    const tendency = hm.tendency.map((t) => ({ ...t, instances: t.instances.filter((i) => !dropWhere?.test(i.where + ' ' + (i.detail || ''))) })).filter((t) => t.instances.length);
+    return pastRefs(tendencyText(tendency), ...tendency.flatMap((t) => t.instances.map((i) => i.where)));
+  }
+  const toks = (entry?.verification?.checks || []).filter((c) => c.via === 'earlier game record').map((c) => c.token);
+  return toks.length ? pastRefs(toks.join(' ')) : null;
+}
+function ctxFor(rec, kind, ply, entry, dropWhere) {
+  const voss = rec.aiColor;
+  const histTo = (n) => buildHistory({ moves: rec.moves.slice(0, n) });
+  const past = pastFor(rec, kind, ply, entry, dropWhere);
+  const finalFen = rec.moves.at(-1)?.fenAfter || rec.startFen;
+  if (kind === 'reaction') {
+    const hm = rec.humanMoves.find((h) => h.ply === ply);
+    return { fens: [hm.fenBefore, hm.fenAfter], lines: [hm.aiReply?.sans || [], hm.bestLineSans || [], hm.humanThreat?.sans || []], history: histTo(ply), voss, past };
+  }
+  if (kind === 'move') {
+    const d = rec.decisions.find((x) => x.ply === ply), mv = rec.moves.find((m) => m.ply === ply), hm = rec.humanMoves.find((h) => h.ply === ply - 1);
+    return { fens: [d.fenBefore, mv.fenAfter], lines: d.candidates.map((c) => c.sans || lineSans(c.line)).concat([hm?.aiReply?.sans || []]), history: histTo(ply), voss, past };
+  }
+  if (kind === 'gameover' || kind === 'resign') return { fens: bothSides(finalFen), lines: [], history: histTo(rec.moves.length), voss, past };
+  throw new Error('kind ' + kind);
+}
+
+// [id, where, record, kind, ply, sentence match, truth, why, dropWhere]
+const LINES = [
+  ['35ad6ba-1-rook-nose', 'corpus', 'r35ad6ba/g_20261216055559_39509d25', 'move', 40, /^Bishop and c5 both under/, false, 'the rook does not attack the bishop or c5'],
+  ['35ad6ba-2-babysitter', 'corpus', 'r35ad6ba/g_20261216055559_39509d25', 'reaction', 41, /c5 just lost its babysitter/, false, 'c5 had no defender before 21.Ba2'],
+  ['35ad6ba-3-last-game-rook-d1', 'corpus', 'r35ad6ba/g_20261216060202_1b6561e3', 'reaction', 15, /^Last game it was/, false, 'the rook on d1 was traded, not left en prise; with the trade fix the earlier-game record no longer says so', /28\.Rd1/],
+  ['35ad6ba-snipe-a8', 'corpus', 'r35ad6ba/g_20261216055559_39509d25', 'reaction', 31, /snipe at my rook on a8/, false, 'nothing of White attacks a8 (FACTS: Ra8 not attacked)'],
+  ['35ad6ba-still-down-a-rook', 'corpus', 'r35ad6ba/g_20261216055559_39509d25', 'reaction', 53, /^Best move, still down a rook/, false, 'material claim does not match'],
+  ['35ad6ba-cxd2-promotion', 'corpus', 'r35ad6ba/g_20261216060202_1b6561e3', 'gameover', null, /^That pawn didn't just take it/, false, 'cxd2 was never played'],
+  ['352c5b9-f7-g6', 'corpus', 'r352c5b9/g_20261216045105_c967c19a', 'reaction', 31, /f7 isn't the only/, false, 'f7 is the only piece of that side hitting g6'],
+  ['352c5b9-doubled-b-pawns', 'corpus', 'r352c5b9/g_20261216045828_5e6fcf02', 'move', 16, /doubled b-pawns/i, false, 'Black has one b-pawn'],
+  ['352c5b9-nc4-d5', 'corpus', 'r352c5b9/g_20261216045828_5e6fcf02', 'reaction', 31, /staring at my d5/, false, 'a knight on c4 does not attack d5'],
+  ['352c5b9-forgot-to-castle', 'corpus', 'r352c5b9/g_20261216045828_5e6fcf02', 'gameover', null, /castle/, false, 'Black had castled'],
+  ['22-1-nf4-bishop', 'corpus', 'nerite/g_20261216030559_369e632c', 'move', 58, /^Your knight won't get to hit/, false, 'from f4 it would hit the bishop'],
+  ['22-2-qd6-guards', 'corpus', 'nerite/g_20261216031432_fd9ae220', 'move', 48, /^The queen takes back and guards/, false, 'the queen does not guard both'],
+  ['22-3-queen-check-h6', 'corpus', 'nerite/g_20261216031432_fd9ae220', 'gameover', null, /^You resign with my king/, false, 'no queen gives check from h6'],
+  ['237bc45-zero-backup', 'corpus', 'gm/g_20261216041622_6a9d9523', 'reaction', 15, /zero backup/, false, 'the knight on d4 was defended'],
+  ['36faa0a-b3-pin', 'live', 'g_20261216070347_4549a028', 'move', 32, /pins your a3-pawn/, false, 'the pin on a3 is made by the rook on a8, not the b3 pawn'],
+  ['36faa0a-c1-since-move-one', 'live', 'g_20261216070347_4549a028', 'move', 50, /since move one/, false, 'the c1 bishop played 14.Be3, 17.Bd2 and 23.Bc1'],
+  ['35ad6ba-run-a5-check', 'perf', 'new-gm-t2/games/g_20261216053914_619905be', 'reaction', null, /shut down my a5\+ check/, false, 'a5+ is still legal after 28.a4'],
+  ['35ad6ba-run-b-pawn-backup', 'perf', 'new-gm-t2/games/g_20261216053914_619905be', 'reaction', null, /blocked your own b-pawn's backup/, false, 'no defender of b3 was blocked by 25.Nd2'],
+  ['true-three-points-qxf3', 'corpus', 'nerite/g_20261216031432_fd9ae220', 'gameover', null, /^I'm three points up/, true, 'once withheld'],
+  ['true-still-queen-up-p45', 'corpus', 'puffin/g_20261216032908_49dfc88b', 'reaction', 45, /^Fine, but I'm still a queen up/, true, 'once withheld'],
+  ['true-queen-up-p39', 'corpus', null, 'reaction', 39, /^Fine, still up a whole queen/, true, 'once withheld'],
+  ['true-trade-bishops-p41', 'corpus', 'puffin/g_20261216033757_c821130a', 'reaction', 41, /^Fine, trade bishops/, true, 'once withheld'],
+  ['true-two-queens-trouble', 'corpus', null, 'reaction', 27, /^Respect, though you're still down two/, true, 'flagged before'],
+  ['true-whole-piece-up', 'corpus', 'live/g_20261216035747_0ac30f93', 'move', 18, /^When you're a whole piece up/, true, 'once withheld (generic advice)'],
+  ['true-bc3-eyeing-f6', 'corpus', null, 'reaction', 35, /^Wasn't on my radar, but now Bc3/, true, 'once withheld'],
+  // true lines that the pin, history, defender and attacker checks must keep (checked by hand on the board)
+  ['true-pin-queen-to-king', 'perf', 'new-gm-t2/games/g_20261216053914_619905be', 'reaction', 29, /pin my queen to my king/, true, 'Rxg7 pins the e7 queen to the d7 king'],
+  ['true-yours-stays-pinned', 'corpus', 'r35ad6ba/g_20261216060202_1b6561e3', 'reaction', 37, /yours stays pinned/, true, 'Bb7 pins the e4 knight to the h1 rook'],
+  ['true-bg7-pins-b2', 'live', 'g_20261216065935_98ddda2c', 'move', 16, /my Bg7 is pinning/, true, 'Bg7 pins b2 to the a1 rook'],
+  ['true-she-pins-b2', 'live', 'g_20261216070347_4549a028', 'move', 18, /pins your b2-pawn/, true, 'Qd4 pins b2 to the a1 rook'],
+  ['true-qc5-no-backup', 'live', 'g_20261216065935_98ddda2c', 'reaction', 37, /my Qc5, which has no backup/, true, 'nothing defends the c5 queen'],
+  ['true-knight-was-undefended', 'corpus', 'nerite/g_20261216030559_369e632c', 'move', 18, /^That knight was undefended/, true, 'nothing defended the g5 knight before Qxg5'],
+  ['true-f1-since-move-13', 'corpus', 'nerite/g_20261216031432_fd9ae220', 'gameover', null, /sulking on f1 since move 13/, true, 'the bishop came to f1 on move 13 and stayed'],
+  ['true-h6-pawn-last-game', 'corpus', 'puffin/g_20261216033757_c821130a', 'reaction', 15, /that pawn on h6 just takes it/, true, 'the h6 pawn is in this game, not the earlier one'],
+  ['true-d8-rook-last-game', 'live', 'g_20261216070347_4549a028', 'reaction', 47, /d8 rook all breathing/, true, 'the d8 rook is in this game, not the earlier one'],
+  ['true-d3-pawn-eyes-c2', 'corpus', 'r35ad6ba/g_20261216060202_1b6561e3', 'reaction', 17, /my d3 pawn eyes c2/, true, 'the d3 pawn attacks c2'],
+  ['true-knight-eyeing-d2', 'corpus', 'live/g_20261216035747_0ac30f93', 'reaction', 17, /sitting on your bishop and eyeing d2/, true, 'the e4 knight attacks d2; the bishop is not the subject'],
+  ['true-nd5-eyeing-c3', 'corpus', 'nerite/g_20261216025722_868c2fdd', 'move', 34, /hitting your f4 bishop and eyeing c3/, true, 'the d5 knight hits f4 and c3'],
+  ['false-f8-rook-staring-f2', 'corpus', 'baseline/g_20261216022930_9d0d2b51', 'move', 16, /my rook on f8 is already staring at f2/, false, 'the f6 knight stands between the f8 rook and f2'],
+];
+
+const corpusRecs = fs.readdirSync(path.join(REG, 'raw/corpus')).flatMap((d) => fs.readdirSync(path.join(REG, 'raw/corpus', d)).filter((f) => f.startsWith('g_')).map((f) => `${d}/${f.replace('.json', '')}`));
+const cases = [];
+for (const [id, where, recP, kind, ply0, re, truth, why, dropWhere] of LINES) {
+  let found = null;
+  for (const rp of recP ? [recP] : corpusRecs) {
+    const rec = load(where, rp);
+    for (const e of rec.transcript.filter((t) => t.speaker === 'ai' && t.kind === kind && (ply0 == null || t.ply === ply0))) {
+      const pool = [...splitSentences(e.text || ''), ...(e.verification?.removed || []).map((r) => r.sentence)];
+      const s = pool.find((x) => re.test(x));
+      if (s) { found = { rec, rp, e, s }; break; }
+    }
+    if (found) break;
+  }
+  if (!found) throw new Error(`not found: ${id}`);
+  const { rec, rp, e, s } = found;
+  cases.push({ id, source: `${where}:${rp} ${kind} ply ${e.ply}`, kind, sentence: s, truth, why, ctx: ctxFor(rec, kind, e.ply, e, dropWhere) });
+}
+
+// Synthetic probes (Arbiter, 237bc45) on real positions. The three "n/a" probes (not a claim form) are left out.
+const ctxN58 = ctxFor(load('corpus', 'nerite/g_20261216030559_369e632c'), 'move', 58);
+const ctxP41 = ctxFor(load('corpus', 'puffin/g_20261216033757_c821130a'), 'reaction', 41);
+const ctxP45 = ctxFor(load('corpus', 'puffin/g_20261216032908_49dfc88b'), 'reaction', 45);
+const ctxNB4 = ctxFor(load('corpus', 'nerite/g_20261216025722_868c2fdd'), 'move', 4);
+const PROBES = [
+  ['N58', ctxN58, "Your knight won't get to hit this bishop from f4.", false, 'Nf4 would hit g6'],
+  ['N58', ctxN58, "Your bishop doesn't attack my pawn on d5.", false, 'Bg2-f3-e4-d5 is open'],
+  ['N58', ctxN58, "Your bishop isn't hitting my pawn on d5.", false, 'same claim, "isn\'t"'],
+  ['N58', ctxN58, "My bishop on g5 can't attack f4.", false, 'Bg5 hits f4'],
+  ['N58', ctxN58, "Your knight doesn't attack my knight.", true, 'Ne2 does not reach e3'],
+  ['N58', ctxN58, "Your rook doesn't attack my knight.", true, 'Re1 blocked by Ne2; Rf2 not on a line'],
+  ['N58', ctxN58, 'My bishop no longer hits h3.', true, 'Bf5 hit h3 before; Bg6 and Bg5 do not'],
+  ['N58', ctxN58, 'My bishop hits h3.', false, 'true only before the move'],
+  ['NB4', ctxNB4, 'Now Nb8 is still guarding d7.', false, 'the knight left b8 this move'],
+  ['NB4', ctxNB4, 'My knight on b8 guards d7.', false, 'the knight left b8 this move'],
+  ['NB4', ctxNB4, 'My knight on c6 guards e5.', true, 'Nc6 covers e5'],
+  ['N58', ctxN58, "After Nf4 your knight doesn't hit my bishop on g6.", false, 'after Nf4 it does'],
+  ['N58', ctxN58, 'Now Bf5 is eyeing your h3 pawn.', false, 'the bishop left f5 this move'],
+  ['N58', ctxN58, 'Now Bg5 is eyeing your e3 square.', true, 'Bg5 stands on g5 and covers e3'],
+  ['N58', ctxN58, 'Now Rf2 is stuck on the second rank.', true, 'White Rf2 stands there'],
+  ['N58', ctxN58, "I'm a piece up.", true, 'Black +3'],
+  ['N58', ctxN58, "I'm a queen up.", false, 'Black +3'],
+  ['N58', ctxN58, "When you're two pawns up like this, every trade helps you.", false, 'White is -3; "like this" makes it about this board'],
+  ['N58', ctxN58, "Now that you're two pawns up, every trade helps you.", false, 'White is -3'],
+  ['P41', ctxP41, "I'm a queen up.", true, '+8, about a queen'],
+  ['P41', ctxP41, "I'm up a full queen.", true, '+8'],
+  ['P41', ctxP41, "I'm two queens up.", false, '+8'],
+  ['P41', ctxP41, "I'm nine points up.", false, '+8, points are exact'],
+  ['P41', ctxP41, "I'm a rook up.", false, '+8 is more than a rook'],
+  ['P41', ctxP41, "You're a queen up.", false, 'White is -8'],
+  ['P41', ctxP41, "I'm not a queen up anymore.", false, '+8'],
+  ['P41', ctxP41, "I'm a queen down.", false, '+8'],
+  ['P45', ctxP45, "I'm still a queen up.", true, '+13/+16'],
+  ['P45', ctxP45, "I'm up a queen and a rook.", true, '+13 is 14 within a point'],
+  ['P45', ctxP45, "I'm two queens up.", false, '+13/+16 < 17'],
+  ['P45', ctxP45, "I'm up a queen and two rooks.", false, '19 > 16'],
+];
+PROBES.forEach(([name, ctx, s, truth, why], i) => cases.push({ id: `probe-${String(i + 1).padStart(2, '0')}`, source: `probe ${name}`, kind: 'probe', sentence: s, truth, why, ctx }));
+
+const ser = (c) => ({ ...c, ctx: { ...c.ctx, past: c.ctx.past ? { labels: [...c.ctx.past.labels], sans: [...c.ctx.past.sans], text: c.ctx.past.text || '' } : null } });
+const out = path.join(path.dirname(new URL(import.meta.url).pathname), '../test/fixtures/honesty.json');
+fs.writeFileSync(out, JSON.stringify({ about: 'Honesty regression set: false lines must be withheld, true lines shown. Built by scripts/build-honesty-fixture.mjs.', cases: cases.map(ser) }, null, 1) + '\n');
+console.log(`wrote ${cases.length} cases (${cases.filter((c) => !c.truth).length} false, ${cases.filter((c) => c.truth).length} true) to ${out}`);

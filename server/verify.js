@@ -4,6 +4,8 @@
 // attack, defence or check must hold on the board (see verifyRelations below).
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
+import { boardOf, attacksSquare } from './verify-board.js';
+import { verifyClaims } from './verify-claims.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
@@ -13,8 +15,10 @@ function standsOn(fen, token) {
   return !!p && p.type === token[0].toLowerCase();
 }
 
+// The game so far, one entry per move. `uci` lets history claims about a piece ("it has not moved since move one")
+// be checked against where pieces actually went.
 export function buildHistory(rec) {
-  return rec.moves.map((m) => ({ label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color }));
+  return rec.moves.map((m) => ({ label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null }));
 }
 
 // past: move references taken from recorded evidence of earlier games ({ labels, sans } sets).
@@ -52,6 +56,8 @@ export function verifyText(text, { fens = [], lines = [], history = [], past = n
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
+  const more = verifyClaims(text, { fens, lines, history, past, voss });
+  checked.push(...more.checked); bad.push(...more.bad);
   return { checked, bad, ok: bad.length === 0 };
 }
 
@@ -104,13 +110,15 @@ export function takeSentences(text, final = false) {
 }
 
 // Move references that appear in recorded evidence text (earlier games), usable by verifyText.
+// `text` keeps the evidence itself, so a claim about an earlier game ("last game it was the rook on d1") can be
+// checked against what was recorded, not only its move tokens.
 export function pastRefs(...texts) {
   const labels = new Set(), sans = new Set();
   for (const t of texts) for (const tok of extractSanTokens(String(t || ''))) {
     if (tok.numbered) labels.add(norm(tok.raw));
     sans.add(norm(tok.token));
   }
-  return { labels, sans };
+  return { labels, sans, text: texts.map((t) => String(t || '')).join('\n') };
 }
 
 // ---- Material claims -------------------------------------------------------------------------
@@ -142,9 +150,9 @@ const BE = `(?:i'm|im|i\\s+am|you're|youre|you\\s+are|we're|white's|black's|whit
 const UP = `(?:up|ahead|down|behind)`;
 const CLAIM_RES = [
   // "I'm up a piece", "still down a rook and change", "Up a queen, I trade."
-  { re: new RegExp(`(?:^|\\b${BE}\\s+)(?:(?:by|a\\s+full|fully)\\s+)?(${UP})\\s+(?:by\\s+)?(${AMT_RE})`, 'gi'), dir: 1, amt: 2 },
+  { re: new RegExp(`(?:^|\\b${BE}\\s+)(?:not\\s+|no\\s+longer\\s+)?(?:(?:by|a\\s+full|fully)\\s+)?(${UP})\\s+(?:by\\s+)?(${AMT_RE})`, 'gi'), dir: 1, amt: 2 },
   // "a piece and pawn up", "you're still a bishop down", "A queen down and ..."
-  { re: new RegExp(`(?:^|\\b${BE}\\s+)(${AMT_RE})\\s+(${UP})(?=\\s*$|\\s*[,;:.!?…—-]|\\s+(?:and|now|here|already|still|in\\s+material|on\\s+material)\\b)`, 'gi'), dir: 2, amt: 1 },
+  { re: new RegExp(`(?:^|\\b${BE}\\s+)(?:not\\s+|no\\s+longer\\s+)?(${AMT_RE})\\s+(${UP})(?=\\s*$|\\s*[,;:.!?…—-]|\\s+(?:and|now|here|already|still|anymore|any\\s+more|again|like\\s+this|in\\s+material|on\\s+material)\\b)`, 'gi'), dir: 2, amt: 1 },
   // "my extra queen", "an extra piece"
   { re: new RegExp(`\\b(extra|spare)\\s+(${NOUN_RE})`, 'gi'), dir: 1, amt: 2, extra: true },
 ];
@@ -199,7 +207,8 @@ export function materialClaims(sentence) {
   for (const clause of text.split(/\s*(?:[,;:()—–]|\s-\s|\bbut\b|\bwhile\b|\bwhereas\b|\bbecause\b|\bso\b)\s*/i)) {
     if (!clause) continue;
     // "when you're a piece up, trade": a generic "you", not a claim about this board
-    if (/^(?:when|whenever)\s+(?:you're|you\s+are|youre)\b/i.test(clause)) continue;
+    // ("when you're two pawns up like this" is about this board after all)
+    if (/^(?:when|whenever)\s+(?:you're|you\s+are|youre)\b/i.test(clause) && !/\b(?:like\s+this|right\s+now|here|in\s+this\s+position|at\s+the\s+moment)\b/i.test(clause)) continue;
     const subj = subjects(clause);
     const negated = /\b(?:not|no\s+longer|never|n't)\b|n't\b/i.test(clause);
     const future = /\b(?:if|would|will|'ll|after|once|when|unless|could|might|going\s+to)\b|'ll\b/i.test(clause);
@@ -283,10 +292,12 @@ const R_SQ = '[a-h][1-8]';
 const R_PIECE = '(pawn|knight|bishop|rook|queen|king)(?:s)?';
 const R_OWNER = "(my|our|your|white's|black's|white|black|the|this|that|his)";
 // helper words allowed between the piece and the verb; anything else (a comma, "was", "in") ends the parse
-const R_FILL = "(?:\\s+(?:is|are|now|still|already|also|just|alone|both|then|can|can't|cannot|could|couldn't|will|won't|would|wouldn't|'ll|get|gets|to|not|never|no|longer|takes|back|and|does|doesn't|do|don't|going|suddenly|simply|currently|there|here|really|actually|clearly|easily|even)){0,6}";
-const R_VERB = '(attack(?:s|ing)?|hit(?:s|ting)?|guard(?:s|ing)?|defend(?:s|ing)?|protect(?:s|ing)?|cover(?:s|ing)?|check(?:s|ing)?|gives?\\s+check|giving\\s+check)';
+const R_FILL = "(?:\\s+(?:is|are|isn't|aren't|now|still|already|also|just|alone|both|then|can|can't|cannot|could|couldn't|will|won't|would|wouldn't|'ll|get|gets|to|not|never|no|longer|takes|back|and|does|doesn't|do|don't|going|suddenly|simply|currently|there|here|really|actually|clearly|easily|even)){0,6}";
+// "eyeing", "staring at", "looking at", "aiming at", "sniping at", "targeting": attack claims in other words
+const R_VERB = '(attack(?:s|ing)?|hit(?:s|ting)?|guard(?:s|ing)?|defend(?:s|ing)?|protect(?:s|ing)?|cover(?:s|ing)?|check(?:s|ing)?|gives?\\s+check|giving\\s+check|eye(?:s|ing)?|stare(?:s)?\\s+(?:at|down)|staring\\s+(?:at|down)|look(?:s|ing)?\\s+at|aim(?:s|ing)?\\s+at|point(?:s|ing)?\\s+at|target(?:s|ing)?|snip(?:e|es|ing)\\s+at)';
 const RELATION_RE = new RegExp(`\\b(?:${R_OWNER}\\s+)?${R_PIECE}(?:'s)?(?:\\s+(?:on|from|at|in)\\s+(${R_SQ}))?(${R_FILL})\\s+${R_VERB}\\b`, 'gi');
-const TARGET_RE = new RegExp(`\\s*(?:both\\s+)?(?:(${R_SQ})\\b(?![-=])|(?:${R_OWNER}\\s+)?${R_PIECE}(?:\\s+on\\s+(${R_SQ}))?\\b)`, 'yi');
+// a square ("f7"), a piece ("my bishop on g6"), or both in the other order ("my d5 pawn", "your e3 square")
+const TARGET_RE = new RegExp(`\\s*(?:both\\s+)?(?:(?:${R_OWNER}\\s+)?(${R_SQ})(?:\\s+|-)(?:square|(pawn|knight|bishop|rook|queen))\\b|(${R_SQ})\\b(?![-=])|(?:${R_OWNER}\\s+)?${R_PIECE}(?:\\s+on\\s+(${R_SQ}))?\\b)`, 'yi');
 // ", and" starts a new clause, so it does not continue a list
 const TARGET_SEP_RE = /\s*,(?!\s*and\b)\s*|\s+and\s+|\s*&\s*/y;
 // a later list item must end the clause or be followed by a word that keeps the list going, so
@@ -306,13 +317,21 @@ function ownerColor(word, voss) {
 }
 
 // Parse the attack, defence and check claims in one sentence.
+const SAN_PIECE = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
 export function relationClaims(sentence, voss = null) {
-  const text = String(sentence).replace(/[’]/g, "'");
+  // "Now Nb8 is still guarding d7": a piece letter and square as the subject is "the knight on b8"
+  const text = String(sentence).replace(/[’]/g, "'")
+    .replace(/\b([KQRBN])([a-h][1-8])\b(?=\s+(?:is|are|isn't|now|still|already|also|just|keeps|will|won't|can|can't|doesn't|does|no)\b)/g, (m, p, sq) => `the ${SAN_PIECE[p]} on ${sq}`)
+    // "my d3 pawn eyes c2": the square before the piece name is where it stands
+    .replace(/\b(my|your|his|their|the|that|this)\s+([a-h][1-8])[-\s](pawn|knight|bishop|rook|queen|king)\b(?=\s+(?:is|are|isn't|now|still|already|also|just|eyes|eyeing|hits|hitting|attacks|attacking|guards|guarding|defends|defending|protects|covers|stares|looks|aims|points|targets|can|can't|will|won't|doesn't|does)\b)/gi, (m, o, sq, pc) => `${o} ${pc} on ${sq.toLowerCase()}`);
   if (/\?/.test(text)) return []; // questions assert nothing
   const claims = [];
   for (const m of text.matchAll(RELATION_RE)) {
     const [, owner, noun, onSq, fill, verbRaw] = m;
     const verb = verbRaw.toLowerCase();
+    // "hitting your f4 bishop and eyeing c3", "sitting on your bishop and eyeing d2": the noun is the object of an
+    // earlier verb, not the subject of the -ing one
+    if (/\band\b/i.test(fill) && /ing\b/.test(verb.split(/\s/)[0])) continue;
     const isCheck = /check/.test(verb);
     // bare "check" is a verb only after "to" ("is check", "in check" are not claims)
     if (verb === 'check' && !/\bto$/i.test(fill.trim())) continue;
@@ -331,11 +350,12 @@ export function relationClaims(sentence, voss = null) {
         TARGET_RE.lastIndex = pos;
         const t = TARGET_RE.exec(text);
         if (!t) break;
-        if (t[1]) targets.push({ squares: [t[1].toLowerCase()] });
+        if (t[2]) targets.push(t[3] ? { type: PIECE_TYPE[t[3].toLowerCase()], sq: t[2].toLowerCase(), color: ownerColor(t[1], voss) } : { squares: [t[2].toLowerCase()] });
+        else if (t[4]) targets.push({ squares: [t[4].toLowerCase()] });
         else {
-          const type = PIECE_TYPE[t[3].toLowerCase()];
+          const type = PIECE_TYPE[t[6].toLowerCase()];
           if (type === 'k') { bad = true; break; } // "defends the king" is usually not about one square
-          targets.push({ type, sq: t[4]?.toLowerCase() || null, color: ownerColor(t[2], voss) });
+          targets.push({ type, sq: t[7]?.toLowerCase() || null, color: ownerColor(t[5], voss) });
         }
         pos = TARGET_RE.lastIndex;
         TARGET_SEP_RE.lastIndex = pos;
@@ -362,7 +382,9 @@ export function relationClaims(sentence, voss = null) {
       type: PIECE_TYPE[noun.toLowerCase()],
       color: ownerColor(owner, voss),
       sq: (onSq || fromSq || '').toLowerCase() || null,
-      kind: isCheck ? 'check' : /attack|hit/.test(verb) ? 'attack' : 'defend',
+      // "my knight on b8" says a knight stands on b8; "from f4" only places it there for the claim
+      standsOn: !!onSq,
+      kind: isCheck ? 'check' : /guard|defend|protect|cover/.test(verb) ? 'defend' : 'attack',
       targets,
       negated: /\b(?:not|never|no\s+longer|cannot)\b|n't\b/i.test(fill),
       future: /\b(?:if|would|will|'ll|after|once|when|unless|could|might|going\s+to)\b|'ll\b|won't|wouldn't|couldn't/i.test(lead + fill),
@@ -371,43 +393,14 @@ export function relationClaims(sentence, voss = null) {
   return claims;
 }
 
-function boardOf(fen) {
-  const board = {};
-  const rows = String(fen).split(' ')[0].split('/');
-  rows.forEach((row, i) => {
-    let f = 0;
-    for (const ch of row) {
-      if (/\d/.test(ch)) { f += Number(ch); continue; }
-      board['abcdefgh'[f] + (8 - i)] = { type: ch.toLowerCase(), color: ch === ch.toLowerCase() ? 'b' : 'w' };
-      f++;
-    }
-  });
-  return board;
-}
-
-// Does a piece of `type` and `color` standing on `from` attack `to` (other pieces block as on the board)?
-function attacksSquare(board, { type, color, sq: from }, to) {
-  if (from === to) return false;
-  const fx = from.charCodeAt(0) - 97, fy = Number(from[1]) - 1, tx = to.charCodeAt(0) - 97, ty = Number(to[1]) - 1;
-  const dx = tx - fx, dy = ty - fy, ax = Math.abs(dx), ay = Math.abs(dy);
-  if (type === 'p') return ax === 1 && dy === (color === 'w' ? 1 : -1);
-  if (type === 'n') return (ax === 1 && ay === 2) || (ax === 2 && ay === 1);
-  if (type === 'k') return Math.max(ax, ay) === 1;
-  const straight = dx === 0 || dy === 0, diag = ax === ay;
-  if (!((type === 'r' && straight) || (type === 'b' && diag) || (type === 'q' && (straight || diag)))) return false;
-  const sx = Math.sign(dx), sy = Math.sign(dy);
-  for (let x = fx + sx, y = fy + sy; x !== tx || y !== ty; x += sx, y += sy) {
-    if (board[String.fromCharCode(97 + x) + (y + 1)]) return false;
-  }
-  return true;
-}
-
 // One result per reading (attacking piece) in this position: true when every target is attacked.
 function relationResults(c, board) {
   const colors = c.color ? [c.color] : ['w', 'b'];
   let subjects;
   if (c.sq) {
     const occ = board[c.sq];
+    // a present claim about "the knight on b8" needs a knight there (a future one may be about a piece that goes there)
+    if (c.standsOn && !c.future && !c.negated && (occ?.type !== c.type || (c.color && occ.color !== c.color))) return [];
     const cols = !c.color && occ?.type === c.type ? [occ.color] : colors;
     subjects = cols.map((color) => ({ type: c.type, color, sq: c.sq }));
   } else {
@@ -430,22 +423,29 @@ export function verifyRelations(text, { fens = [], lines = [], voss = null } = {
   const claims = relationClaims(text, voss);
   if (!claims.length) return { checked, bad };
   // positions after a move named in the sentence ("Qxd6 and the queen guards f5")
-  const moved = [];
+  const moved = [], movedInfo = [];
   for (const f of fens) for (const t of extractSanTokens(text)) {
-    try { const c = new Chess(f); c.move(t.token); moved.push(c.fen()); } catch {}
+    try { const c = new Chess(f); const mv = c.move(t.token); moved.push(c.fen()); movedInfo.push(mv); } catch {}
   }
-  const now = [...fens, ...moved].map(boardOf);
+  // A present-tense claim is about the position now: the last context position (after the move just played) and
+  // positions after a move the sentence names. The position before the move is not enough ("my knight on b8 guards
+  // d7" after the knight left b8 is false).
+  const current = [fens[fens.length - 1], ...moved].map(boardOf);
+  const all = [...fens.map(boardOf), ...moved.map(boardOf)];
   let later = null;
-  for (const c of claims) {
+  for (const c0 of claims) {
+    // "after Nf4 your knight ...": the knight is the one that moved there
+    const mv = !c0.sq && movedInfo.find((m) => m.piece === c0.type && (!c0.color || m.color === c0.color));
+    const c = mv ? { ...c0, sq: mv.to, color: c0.color || mv.color } : c0;
     let ok;
     if (c.negated) {
       // "your knight won't hit my bishop from f4" is about the position after the move: an earlier
       // position where it happens to be true does not make it true (the context also holds fenBefore).
       // A negated claim with no such piece is trivially true.
-      const results = relationResults(c, now[fens.length - 1]);
-      ok = !results.length || results.some((r) => !r);
+      const boards = moved.length ? moved.map(boardOf) : [current[0]];
+      ok = boards.some((b) => { const results = relationResults(c, b); return !results.length || results.some((r) => !r); });
     } else {
-      const boards = c.future ? (later ??= [...now, ...linePositions(fens, lines).map(boardOf)]) : now;
+      const boards = c.future ? (later ??= [...all, ...linePositions(fens, lines).map(boardOf)]) : current;
       // a positive claim with no such piece is false
       ok = boards.flatMap((b) => relationResults(c, b)).some(Boolean);
     }
