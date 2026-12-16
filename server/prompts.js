@@ -88,8 +88,9 @@ export function candidatesText(cands) {
   return cands.map((c, i) => [
     `${i + 1}. ${c.san} | eval ${c.mate != null ? (c.mate > 0 ? `mate in ${c.mate}` : `mated in ${-c.mate}`) : pawns(c.cp)} | ${c.playable ? 'PLAYABLE' : `not playable (${c.why})`}`,
     `   Line: ${c.line}${c.materialSwing ? ` (net material ${c.materialSwing > 0 ? '+' : ''}${c.materialSwing} for you)` : ''}`,
-    c.facts.length ? `   What it does: ${c.facts.join('; ')}` : null,
-    c.notes.length ? `   Line notes: ${c.notes.join(' | ')}` : null,
+    // Moves you cannot play only need their eval and line (for "why not" comparisons); details are for playable ones.
+    c.playable && c.facts.length ? `   What it does: ${c.facts.join('; ')}` : null,
+    c.playable && c.notes.length ? `   Line notes: ${c.notes.join(' | ')}` : null,
     // Predictions are only made for the move you choose, which must be playable: other moves skip the reply list.
     c.playable ? `   Their legal replies after it: ${c.replies.join(' ')}` : null,
   ].filter(Boolean).join('\n')).join('\n');

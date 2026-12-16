@@ -1,5 +1,5 @@
-// One character, fully developed. System prompts are static (cacheable); all game data
-// arrives in the user message.
+// One character, fully developed. System prompts are static (cacheable); game data arrives in the user message,
+// except the deliberation's opponent profile from earlier games, which is fixed per game (see Game.deliberationSystem).
 
 export const RIVAL = { name: 'Dante Voss', handle: 'VOSS', title: 'GM' };
 

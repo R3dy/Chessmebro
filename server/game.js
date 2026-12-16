@@ -228,7 +228,7 @@ export class Game {
       const over = this.chess.isGameOver();
       const settings = getSettings();
       // Start both LLM calls' processes now, so their start-up overlaps the engine search (CLI provider only).
-      if (!over) pre = { reaction: deps.llmPrepare('fast', { system: SYSTEM.react }), deliberation: deps.llmPrepare('deep', { system: SYSTEM.deliberate, schema: DELIBERATION_SCHEMA }) };
+      if (!over) pre = { reaction: deps.llmPrepare('fast', { system: SYSTEM.react }), deliberation: deps.llmPrepare('deep', { system: this.deliberationSystem(), schema: DELIBERATION_SCHEMA }) };
 
       // 1) engine: ponder result for the position they moved from; quick look + intention probe after it
       const ponderP = this.stopPonder(fenBefore);
@@ -408,6 +408,17 @@ export class Game {
   }
 
   // ---------------- AI move ----------------
+  // The deliberation system prompt: the static persona + task, then the opponent profile from earlier games, which
+  // cannot change while this game is played. Both are cached by the provider (read at a fraction of the input
+  // price every turn after the first); evidence from this game arrives in each turn's message.
+  deliberationSystem() {
+    const prior = profileSummaryText(buildProfile(this.rec.id), this.rec.id);
+    return `${SYSTEM.deliberate}
+
+## OPPONENT PROFILE FROM YOUR EARLIER GAMES (recorded evidence, fixed for this game; this game's evidence arrives with each move)
+${prior}`;
+  }
+
   buildCandidates(fen, lines) {
     const out = lines.filter((l) => l.pv?.length).map((l) => {
       const sans = uciLineToSan(fen, l.pv, 10);
@@ -472,9 +483,7 @@ export class Game {
       strength.engine ? null : `You are playing at "${strength.name}" strength: these are the moves you saw at the board this turn. A stronger move may exist that you did not spot, so never call your move the best move, the engine move or the only move.`,
       P.candidatesText(seen),
       decided ? `Only one candidate is playable this turn, so your move is ${decided.san}: it is already on the board. chosen_move must be ${decided.san}.` : null,
-      '## OPPONENT PROFILE (recorded evidence)',
-      profileSummaryText(profile, r.id),
-      humanAnalysis ? `Tendency match for their last move:\n${P.tendencyText(humanAnalysis.tendency)}` : null,
+      humanAnalysis ? `## TENDENCY MATCH FOR THEIR LAST MOVE (earlier games and this one)\n${P.tendencyText(humanAnalysis.tendency)}` : null,
       '## WHAT YOU SAID RECENTLY (do not repeat)',
       P.recentLines(r),
       'Return the JSON decision record. Objective ids: reuse existing ids exactly; use "new" for a new objective.',
@@ -599,7 +608,7 @@ export class Game {
     };
     if (decided) { early = decided; playMove(decided, 'engine'); }
     try {
-      out = await deps.llmJson('deep', { system: SYSTEM.deliberate, prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
+      out = await deps.llmJson('deep', { system: this.deliberationSystem(), prompt, schema: DELIBERATION_SCHEMA, maxTokens: 8000, kind: 'deliberation' }, { signal: this.abort.signal, onPartial, prepared });
     } catch (e) { err = e.message; }
     if (this.abort.signal.aborted) return null;
     lat.deliberationMs = Date.now() - tl;
