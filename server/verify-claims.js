@@ -195,7 +195,13 @@ function castleChecks(text, voss, history) {
   const RE = /\b(?:forg[eo]t(?:s|ten)?\s+to\s+castle|never\s+castled|(?:has|have|had|did|does)\s*(?:n't|\s+not)\s+castled?|yet\s+to\s+castle|without\s+castling|uncastled)\b/gi;
   for (const m of text.matchAll(RE)) {
     const lead = text.slice(0, m.index);
-    const w = [...lead.matchAll(/\b(my|i|i'm|our|your|you|you're|white|black)\b/gi)].at(-1)?.[1]?.toLowerCase();
+    const OWNER = /\b(my|i|i'm|our|your|you|you're|white|black)\b/gi;
+    // the owner named in the same clause; a clause with none that counts games ("but tenth game uncastled") is about
+    // the player (#78: it was read about "my a6 knight" in the clause before), else the nearest owner before it
+    const clause = lead.slice(Math.max(0, ...[...lead.matchAll(/[,;:—–]|\bbut\b/gi)].map((x) => x.index + x[0].length)));
+    const inClause = [...clause.matchAll(OWNER)].at(-1)?.[1]?.toLowerCase();
+    const gamesCount = !inClause && /\bgames?\b/i.test(clause + text.slice(m.index, m.index + m[0].length + 30).split(/[,;:.!?]/)[0]);
+    const w = inClause || (gamesCount ? 'your' : [...lead.matchAll(OWNER)].at(-1)?.[1]?.toLowerCase());
     if (!w) continue;
     const color = ['my', 'i', "i'm", 'our'].includes(w) ? voss : ['your', 'you', "you're"].includes(w) ? other(voss) : w === 'white' ? 'w' : 'b';
     const ok = !history.some((h) => h.color === color && /^O-O/.test(h.san));
@@ -419,7 +425,15 @@ function hangingChecks(text, voss, pos, fens, history, past) {
     if (!np?.type) continue;
     // the clause the claim stands in
     const clause = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, c.at) + 1)), (text.slice(c.end).search(/[,;:—–.]/) + 1 || text.length - c.end + 1) + c.end - 1);
-    const sentenceRef = EARLIER_GAME.test(clause) ? clause : null;
+    let sentenceRef = EARLIER_GAME.test(clause) ? clause : null;
+    // "two games ago, when 17.Nc5 left your rook on d1 hanging": a clause citing a move this game does not have is
+    // about the earlier game named before it in the sentence (#78)
+    if (!sentenceRef && c.past) {
+      const cited = [...clause.matchAll(/\b(\d+)\.(\.\.)?\s?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)/g)];
+      const notHere = cited.some((t) => !(history || []).some((h) => h.num === Number(t[1]) && h.color === (t[2] ? 'b' : 'w') && h.san === t[3]));
+      const ref = notHere ? [...text.slice(0, c.at).matchAll(new RegExp(EARLIER_GAME.source, 'gi'))].at(-1) : null;
+      if (ref) sentenceRef = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, ref.index) + 1)), ref.index + ref[0].length);
+    }
     // "five bishops left hanging across our three games": a count over games (verify-callbacks.js checks it)
     if (!sentenceRef && /\b(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games\b/i.test(clause)) continue;
     // "if you play Nc3, your bishop hangs": a conditional is about another position
@@ -434,7 +448,14 @@ function hangingChecks(text, voss, pos, fens, history, past) {
       boards = ps;
     } else if (c.past) boards = gamePositions(history, fens);
     else { out.push({ token, ...presentHangs(pos, np, taker, fens) }); continue; }
-    const ok = boards.some(({ fen, board }) => piecesFor(np, board).some((p) => toMove(fen) !== p.color && (taker ? takerHits(board, p, taker, fen) : hangsOn(board, p))));
+    let ok = boards.some(({ fen, board }) => piecesFor(np, board).some((p) => toMove(fen) !== p.color && (taker ? takerHits(board, p, taker, fen) : hangsOn(board, p))));
+    // "... was hanging for two moves before I took it": it was taken there (#78: the a2 rook never was)
+    const took = c.past && np.sq && /^[^.;!?]{0,40}?\b(?:before|and|so|until|then|till)\s+I\s+(?:finally\s+|just\s+|happily\s+|gladly\s+)?(?:took|grabbed|collected|ate|captured|snapped\s+up|scooped\s+up|picked\s+off)\s+(?:it|her|him|them)\b/i.test(text.slice(c.end));
+    if (ok && took) {
+      const captures = sentenceRef ? (namedGames(past?.callbacks, sentenceRef, text) || []).flatMap((g) => [...g.moves.values()].filter((mv) => !mv.human).map((mv) => mv.san))
+        : (history || []).filter((h) => h.color !== (np.color || other(voss))).map((h) => h.san);
+      ok = captures.some((san) => /x/.test(san) && String(san).replace(/[+#!?]/g, '').replace(/=[QRBN]$/, '').endsWith(np.sq));
+    }
     out.push({ token, ok, via: ok ? (sentenceRef ? 'positions of the earlier game on record' : 'attacks and defenders in a position of this game') : null });
   }
   return out;

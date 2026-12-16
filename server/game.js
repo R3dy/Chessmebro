@@ -5,8 +5,8 @@ import { engines, scoreCp, winChances, MATE_CP } from './engine.js';
 import * as B from './chess/board.js';
 import { computeFeatures, summarizeFeatures } from './chess/features.js';
 import { factsBlock } from './chess/facts.js';
-import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens, exchangeOnSquare, leftEnPrise } from './chess/motifs.js';
-import { classifyMove, tagHumanMove, significance, matchPrediction, diffFeatures, firmTags, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
+import { analyzeMove, uciLineToSan, formatLine, describeLine, extractSanTokens, exchangeOnSquare } from './chess/motifs.js';
+import { classifyMove, tagHumanMove, hungByPly, significance, matchPrediction, diffFeatures, firmTags, CLASS_LABEL, TAG_INFO } from './chess/analysis.js';
 import { llmJson, llmStream, llmPrepare, closeBeforeTopKeys } from './llm/index.js';
 import { SYSTEM, DELIBERATION_SCHEMA, REVIEW_SCHEMA, RIVAL } from './persona.js';
 import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from './profile.js';
@@ -125,6 +125,13 @@ export function engineReview(r, llmError = null) {
     improvements: worst.map((h) => ({ focus: `${h.label}`, why: lost(h), habit: `Set up the position before ${h.label} and find ${h.bestSan} yourself.`, refs: [ref(h)] })),
     droppedRefs: [], llmError, at: now(),
   };
+}
+
+// The player's previous move and the pieces it hung (analysis.js hungPieces reads a move with the one before it).
+function prevHumanMove(rec, ply) {
+  const prev = (rec?.humanMoves || []).find((h) => h.ply === ply - 2);
+  if (!prev?.fenBefore) return null;
+  return { fenBefore: prev.fenBefore, san: prev.san, hung: (hungByPly(rec).get(prev.ply) || []).map((p) => p.square) };
 }
 
 export class Game {
@@ -453,7 +460,7 @@ export class Game {
       bestIsForcing: !!bestMove && (bestMove.captured || bestMove.tags.includes('check')), aiReply, aiThreatBefore,
       phase: fb.phase, humanFullmove, pawnsBefore: fb.pawns[human], pawnsAfter: fa.pawns[human], undevelopedAfter: fa.undeveloped[human],
       castled, label: m.label, pieceAlreadyMoved, allowsForcedMate, mateAlreadyForced, checkDevelopmentMilestone: true,
-      leftEnPrise: leftEnPrise(fenBefore, mv.san),
+      fenBefore, prevMove: prevHumanMove(this.rec, m.ply),
     };
     const tags = tagHumanMove(ctx);
     const profile = buildProfile();
@@ -481,9 +488,10 @@ export class Game {
     const desc = describeLine(fen, sans, 6);
     const before = B.parseFen(fen).board;
     const capSq = first.captured ? B.idx(first.to) : -1;
-    // Hung means the capture itself wins material: statically en prise, or the line's exchange on that square nets
-    // something (a pinned defender, say). A trade that loses material only later in the line is not a hung piece.
-    const capturedWasHanging = capSq >= 0 ? B.hangingPieces(before, B.other(first.color)).some((h) => h.square === first.to) || exchangeOnSquare(fen, sans) > 0 : false;
+    // Hung means the capture itself wins material: statically en prise (a defender pinned to its king or queen not
+    // counted), or the line's exchange on that square nets something and the line as a whole keeps it. A trade that
+    // the line wins back later (13...Nxd2 14.Qh5+ Ke7 15.Bxd2, #77) is not a hung piece.
+    const capturedWasHanging = capSq >= 0 ? B.see(before, capSq, first.color, { pins: true }) > 0 || (exchangeOnSquare(fen, sans) > 0 && desc.materialSwing > 0) : false;
     return { san: sans[0], uci: first.uci, to: first.to, sans, line: desc.text, notes: desc.notes, motifs: first.tags,
       capturedValue: first.captured ? B.VALUES[first.captured] : 0, capturedName: first.captured ? B.NAMES[first.captured] : null,
       captureSquare: first.captured ? first.to : null, capturedWasHanging, materialSwing: desc.materialSwing };
@@ -501,7 +509,7 @@ export class Game {
     if (ev) { ev.cpHuman = playedCp; ev.cpWhite = this.rec.humanColor === 'w' ? playedCp : -playedCp; }
     a.aiReply = this.describeReply(a.fenAfter, main.lines[0].pv) || a.aiReply;
     if (a._ctx) {
-      a.tags = tagHumanMove({ ...a._ctx, cls, playedCp, aiReply: a.aiReply, allowsForcedMate: main.lines[0].score.mate > 0 });
+      a.tags = tagHumanMove({ ...a._ctx, cls, playedCp, aiReply: a.aiReply, allowsForcedMate: main.lines[0].score.mate > 0, prevMove: prevHumanMove(this.rec, a.ply) });
       a.tendency = tendencyMatches(buildProfile(), a.tags, this.rec.id, a.ply);
     }
     a.feedback = moveFeedback(a);

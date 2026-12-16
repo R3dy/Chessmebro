@@ -2,6 +2,8 @@
 // that moved), and the kind of a development or king-safety problem. Used for the callback facts (callbacks.js), their
 // checks (verify-callbacks.js) and the scouting report's counts (profile.js), so all three count the same way.
 import { Chess } from 'chess.js';
+import { leftEnPrise } from './chess/motifs.js';
+import { HUNG_MIN_GAIN } from './chess/analysis.js';
 
 const PIECE = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
 export const pieceOfSan = (san) => (/^O-O/.test(san || '') ? 'king' : PIECE[String(san || '')[0]] || 'pawn');
@@ -14,27 +16,37 @@ export function pieceOfTag(t, san) {
   if (t?.tag === 'dropped_pawn') return 'pawn';
   return pieceOfSan(san);
 }
-// Every piece a hung-piece instance left en prise: the one in the tag, and the piece that moved when it was taken where
-// it landed or stood there en prise itself (5.Bh6 "left the knight on d4 en prise" and Voss took the bishop: both count;
-// 6.Qg3 "left the rook on h1 en prise" with the queen safe on g3: the rook only).
-const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
-function moverEnPrise(fenBefore, san, reply) {
+// Every piece a hung-piece instance left en prise: the one in the tag, and the piece that moved when it was hung where it
+// landed by the same rule (analysis.js hungPieces: the other side wins at least 1.5 pawns there that hold after the
+// exchange). 5.Bh6 "left the knight on d4 en prise" with gxh6 winning the bishop: both count; 6.Qg3 "left the rook on
+// h1 en prise" with the queen safe on g3: the rook only; 7.Bd2 taken by 7...Qxd2+ 8.Nxd2, a queen sacrifice: the
+// tag's piece only (Arbiter b82f61c, #77: being taken is not being hung).
+function moverEnPrise(fenBefore, san) {
   try {
-    const c = new Chess(fenBefore);
-    const mv = c.move(san);
-    if (reply?.uci ? reply.uci.slice(2, 4) === mv.to : reply?.san && /x/.test(reply.san) && reply.san.replace(/[+#!?]/g, '').endsWith(mv.to)) return true;
-    const opp = mv.color === 'w' ? 'b' : 'w';
-    const att = c.attackers(mv.to, opp);
-    if (!att.length) return false;
-    const def = c.attackers(mv.to, mv.color);
-    return !def.length || Math.min(...att.map((sq) => VALUE[c.get(sq).type])) < VALUE[mv.piece];
+    const to = new Chess(fenBefore).move(san).to;
+    return leftEnPrise(fenBefore, san, { minGain: HUNG_MIN_GAIN }).some((p) => p.square === to);
   } catch { return false; }
 }
 export function piecesOfTag(t, hm, reply) {
   const main = pieceOfTag(t, hm?.san);
   if (t?.tag !== 'hung_piece') return [main];
   const mover = pieceOfSan(hm?.san);
-  return mover !== main && hm?.fenBefore && moverEnPrise(hm.fenBefore, hm.san, reply) ? [main, mover] : [main];
+  return mover !== main && hm?.fenBefore && moverEnPrise(hm.fenBefore, hm.san) ? [main, mover] : [main];
+}
+
+// The pieces and squares of a hung-piece instance from the move's list of hung pieces (analysis.js hungByPly, or the
+// live tag's `pieces`), the tag's own piece first. Another piece of the list counts only when the other side's best
+// reply or actual reply took it (the other side can take one piece at a time): 10.Bh6 left the h6 bishop and the e4
+// knight, and 10...Nxe4 took the knight, so both count (Arbiter b82f61c); 12.Qd1 left the h6 bishop and the a2 rook,
+// and 12...gxh6 took the bishop, so the rook does not. Without a list (no position stored): piecesOfTag, squaresOfTag.
+const takesSq = (san, sq) => /x/.test(String(san || '')) && destOf(san) === sq;
+export function hungOfTag(t, hm, list, reply) {
+  const fallback = { pieces: piecesOfTag(t, hm, reply), squares: squaresOfTag(t, hm) };
+  if (t?.tag !== 'hung_piece' || !list?.length) return fallback;
+  const main = (/\bleft the \w+ on ([a-h][1-8]) en prise\b/.exec(String(t.detail || '')) || [])[1];
+  const ordered = [...list.filter((p) => p.square === main), ...list.filter((p) => p.square !== main && (p.best || takesSq(reply?.san, p.square)))];
+  if (!ordered.length || ordered[0].square !== main) return fallback;
+  return { pieces: ordered.map((p) => p.name), squares: ordered.map((p) => p.square) };
 }
 
 // One kind of a habit, from its tag detail (analysis.js), so a count of one kind is never mixed up with the habit's

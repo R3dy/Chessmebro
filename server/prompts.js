@@ -2,6 +2,7 @@
 import { TRASH_LEVELS } from './persona.js';
 import { CLASS_LABEL } from './chess/analysis.js';
 import { outcomeDetail } from './profile.js';
+import { COUNT_CAP } from './numwords.js';
 
 const C = { w: 'White', b: 'Black' };
 export const pawns = (cp) => `${cp >= 0 ? '+' : ''}${(cp / 100).toFixed(2)}`;
@@ -142,7 +143,9 @@ export function tendencyText(matches) {
   if (!matches?.length) return 'No match with previously recorded tendencies.';
   const times = (n) => (['zero times', 'once', 'twice'][n] || `${n} times`);
   const ord = (n) => (['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth', 'ninth', 'tenth'][n] || `${n}th`);
-  return matches.map((m) => `${m.label} — this move is the ${ord(m.priorCount + 1)} time; ${times(m.priorCount)} before it${m.instances.length < m.priorCount ? ` (the ${m.instances.length} most recent below)` : ''}: ${m.instances.map((i) => `${i.where}: ${i.detail}`).join(' | ')}`).join('\n');
+  // no exact running count above five (#77): "again", "another one"
+  const count = (m) => (m.priorCount + 1 > COUNT_CAP ? `this move is another one (more than ${COUNT_CAP} times; give no number: say "again" or "you keep doing this")` : `this move is the ${ord(m.priorCount + 1)} time; ${times(m.priorCount)} before it`);
+  return matches.map((m) => `${m.label} — ${count(m)}${m.instances.length < m.priorCount ? ` (the ${m.instances.length} most recent below)` : ''}: ${m.instances.map((i) => `${i.where}: ${i.detail}`).join(' | ')}`).join('\n');
 }
 
 // The player's legal replies differ little from one candidate to the next, and SAN lists cost many tokens, so
