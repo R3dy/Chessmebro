@@ -1,7 +1,7 @@
 // Game orchestration: the decision loop, persistent strategic intent, live speech.
 import { Chess } from 'chess.js';
 import crypto from 'node:crypto';
-import { engines, scoreCp, winChances } from './engine.js';
+import { engines, scoreCp, winChances, MATE_CP } from './engine.js';
 import * as B from './chess/board.js';
 import { computeFeatures, summarizeFeatures } from './chess/features.js';
 import { factsBlock } from './chess/facts.js';
@@ -18,7 +18,7 @@ import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
 import { reverifyRecord, reviewEngine, VERIFIER_STAMP } from './saved-lines.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
-import { describeCheck, probeThreat, safetyCheck, moveFeedback } from './coach.js';
+import { describeCheck, probeThreat, safetyCheck, moveFeedback, SEARCH } from './coach.js';
 
 // Swappable in tests (a scripted, timed LLM stream); production always uses the real provider.
 export const deps = { llmJson, llmStream, llmPrepare };
@@ -33,13 +33,47 @@ const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 // moves actually played in the other recorded games (on stateless, the records the browser sent), for the verifier
 const earlierPlayed = (id) => playedRefs(listGames().filter((g) => g.id !== id));
 
-// What Voss fears, from the engine alone: the player's strongest reply in a multipv search of the position.
+// The best line of a multipv search: the first, unless it is a mate against the side to move. Then the line that holds
+// out longest, since a stopped search can report a shorter mate ahead of a longer one. (Elsewhere the first line
+// stands: a line left from the previous depth can show a higher score than the deeper first line.)
+const isMatedCp = (cp) => cp <= -(MATE_CP - 1000);
+function bestLine(top) {
+  const lines = (top?.lines || []).filter((x) => x?.pv?.length);
+  if (!lines.length) return null;
+  if (!isMatedCp(scoreCp(lines[0].score))) return lines[0];
+  return lines.reduce((a, b) => (scoreCp(b.score) > scoreCp(a.score) ? b : a));
+}
+// What Voss fears, from the engine alone: the player's strongest reply in a multipv search of the position (bestLine):
+// when Voss mates whatever the player does, the reply that holds out longest.
 export function strongestReply(fen, top) {
-  const l = top?.lines?.[0];
-  if (!l?.pv?.length) return null;
+  const l = bestLine(top);
+  if (!l) return null;
   const sans = uciLineToSan(fen, l.pv, 4);
   if (!sans[0]) return null;
   return { move: sans[0], why: "engine's strongest reply", source: 'engine', engine: { cp: scoreCp(l.score), loss: 0, wcLoss: 0, best: true, line: formatLine(fen, sans) } };
+}
+
+// Lost by this much (player's side), "He fears" looks deeper for a mate against the player. Set high because the
+// deeper search costs up to a second on the shared helper, and only positions this far gone tend to hide a mate
+// (Arbiter e64ff80 s43: -27 on the lite network's short search, mate in 7 on its deeper one).
+const DECIDED_CP = 2500;
+// The best line of a multipv search of the player's position (player to move) is a forced mate against the player.
+export function playerMated(top) {
+  const best = bestLine(top);
+  return !!best && isMatedCp(scoreCp(best.score));
+}
+
+// The search "He fears" is read from. Voss mates whatever the player does: a short search ranks the mates poorly, or
+// does not see the mate yet (Arbiter e64ff80: "He fears" named moves mated sooner than the longest defence). So when
+// the short search `top` sees a mate, or has the player lost by DECIDED_CP or more, search again deeper. The deeper
+// search is used when it sees the mate, so that "He fears" (and the audit of his worries, checkPredictions) is the
+// longest defence. Otherwise the short search stands: in a lost position without a mate, the deeper lite search is
+// not the better judge (s03: it preferred a move the full network sees mated).
+export async function fearSearch(fen, top, eng = engines.helper) {
+  const best = bestLine(top);
+  if (!best || scoreCp(best.score) > -DECIDED_CP) return top;
+  const deep = await eng.analyze(fen, { multipv: 3, ...SEARCH.confirm }).catch(() => null);
+  return bestLine(deep) && (playerMated(deep) || playerMated(top)) ? deep : top;
 }
 
 // Re-check a loaded record's saved lines with the current verifier. True when the record changed (lines or stamp).
@@ -608,7 +642,7 @@ ${prior}`;
       // The engine audits "worried about" / "hoped for" before the student's reply is graded against them.
       const rec = decision;
       // The engine's look at the player's replies was started with the move; the audit reuses it.
-      this.predCheck = (read?.topP || Promise.resolve(null)).then((top) => this.checkPredictions(rec, top)).then((changed) => {
+      this.predCheck = (read?.fearTopP || Promise.resolve(null)).then((top) => this.checkPredictions(rec, top)).then((changed) => {
         if (!changed) return;
         this.save();
         emit({ type: 'decision', decision: rec });
@@ -766,7 +800,8 @@ ${prior}`;
     // vCPU, so both queue on the helper.
     const eng = STATELESS ? engines.helper : engines.main;
     read.topP = eng.analyze(fen, { multipv: 3, movetime: STATELESS ? 250 : 400 }).catch(() => null);
-    read.topP.then((top) => {
+    read.fearTopP = read.topP.then((top) => (current() ? fearSearch(fen, top, eng) : top));
+    read.fearTopP.then((top) => {
       if (!top?.lines?.length || !current()) return;
       read.fear = strongestReply(fen, top);
       lat.fearMs = Date.now() - t0;
@@ -785,7 +820,7 @@ ${prior}`;
     const p = intent.predictions;
     if (new Chess(fen).isGameOver()) return false;
     const top = pre?.fen === fen && pre.lines?.length ? pre : await engines.helper.analyze(fen, { multipv: 3, movetime: STATELESS ? 250 : 400 });
-    if (!top?.lines?.length) return false;
+    if (!bestLine(top)) return false;
     const toUci = (san) => { try { const m = new Chess(fen).move(san); return m.from + m.to + (m.promotion || ''); } catch { return null; } };
     const evals = new Map(top.lines.map((l) => [l.pv[0], { cp: scoreCp(l.score), pv: l.pv }]));
     const named = [...p.worry, ...p.hope].map((x) => toUci(x.move)).filter(Boolean);
@@ -794,8 +829,8 @@ ${prior}`;
       const more = await engines.helper.analyze(fen, { multipv: missing.length, movetime: STATELESS ? 200 : 300, searchmoves: missing });
       for (const l of more?.lines || []) if (!evals.has(l.pv[0])) evals.set(l.pv[0], { cp: scoreCp(l.score), pv: l.pv });
     }
-    const bestUci = top.lines[0].pv[0];
-    const bestCp = scoreCp(top.lines[0].score);
+    const bestUci = bestLine(top).pv[0];
+    const bestCp = scoreCp(bestLine(top).score);
     const line = (pv) => formatLine(fen, uciLineToSan(fen, pv, 4));
     const judge = (x) => {
       const e = evals.get(toUci(x.move));
@@ -803,7 +838,9 @@ ${prior}`;
       const loss = Math.max(0, bestCp - e.cp);
       return { cp: e.cp, loss, wcLoss: +(winChances(bestCp) - winChances(e.cp)).toFixed(3), best: toUci(x.move) === bestUci, line: line(e.pv) };
     };
-    const strong = (j) => j && (j.best || j.loss <= 40 || j.wcLoss <= 0.03);
+    // When Voss mates whatever the player does, every reply has a win-chance loss of 0, so only the longest defence
+    // (or one as long) counts as a move he fears.
+    const strong = (j) => j && (j.best || (playerMated(top) ? j.loss <= 0 : j.loss <= 40 || j.wcLoss <= 0.03));
     const mistake = (j) => j && j.loss >= 70 && j.wcLoss >= 0.05;
     const rejected = [];
     const keep = (arr, kind, ok) => arr.filter((x) => {
