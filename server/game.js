@@ -12,7 +12,7 @@ import { buildProfile, profileSummaryText, tendencyMatches } from './profile.js'
 import { saveGame, loadGame } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
-import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs } from './verify.js';
+import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, bothSides } from './verify.js';
 import * as P from './prompts.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
 import { describeThreat, safetyCheck, moveFeedback } from './coach.js';
@@ -752,7 +752,7 @@ export class Game {
     const good = r.humanMoves.filter((h) => ['great', 'brilliant', 'best'].includes(h.classification) && h.tags.some((t) => t.polarity > 0)).slice(-3);
     await this.speak({ kind: 'resign', system: SYSTEM.resign, ply: r.moves.length, emit,
       prompt: `${P.trashLine(r.trash)}\nMoves: ${P.movesText(r)}\nTheir best moments (records): ${good.map((h) => `${h.label} (${h.tags.map((t) => t.detail).join('; ')})`).join(' | ') || 'they outplayed you steadily'}`,
-      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r), voss: r.aiColor } });
+      verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor } });
     await this.review(emit);
     return null;
   }
@@ -796,7 +796,7 @@ export class Game {
     emit({ type: 'game_over', result: r.result, termination: r.termination, winner: r.result === '1/2-1/2' ? null : humanWon ? r.humanColor : r.aiColor });
     await this.speak({ kind: 'gameover', system: SYSTEM.gameover, ply: r.moves.length, emit,
       prompt: `${P.trashLine(r.trash)}\nYou played ${P.C[r.aiColor]}. Result: ${r.result} by ${r.termination}${resigned ? ' (your opponent resigned)' : ''}. ${humanWon ? 'You LOST.' : r.result === '1/2-1/2' ? 'Draw.' : 'You WON.'}\nMoves: ${P.movesText(r)}\nFinal position facts:\n${summarizeFeatures(computeFeatures(this.fen)).join('\n')}`,
-      verifyCtx: { fens: [this.fen], lines: [], history: buildHistory(r), voss: r.aiColor } });
+      verifyCtx: { fens: bothSides(this.fen), lines: [], history: buildHistory(r), voss: r.aiColor } });
     await this.review(emit);
   }
 
