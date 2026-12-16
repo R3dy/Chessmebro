@@ -72,3 +72,31 @@ export function tally(receipts) {
   return { checked, withheldSentences, withheldClaims };
 }
 
+
+// ---------------- what was NOT checked ----------------
+// The checker only tests move names, material counts and attack / defence / check statements it can parse. Anything
+// else in a sentence (best move, hanging, pins, threats, plans, "winning") is his own words. To keep a receipt from
+// reading as "this sentence is verified", every clause that sounds like a claim about the game and is not covered by
+// a check is listed as not checked. Over-flagging is the safe direction: a flagged clause is only ever labelled as
+// unchecked, never as wrong.
+const CLAIM_RE = new RegExp(String.raw`\b(?:best|only (?:move|way|defen[cs]e)|win(?:s|ning)?|los(?:e|es|ing)|lost|blunder\w*|mistake\w*|hang(?:s|ing)?|undefended|unprotected|unguarded|loose|free|threat\w*|attack\w*|hit(?:s|ting)?|guard\w*|defend\w*|protect\w*|cover\w*|pin(?:s|ned)?|fork\w*|skewer\w*|trap\w*|mate|checkmate|check(?:s|ing)?|up|down|ahead|behind|advantage|equal|better|worse|strong(?:er|est)?|weak(?:er|ness|nesses)?|dominat\w*|control\w*|eye(?:s|ing)?|star(?:e|es|ing)|aim(?:s|ing)?|target\w*|forced?|tempo|exchange|sacrific\w*|open(?:s|ing)? (?:the )?(?:file|diagonal|line)|outpost|passed pawn|material|queen|rook|bishop|knight|pawn|piece|king|[a-h][1-8])\b`, 'i');
+
+// Clauses of the sentence that make a claim about the game and that no check covered.
+export function uncheckedClaims(sentence, checks = []) {
+  let text = String(sentence || '');
+  // what a check covered is not "unchecked": blank out each checked token or phrase
+  for (const c of checks) {
+    const t = String(c.token || '').trim();
+    if (!t) continue;
+    const i = text.toLowerCase().indexOf(t.toLowerCase());
+    if (i >= 0) text = `${text.slice(0, i)}${' '.repeat(t.length)}${text.slice(i + t.length)}`;
+  }
+  const clauses = text.split(/[,;:—–]|\.\s|\s(?:and|but|so|while|because|which|then)\s/i);
+  const out = [];
+  for (const raw of clauses) {
+    const cl = raw.replace(/\s+/g, ' ').replace(/^[\s"'“”‘’.!?]+|[\s"'“”‘’.!?]+$/g, '');
+    if (cl.split(' ').length < 2 || !CLAIM_RE.test(cl)) continue;
+    out.push(cl);
+  }
+  return out;
+}

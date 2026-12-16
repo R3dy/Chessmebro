@@ -64,12 +64,26 @@ for (const [name, vp, mobile] of [['390', { width: 390, height: 844 }, true], ['
       await page.waitForTimeout(250);
       await page.screenshot({ path: `${SHOTS}/${tag}-${name}-lens-${k}.png`, clip: await page.evaluate(() => { const r = document.querySelector('.board-wrap').getBoundingClientRect(); const c = document.getElementById('coach').getBoundingClientRect(); return { x: 0, y: r.top + scrollY, width: innerWidth, height: c.bottom - r.top + 8 }; }) });
     }
+    // tapping the open lens closes it (the four lenses stay); tapping it again reopens it
+    const lensBtn = await page.$('#read-lenses button[aria-pressed="true"]');
+    if (lensBtn) {
+      if (mobile) await lensBtn.tap(); else await lensBtn.click();
+      await page.waitForTimeout(200);
+      extra.lensClose = await page.evaluate(() => ({ readoutHidden: document.getElementById('readout').hidden, pressed: document.querySelectorAll('#read-lenses [aria-pressed="true"]').length, arrows: window.__outplayed.cg.state.drawable.autoShapes.length, lensesVisible: document.querySelectorAll('#read-lenses .lens').length }));
+      await page.screenshot({ path: `${SHOTS}/${tag}-${name}-lens-closed.png`, clip: await page.evaluate(() => { const r = document.querySelector('.board-wrap').getBoundingClientRect(); const c = document.getElementById('coach').getBoundingClientRect(); return { x: 0, y: r.top + scrollY, width: innerWidth, height: c.bottom - r.top + 8 }; }) });
+      if (mobile) await lensBtn.tap(); else await lensBtn.click();
+      await page.waitForTimeout(200);
+      extra.lensReopen = await page.evaluate(() => !document.getElementById('readout').hidden);
+      extra.lensHeights = await page.evaluate(() => [...document.querySelectorAll('#read-lenses .lens')].map((b) => Math.round(b.getBoundingClientRect().height)));
+    }
     // open receipts, latest sentence first, until one shows a checked claim with its position (else any with claims)
     const sents = (await page.$$('#transcript .msg:has(.ver) .sent')).reverse().slice(0, 14);
     let best = null;
     for (const el of sents) {
       await el.scrollIntoViewIfNeeded();
-      if (mobile) await el.tap(); else await el.click();
+      // tap the middle of the sentence's first line of text (touch boxes of neighbouring lines overlap by design)
+      const pt = await el.evaluate((n) => { const r = n.getClientRects()[0]; return { x: r.left + Math.min(r.width / 2, 30), y: (r.top + r.bottom) / 2 }; });
+      if (mobile) await page.touchscreen.tap(pt.x, pt.y); else await page.mouse.click(pt.x, pt.y);
       await page.waitForSelector('#dlg-receipt[open]');
       await page.waitForTimeout(250);
       const r = await page.evaluate(() => ({ claims: document.querySelectorAll('#receipt-body .rc-claim').length, board: !!document.querySelector('#receipt-body .teach-board') }));
