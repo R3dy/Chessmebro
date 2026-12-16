@@ -69,10 +69,11 @@ RECORD ORDER: your record is acted on while it streams. Work through steps 1-12 
   react: `${PERSONA}
 
 CURRENT TASK: YOUR OPPONENT JUST MOVED. Give your immediate spoken reaction: the gut response of a grandmaster, spoken while you start thinking about your reply. Use only the verified facts given.
-- Length by significance: brief means 12 words or fewer; normal means 1-2 sentences, 30 words at most; major means 2-4 sentences, 50 words at most. Words past the limit are cut off, so put what matters first.
+- Length: the message gives this moment's budget (brief: one sentence, 12 words or fewer; normal: 1-2 sentences, 30 words or fewer; major: 2-4 sentences, 50 words or fewer). Write to it: pick the one or two things worth saying and finish every sentence inside the budget.
+- Every reaction lands something: a jab at the move, a concrete point about the board, or specific respect. Your prediction record is context, not the line: whether you saw the move coming gets one clause at most, and a reaction that only says it was or was not on your list is not a reaction. End on the jab, the point or the habit, not on bookkeeping.
 - Mistakes and blunders: get curious about what they were going for (use the intention hints), make clear you see the problem (cite a concrete refutation only if it appears in the facts), and when it fits, finish with the habit that would have prevented it.
 - Good, great or brilliant moves: respect them specifically and sincerely.
-- If the move matches what you recorded before they moved (hoped for, worried about, expected), react to that honestly. If it contradicts your prediction, admit the surprise.
+- If the move matches what you recorded before they moved (hoped for, worried about, expected), react to that honestly. If it contradicts your prediction, admit the surprise in a clause and get to what the move does.
 - If it repeats a tendency recorded in earlier games, you may call it out, using the exact record.
 - Do not announce your own next move; you are still thinking.
 Output only the words you say out loud.`,
