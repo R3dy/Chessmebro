@@ -3,7 +3,8 @@
 import { listGames } from './store.js';
 import { TAG_INFO, CATEGORY_LABEL } from './chess/analysis.js';
 import { SAN_RE } from './chess/motifs.js';
-import { playedRefs } from './verify.js';
+import { playedRefs, recordedMoves } from './verify.js';
+import { gameNumbers } from './game-numbers.js';
 
 const LESSON_TO_EVIDENCE = {
   tactics: ['tactical_oversights'], threat_awareness: ['missed_threats'], calculation: ['calculation'], development: ['development'],
@@ -81,19 +82,21 @@ export function scrubUnplayed(text, played) {
 }
 
 export function buildProfile(excludeId = null) {
-  const games = listGames().filter((g) => g.humanMoves?.length && g.id !== excludeId);
+  const all = listGames();
+  const nums = gameNumbers(all);
+  const games = all.filter((g) => g.humanMoves?.length && g.id !== excludeId);
   const evidence = [];
   const perGame = [];
   const moves = [];
-  games.forEach((g, gi) => {
-    const n = gi + 1;
+  games.forEach((g) => {
+    const n = nums.get(g.id);
     const played = playedRefs([g]);
     const date = g.createdAt.slice(0, 10);
     const gs = { gameId: g.id, game: n, date, result: g.result, humanColor: g.humanColor, status: g.status, humanMoves: g.humanMoves.length, negatives: {}, positives: {} };
     const push = (hm, t) => {
       const info = TAG_INFO[t.tag] || {};
       const e = { id: `G${n}-${hm.ply}-${t.tag}`, gameId: g.id, game: n, date, ply: hm.ply, label: hm.label, san: hm.san, best: hm.bestSan,
-        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: outcomeDetail(t, hm, g.moves, played), fen: hm.fenBefore, at: hm.at };
+        cpLoss: hm.cpLoss, tag: t.tag, tagLabel: info.label, category: info.category, polarity: info.polarity, detail: outcomeDetail(t, hm, recordedMoves(g), played), fen: hm.fenBefore, at: hm.at };
       evidence.push(e);
       const bucket = info.polarity > 0 ? gs.positives : gs.negatives;
       bucket[info.category] = (bucket[info.category] || 0) + 1;
@@ -128,10 +131,10 @@ export function buildProfile(excludeId = null) {
 
   // lessons taught and what happened afterwards
   const lessons = [];
-  games.forEach((g, gi) => {
+  games.forEach((g) => {
     for (const d of g.decisions || []) {
       if (d.lesson?.teach && d.lesson.category !== 'none') {
-        lessons.push({ id: `L${gi + 1}-${d.ply}`, game: gi + 1, gameId: g.id, ply: d.ply, at: d.at, category: d.lesson.category, concept: d.lesson.concept, takeaway: d.lesson.takeaway });
+        lessons.push({ id: `L${nums.get(g.id)}-${d.ply}`, game: nums.get(g.id), gameId: g.id, ply: d.ply, at: d.at, category: d.lesson.category, concept: d.lesson.concept, takeaway: d.lesson.takeaway });
       }
     }
   });
@@ -173,13 +176,18 @@ export function profileSummaryText(profile, currentGameId) {
   return lines.join('\n');
 }
 
-// Previous instances of the same negative tag (for "you did this before" callbacks).
+// Previous instances of the same negative tag (for "you did this before" callbacks), most recent first, each game
+// named the way the player sees it ("last game (game 3)"), with the exact count before this move.
 export function tendencyMatches(profile, tags, gameId, ply) {
   const out = [];
+  const earlier = profile.games.filter((g) => g.gameId !== gameId).sort((a, b) => b.game - a.game);
+  const ago = new Map(earlier.map((g, i) => [g.gameId, i + 1]));
+  const name = (e) => { const n = ago.get(e.gameId); return `${n === 1 ? 'last game' : `${n} games ago`} (game ${e.game})`; };
   for (const t of tags.filter((x) => x.polarity < 0)) {
     const prior = profile.evidence.filter((e) => e.tag === t.tag && !(e.gameId === gameId && e.ply >= ply));
-    if (prior.length) out.push({ tag: t.tag, label: TAG_INFO[t.tag]?.label, priorCount: prior.length,
-      instances: prior.slice(-3).map((e) => ({ id: e.id, where: e.gameId === gameId ? `earlier this game, ${e.label}` : `game ${e.game} (${e.date}), ${e.label}`, detail: e.detail })) });
+    const recent = [...prior].sort((a, b) => (a.gameId === gameId ? 0 : ago.get(a.gameId) ?? 1e9) - (b.gameId === gameId ? 0 : ago.get(b.gameId) ?? 1e9) || b.ply - a.ply);
+    if (prior.length) out.push({ tag: t.tag, label: TAG_INFO[t.tag]?.label, priorCount: prior.length, priorGames: new Set(prior.map((e) => e.gameId)).size,
+      instances: recent.slice(0, 4).map((e) => ({ id: e.id, where: e.gameId === gameId ? `earlier this game, ${e.label}` : `${name(e)}, ${e.label}`, detail: e.detail })) });
   }
   return out;
 }

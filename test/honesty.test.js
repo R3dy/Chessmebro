@@ -97,3 +97,90 @@ test('runs of moves, escaped pins, guarding on purpose and material lists are ch
   assert.equal(ok('There goes b2, and now I own a passed pawn on b7.', p), true);
   assert.equal(ok('There goes b2, and now I own a passed pawn on h7.', p), false);
 });
+
+// Arbiter (8586496, stateless): of 11 callbacks to earlier games, 4 had a wrong detail the move check let through,
+// because each cited move exists in some earlier game. Each is checked here in the context the app builds (the
+// callback facts from the games the browser sent), with true counterparts that must still be shown.
+import { Chess } from 'chess.js';
+import { buildHistory, pastWith, playedRefs } from '../server/verify.js';
+import { callbackFacts, callbacksText } from '../server/callbacks.js';
+import { lineContext } from '../server/saved-lines.js';
+import { tendencyText } from '../server/prompts.js';
+
+const G = JSON.parse(fs.readFileSync(new URL('./fixtures/stateless-8586496-games.json', import.meta.url), 'utf8')).games;
+// game gi (1-4) as the current game; kind intro / reaction (at a player's move) / review
+function cbCtx(gi, kind, ply = 0) {
+  const cur = G[gi - 1], earlier = G.slice(0, gi - 1);
+  const hm = cur.humanMoves.find((h) => h.ply === ply);
+  const facts = callbackFacts(earlier, cur, kind === 'intro' ? { ply: 0 } : kind === 'reaction' ? { ply, tags: hm.tags, san: hm.san } : {});
+  const after = (h) => { const c = new Chess(h.fenBefore); c.move(h.san); return c.fen(); };
+  return { fens: kind === 'intro' ? [cur.startFen] : hm ? [hm.fenBefore, after(hm)] : [], lines: [], voss: cur.aiColor,
+    history: buildHistory({ moves: cur.playedMoves.filter((m) => m.ply <= (kind === 'intro' ? 0 : kind === 'review' ? 999 : ply)) }),
+    past: pastWith(facts, playedRefs(earlier), '') };
+}
+const CALLBACKS = [
+  // [game, kind, ply, sentence, truth, why]
+  [2, 'intro', 0, "Round two, and I haven't forgotten 4.Qa4+ from last game, your queen out on patrol while your knights were still asleep in bed.", false, '2.Nf3 had been played before 4.Qa4+'],
+  [2, 'intro', 0, "Round two, and I haven't forgotten 4.Qa4+ from last game, your queen out on patrol.", true, '4.Qa4+ was in game 1, the last game'],
+  [2, 'intro', 0, 'Last game your bishops were still at home when 4.Qa4+ came out.', true, 'before 4.Qa4+ both bishops were on c1 and f1'],
+  [2, 'reaction', 57, "But that's another quiet queen shuffle like 26.a3 and 20.Rac1 last game, and your queen on f4 is standing all alone too.", false, 'neither 26.a3 nor 20.Rac1 is a queen move'],
+  [2, 'reaction', 57, "But that's another quiet shuffle like 20.Rac1 last game.", true, '20.Rac1 was a quiet move in game 1'],
+  [2, 'reaction', 11, "That's the second time a bishop of yours has wandered onto a square I can just take, after 9.Be3 last game, so here's your homework: before you let go of any piece, ask \"what attacks this square, and who's guarding it?\"", true, '9.Be3 in game 1, and 6.Bb5 makes two'],
+  [2, 'reaction', 11, "That's the third time a bishop of yours has wandered onto a square I can just take, after 9.Be3 last game.", false, 'it is the second time'],
+  [2, 'reaction', 25, "Well, that's a third bishop wandering onto an unguarded square, after 9.Be3 last game and 6.Bb5 earlier today, and I was sitting here sweating about Nxb5.", true, '9.Be3, 6.Bb5, 13.Bc5'],
+  [3, 'intro', 0, "Game three, and I've got my eye on your bishops, because in game 2 you parked one on b5 with 6.Bb5 where it could simply be taken, and in game 1 your 9.Be3 did the same thing.", true, 'right game for each move'],
+  [3, 'intro', 0, "Game three, and I've got my eye on your bishops, because in game 1 you parked one on b5 with 6.Bb5 where it could simply be taken.", false, '6.Bb5 was in game 2'],
+  [3, 'reaction', 11, "That's game one's 9.Be3, game two's 6.Bb5 and 13.Bc5, and now this: four bishops in three games.", true, 'exact'],
+  [3, 'reaction', 11, "That's game one's 9.Be3, game two's 6.Bb5 and 13.Bc5, and now this: three bishops in three games.", false, 'four bishops'],
+  [3, 'review', 60, "6.Ba6 handed me a whole bishop, and you're still leaving pieces hanging four times across our games.", true, 'hung_piece x4'],
+  [4, 'intro', 0, "Game four, and I've got the file open: twice now you've just set a bishop down on a square where it could be taken, 9.Be3 in game one and 6.Ba6 in game three.", false, 'four times in three games'],
+  [4, 'intro', 0, "Game four, and I've got the file open: four times now you've just set a bishop down on a square where it could be taken, 9.Be3 in game one and 6.Ba6 in game three.", true, 'four times'],
+  [4, 'intro', 0, 'You have hung a bishop in every game so far, 6.Ba6 last game.', true, 'games 1, 2 and 3'],
+  [4, 'reaction', 31, "That's 13.Bc5 last game, 6.Ba6 the game before, and now this: same bishop, different square, same price tag.", false, 'games swapped: 6.Ba6 was last game, 13.Bc5 two games ago'],
+  [4, 'reaction', 31, "That's 6.Ba6 last game, 13.Bc5 the game before, and now this: same bishop, different square, same price tag.", true, 'right order'],
+  [4, 'reaction', 31, "That's 6.Ba6 last game and 13.Bc5 two games ago.", true, 'right order'],
+  [4, 'reaction', 31, 'That is the sixth time, after 6.Ba6 last game.', true, 'five before it'],
+  [4, 'reaction', 31, 'That is the fifth time, after 6.Ba6 last game.', false, 'the sixth'],
+  [4, 'review', 56, "Fix the hanging pieces, because that's six in four games now, and these openings start going your way.", true, 'hung_piece x6 in 4 games'],
+  [4, 'review', 56, "Fix the hanging pieces, because that's five in four games now.", false, 'six'],
+];
+test(`callbacks to earlier games: which game, how many times, what was on the board (Arbiter 8586496, ${CALLBACKS.length} lines)`, () => {
+  const wrong = [];
+  for (const [gi, kind, ply, s, truth, why] of CALLBACKS) {
+    const v = verifyText(s, cbCtx(gi, kind, ply));
+    if (v.ok !== truth) wrong.push(`  G${gi} ${kind} ${ply} ${truth ? 'true line withheld' : 'false line shown'}: "${s}" (${why}) bad=${JSON.stringify(v.bad)}`);
+  }
+  assert.ok(!wrong.length, wrong.join('\n'));
+});
+
+test('a false callback is listed as a failed check, not "not checked"', () => {
+  const v = verifyText("That's 13.Bc5 last game, 6.Ba6 the game before, and now this.", cbCtx(4, 'reaction', 31));
+  const row = v.checked.find((c) => c.token === '13.Bc5 … last game');
+  assert.equal(row?.ok, false, JSON.stringify(v.checked));
+  assert.deepEqual(v.checked.find((c) => c.token === '6.Ba6 … the game before')?.ok, false);
+});
+
+test('saved lines are re-checked against the callback facts of their own time', () => {
+  // game 4's reaction at 16.Be4, re-checked on load (#44) the way the server does it
+  const rec = { ...G[3], moves: G[3].playedMoves };
+  const ctx = lineContext(rec, { kind: 'reaction', ply: 31 }, { others: G.slice(0, 3), tendencyText });
+  assert.equal(verifyText("That's 13.Bc5 last game, 6.Ba6 the game before, and now this.", ctx).ok, false);
+  assert.equal(verifyText("That's 6.Ba6 last game, 13.Bc5 two games ago, and now this.", ctx).ok, true);
+  // re-checking game 2's intro later, with games 3 and 4 also stored: "last game" still means game 1
+  const rec2 = { ...G[1], moves: G[1].playedMoves };
+  const ctx2 = lineContext(rec2, { kind: 'intro', ply: 0 }, { others: [G[0], G[2], G[3]] });
+  assert.equal(verifyText("I haven't forgotten 4.Qa4+ from last game.", ctx2).ok, true);
+});
+
+test('the CALLBACKS block states which game and the exact count', () => {
+  const intro = callbacksText(callbackFacts(G.slice(0, 3), G[3], { ply: 0 }));
+  assert.match(intro, /Left a piece en prise: four times so far, in 3 games/);
+  assert.match(intro, /last game \(game 3\): 6\.Ba6/);
+  assert.match(intro, /two games ago \(game 2\): 13\.Bc5/);
+  assert.match(intro, /three games ago \(game 1\): 9\.Be3 — 9\.Be3 left the bishop on e3 en prise/);
+  assert.match(intro, /this is game 4/);
+  const hm = G[3].humanMoves.find((h) => h.ply === 31);
+  const react = callbacksText(callbackFacts(G.slice(0, 3), G[3], { ply: 31, tags: hm.tags, san: hm.san }));
+  assert.match(react, /this move is the sixth time \(six times in 4 games, counting this one; five times before it\)/);
+  assert.match(react, /earlier this game: 8\.Qd2/);
+});

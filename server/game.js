@@ -13,7 +13,8 @@ import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from
 import { saveGame, loadGame, listGames } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
-import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, playedRefs, bothSides } from './verify.js';
+import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { callbackFacts, callbacksText, nextGameNumber } from './callbacks.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
 import { reverifyRecord, reviewEngine, VERIFIER_STAMP } from './saved-lines.js';
@@ -79,7 +80,7 @@ export class Game {
     this.abort = new AbortController();
   }
 
-  static create({ humanColor = 'w', fen, trash = 2, strength }) {
+  static create({ humanColor = 'w', fen, trash = 2, strength, num }) {
     const startFen = fen?.trim() || new Chess().fen();
     const test = new Chess(startFen); // throws on invalid FEN
     if (test.isGameOver()) throw new Error('That position is already game over.');
@@ -87,6 +88,8 @@ export class Game {
     const id = `g_${d.toISOString().replace(/[-:T]/g, '').slice(0, 14)}_${uid()}`;
     const rec = {
       id, createdAt: now(), startFen, customStart: !!fen?.trim(), humanColor, aiColor: B.other(humanColor), trash, strength: normalizeStrength(strength),
+      // the game's number as the player sees it: the browser numbers its own games (stateless); here, the next one
+      num: STATELESS && Number.isInteger(num) && num > 0 ? num : STATELESS ? undefined : nextGameNumber(listGames()),
       status: 'active', result: null, termination: null,
       moves: [], humanMoves: [], decisions: [], objectives: [], objectiveCounter: 0, transcript: [], evals: [], aiThreats: [], gameTags: [], review: null, latency: [],
       verifiedWith: VERIFIER_STAMP, // its lines are checked live by this verifier; a later verifier re-checks them on load (#44)
@@ -110,6 +113,8 @@ export class Game {
   get fen() { return this.chess.fen(); }
   get turnIsHuman() { return this.chess.turn() === this.rec.humanColor; }
   save() { saveGame(this.rec); }
+  // What Voss may say about earlier games (callbacks.js), from the other recorded games. ply/tags/san: see callbackFacts.
+  callbacks(opts) { return callbackFacts(listGames().filter((g) => g.id !== this.rec.id), this.rec, opts); }
   // The FACTS block for the current position (issue #25): the only board facts Voss may state.
   facts(opts = {}) { return factsBlock(this.fen, { moves: this.rec.moves, custom: this.rec.customStart, ...opts }); }
 
@@ -196,18 +201,20 @@ export class Game {
   // the player's first move). onReady fires as soon as the player may move: at once, or after Voss's first move.
   async start(emit, { onReady } = {}) {
     const profile = buildProfile();
-    const prev = profile.games.filter((g) => g.gameId !== this.rec.id);
     const history = profileSummaryText(profile, this.rec.id);
+    const cb = this.callbacks({ ply: 0 });
     const prompt = [
       `You play ${P.C[this.rec.aiColor]}; your opponent plays ${P.C[this.rec.humanColor]}.${this.rec.customStart ? ` The game starts from a custom position (FEN ${this.rec.startFen}).` : ''}`,
       P.trashLine(this.rec.trash),
-      `This is game number ${prev.length + 1} you have recorded against this player.`,
+      `This is game number ${cb.current.num} you have recorded against this player.`,
       this.rec.customStart ? `## FACTS (computed from the board)\n${this.facts()}` : null,
       '## PLAYER HISTORY (recorded evidence)',
       history,
-      'Rules for what you say about earlier games: a piece was won only where the evidence says "I took it"; "en prise" means it could have been taken, and "I did not take it" means it was not. Quote only moves written in the evidence.',
+      '## CALLBACKS (the only earlier-game facts you may cite)',
+      callbacksText(cb),
+      'Rules for what you say about earlier games: a piece was won only where the evidence says "I took it"; "en prise" means it could have been taken, and "I did not take it" means it was not. Quote only moves written in CALLBACKS, with the game and count written there.',
     ].filter(Boolean).join('\n');
-    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastRefs(earlierPlayed(this.rec.id), history), voss: this.rec.aiColor } });
+    const intro = this.speak({ kind: 'intro', system: SYSTEM.intro, prompt, ply: 0, emit, verifyCtx: { fens: [this.fen], lines: [], history: [], past: pastWith(cb, earlierPlayed(this.rec.id), history), voss: this.rec.aiColor } });
     // Voss's first move and its commentary do not wait for the intro either; the intro's line opened first.
     if (!this.turnIsHuman) await this.exclusive(() => this.aiTurn(emit));
     else this.startPonder();
@@ -289,7 +296,7 @@ export class Game {
         : this.speak({ kind: 'reaction', system: SYSTEM.react, ...this.reactionPrompt(a), ply: m.ply, emit, t0, prepared: pre?.reaction,
           verifyCtx: { fens: [fenBefore, fenAfter], lines: [a.aiReply?.sans || [], a.bestLineSans || [], a.humanThreat?.sans || []], history: buildHistory(this.rec), voss: this.rec.aiColor,
             engine: { positions: [enginePosFromHuman(a)].filter(Boolean), evalVoss: over ? null : -a.playedCpHuman, subject: a.san, subjectOwner: 'your' },
-            past: pastRefs(earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
+            past: pastWith(this.callbacks({ ply: a.ply, tags: a.tags, san: a.san }), earlierPlayed(this.rec.id), P.tendencyText(a.tendency), ...a.tendency.flatMap((t) => t.instances.map((i) => i.where))) } });
 
       if (over) {
         this.rec.humanMoves.push(a);
@@ -452,6 +459,8 @@ export class Game {
       P.predictionText([...r.decisions].reverse().find((d) => d.ply === a.ply - 1)?.intent, a.prediction),
       '## RECORDED TENDENCIES (previous games / earlier this game)',
       P.tendencyText(a.tendency),
+      '## CALLBACKS (the only earlier-game facts you may cite)',
+      callbacksText(this.callbacks({ ply: a.ply, tags: a.tags, san: a.san })),
     ].filter(Boolean).join('\n');
     return { prompt: log.join('') + turn, cachePrefix: log };
   }
@@ -470,7 +479,10 @@ Even when the reaction was silent you may say something short if your own move i
 STRENGTH: you are playing at "${strength.name}" strength: the candidate moves are the moves you saw at the board that turn. A stronger move may exist that you did not spot, so never call your move the best move, the engine move or the only move.`}
 
 ## OPPONENT PROFILE FROM YOUR EARLIER GAMES (recorded evidence, fixed for this game; this game's evidence arrives with each move)
-${prior}`;
+${prior}
+
+## CALLBACKS (the only earlier-game facts you may cite; counts are before this game, so add this game's instances)
+${callbacksText(this.callbacks({ ply: 0 }))}`;
   }
 
   buildCandidates(fen, lines) {
@@ -616,7 +628,7 @@ ${prior}`;
     };
 
     // Streamed commentary: each sentence is fact-checked before it is spoken.
-    const past = pastRefs(earlierPlayed(r.id), profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
+    const past = pastWith(this.callbacks(humanAnalysis ? { ply: humanAnalysis.ply, tags: humanAnalysis.tags, san: humanAnalysis.san } : {}), earlierPlayed(r.id), profileSummaryText(profile, r.id), humanAnalysis ? P.tendencyText(humanAnalysis.tendency) : '');
     const verifyCtx = () => ({ fens: [fenBefore, this.fen], lines: cands.map((c) => c.sans).concat([humanAnalysis?.aiReply?.sans || []]), history: buildHistory(r), past, voss: r.aiColor,
       engine: { positions: [enginePosFromCands(fenBefore, cands, m?.san), enginePosFromHuman(humanAnalysis)].filter(Boolean),
         evalVoss: m ? cands.find((c) => norm(c.san) === norm(m.san))?.cp ?? null : null, subject: m?.san || null, subjectOwner: 'my' } });
@@ -926,6 +938,7 @@ ${prior}`;
       '## GAME-LEVEL EVIDENCE', r.gameTags.map((t) => `${t.tag}: ${t.detail}`).join('\n') || 'none',
       '## LESSONS YOU TAUGHT DURING THE GAME', lessons.join('\n') || 'none',
       '## PLAYER HISTORY ACROSS GAMES', profileSummaryText(profile, r.id),
+      '## CALLBACKS (the only earlier-game facts you may cite; counts include this game)', callbacksText(this.callbacks()),
       `Valid ply numbers: 1-${r.moves.length}. Their moves are on plies: ${hm.map((h) => h.ply).join(', ')}.`,
     ].join('\n');
     let out, err;
@@ -948,7 +961,7 @@ ${prior}`;
     this.save();
     emit({ type: 'review', review });
     if (review.spoken) {
-      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastRefs(earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
+      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
       this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed, unchecked: sc.unchecked } });
       this.save(); // the spoken review is part of the transcript (it was lost after a resignation; Arbiter, c64b42f)
     }
@@ -1000,7 +1013,7 @@ ${prior}`;
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
-      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastRefs(earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
+      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(r.humanMoves.at(-1))].filter(Boolean), evalVoss: null, subject: null } } });
     if (res?.entry) res.entry.engineChecks = checks;
     this.save();
