@@ -111,7 +111,13 @@ const OR_ERRORS = {
 };
 const back = new URLSearchParams(location.search);
 if (back.has('openrouter')) {
-  if (back.get('openrouter') === 'connected') showResult(true, 'Signed in with OpenRouter. Your key is saved; press Test connection to try it.');
+  if (back.get('openrouter') === 'connected') {
+    showResult(true, 'Signed in with OpenRouter. Your key is saved. ');
+    const go = document.createElement('a');
+    go.href = '/?play=w'; go.className = 'btn primary'; go.textContent = 'Play Voss now';
+    go.style.cssText = 'margin-top:8px;min-height:44px';
+    $('result').append(document.createElement('br'), go);
+  }
   else showResult(false, OR_ERRORS[back.get('reason')] || 'OpenRouter sign-in failed.');
   history.replaceState(null, '', location.pathname);
 }

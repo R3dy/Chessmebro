@@ -88,8 +88,15 @@ button, a, input, select, label, summary { -webkit-tap-highlight-color: transpar
 .more .btn:active { background: var(--panel2); }
 @keyframes drop { from { transform: translateY(-4px); opacity: 0 } }
 
-.banner { background: linear-gradient(90deg, rgba(251,191,36,.15), rgba(251,90,120,.12)); border-bottom: 1px solid rgba(251,191,36,.3);
-  padding: 10px var(--pad); font-size: 13px; line-height: 1.45; }
+.banner { background: linear-gradient(90deg, rgba(139,108,255,.16), rgba(91,140,255,.10)); border-bottom: 1px solid rgba(139,108,255,.35);
+  padding: 12px var(--pad); font-size: 14px; line-height: 1.45; }
+.banner p { margin: 0; max-width: 72ch; }
+.banner-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.banner-acts .btn { min-height: 44px; flex: 1 1 auto; }
+.banner-err { margin-top: 8px !important; color: #ffb4c2; }
+.needkey { margin-top: 12px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; line-height: 1.45;
+  background: rgba(139,108,255,.12); border: 1px solid rgba(139,108,255,.35); }
+.linkbtn { background: none; border: 0; padding: 0; min-height: 44px; font: inherit; font-weight: 600; color: #b5a4ff; text-decoration: underline; cursor: pointer; }
 
 /* ---------- layout (phone: one column, board first) ---------- */
 .arena { display: flex; flex-direction: column; gap: 10px; max-width: var(--col); margin: 0 auto;
@@ -331,7 +338,9 @@ textarea { width: 100%; margin-top: 8px; background: #0b0e15; color: var(--text)
   .menu-btn { display: none; }
   .more { display: flex; position: static; flex-direction: row; gap: 8px; min-width: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
   .more .btn { justify-content: center; min-height: 40px; border-color: var(--line); font-size: 14px; }
-  .banner { padding: 10px 22px; font-size: 14px; }
+  .banner { padding: 12px 22px; font-size: 14px; display: flex; align-items: center; gap: 12px 20px; flex-wrap: wrap; }
+  .banner-acts { margin-top: 0; }
+  .banner-acts .btn { flex: 0 0 auto; }
   .inspector { width: min(720px, 96vw); }
   .dlg { padding: 22px 24px; }
   .dlg.wide { --dpy: 22px; --dpx: 26px; max-height: 88vh; }

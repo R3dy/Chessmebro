@@ -30,6 +30,9 @@ const nm = (p) => path.join(ROOT, 'node_modules', p);
 app.use('/vendor/chessground', express.static(nm('chessground/dist')));
 app.use('/vendor/chessground-assets', express.static(nm('chessground/assets')));
 app.use('/vendor/chess.js', express.static(nm('chess.js/dist/esm')));
+// /launch/ was a second landing page (PR #15, closed); the one landing page is /landing/ (VISION.md v1 line 9).
+// vercel.json has the same redirect for the deployed site.
+app.get(['/launch', '/launch/', '/launch/*rest'], (req, res) => res.redirect(302, '/landing/'));
 app.use(express.static(path.join(ROOT, 'public')));
 
 app.get('/api/meta', (req, res) => res.json({ rival: RIVAL, trashLevels: TRASH_LEVELS, strengths: STRENGTHS.map(({ id, name, desc }) => ({ id, name, desc })), defaultStrength: DEFAULT_STRENGTH, stateless: STATELESS, needAccess: !!ACCESS_CODE }));
