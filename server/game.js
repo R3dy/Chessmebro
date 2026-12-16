@@ -255,6 +255,13 @@ export class Game {
     let spoken = [], words = 0, revisedAfter = false, overCeiling = false;
     const removed = [], checks = [], unchecked = [], dropped = [];
     let firstSentenceMs = null;
+    // A brief reaction asks for one sentence. A later chunk can replace it (#89), and
+    // speech_part goes straight to both the live bubble and irreversible browser speech.
+    const brief = kind === 'reaction' && wordCeiling === P.reactionWordCeiling('brief');
+    const sendPart = (text) => {
+      if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
+      emit({ type: 'speech_part', id, kind, ply, text });
+    };
     const say = (s) => {
       const n = P.countWords(s);
       if (wordCeiling && (overCeiling || (spoken.length && words + n > wordCeiling))) { overCeiling = true; dropped.push({ sentence: s, reason: 'over the word ceiling' }); return; }
@@ -262,10 +269,9 @@ export class Game {
       checks.push(...v.checked);
       if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); return; }
       if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
-      if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
       words += n;
       spoken.push(s);
-      emit({ type: 'speech_part', id, kind, ply, text: s });
+      if (!brief) sendPart(s);
     };
     const flush = (final) => {
       const { ready, rest } = takeSentences(buffer, final);
@@ -309,6 +315,7 @@ export class Game {
     if (empty() && fallback) { buffer = `${fallback} `; flush(true); usedFallback = spoken.length > 0; if (usedFallback) error = null; }
     if (meta || attempts > 1 || usedFallback) meta = { ...(meta || {}), ...(attempts > 1 ? { attempts } : {}), ...(usedFallback ? { fallback: true } : {}) };
     if (dropped.length && meta) meta = { ...meta, sentencesDropped: dropped.length };
+    if (brief) for (const sentence of spoken) sendPart(sentence);
     const text = spoken.join(' ').trim();
     const extra = dropped.length ? { dropped } : {};
     // A line whose every sentence was withheld is saved too (empty text, `withheld`), so its withheld count and

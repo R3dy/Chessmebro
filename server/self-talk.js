@@ -6,6 +6,7 @@
 //            replaces anything said before it.
 //   text: the sentence to speak (a line wrapped whole in quotes loses them).
 const META = [
+  /^don['’]t open with move[?!.]?$/i,
   /\b(?:wording|phrasing|rephras\w*|reword\w*)\b/i,
   /\b(?:let me|let's|i'll|i will|i should|i need to|need to)\s+(?:craft|try (?:again|that again|once more)|rephrase|reword|rewrite|redo|revise|tighten|trim|shorten|cut (?:it|that|this) down|fix (?:that|this)|write (?:it|that|a better|something))\b/i,
   /\b\d+ words?\b|\bwords? or (?:fewer|less)\b|\bword (?:count|budget|limit|ceiling)\b|\b(?:over|under|within) (?:the )?(?:word )?budget\b/i,
