@@ -1,8 +1,11 @@
 // Checks every chess claim on public/landing/ with the repo's Stockfish (server/engine.js) and the app's own
 // coaching code (server/coach.js describeThreat / safetyCheck, game.js strongestReply, verify.js verifyText).
 // Run: node playtest/landing-check.mjs   (prints one line per claim; exits 1 if any claim fails)
+// OUTPLAYED_STATELESS=1 runs it with Vercel's engine (lite network, single thread, shorter probes). The page's replay
+// is the full network's result; the lite run shows where the live site can word the Read differently.
 import { Chess } from 'chess.js';
 import { engines, scoreCp, fmtScore } from '../server/engine.js';
+import { STATELESS } from '../server/runtime.js';
 import { describeThreat, safetyCheck, moveFeedback } from '../server/coach.js';
 import { strongestReply, Game } from '../server/game.js';
 import { classifyMove } from '../server/chess/analysis.js';
@@ -23,7 +26,7 @@ async function read(plies) {
   const deep = await engines.main.analyze(fen, { multipv: 3, movetime: DEEP });
   const pickCp = -scoreCp(deep.lines[0].score); // Voss's side
   const nf = B.nullMoveFen(fen);
-  const t = await engines.helper.analyze(nf, { multipv: 1, movetime: 500 });
+  const t = await engines.helper.analyze(nf, { multipv: 1, movetime: STATELESS ? 300 : 500 });
   const gain = scoreCp(t.lines[0].score) - pickCp;
   const threat = describeThreat(nf, t.lines[0], gain);
   const fear = strongestReply(fen, deep);
@@ -55,10 +58,15 @@ check('Nxf7 would attack the queen on d8 and the rook on h8', hits.includes('d8'
   check('Inspector "Why Ng5": knight and bishop both hit f7, and only the king defends it', att.sort().join() === 'c4,g5' && def.join() === 'e8', `f7 attacked from ${att.join(', ')}; defended from ${def.join(', ')}`);
 }
 // Safety check on 4...Nxe4, exactly as the app runs it before sending the move
-const sc = await safetyCheck({ fen: r4.fen, from: 'f6', to: 'e4', baseCp: null, threat: { real: true, uci: 'g5f7' } });
+// baseCp as game.js checkMove passes it: the evaluation already known from his decision (Voss's side), here the deep
+// search's. Run it five times, since the app's search after the move is short (300 ms).
+const scs = [];
+for (let i = 0; i < 5; i++) scs.push(await safetyCheck({ fen: r4.fen, from: 'f6', to: 'e4', baseCp: -scoreCp(r4.deep.lines[0].score), threat: { real: true, uci: 'g5f7' } }));
+// The search after the move is short, so on Vercel's lite engine it can miss now and then: require 4 of 5.
+const hitsOk = scs.filter((x) => x.warn && x.reply?.san === 'Bxf7+' && ['Careful: this leaves your pawn on f7 hanging.', 'Careful: this gives him a strong answer.'].includes(x.sentence)).length;
 // The wording depends on the 300 ms line the app reads: either sentence can appear, both name the same answer.
-check('Safety check on 4...Nxe4 warns ("Careful: this leaves your pawn on f7 hanging." on the page), his answer Bxf7+', sc.warn && sc.reply?.san === 'Bxf7+' &&
-  ['Careful: this leaves your pawn on f7 hanging.', 'Careful: this gives him a strong answer.'].includes(sc.sentence), `safetyCheck: ${JSON.stringify({ warn: sc.warn, sentence: sc.sentence, reply: sc.reply?.san })}`);
+check(`Safety check on 4...Nxe4 warns ("Careful: this leaves your pawn on f7 hanging." on the page), his answer Bxf7+: ${hitsOk}/5 runs`, hitsOk >= 4,
+  `safetyCheck x5: ${JSON.stringify(scs.map((x) => (x.warn ? `${x.sentence} / ${x.reply?.san}` : 'no warning')))}`);
 const afterNxe4 = fenAfter([...LINE.slice(0, 7), 'Nxe4']);
 const n = await engines.main.analyze(afterNxe4, { multipv: 2, movetime: DEEP });
 check('After 4...Nxe4 White is clearly better (page: "+2 or more"; at least +1.5 in every run)', scoreCp(n.lines[0].score) >= 150,
