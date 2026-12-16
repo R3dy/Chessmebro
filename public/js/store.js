@@ -225,6 +225,9 @@ export function put(incoming, adjust) {
     rec = newer;
   }
   if (rec.num == null && local?.num != null) rec.num = local.num;
+  // a record from elsewhere (an import, a copy from another browser) may carry a number another game here already has:
+  // it gets the next free one instead, so no two games share a number (#68: an import made games 1, 2, 3, 2)
+  if (rec.num != null && index().some((x) => x.id !== rec.id && x.num === rec.num)) delete rec.num;
   adjust?.(rec);
   // keep only the most recent few games whole (before writing, so the room is there)
   const ix = index();

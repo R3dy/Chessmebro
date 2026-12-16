@@ -71,6 +71,24 @@ test('seeded history: the first game is still game 1 when only the last 100 are 
   assert.equal(new Set(nums.values()).size, nums.size, 'no two games share a number');
 });
 
+// #68 (Arbiter 8409103): importing a record that carried its own `num: 2` gave games 1, 2, 3, 2
+test('a record that carries a number another game already has gets the next free one', async () => {
+  fresh();
+  for (let i = 1; i <= 3; i++) store.put({ ...game(`g_imp${i}`, 4000 + i, { kb: 5 }), num: store.nextNum() });
+  store.put({ ...game('g_imp4', 4004, { kb: 5 }), num: 2 });
+  assert.deepEqual(indexOf().map((x) => x.num), [1, 2, 3, 4]);
+  assert.equal(store.get('g_imp4').num, 4);
+  assert.equal(store.get('g_imp2').num, 2);
+  assert.equal(store.nextNum(), 5);
+  // the same game saved again keeps its number
+  store.put({ ...store.get('g_imp2'), rev: 9 });
+  assert.equal(store.get('g_imp2').num, 2);
+  // and the server never gives two games one number, whatever the records carry
+  const { gameNumbers } = await import('../server/game-numbers.js');
+  const recs = [1, 2, 3, 4].map((i) => ({ id: `r${i}`, createdAt: iso(i), num: [1, 2, 3, 2][i - 1], humanMoves: [{ ply: 1 }] }));
+  assert.deepEqual([...gameNumbers(recs).entries()], [['r1', 1], ['r2', 2], ['r3', 3], ['r4', 4]]);
+});
+
 test('games stored before numbering get numbers in the order played', () => {
   const ls = fresh();
   for (let i = 1; i <= 3; i++) ls.setItem(`outplayed.game.g_old${i}`, JSON.stringify(game(`g_old${i}`, 3000 + i, { kb: 5 })));

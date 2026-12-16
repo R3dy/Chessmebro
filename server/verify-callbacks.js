@@ -10,6 +10,7 @@ import { Chess } from 'chess.js';
 import { SAN_RE } from './chess/motifs.js';
 import { boardOf } from './verify-board.js';
 import { NW, OW, numOf } from './numwords.js';
+import { distinctPieces } from './habit-kinds.js';
 
 const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
 const PIECE = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
@@ -110,7 +111,8 @@ const agoText = (n) => (n === 1 ? 'last game' : `${n} games ago`);
 
 // ---- counts: "twice now", "the third time", "four bishops in three games", "every game" ----
 const KEYWORDS = [
-  [/\b(?:hang\w*|hung|en\s+prise|loose|for\s+free|(?:can|could)\s+(?:just\s+|simply\s+)?(?:be\s+)?tak\w+|unguarded|undefended|blunder\w*|drop\w*|wander\w*|parked|gift\w*|giveaway\w*|freebie\w*|donat\w*)\b/i, ['hung_piece', 'dropped_pawn']],
+  [/\b(?:hang\w*|hung|en\s+prise|loose|for\s+free|(?:can|could)\s+(?:just\s+|simply\s+)?(?:be\s+)?tak\w+|unguarded|undefended|blunder\w*|drop\w*|wander\w*|parked|gift\w*|giveaway\w*|freebie\w*|donat\w*|offer\w*)\b/i, ['hung_piece', 'dropped_pawn']],
+  [/\bsame\s+piece\b|\bmov\w+\s+(?:it|that\s+\w+|the\s+same\s+\w+)\s+(?:again|twice)\b/i, ['development_issue']],
   [/\bthreat\w*\b/i, ['missed_threat']],
   [/\bmate\b/i, ['allowed_mate']],
   [/\bdevelop\w*|asleep|sleeping|at\s+home|uncastled|castl\w*|king\s+in\s+the\s+(?:middle|centre|center)\b/i, ['development_issue', 'king_safety_issue']],
@@ -152,7 +154,7 @@ function countClaims(text) {
     if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]), games: m[2] ? numOf(m[2]) : null, time: true });
   }
   // "the eighth queen of twenty-nine pieces", "a third bishop", "the seventeenth piece you've left hanging", "the fifth knight"
-  for (const m of text.matchAll(new RegExp(`\\b(?:the|a|an|your|that's|this\\s+is|another|my)\\s+(${OW})\\s+(?:(?:hung|hanging|loose|free|gifted|donated|stray)\\s+)?(${PIECES})s?\\b(?:\\s+(?:out\\s+)?of\\s+(?:the\\s+)?(${NW})\\s+(?:pieces|things|${GIFTS})\\b)?`, 'gi'))) {
+  for (const m of text.matchAll(new RegExp(`(?:\\b(?:the|a|an|your|that's|this\\s+is|another|my)\\s+|^\\W*|[.!?]\\s+)(${OW})\\s+(?:(?:hung|hanging|loose|free|gifted|donated|stray|dropped)\\s+)?(${PIECES})s?\\b(?:\\s+(?:out\\s+)?of\\s+(?:the\\s+)?(${NW})\\s+(?:pieces|things|${GIFTS})\\b)?`, 'gi'))) {
     if (numOf(m[1]) < 2) continue;
     const head = m[0].length - (m[3] ? m[0].length - m[0].search(/\s+(?:out\s+)?of\s+/i) : 0);
     push(m, { n: numOf(m[1]), noun: m[2], ord: true }, [m.index, m.index + head], m[0].slice(0, head));
@@ -179,6 +181,8 @@ function countClaims(text) {
   // "twice now", "four times"
   for (const m of text.matchAll(new RegExp(`\\b(twice|thrice|(${NW})\\s+times)\\b(?!\\s+(?:as|more|less|the|over))`, 'gi'))) {
     if (/\bthink\s+$/i.test(text.slice(0, m.index))) continue;
+    // "moved the same piece twice like this": what the move was, not a count (Arbiter 8409103, G8-W1)
+    if (/^twice$/i.test(m[1]) && /\bmov\w*\s+(?:the\s+same\s+(?:piece|knight|bishop|rook|queen|king|pawn)|it|that\s+(?:piece|knight|bishop|rook|queen|king|pawn))\s+$/i.test(text.slice(0, m.index))) continue;
     push(m, { n: m[1].toLowerCase() === 'twice' ? 2 : m[1].toLowerCase() === 'thrice' ? 3 : numOf(m[2]), times: true });
   }
   return out;
@@ -188,7 +192,12 @@ function countClaims(text) {
 // time", "between us", "bishop number eleven on the en prise list", "across our ...")
 const RUNNING = new RegExp(`\\b(?:games?\\s+in\\s+a\\s+row|usual\\s+(?:victim|casualty|target)|most\\s+of\\s+all|most\\s+often|between\\s+us|on\\s+(?:the|my|your)\\s+(?:[\\w-]+\\s+){0,3}list|across\\s+our|(?:${OW})\\s+time|(?:piece|pawn|knight|bishop|rook|queen)\\s+number)\\b`, 'i');
 const aboutEarlier = (text, toks) => toks.some((t) => t.game || (t.where && !t.where.current)) || /\bgames\b/i.test(text) || RUNNING.test(text)
-  || [...text.matchAll(REF_RE)].some((m) => !/\b(?:this|today|tonight)/i.test(m[0]));
+  || [...text.matchAll(REF_RE)].some((m) => !/\b(?:this|today|tonight)/i.test(m[0]))
+  // a game reaches move ten once, so a count of "move ten uncastled" is always across games
+  || /\b(?:move\s+(?:ten|10)\b[^.;]*\b(?:uncastled|without\s+castling|not\s+(?:yet\s+)?castled)|(?:uncastled|without\s+castling|not\s+(?:yet\s+)?castled)\b[^.;]*\bmove\s+(?:ten|10))\b/i.test(text);
+// "the eleventh pawn you've dropped", "Fourth dropped pawn", "three times now", "four games running": a running count
+// that may also be of this game only, so it passes on either count (Arbiter 8409103: these got no check at all)
+const MAYBE_EARLIER = new RegExp(`\\b(?:${OW})\\s+(?:(?:hung|hanging|loose|free|dropped|stray)\\s+)?(?:piece|pawn|knight|bishop|rook|queen)s?\\s+(?:you(?:'ve|\\s+have)?|of\\s+yours)\\b|(?:^\\W*|[.!?]\\s+)(?:${OW})\\s+(?:(?:hung|hanging|loose|free|dropped|stray)\\s+)?(?:piece|pawn|knight|bishop|rook|queen)s?\\b|\\b(?:${NW})\\s+times\\s+now\\b|\\b(?:${NW})\\s+games\\s+running\\b`, 'i');
 const THIS_GAME = /\b(?:this|tonight's|today's)\s+game\b|\btoday\b|\btonight\b/i;
 
 // the habits a sentence speaks of: the tags its cited moves share, else its words, else the move being reacted to.
@@ -247,8 +256,12 @@ function clauseOf(text, span) {
 function countChecks(text, toks, facts, live) {
   const claims = countClaims(text);
   if (!claims.length) return [];
-  if (!aboutEarlier(text, toks) && !THIS_GAME.test(text)) return [];
+  const maybe = !aboutEarlier(text, toks) && !THIS_GAME.test(text);
+  if (maybe && !MAYBE_EARLIER.test(text)) return [];
   const habits = habitsFor(text, toks, facts, live);
+  // "the ninth time you've reached move ten uncastled": counted from the moves (callbacks.js uncastled), not the
+  // development tag's kind, which also needs two minor pieces at home (Arbiter 8409103)
+  const unc = facts.uncastled && kindOf('development_issue', text) === 'uncastled at move 10' ? facts.uncastled : null;
   // a count of this game only ("the second time today"): no earlier game named
   const onlyThisGame = THIS_GAME.test(text) && !toks.some((t) => t.game || (t.where && !t.where.current)) && ![...text.matchAll(REF_RE)].some((m) => !/\b(?:this|today|tonight)/i.test(m[0]))
     && !/\bgames\b/i.test(text);
@@ -265,13 +278,21 @@ function countChecks(text, toks, facts, live) {
     const whole = /\b(?:habit|pattern|problem|tendency)\b/i.test(cl.text);
     const home = whole ? null : homeNamed(text);
     // the instances of habit h this claim counts, and whether the move being reacted to is one of them
-    const counted = (h) => {
-      const kind = whole ? null : kindOf(h.tag, text);
+    const counted = (h0) => {
+      const h = unc && !whole && h0.tag === 'development_issue' ? unc : h0;
+      const kind = whole || h === unc ? null : kindOf(h.tag, text);
       const keep = (x, subtypes) => (!piece || (x.pieces || [x.piece]).includes(piece)) && (!kind || subtypes.includes(kind))
         && (!home || (x.home && home.every((p) => x.home.includes(p))));
       const inst = h.instances.filter((x) => keep(x, [x.subtype]) && (!c.moveNo || parseInt(x.label, 10) === c.moveNo) && (!onlyThisGame || x.ago === 0));
       const liveOne = h.live && h.liveOne && keep(h.liveOne, h.liveOne.subtypes) && (!c.moveNo || facts.liveMoveNo === c.moveNo) ? 1 : 0;
-      return { inst, liveOne };
+      // "the ninth pawn", "four bishops", "piece number 31" count hanging pieces, a piece left en prise over several
+      // moves without moving once; "the ninth time" counts the moves (Gambit's ruling on #67)
+      const byPiece = c.noun && !new RegExp(`^(?:times|blunders|mistakes|${GIFTS})$`, 'i').test(c.noun) && ['hung_piece', 'dropped_pawn'].includes(h.tag);
+      const distinct = byPiece ? distinctPieces([...inst, ...(liveOne ? [h.liveOne] : [])].sort((a, b) => a.ago === b.ago ? a.ply - b.ply : b.ago - a.ago), piece) : null;
+      // a game whose position at move ten is not on record (an earlier game's untagged move) may or may not have had
+      // the pieces named at home
+      const unknown = h === unc && home ? h.instances.filter((x) => x.home == null && (!onlyThisGame || x.ago === 0)).length : 0;
+      return { inst, liveOne, unknown, distinct: distinct && (piece ? distinct.pieces : distinct.first) };
     };
     let ok = false, via = 'count from the earlier games';
     // "twice last game, 4.Bh6 and 8.Bh6": a count in one earlier game named in the same clause
@@ -313,17 +334,21 @@ function countChecks(text, toks, facts, live) {
         return c.streak === withCur || (withCur == null && c.streak === before);
       });
     } else {
-      ok = habits.some((h) => {
-        const { inst, liveOne } = counted(h);
-        const total = inst.length + liveOne;
+      // "move ten uncastled" is counted from the moves only, not also against other habits the words name
+      const pool = unc && !whole ? [{ tag: 'development_issue', instances: [] }] : habits;
+      const okOn = (onlyCur) => pool.some((h) => {
+        const r = counted(h);
+        const inst = onlyCur ? r.inst.filter((x) => x.ago === 0) : r.inst, liveOne = r.liveOne;
+        const total = r.distinct != null && !onlyCur ? r.distinct : inst.length + liveOne;
         const games = new Set(inst.map((x) => x.gameId)).size + (liveOne && !inst.some((x) => x.ago === 0) ? 1 : 0);
         if (c.every) {
           const all = facts.games.length + (liveOne || inst.some((x) => x.ago === 0) ? 1 : 0);
           return games >= 2 && games === all && (c.games == null || c.games === all);
         }
-        const nOk = c.n === total || (liveOne && beforeNear(c) && c.n === total - 1);
+        const nOk = c.n === total || (liveOne && beforeNear(c) && c.n === total - 1) || (!onlyCur && r.unknown && c.n > total && c.n <= total + r.unknown);
         return nOk && (c.games == null || c.games === games);
       });
+      ok = okOn(false) || (maybe && okOn(true));
     }
     const okMove = !ok && !oneGame && !piece && !c.every && !c.streak && !c.ord && !c.top && c.games == null && sameMove(c.n);
     // an ordinal with no habit named by the sentence ("the third time you've attacked my queen") is not a callback
@@ -522,7 +547,17 @@ export function verifyCallbacks(sentence, { history = [], past = null, voss = nu
   const facts = past?.callbacks;
   if (!facts?.games) return out;
   out.push(...againChecks(text, facts, history));
-  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return out; // a question asserts nothing else
+  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
+    // a question asserts nothing else, but what comes before "here's my question:" does (Arbiter 8409103, G6-2:
+    // "You've also reached move ten without castling three times now, so here's my question: can ...?")
+    const cut = text.lastIndexOf(':');
+    if (cut < 0) return out;
+    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss)];
+  }
+  return [...out, ...claimChecks(text, facts, history, voss)];
+}
+function claimChecks(text, facts, history, voss) {
+  const out = [];
   const toks = attribute(text, facts, history);
   out.push(...attributionChecks(toks, facts), ...countChecks(text, toks, facts, facts.liveTags || []), ...developmentChecks(text, toks, voss),
     ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts));

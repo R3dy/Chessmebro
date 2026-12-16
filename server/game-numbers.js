@@ -6,13 +6,16 @@
 // were sent from a longer history.
 const played = (g) => (g?.humanMoves?.length || 0) > 0;
 
+// A number two games carry (#68: an imported record kept its own `num: 2` next to game 2) stays with the one played
+// first; the other gets the next free number, like a game without one.
 export function gameNumbers(games) {
   const nums = new Map();
+  const used = new Set();
   let top = 0;
   const sorted = [...games].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   for (const g of sorted) {
-    if (Number.isInteger(g.num) && g.num > 0) { nums.set(g.id, g.num); if (played(g)) top = Math.max(top, g.num); continue; }
-    if (played(g)) nums.set(g.id, ++top);
+    if (Number.isInteger(g.num) && g.num > 0 && !used.has(g.num)) { nums.set(g.id, g.num); used.add(g.num); if (played(g)) top = Math.max(top, g.num); continue; }
+    if (played(g)) { do ++top; while (used.has(top)); nums.set(g.id, top); used.add(top); }
   }
   return nums;
 }

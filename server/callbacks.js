@@ -7,8 +7,9 @@ import { outcomeDetail } from './profile.js';
 import { playedRefs, recordedMoves } from './verify.js';
 import { gameNumbers } from './game-numbers.js';
 export { gameNumbers, nextGameNumber } from './game-numbers.js';
-import { pieceOfSan, pieceOfTag, piecesOfTag, SUBTYPES, subtypeOf, homePiecesOf } from './habit-kinds.js';
-export { pieceOfSan, pieceOfTag, piecesOfTag, SUBTYPES, subtypeOf, homePiecesOf } from './habit-kinds.js';
+import { Chess } from 'chess.js';
+import { pieceOfSan, pieceOfTag, piecesOfTag, SUBTYPES, subtypeOf, homePiecesOf, squaresOfTag, keyPieces, distinctPieces } from './habit-kinds.js';
+export { pieceOfSan, pieceOfTag, piecesOfTag, SUBTYPES, subtypeOf, homePiecesOf, squaresOfTag, keyPieces, distinctPieces } from './habit-kinds.js';
 const played = (g) => (g?.humanMoves?.length || 0) > 0;
 const keyOf = (label) => { const m = String(label || '').match(/^(\d+)\.(\.\.)?(.*)$/); return m ? `${m[1]}${m[2] ? '...' : '.'}${m[3].replace(/[+#!?]/g, '')}` : null; };
 
@@ -54,7 +55,7 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     const h = habits.get(t.tag) || { tag: t.tag, label: info.label, instances: [] };
     habits.set(t.tag, h);
     const next = (g === current ? current.moves || [] : recordedMoves(g)).find((m) => m.ply === hm.ply + 1);
-    h.instances.push({ gameId: g.id, num, ago, label: hm.label, san: hm.san, piece: pieceOfTag(t, hm.san), pieces: piecesOfTag(t, hm, next), mover: pieceOfSan(hm.san), subtype: subtypeOf(t),
+    h.instances.push({ gameId: g.id, num, ago, label: hm.label, san: hm.san, piece: pieceOfTag(t, hm.san), pieces: piecesOfTag(t, hm, next), squares: squaresOfTag(t, hm), mover: pieceOfSan(hm.san), subtype: subtypeOf(t),
       home: homePiecesOf(t), ply: hm.ply, current: isCurrent,
       fenBefore: hm.fenBefore || null, reply: next ? { san: next.san, uci: next.uci || null } : null,
       detail: g === current ? outcomeDetail(t, hm, current.moves || []) : outcomeDetail(t, hm, recordedMoves(g), playedRefs([g])) });
@@ -71,8 +72,20 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     // the move being reacted to, once per habit, with each kind it is (10.Bb5 can be both "uncastled at move 10" and
     // "same piece moved again")
     const mine = liveList.filter((t) => t.tag === tag);
-    h.liveOne = { piece: pieceOfTag(mine[0], san), pieces: piecesOfTag(mine[0], { san, fenBefore: liveHm?.fenBefore || null }, null), mover: san ? pieceOfSan(san) : null, subtypes: mine.map(subtypeOf).filter(Boolean),
-      home: mine.map(homePiecesOf).find(Boolean) || null, label, san };
+    h.liveOne = { piece: pieceOfTag(mine[0], san), pieces: piecesOfTag(mine[0], { san, fenBefore: liveHm?.fenBefore || null }, null), squares: squaresOfTag(mine[0], { san }),
+      mover: san ? pieceOfSan(san) : null, subtypes: mine.map(subtypeOf).filter(Boolean), home: mine.map(homePiecesOf).find(Boolean) || null, label, san,
+      gameId: current?.id, ply: ply ?? Infinity, ago: 0 };
+  }
+  // the same piece hung again counts once by piece (habit-kinds.js keyPieces): each instance gets a key per piece
+  const movesOf = new Map(games.map((gg) => [gg.id, { color: colorOf(gg.rec), moves: (gg.rec.humanMoves || []).map(mineOf) }]));
+  if (current) {
+    const mine = (current.humanMoves || []).filter((hm) => ply == null || hm.ply <= ply).map(mineOf);
+    if (ply != null && san && !mine.some((m) => m.ply === ply)) mine.push({ ply, san, fenBefore: liveHm?.fenBefore || null });
+    movesOf.set(current.id, { color: colorOf(current), moves: mine });
+  }
+  for (const h of habits.values()) {
+    if (!['hung_piece', 'dropped_pawn'].includes(h.tag)) continue;
+    keyPieces([...h.instances, ...(h.live && h.liveOne && ply != null ? [h.liveOne] : [])], (id) => movesOf.get(id));
   }
   for (const h of habits.values()) {
     h.earlier = h.instances.filter((x) => x.ago > 0).length;
@@ -81,10 +94,41 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
     h.games = new Set(h.instances.map((x) => x.gameId)).size + (h.live && !h.thisGame ? 1 : 0);
     h.earlierGames = new Set(h.instances.filter((x) => x.ago > 0).map((x) => x.gameId)).size;
   }
-  return { games, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
+  // reached move 10 without castling, by the moves played (not the development tag, which also needs two minor pieces
+  // at home: Arbiter 8409103 counted 8 such games where the tag kind said 6)
+  const uncastled = { tag: 'uncastled_at_move_10', label: 'Reached move 10 without castling', instances: [], live: false, liveOne: null };
+  for (const gg of games) { const u = uncastledAt10(gg.rec, null); if (u) uncastled.instances.push({ gameId: gg.id, num: gg.num, ago: gg.ago, label: u.label, ply: u.ply, home: u.home, pieces: [], subtype: null }); }
+  if (current) {
+    const u = uncastledAt10(current, ply, san, label, liveHm?.fenBefore || null);
+    if (u?.live) { uncastled.live = true; uncastled.liveOne = { label: u.label, home: u.home, pieces: [], subtypes: [] }; }
+    else if (u) uncastled.instances.push({ gameId: current.id, num: curNum, ago: 0, label: u.label, ply: u.ply, home: u.home, pieces: [], subtype: null, current: true });
+  }
+  uncastled.total = uncastled.instances.length + (uncastled.live ? 1 : 0);
+  uncastled.games = uncastled.total;
+  return { games, uncastled, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
     habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
     liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
     tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
+}
+
+const colorOf = (g) => (/^b/.test(String(g?.humanColor || 'w')) ? 'b' : 'w');
+const mineOf = (hm) => ({ ply: hm.ply, san: hm.san, fenBefore: hm.fenBefore || null });
+const HOME = { w: ['Nb1', 'Bc1', 'Bf1', 'Ng1'], b: ['Nb8', 'Bc8', 'Bf8', 'Ng8'] };
+// Whether the player had not castled after their 10th move in game g, counting moves before `ply` only (null: the whole
+// game), or with the move at `ply` (san, label) as the 10th: { label, ply, home, live } or null. `home`: the minor
+// pieces still on their first squares then, when the position is known.
+function uncastledAt10(g, ply, san = null, label = null, fenBefore = null) {
+  const color = colorOf(g);
+  const moves = (g.humanMoves || []).filter((hm) => ply == null || hm.ply < ply).map((hm) => ({ ...mineOf(hm), label: hm.label }));
+  if (ply != null && san && label) moves.push({ ply, san, label, fenBefore, live: true });
+  const tenth = moves.find((m) => parseInt(m.label, 10) === 10);
+  if (!tenth || moves.some((m) => parseInt(m.label, 10) <= 10 && /^O-O/.test(m.san))) return null;
+  let home = null;
+  try {
+    const c = new Chess(tenth.fenBefore || undefined);
+    if (tenth.fenBefore) { c.move(tenth.san); home = HOME[color].filter((p) => { const x = c.get(p.slice(1)); return x && x.color === color && x.type === p[0].toLowerCase(); }); }
+  } catch { home = null; }
+  return { label: tenth.label, ply: tenth.ply, home, live: !!tenth.live };
 }
 
 // The CALLBACKS block for a prompt. Habits seen at least twice (or matched by the move being reacted to), each with
@@ -99,12 +143,19 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
       ? `- ${h.label}: this move is the ${ordinal(n)} time (${timesWord(n)} in ${h.games} game${h.games === 1 ? '' : 's'}, counting this one; ${timesWord(n - 1)} before it).`
       : `- ${h.label}: ${timesWord(n)} so far, in ${h.games} game${h.games === 1 ? '' : 's'}${h.earlierGames === facts.games.length && facts.games.length >= 2 ? ` (every one of the ${facts.games.length} earlier games)` : ''}.`;
     // by piece, so "four of those were bishops" comes from the record: for a hung piece, the piece left en prise
+    const all = [...h.instances, ...(h.live && h.liveOne ? [h.liveOne] : [])];
+    const byKey = ['hung_piece', 'dropped_pawn'].includes(h.tag);
     const byPiece = {};
-    for (const x of h.instances) for (const p of x.pieces) byPiece[p] = (byPiece[p] || 0) + 1;
-    if (h.live && h.liveOne) for (const p of h.liveOne.pieces) byPiece[p] = (byPiece[p] || 0) + 1;
+    if (byKey) for (const p of new Set(all.flatMap((x) => x.pieces))) byPiece[p] = distinctPieces(all, p).pieces;
+    else for (const x of all) for (const p of x.pieces) byPiece[p] = (byPiece[p] || 0) + 1;
     const split = Object.entries(byPiece).sort((a, b) => b[1] - a[1]).map(([p, k]) => `${k} ${p}${k === 1 ? '' : 's'}`).join(', ');
-    const pieceHead = h.tag === 'hung_piece' ? 'By the piece left en prise (not always the piece that moved; one move can leave two pieces en prise, so these may add up to more than the total)' : 'By the piece that moved';
+    const pieceHead = h.tag === 'hung_piece' ? 'By the piece left en prise (not always the piece that moved; one move can leave two pieces en prise; a piece left there over several moves without moving counts once)'
+      : h.tag === 'dropped_pawn' ? 'By the pawn dropped (a pawn left hanging over several moves without moving counts once)' : 'By the piece that moved';
     out.push(`${head} ${pieceHead}${h.live ? ', counting this one' : ''}: ${split}.`);
+    if (byKey) {
+      const d = distinctPieces(all);
+      if (d.first !== n) out.push(`    The same ${h.tag === 'dropped_pawn' ? 'pawn' : 'piece'} was left hanging over more than one move without moving, so this is ${timesWord(n)} but only ${d.first} different ${h.tag === 'dropped_pawn' ? 'pawn' : 'piece'}${d.first === 1 ? '' : 's'}: say "the ${ordinal(n)} time", or "the ${ordinal(d.first)} ${h.tag === 'dropped_pawn' ? 'pawn' : 'piece'}"${h.live ? ' (counting this one)' : ''}.`);
+    }
     // by kind: each a subtotal of the total above, never to be quoted as the total
     if (SUBTYPES[h.tag]) {
       const kinds = subtypeCounts(h);
@@ -115,11 +166,17 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     const inst = [...h.instances].sort((a, b) => a.ago - b.ago || b.ply - a.ply);
     for (const x of inst.slice(0, perHabit)) {
       const what = x.pieces.length > 1 ? `the ${x.pieces.join(' and the ')} left en prise; the move was a ${x.mover} move` : x.piece !== x.mover ? `the ${x.piece} left en prise; the move was a ${x.mover} move` : `a ${x.mover} move`;
-      out.push(`    ${x.ago === 0 ? 'earlier this game' : `${agoWords(x.ago)} (game ${x.num})`}: ${x.label}${x.detail ? ` — ${x.detail}` : ''} [${what}${x.subtype ? `; ${x.subtype}` : ''}]`);
+      const again = byKey && x.keys?.length && x.keys.every((k) => all.some((y) => y !== x && y.gameId === x.gameId && y.ply < x.ply && y.keys?.includes(k)));
+      out.push(`    ${x.ago === 0 ? 'earlier this game' : `${agoWords(x.ago)} (game ${x.num})`}: ${x.label}${x.detail ? ` — ${x.detail}` : ''} [${what}${x.subtype ? `; ${x.subtype}` : ''}${again ? '; still the same one as before, not a new one' : ''}]`);
     }
     if (inst.length > perHabit) out.push(`    (and ${inst.length - perHabit} earlier)`);
   }
   if (!shown.length) out.push('- No weakness of theirs has come up twice yet.');
+  const u = facts.uncastled;
+  if (u && (u.live || u.instances.length >= 2)) {
+    const list = [...u.instances].sort((a, b) => a.ago - b.ago).map((x) => (x.ago === 0 ? 'this game' : `game ${x.num}`));
+    out.push(`- Reached move 10 without having castled (from the moves, whatever else was developed): ${u.live ? `this move makes it the ${ordinal(u.total)} game` : `${u.total} game${u.total === 1 ? '' : 's'}`} (${[...(u.live ? ['this game, now'] : []), ...list].join(', ')}). Quote this count for "move ten uncastled" or "move ten without castling", never a development count.`);
+  }
   if (facts.tentative?.length) out.push(`The move just played may also be: ${facts.tentative.join('; ')}, on a quick look only. That is not confirmed: do not count it toward a habit or call it a repeat.`);
   const last = facts.games[0];
   const lastMoves = (last.rec.humanMoves || []).filter((hm) => (hm.tags || []).some((t) => TAG_INFO[t.tag]?.polarity < 0)).slice(0, 3);
@@ -128,7 +185,7 @@ export function callbacksText(facts, { max = 4, perHabit = 6 } = {}) {
     for (const hm of lastMoves) out.push(`    ${hm.label} [a ${pieceOfSan(hm.san)} move] — ${(hm.tags || []).filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => outcomeDetail(t, hm, recordedMoves(last.rec), playedRefs([last.rec]))).join('; ')}`);
   }
   out.push(`Game numbers: this is game ${facts.current?.num ?? facts.games[0].num + 1}; ${facts.games.slice(0, 4).map((g) => `game ${g.num} = ${agoWords(g.ago)}`).join(', ')}.`);
-  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). A count by piece or by kind is a subtotal: say "the fourth time you reached move ten uncastled" with that kind\'s count, never the habit\'s total with one kind\'s description, and for a hung piece name the piece that was left en prise. Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
+  out.push('Rules: cite an earlier game only with a move listed here, name the game the way it is written next to that move ("last game", "two games ago", "game 2"), and use the count exactly as written ("four times", not "twice"). A count by piece or by kind is a subtotal: say "the fourth time you moved the same piece again" with that kind\'s count, never the habit\'s total with one kind\'s description; "move ten uncastled" uses the "Reached move 10 without having castled" count; and for a hung piece name the piece that was left en prise. Say nothing else about the board in an earlier game (which other pieces were out, what the move was for) beyond what is written here.');
   return out.join('\n');
 }
 
