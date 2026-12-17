@@ -105,7 +105,7 @@ function replyEvidence(h, t, proposal, voss) {
 // chose B"). An explicit modal always governs its own verb.
 const MODAL = /\b(?:if|suppose|imagine|considered|considering|could|would|might|should|ought to|never|not|(?:can|will) (?:play|try|choose|reply|answer|respond))\b/i;
 const PLAYED = /\b(?:played|chose)\s*(?:,?\s*(?:at|on) ply \d+\s*,?\s*)?$/i;
-const PLY = /\bply (\d+)\b/gi;
+const PLY = /\bply\s+(\d+)\b/gi;
 
 function actorColor(actor, voss) {
   if (/^white$/i.test(actor)) return 'w';
@@ -142,8 +142,13 @@ function moveReferences(text, history, voss) {
     const lead = text.slice(0, start);
     const gap = text.slice(cursor, start);
     const clause = gap.split(/[;—]|\bbut\b/i).at(-1);
-    cursor = t.index + t.token.length;
-    const tail = text.slice(cursor);
+    const end = t.index + t.token.length;
+    const tail = text.slice(end);
+    // A date immediately after SAN belongs to this move, even in a
+    // hypothetical list. Start the next gap after it, but keep the
+    // receipt span on the SAN alone.
+    const suffix = /^\s+(?:at|on)\s+ply\s+(\d+)\b/i.exec(tail);
+    cursor = end + (suffix?.[0].length ?? 0);
     const proposal = PROPOSAL.exec(lead);
     // "If I had played A and you played B" describes one variation.
     // The second predicate still belongs to that conditional line.
@@ -162,12 +167,12 @@ function moveReferences(text, history, voss) {
     const played = predicate && !alternative;
     const dates = [...gap.matchAll(PLY)];
     const date = dates.at(-1);
-    const ply = date && !MODAL.test(gap.slice(0, date.index)) && (!alternative || proposal)
-      ? +date[1] : undefined;
+    let ply;
+    if (date && !MODAL.test(gap.slice(0, date.index)) && (!alternative || proposal)) ply = +date[1];
+    if (suffix && !alternative && !proposal) ply ??= +suffix[1];
     const cited = !alternative && (!proposal || actual) && !threatToken(text, t);
-    const ref = { t, start, lead, tail, end: cursor, proposal, actual, hypothetical, cited, ply };
+    const ref = { t, start, lead, tail, end, proposal, actual, hypothetical, cited, ply };
     if (cited && (t.numbered || played)) {
-      const suffix = /^\s+(?:at|on) ply (\d+)\b/i.exec(tail);
       if (suffix) dates.push(suffix);
       const claim = played && { color: actorColor(actor, voss), dates: dates.map(d => +d[1]) };
       Object.assign(ref, resolveMove(t, history, claim));

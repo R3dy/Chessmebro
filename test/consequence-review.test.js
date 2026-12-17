@@ -420,6 +420,79 @@ test('the governing verb distinguishes an actual move from a list of alternative
   await reviewCases(t, cases);
 });
 
+test('a suffix date stays with its own move in either citation order', async t => {
+  const cases = [];
+  for (const [score, color, actual, mine, theirs] of replyGames) {
+    const game = record(score, undefined, color);
+    const [a, b] = game.moves.slice(-2);
+    const link = a.ply, ply = b.ply;
+    const first = 'I played ' + a.label, second = 'you played ' + b.label;
+    const early = ' at ply ' + link, late = ' at ply ' + ply;
+    const considered = 'You considered ' + theirs + early;
+    const lists = [
+      [first + ' and ' + second, ply],
+      [first + early + ' and ' + second, ply],
+      [first + ' and ' + second + late, ply],
+      [first + early + ' and ' + second + late, ply],
+      [first + early + ' and' + late + ' ' + second, ply],
+      ['At ply ' + link + ' ' + first + early + ' and' + late + ' ' + second + late, ply],
+      ['You played ' + b.label + late + ' and ' + first, link],
+      ['You played ' + b.label + late + ' and' + early + ' ' + first + early, link],
+      [considered + ', then played ' + b.label + late, ply],
+      [considered + ', then' + late + ' chose ' + b.label, ply],
+    ];
+    for (const [middle, turn] of lists) {
+      for (const opener of ['', 'I answer with ' + actual + '. ']) {
+        for (const ok of [true, false]) {
+          const prefix = opener + middle + '.';
+          const reply = ok === (turn === ply) ? ' I can reply with ' + mine + '.' : ' You can reply with ' + theirs + '.';
+          const receipts = opener ? [[link, true]] : [];
+          const indices = opener ? [[0, undefined]] : [];
+          receipts.push([turn, ok]);
+          indices.push(ok ? [opener ? 2 : 1, undefined] : [undefined, 0]);
+          cases.push({ game, link, text: prefix + reply, expected: ok ? prefix + reply : prefix, receipts, indices });
+        }
+      }
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('dates on alternatives do not advance the turn and invalid lists cannot supply one', async t => {
+  const cases = [];
+  for (const [score, color, actual, mine, theirs] of replyGames) {
+    const game = record(score, undefined, color);
+    const [a, b] = game.moves.slice(-2);
+    const link = a.ply, ply = b.ply;
+    const opener = 'I answer with ' + actual + '.';
+    const first = 'I played ' + a.label + ' at ply ' + link;
+    const second = 'you played ' + b.label + ' at ply ' + ply;
+    for (const [middle, failure] of [
+      [first + ' and you played ' + b.label + ' at ply ' + link, ply],
+      ['I played ' + a.label + ' at ply ' + ply + ' and ' + second, link],
+      [first + ' and I played ' + b.label + ' at ply ' + ply, ply],
+      [first + ' and at ply ' + link + ' ' + second, ply],
+      ['You considered ' + theirs + ' at ply ' + link + ' and then ' + b.label + ' at ply ' + ply, null],
+      ['You could have played ' + theirs + ' on ply ' + link + ' or ' + b.label + ' on ply ' + ply, null],
+    ]) {
+      for (const ok of [true, false]) {
+        const reply = ok ? ' You can reply with ' + theirs + '.' : ' I can reply with ' + mine + '.';
+        const sentence = ' ' + middle + '.';
+        const receipts = [[link, true]], indices = [[0, undefined]];
+        if (failure) {
+          receipts.push([failure, false]);
+          indices.push([undefined, 0]);
+        }
+        receipts.push([link, ok]);
+        indices.push(ok ? [failure ? 1 : 2, undefined] : [undefined, failure ? 1 : 0]);
+        cases.push({ game, link, text: opener + sentence + reply, receipts, indices,
+          expected: opener + (failure ? '' : sentence) + (ok ? reply : '') });
+      }
+    }
+  }
+  await reviewCases(t, cases);
+});
+
 test('a wrong actor, date or SAN rejects the claim and leaves the incoming turn available', async t => {
   const cases = [];
   for (const [score, color, actual, , theirs] of replyGames) {
