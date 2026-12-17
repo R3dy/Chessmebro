@@ -278,7 +278,7 @@ test('unique SAN and explicit links resolve without falling back to the final po
 async function reviewCases(t, cases) {
   let data;
   t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
-  for (const { game, link, text, expected, receipts, prior } of cases) {
+  for (const { game, link, text, expected, receipts, prior, indices } of cases) {
     const games = new Map(prior ? [[prior.id, prior]] : []);
     await runWithContext({ games, saved: new Set() }, async () => {
       const events = [];
@@ -289,11 +289,14 @@ async function reviewCases(t, cases) {
       const entry = saved.transcript.at(-1);
       assert.deepEqual(emitted, saved.review);
       assert.deepEqual(events.find(e => e.type === 'speech_end').verification, entry.verification);
+      assert.equal(emitted.keyMoments[0].ply, link);
       assert.equal(emitted.strengths[0].refs[0].ply, link);
+      assert.equal(emitted.improvements[0].refs[0].ply, link);
       for (const field of [emitted.summary, emitted.spoken, emitted.headline, emitted.keyMoments[0].comment,
-        emitted.strengths[0].text, emitted.improvements[0].why, entry.text]) assert.equal(field, expected, text);
+        emitted.strengths[0].text, emitted.improvements[0].focus, emitted.improvements[0].why, emitted.improvements[0].habit, entry.text]) assert.equal(field, expected, text);
       const checks = entry.verification.checks.filter(c => c.kind === 'consequence');
       assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
+      if (indices) assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
       for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
       const snapshot = structuredClone([saved.review, saved.transcript]);
       saved.verifiedWith = 'stale';
@@ -375,29 +378,41 @@ function escapedBishop() {
   return prior;
 }
 
-test('a factual clause resumes the game, while lists of alternatives stay on the incoming turn', async t => {
+const replyGames = [
+  ['d4 Nf6 c3', 'b', 'Nf6', 'Nc6', 'Nc3'],
+  ['e4 e5 Bc4 c6', 'w', 'Bc4', 'Nf3', 'Nc6'],
+];
+
+test('the governing verb distinguishes an actual move from a list of alternatives', async t => {
   const cases = [];
-  for (const [score, color, actual, mine, theirs] of [
-    ['d4 Nf6 c3', 'b', 'Nf6', 'Nc6', 'Nc3'],
-    ['e4 e5 Bc4 c6', 'w', 'Bc4', 'Nf3', 'Nc6'],
-  ]) {
+  for (const [score, color, actual, mine, theirs] of replyGames) {
     const game = record(score, undefined, color);
     const { label, ply } = game.moves.at(-1), link = ply - 1;
     const first = 'I answer with ' + actual + '.';
-    const alternative = ' You could have played ' + theirs;
-    for (const [transition, played] of [
-      [' and instead you played ', true], [' and you actually played ', true],
-      [', but you played ', true], [' instead of ', true], [' and ', false], [', or ', false], [' and then ', false],
-    ]) {
-      const middle = alternative + transition + label;
+    const considered = ' You considered ' + theirs;
+    const could = ' You could have played ' + theirs;
+    const played = [
+      considered + ', then played ', considered + ' then you played ',
+      considered + ' and chose ', considered + ', yet you chose ',
+      could + ' and instead you played ', could + ' and you actually played ',
+      could + ', but you played ', could + ' instead of ', could + ', yet you chose ',
+      could + ', then at ply ' + ply + ' you chose ',
+      considered + ' and then at ply ' + ply + ' played ',
+      considered + '; you chose at ply ' + ply + ' ',
+    ];
+    const alternatives = [' and ', ', or ', ' and then ', ' or tried ', ' or you could have played ',
+      ' but you could also have played ', ', then you might have chosen ', ' or you should have played '].map(s => could + s);
+    for (const prefix of [...played, ...alternatives]) {
+      const resumed = played.includes(prefix);
+      const middle = prefix + label;
       for (const ok of [true, false]) {
-        const reply = ok === played ? 'I can reply with ' + mine : 'You can reply with ' + theirs;
-        const receipts = [[link, true], [played ? ply : link, ok]];
-        const text = first + middle + '. ' + reply + '.';
-        cases.push({ game, link, text, expected: ok ? text : first + middle + '.', receipts });
-        if (played) {
-          const together = first + middle + ' so ' + reply + '.';
-          cases.push({ game, link, text: together, expected: ok ? together : first, receipts });
+        const reply = ok === resumed ? 'I can reply with ' + mine : 'You can reply with ' + theirs;
+        const receipts = [[link, true], [resumed ? ply : link, ok]];
+        for (const together of [true, false]) {
+          const text = first + middle + (together ? ' so ' : '. ') + reply + '.';
+          const expected = ok ? text : together ? first : first + middle + '.';
+          const indices = [[0, undefined], ok ? [together ? 1 : 2, undefined] : [undefined, 0]];
+          cases.push({ game, link, text, expected, receipts, indices });
         }
       }
     }
@@ -405,21 +420,52 @@ test('a factual clause resumes the game, while lists of alternatives stay on the
   await reviewCases(t, cases);
 });
 
-test('a sentence rejected by the historical check cannot supply a turn to later fields or speech', async t => {
+test('a wrong actor, date or SAN rejects the claim and leaves the incoming turn available', async t => {
+  const cases = [];
+  for (const [score, color, actual, , theirs] of replyGames) {
+    const game = record(score, undefined, color);
+    const { label, ply, san } = game.moves.at(-1), link = ply - 1;
+    const first = 'I answer with ' + actual + '.', last = ' You can reply with ' + theirs + '.';
+    for (const bad of [
+      'You considered ' + theirs + ', then I chose ' + label,
+      'I considered ' + theirs + ', then played ' + label,
+      'You considered ' + theirs + ', then at ply ' + link + ' chose ' + label,
+      'You considered ' + theirs + ', then played ' + label + ' at ply ' + link,
+      'You considered ' + theirs + ', yet you chose ' + label.replace(san, theirs),
+    ]) {
+      cases.push({ game, link, text: first + ' ' + bad + '.' + last, expected: first + last,
+        receipts: [[link, true], [ply, false], [link, true]],
+        indices: [[0, undefined], [undefined, 0], [1, undefined]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('both the historical and current claims must pass before a mixed sentence supplies the next turn', async t => {
   const prior = escapedBishop();
   const cases = [];
-  for (const [score, color, actual, mine, theirs] of [
-    ['d4 Nf6 c3', 'b', 'Nf6', 'Nc6', 'Nc3'],
-    ['e4 e5 Bc4 c6', 'w', 'Bc4', 'Nf3', 'Nc6'],
-  ]) {
+  for (const [score, color, actual, mine, theirs] of replyGames) {
     const game = record(score, undefined, color, 2);
     const { label, ply } = game.moves.at(-1), link = ply - 1;
     const first = 'I answer with ' + actual + '.';
-    const rejected = ' Last game you lost your bishop on g5, but this game you played ' + label + '.';
-    for (const ok of [true, false]) {
-      const reply = ok ? ' You can reply with ' + theirs + '.' : ' I can reply with ' + mine + '.';
-      cases.push({ game, link, prior, text: first + rejected + reply, expected: ok ? first + reply : first,
-        receipts: [[link, true], [link, ok]] });
+    for (const [past, accepted, forced] of [
+      ['you lost your bishop on g5', false, false], ['you played 1.e4', false, false],
+      ['you played 1.d4', true, false], ['you played 1.d4', false, true],
+    ]) {
+      const current = forced ? label + ' was forced' : 'you played ' + label;
+      const middle = ' Last game ' + past + ', but this game ' + current + '.';
+      for (const ok of [true, false]) {
+        const reply = ok === accepted ? ' I can reply with ' + mine + '.' : ' You can reply with ' + theirs + '.';
+        const receipts = [[link, true]], indices = [[0, undefined]];
+        if (forced) {
+          receipts.push([ply, false]);
+          indices.push([undefined, 0]);
+        }
+        receipts.push([accepted ? ply : link, ok]);
+        indices.push(ok ? [accepted ? 2 : 1, undefined] : [undefined, accepted ? 0 : 1]);
+        cases.push({ game, link, prior, text: first + middle + reply, receipts, indices,
+          expected: first + (accepted ? middle : '') + (ok ? reply : '') });
+      }
     }
   }
   await reviewCases(t, cases);

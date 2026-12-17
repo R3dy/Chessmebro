@@ -265,6 +265,11 @@ function uncheckedClaims(text, checked, extra = []) {
 }
 
 // Split into sentences without breaking "12...Rd8" or "1.e4".
+// A move number can precede spaced SAN. A ply number ends a sentence.
+function moveNumber(piece) {
+  return /\b\d+\.{1,3}$/.test(piece) && !/\bply\s+\d+\.$/i.test(piece);
+}
+
 export function splitSentences(text) {
   const out = [];
   let buf = '';
@@ -273,8 +278,7 @@ export function splitSentences(text) {
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
     const piece = text.slice(last, end);
-    // don't split after a move number like "12." or "12..."
-    if (/\b\d+\.{1,3}$/.test(piece)) continue;
+    if (moveNumber(piece)) continue;
     buf += piece;
     out.push(buf.trim()); buf = '';
     last = end + m[2].length;
@@ -326,7 +330,7 @@ export function takeSentences(text, final = false) {
   let last = 0, m;
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
-    if (/\b\d+\.{1,3}$/.test(text.slice(last, end))) continue; // "12." or "12..." is a move number
+    if (moveNumber(text.slice(last, end))) continue;
     const sentence = text.slice(last, end).trim();
     if (sentence) ready.push(sentence);
     last = end + m[2].length;

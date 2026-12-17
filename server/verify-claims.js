@@ -21,7 +21,7 @@ import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { see, idx } from './chess/board.js';
-import { earlierStood, earlierTook, namedGames, REF_RE, resolveRef } from './verify-callbacks.js';
+import { earlierStood, earlierTook, namedGames, ALL_GAMES, REF_RE, resolveRef } from './verify-callbacks.js';
 import { NW, OW, numOf } from './numwords.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
@@ -205,7 +205,8 @@ export function currentClauses(text, past) {
   const facts = past?.callbacks || { games: [] };
   // Preserve offsets for checks that also use the original noun phrases.
   return text.replace(/[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while|yet|now|this game|today|tonight)\b)/gi,
-    clause => [...clause.matchAll(REF_RE)].some(m => {
+    // A move in a count of earlier games belongs to allGamesMoves.
+    clause => clause.match(ALL_GAMES) || [...clause.matchAll(REF_RE)].some(m => {
       const ref = resolveRef(m[0], facts, text);
       return ref && !ref.current;
     }) ? ' '.repeat(clause.length) : clause);

@@ -81,19 +81,6 @@ export function threatToken(text, t) {
     /\b(?:dodg\w*|avoid\w*|sidestep\w*|swerv\w*|threat(?:en\w*|s)?(?: of)?)\s+(?:(?:my|your|our|the)\s+)?$/i.test(lead);
 }
 
-// A conjunction alone can extend a list of alternatives. A new
-// subject with an indicative verb resumes the played game instead.
-function clauseLead(lead) {
-  const factual = /(?:,|\b(?:and|yet|then)\b)\s*(?:instead\s+)?(?:you|I|we|white|black)\s+(?:(?:actually|instead|really|finally)\s+)?played\b/i;
-  const clause = lead.split(/[;—]|\bbut\b/i).at(-1).split(factual).at(-1);
-  // A past alternative can contrast with a recorded move ("could have
-  // played A instead of B"). A list of proposed moves stays hypothetical.
-  return /\b(?:could|would|might) have played\b/i.test(clause)
-    ? clause.split(/\b(?:instead of|rather than)\b/i).at(-1) : clause;
-}
-
-const hypothetical = lead => /\b(?:if|would|could|after|suppose)\b/i.test(clauseLead(lead));
-
 // In a move bubble the speaker can narrate the move just made. A future
 // reply (or a reaction to the other side's move) still needs the next turn.
 function replyEvidence(h, t, proposal, voss) {
@@ -112,55 +99,117 @@ function replyEvidence(h, t, proposal, voss) {
   return result(true, actual ? 'played by the speaker from the recorded position' : 'legal reply on this turn');
 }
 
-// A proposed continuation can mention a move that also happened to be
-// played. It does not establish a new turn in the game record.
-function conditional(lead) {
-  const clause = clauseLead(lead);
-  return /\b(?:if|suppose|imagine|considered|considering|could|would|might|(?:can|will) (?:play|try|reply|answer|respond))\b/i.test(clause);
+// Resolve the predicate between SAN tokens. A bare continuation inherits
+// the prior modal ("could have played A and then B"). An indicative verb
+// can inherit the actor without inheriting the modal ("considered A, then
+// chose B"). An explicit modal always governs its own verb.
+const MODAL = /\b(?:if|suppose|imagine|considered|considering|could|would|might|should|ought to|never|not|(?:can|will) (?:play|try|choose|reply|answer|respond))\b/i;
+const PLAYED = /\b(?:played|chose)\s*(?:,?\s*(?:at|on) ply \d+\s*,?\s*)?$/i;
+const PLY = /\bply (\d+)\b/gi;
+
+function actorColor(actor, voss) {
+  if (/^white$/i.test(actor)) return 'w';
+  if (/^black$/i.test(actor)) return 'b';
+  if (!actor || !voss) return null;
+  return /^you$/i.test(actor) ? other(voss) : voss;
 }
 
-// A first-person present reply can identify a turn in an unlinked
-// review. A later citation must not change the board for earlier words.
-export function reviewSubject(text, history, fallback, voss) {
-  const ply = [...text.matchAll(/\bply (\d+)\b/gi)].find(m => !conditional(text.slice(0, m.index)));
-  const linked = fallback ?? (history.length === 1 ? history[0] : undefined);
-  const cited = ply && history.find(m => m.ply === +ply[1]);
+function resolveMove(t, history, claim) {
+  const numbered = t.numbered && /^(\d+)\.(\.\.)?/.exec(t.raw);
+  const atNumber = numbered && history.find(h => h.num === +numbered[1] && h.color === (numbered[2] ? 'b' : 'w'));
+  const san = norm(t.token);
+  const candidates = numbered ? (atNumber ? [atNumber] : []) : history;
+  const matches = candidates.filter(h => {
+    if (h.san !== san) return false;
+    if (!claim) return true;
+    if (claim.color && claim.color !== h.color) return false;
+    if (claim.dates.some(ply => ply !== h.ply)) return false;
+    return !/[+#]$/.test(t.token) || h.label.endsWith(t.token.at(-1));
+  });
+  if (matches.length === 1) return { move: matches[0] };
+  if (matches.length || !claim) return {}; // Ambiguous references get no turn credit.
+  const position = atNumber || history.find(h => h.ply === claim.dates[0]);
+  return { invalid: true, position };
+}
+
+// The same resolved citations drive the opening board, proposals inside
+// the sentence and the turn inherited by the next retained sentence.
+function moveReferences(text, history, voss) {
+  let cursor = 0, alternative = false, variation = false, actor;
+  const refs = [];
   for (const t of extractSanTokens(text)) {
-    if (ply && ply.index < t.index) return cited;
-    if (threatToken(text, t)) continue;
-    const lead = text.slice(0, t.index + t.token.length - t.raw.length);
-    const actual = voss && PRESENT_REPLY.test(lead) && !hypothetical(lead);
-    // A proposal before a new citation belongs to the incoming turn.
-    if (!actual && PROPOSAL.test(lead)) return linked;
-    if (conditional(lead)) continue;
-    if (t.numbered) return history.find(m => norm(m.label) === norm(t.raw.replace(/\s/g, '')));
+    const start = t.index + t.token.length - t.raw.length;
+    const lead = text.slice(0, start);
+    const gap = text.slice(cursor, start);
+    const clause = gap.split(/[;—]|\bbut\b/i).at(-1);
+    cursor = t.index + t.token.length;
+    const tail = text.slice(cursor);
+    const proposal = PROPOSAL.exec(lead);
+    // "If I had played A and you played B" describes one variation.
+    // The second predicate still belongs to that conditional line.
+    const contrast = gap !== clause || /\b(?:instead of|rather than|yet|actually|instead)\b/i.test(gap);
+    if (contrast) variation = false;
+    if (/\b(?:if|suppose|imagine)\b/i.test(clause)) variation = true;
+    const hypothetical = variation || /\b(?:would|could|should|after)\b/i.test(clause);
+    const actual = proposal && voss && PRESENT_REPLY.test(lead) && !hypothetical;
+    const predicate = PLAYED.test(clause);
+    const modal = MODAL.test(clause);
+    const newActor = [...clause.matchAll(/\b(you|I|white|black)\b/gi)].at(-1)?.[1];
+    if (newActor) actor = newActor;
+    if (variation || modal) alternative = true;
+    else if (contrast || proposal || (predicate && !/\bor\b/i.test(clause))) alternative = false;
+
+    const played = predicate && !alternative;
+    const dates = [...gap.matchAll(PLY)];
+    const date = dates.at(-1);
+    const ply = date && !MODAL.test(gap.slice(0, date.index)) && (!alternative || proposal)
+      ? +date[1] : undefined;
+    const cited = !alternative && (!proposal || actual) && !threatToken(text, t);
+    const ref = { t, start, lead, tail, end: cursor, proposal, actual, hypothetical, cited, ply };
+    if (cited && (t.numbered || played)) {
+      const suffix = /^\s+(?:at|on) ply (\d+)\b/i.exec(tail);
+      if (suffix) dates.push(suffix);
+      const claim = played && { color: actorColor(actor, voss), dates: dates.map(d => +d[1]) };
+      Object.assign(ref, resolveMove(t, history, claim));
+    }
+    refs.push(ref);
+  }
+  const rest = text.slice(cursor);
+  // A trailing date can qualify a proposed move too. It must not make
+  // that proposal the position for a subsequent sentence.
+  const trailing = [...rest.matchAll(PLY)].filter(m => {
+    const before = rest.slice(0, m.index);
+    return !MODAL.test(before) && (!alternative || /[;—]|\bbut\b/i.test(before));
+  });
+  return { refs, trailing };
+}
+
+export function reviewSubject(text, history, fallback, voss, resolved = moveReferences(text, history, voss)) {
+  const linked = fallback ?? (history.length === 1 ? history[0] : undefined);
+  for (const { t, lead, tail, proposal, actual, cited, ply, move } of resolved.refs) {
+    if (ply != null) return history.find(m => m.ply === ply);
+    if (proposal && !actual) return linked;
+    if (!cited) continue;
+    if (t.numbered || move) return move;
     if (actual && linked) return linked;
-    if (!actual && !FORCED.test(text.slice(t.index + t.token.length)) && !MUST.test(lead) &&
+    if (!actual && !FORCED.test(tail) && !MUST.test(lead) &&
       !/^(?:(?:you|I) played |after |with |my |your )?$/i.test(lead)) continue;
     if (fallback?.san === norm(t.token)) return fallback;
     const matches = history.filter(m => m.san === norm(t.token) && (!actual || m.color === voss));
     return matches.length === 1 ? matches[0] : undefined;
   }
-  return ply ? cited : linked;
+  const first = resolved.trailing[0];
+  return first ? history.find(m => m.ply === +first[1]) : linked;
 }
 
-// The opening subject remains in force for the start of this sentence.
-// Only commit its final actual citation once the whole sentence survives.
 export function retainedTurn(text, history, fallback, voss) {
-  let turn = reviewSubject(text, history, fallback, voss);
-  let last = -1;
-  for (const m of text.matchAll(/\bply (\d+)\b/gi)) {
-    if (conditional(text.slice(0, m.index))) continue;
-    const move = history.find(h => h.ply === +m[1]);
-    if (move) { turn = move; last = m.index; }
-  }
-  for (const t of extractSanTokens(text)) {
-    if (!t.numbered || t.index < last || threatToken(text, t)) continue;
-    const lead = text.slice(0, t.index + t.token.length - t.raw.length);
-    if (conditional(lead) || (PROPOSAL.test(lead) && !PRESENT_REPLY.test(lead))) continue;
-    const move = history.find(h => norm(h.label) === norm(t.raw.replace(/\s/g, '')));
+  const resolved = moveReferences(text, history, voss);
+  let turn = reviewSubject(text, history, fallback, voss, resolved);
+  for (const { ply, move } of resolved.refs) {
+    if (ply != null) turn = history.find(m => m.ply === ply) ?? turn;
     if (move) turn = move;
   }
+  for (const date of resolved.trailing) turn = history.find(m => m.ply === +date[1]) ?? turn;
   return turn;
 }
 
@@ -168,11 +217,13 @@ export function retainedTurn(text, history, fallback, voss) {
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], fens = [], voss, subject, written = false }) {
   const checks = [];
-  const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ply: h?.ply, ...evidence });
+  const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const at = ply => history.find(h => h.ply === ply);
-  const citation = /\bply (\d+)\b/i.exec(text);
-  let h = written ? reviewSubject(text, history, subject, voss) : citation ? at(+citation[1]) : history.at(-1);
-  if (!written && !citation && fens.length >= 2 && !h?.fenAfter) {
+  const resolved = moveReferences(text, history, voss);
+  const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
+  let h = written ? reviewSubject(text, history, subject, voss, resolved)
+    : firstPly != null ? at(+firstPly) : history.at(-1);
+  if (!written && firstPly == null && fens.length >= 2 && !h?.fenAfter) {
     h = { ...h, fenBefore: fens[0], fenAfter: fens.at(-1) };
   }
   // No review has been generated at game over. A concrete promise about
@@ -183,20 +234,16 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   const cited = [];
   const pronoun = /\b(?:it|that|this|the move) (?:was|is) (?:forced|(?:the|your|my) only legal (?:move|reply|option))\b/i.exec(text);
   if (pronoun) {
-    const subjectMove = extractSanTokens(text.slice(0, pronoun.index)).findLast(t => t.numbered);
-    const move = subjectMove ? history.find(m => norm(m.label) === norm(subjectMove.raw.replace(/\s/g, ''))) : h;
+    const move = resolved.refs.findLast(ref => ref.end <= pronoun.index && ref.move)?.move ?? h;
     if (move) add(pronoun[0], move, forcedReply(move, move.san));
   }
-  let cursor = 0;
-  for (const t of extractSanTokens(text)) {
-    const start = t.index + t.token.length - t.raw.length;
-    const lead = text.slice(0, start), tail = text.slice(t.index + t.token.length);
-    const localPly = citation && [...text.slice(cursor, start).matchAll(/\bply (\d+)\b/gi)].at(-1);
-    if (localPly && !conditional(text.slice(0, cursor + localPly.index))) h = at(+localPly[1]);
-    else if (!written && !cursor && citation && citation.index > start) h = history.at(-1);
-    cursor = t.index + t.token.length;
-    const proposal = PROPOSAL.exec(lead);
-    if (proposal && !hypothetical(lead)) {
+  for (const { t, start, lead, tail, end, proposal, hypothetical, ply, move, invalid, position } of resolved.refs) {
+    if (ply != null) h = at(ply);
+    if (invalid) {
+      add(t.raw, position, { ...result(false, 'the stated player, move and date do not match the game record'), span: [start, end] });
+      continue;
+    }
+    if (proposal && !hypothetical) {
       let evidence;
       if (h?.fenAfter) evidence = replyEvidence(h, t, proposal, voss);
       else if (written && voss && PRESENT_REPLY.test(proposal[0]) &&
@@ -209,7 +256,7 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
           evidence = result(false, 'no recorded turn permits that reply with the stated effect');
         }
       }
-      if (evidence) add(t.raw, h, { ...evidence, span: [start, cursor] });
+      if (evidence) add(t.raw, h, { ...evidence, span: [start, end] });
     }
     const stop = proposal ? null : STOP.exec(lead);
     const dead = DEAD.exec(tail);
@@ -226,10 +273,9 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
       add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
       continue;
     }
-    if (t.numbered && !proposal && !conditional(lead)) {
-      const n = /^(\d+)\.(\.\.)?/.exec(t.raw);
-      h = history.find(m => m.num === +n[1] && m.color === (n[2] ? 'b' : 'w') && m.san === norm(t.token));
-      if (h) cited.push(h);
+    if (move) {
+      h = move;
+      if (t.numbered) cited.push(h);
     }
     const forced = FORCED.exec(tail), must = MUST.exec(lead);
     if ((forced || must) && (!written || h) && !negated(lead.slice(0, must?.index ?? lead.length))) {
