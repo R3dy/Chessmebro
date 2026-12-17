@@ -76,6 +76,15 @@ function introducesSubject(lead) {
     || (rest.length === 2 && determiner.test(rest[0]) && /^(?:coach|player|opponent|team|class|audience)$/i.test(rest[1])));
 }
 
+// A chess object can end before a distance or other verb modifier.
+// Report topics still have to consume the complete complement.
+function nounEnd(words, i = 0) {
+  if (/^[a-h][1-8]$/.test(words[i])) return i + 1;
+  if (!determiner.test(words[i++])) return -1;
+  while (i < words.length && modifier.test(words[i])) i++;
+  return chessNoun.test(words[i]) ? i + 1 : -1;
+}
+
 // Inherit a reporter only when the whole complement is an object or
 // topic. A determiner alone cannot distinguish a noun phrase from the
 // subject of a new clause. Consume a chess noun and its modifiers, then
@@ -85,12 +94,8 @@ const modifier = /^(?:\w+ed|\w+ly|hanging|mating|attacking|defending|winning|dev
 function topic(words, perceptionObject) {
   let i = /^(?:about|of|regarding)$/.test(words[0]) ? 1 : 0;
   while (i < words.length) {
-    if (/^[a-h][1-8]$/.test(words[i])) i++;
-    else {
-      if (!determiner.test(words[i++])) return false;
-      while (i < words.length && modifier.test(words[i])) i++;
-      if (!chessNoun.test(words[i++])) return false;
-    }
+    i = nounEnd(words, i);
+    if (i < 0) return false;
     if (i === words.length) return true;
     if (words[i] === 'to' && recipient.test(words[i + 1])) return i + 2 === words.length;
     // Seeing a piece move is different from reporting another actor.
@@ -126,39 +131,74 @@ function predicateWords(phrase) {
 // when verifying the preceding predicate of a shared response.
 const causative = /^(?:kept|left|held|caught|had|got|made|rendered)$/;
 const observation = /^(?:found|saw|noticed|felt|watched|discovered|spotted|observed|detected|glimpsed|recognized)$/;
-const preposition = /^(?:by|on|at|in|of|against|behind|near|beside|with|under|between|along|across|around|inside|outside|within|beyond|over|below|above|beneath|among|from|to|next|alongside|off|up|down|through)$/;
+const preposition = /^(?:by|on|at|in|of|against|behind|near|beside|with|under|between|along|across|around|inside|outside|within|beyond|over|below|above|beneath|among|from|to|next|alongside|off|up|down|through|past|toward|towards|into|onto|out|for)$/;
 const particle = /^(?:in|out|off|up|down|back|away)$/;
-const trailingAdverb = /^(?:again|still|early|late|\w+ly)$/;
+const trailingAdverb = /^(?:here|there|again|still|early|late|\w+ly)$/;
+
+function locationPhrase(tail) {
+  // A preposition introduces its whole complement (“in place”,
+  // “on the far wing”). A second clause cannot be a location.
+  if (!preposition.test(tail[0]) || tail.length < 2) return false;
+  const location = tail.slice(1);
+  if (determiner.test(location.at(-1)) || preposition.test(location.at(-1))) return false;
+  for (const [i, word] of location.entries()) {
+    if (/^(?:i|we|they|he|she|who|when|while|if|could|would|might|can|will|should)$/.test(word)) return false;
+    if (finiteVerb(word) && !(modifier.test(word) && i < location.length - 1)) return false;
+  }
+  return true;
+}
+
+// Only a predicate that can stand without an object supplies an
+// embedded action in “played well” or “advanced in the center”.
+// A location alone is also compatible with a state (“pinned there”).
+const intransitive = /^(?:played|moved|advanced|retreated|responded|replied|reacted|counterattacked|attacked|defended|castled|resigned|escaped|fought|waited|developed|recovered|pushed|stepped|marched|maneuvered|manoeuvred)$/;
+const adverb = /^(?:well|hard|fast|once|twice|thrice|often|forward|forwards|backward|backwards|ahead|back|away|straight|further|farther|very|quite|too|so)$/;
+const quantity = /^(?:a|one|two|three|four|five|six|seven|eight|several|many|multiple|\d+)$/;
+function measure(words, i) {
+  return quantity.test(words[i]) && /^(?:squares?|steps?|ranks?|files?|moves?|times?)$/.test(words[i + 1]);
+}
+
+function actionModifiers(words, i) {
+  while (i < words.length) {
+    if (adverb.test(words[i]) || trailingAdverb.test(words[i])) i++;
+    else if (measure(words, i)) i += 2;
+    else return locationPhrase(words.slice(i));
+  }
+  return true;
+}
 
 function complementRole(governor, phrase) {
   if (!causative.test(governor) && !observation.test(governor)) return;
   const [verb, ...tail] = predicateWords(phrase);
   if (/\bboth\b/i.test(phrase) || !/^(?:\w+ed|stuck|cut|caught|beaten|frozen|bound|busy|helpless|alone)$/.test(verb)) return;
 
+  // Resolve a direct object before processing optional adjuncts.
+  // A particle may also separate the verb from its object.
+  if (recipient.test(tail[0]) || determiner.test(tail[0])) {
+    const end = recipient.test(tail[0]) ? 1 : nounEnd(tail);
+    return end > 0 && actionModifiers(tail, end) ? 'action' : 'unknown';
+  }
+  if (particle.test(tail[0])) {
+    const end = nounEnd(tail, 1);
+    if (end > 0 && /^(?:pawn|knight|bishop|rook|queen|king|piece)s?$/.test(tail[end - 1])) {
+      return actionModifiers(tail, end) ? 'action' : 'unknown';
+    }
+  }
+  // An explicit passive agent belongs to the state, even after a
+  // modifier (“well defended by the rook”).
+  const by = tail.indexOf('by');
+  if (observation.test(governor) && intransitive.test(verb) && (by < 0 || measure(tail, by + 1))
+    && actionModifiers(tail, 0)) return 'action';
+
   while (trailingAdverb.test(tail.at(-1))) tail.pop();
   if (!tail.length) return 'state';
-  // “Pinned my knight” and “boxed in my king” have a direct
-  // object. A particle can also end a state or precede a location.
-  if (recipient.test(tail[0])) return tail.length === 1 ? 'action' : 'unknown';
-  if (determiner.test(tail[0])) return topic(tail, false) ? 'action' : 'unknown';
   // A degree adverb can qualify the following prepositional phrase.
   if (preposition.test(tail[1]) && /^(?:deep|far|right|just|still|well|way|\w+ly)$/.test(tail[0])) tail.shift();
   if (particle.test(tail[0])) {
     if (tail.length === 1) return 'state';
     if (preposition.test(tail[1])) tail.shift();
-    else if (/^(?:pawn|knight|bishop|rook|queen|king|piece)s?$/.test(tail.at(-1))
-      && topic(tail.slice(1), false)) return 'action';
   }
-  // A preposition introduces its whole complement (“in place”,
-  // “on the far wing”). A second clause cannot be a location.
-  if (!preposition.test(tail[0]) || tail.length < 2) return 'unknown';
-  const location = tail.slice(1);
-  if (determiner.test(location.at(-1)) || preposition.test(location.at(-1))) return 'unknown';
-  for (const [i, word] of location.entries()) {
-    if (/^(?:i|we|they|he|she|who|when|while|if|could|would|might|can|will|should)$/.test(word)) return 'unknown';
-    if (finiteVerb(word) && !(modifier.test(word) && i < location.length - 1)) return 'unknown';
-  }
-  return 'state';
+  return locationPhrase(tail) ? 'state' : 'unknown';
 }
 
 function coordinatedVerb(phrase) {

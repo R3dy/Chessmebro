@@ -2042,8 +2042,29 @@ for (const side of ['w', 'b']) {
           ['You knew' + marker + ' I boxed in your king and',
             'You found' + marker + ' someone boxed in my king and'].map(response));
       }
-      // A location modifies the observed state. Only an action with
-      // its own object changes the actor of the coordinated defense.
+      // A modifier after the object does not change the embedded
+      // subject. The same applies to an action without an object.
+      for (const marker of ['', ' that']) {
+        const saw = 'I saw' + marker + ' you ';
+        const inverse = 'You saw' + marker + ' I ';
+        paired(ctx, ['advanced your pawn', 'advanced your pawn one square', 'pushed your pawn past mine',
+          'pinned my knight twice', 'played well', 'counterattacked on the queenside']
+          .map(action => response(saw + action + ' and')),
+          ['advanced my pawn one square', 'pushed my pawn past yours', 'pinned your knight twice',
+            'played well', 'counterattacked on the queenside'].map(action => response(inverse + action + ' and')));
+        paired(ctx, [inverse + 'advanced my pawn one square but you',
+          'I never saw' + marker + ' you advanced your pawn one square and'].map(response),
+          [saw + 'advanced your pawn one square but I', saw + 'never advanced your pawn one square and',
+            'You saw' + marker + ' someone else counterattacked on the queenside and'].map(response));
+      }
+      const advanced = response('I saw you advanced your pawn one square and');
+      const reversed = response('You saw I advanced my pawn one square and');
+      await surfaces(t, rec, others, 'review', [[advanced, advanced], [reversed, '']]);
+      const actionCheck = scrubText(advanced, ctx).checks.find(c => c.kind === 'count');
+      assert.equal(advanced.slice(...actionCheck.span), count);
+      assert.equal(actionCheck.ok, true);
+
+      // A location can also modify the state of a person being observed.
       for (const observer of ['saw', 'spotted', 'noticed']) {
         for (const state of ['pinned', 'pinned in place', 'badly trapped in the open',
           'boxed in by the rook', 'completely pinned on the far wing', 'stranded far beyond the pawn chain']) {
