@@ -45,7 +45,7 @@ function reference(text, refs, move, prev, next) {
   const legal = (move.predicate?.length && (live || contrast || !before)) ||
     /^\s*(?:is|looks|remains|would be)\b.*\b(?:legal|playable|possible|available)\b/i.test(right);
   const action = /^\s*(?:(?:also|still|even|might|could|would|\w+ly)\s+)*(?:works?|wins?|plays?)\b/i.test(right);
-  if (conditional || legal || (proposal && (live || contrast || /\bcan\b/i.test(proposal[0]))) ||
+  if (conditional || move.response || legal || (proposal && (live || contrast || /\bcan\b/i.test(proposal[0]))) ||
       (action && (live || contrast || here.test(gap))) || (live && /^\s*(?:now|here|today|this time)\b/i.test(right))) {
     move.legalHere = true;
     move.conditional = !!conditional;
@@ -109,16 +109,20 @@ function variations(text, moves) {
     if (!next || next.ref?.start >= next.end) continue;
     const list = choiceJoin.test(right);
     const play = /^\s*(?:now|here)?\s*,?\s*(?:(?<join>and|or)\s+)?(?:independently\s+)?(?<then>then\s+)?(?<actor>I|you) can (?:also )?(?<verb>play|reply with)\s*$/i.exec(right)?.groups;
+    // A conditional comma introduces the responder even without an
+    // intervening "you can reply with" or a named sibling.
+    const response = m.conditional && next.response;
     const named = /^\s+is (?:also )?legal (?:now|here) and\s*$/i.test(right) &&
       /^\s+is (my|your) reply\b/i.exec(tail);
     const after = /\bafter\s*$/i.test(left);
-    if (!(m.legalHere || after && play) || !(list || play || named)) continue;
+    if (!(m.legalHere || after && play) || !(list || play || named || response)) continue;
 
     m.legalHere = next.legalHere = true;
     m.ref = next.ref = null;
-    next.actor = named?.[1] || play?.actor || m.actor;
+    next.actor = response ? response[1] || (/^I$/i.test(m.actor) ? 'you' : 'I')
+      : named?.[1] || play?.actor || m.actor;
     const sameActor = m.actor && /^y/i.test(m.actor) === /^y/i.test(next.actor);
-    const answer = named || play && (after || m.conditional || play.then || /reply/i.test(play.verb) ||
+    const answer = response || named || play && (after || m.conditional || play.then || /reply/i.test(play.verb) ||
       (!sameActor && !/^or$/i.test(play.join)));
     next.replyTo = answer ? m.start : m.replyTo;
     if (answer) m.hasReply = true;
@@ -161,13 +165,25 @@ export function squarePredicate(tail) {
   const phrase = complement
     .replace(/\b(?:one|any|either|none)\s+of\b/gi, m => m.replace(/of$/i, '  '))
     .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
-  const claim = /\b(legal|illegal|playable|possible|impossible|available|allowed|permitted|forbidden|valid|played|better|best|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
+  const claim = /\b(legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|better|best|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
   if (!claim) return { description: true };
-  const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?! only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
-  // Denying a preference ("not my idea") says nothing about legality.
-  if (negative && /^(?:best|better|idea|played)$/i.test(claim[1])) return { description: true };
-  const denied = negative !== /^(?:illegal|impossible|forbidden)$/i.test(claim[1]);
-  return { denied, length: verb[0].length + claim.index + claim[0].length };
+  const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
+  // Negation applies to the predicate, which might be rank or
+  // exclusivity rather than membership in the set of legal moves.
+  const preference = /\b(?:preferred|favou?rite|first|best|better|strongest|top|engine['’]s|(?:only|sole)\s+(?:move|reply|choice))\b/i.test(phrase) ||
+    negative && /\b(?:idea|played|(?:my|your) choice)\b/i.test(phrase);
+  const exclusive = /\b(?:only|sole)\s+(?:legal|permitted|possible|available|playable)\b/i.test(phrase);
+  const denied = negative !== /^(?:illegal|impossible|unavailable|forbidden)$/i.test(claim[1]);
+  const qualifier = /\bfor (you|me|White|Black)\b/i.exec(clause);
+  const turn = /\b(?:on|at) move (\d+)\b/i.exec(clause);
+  const dated = [...clause.matchAll(REF_RE)].some(m => !/^this game$/i.test(m[0]));
+  // Preserve the words that were actually checked, without claiming a
+  // trailing explanation ("... to gain space") or another assertion.
+  const length = clause.slice(0, Math.max(verb[0].length + phrase.length,
+    qualifier ? qualifier.index + qualifier[0].length : 0, turn ? turn.index + turn[0].length : 0))
+    .replace(/\s+(?:here|now)\s*$/i, '').trimEnd().length;
+  return { length, preference, exclusive, denied, actor: qualifier?.[1],
+    turn: turn && Number(turn[1]), dated };
 }
 
 export function pastMoves(text, tokens, facts, history) {
@@ -177,7 +193,7 @@ export function pastMoves(text, tokens, facts, history) {
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
   }));
   const historical = refs.some(r => !r.where?.current);
-  if (!historical && !tokens.some(t => t.bareSquare)) return { scoped, present };
+  if (!historical && !tokens.some(t => t.bareSquare) && !/\bif (?:I|you) play\b/i.test(text)) return { scoped, present };
   // "e3" is a square in ordinary prose, but a pawn push in an
   // explicit list of moves. Keep it even when the push is illegal.
   const moves = [];
@@ -185,16 +201,20 @@ export function pastMoves(text, tokens, facts, history) {
   for (const t of tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(cursor, start);
-    const introduced = proposalVerb.test(gap) || conditionalVerb.test(gap);
+    const condition = conditionalVerb.test(gap);
+    const introduced = proposalVerb.test(gap) || condition;
     const tail = text.slice(end);
-    const predicate = t.bareSquare && squarePredicate(tail);
-    const option = t.numbered || !predicate?.description;
+    const predicate = (t.bareSquare || moves.at(-1)?.condition) && squarePredicate(tail);
+    const option = !t.bareSquare || t.numbered || !predicate?.description;
     choosing = introduced || choosing && choiceJoin.test(gap) && option;
     // A numbered score entry can have a predicate of its own ("was
     // the engine's top choice") without proposing a move on this turn.
-    const direct = predicate?.length && /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]);
+    const response = predicate?.length && moves.at(-1)?.condition &&
+      /^\s*(?:now|here)?\s*,\s*(?:then\s+)?(?:(my|your)\s+)?$/i.exec(gap);
+    const direct = predicate?.length && (response || !t.numbered && /^\s*is\b/i.test(tail) &&
+      /^\s*(?:(?:my|your)\s+)?$/i.test(gap) || /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
     if (t.numbered || !t.bareSquare || choosing || direct) {
-      moves.push({ t, start, end, predicate: (choosing || direct) && predicate });
+      moves.push({ t, start, end, condition, response, predicate: (choosing || direct) && predicate });
     }
     cursor = end;
   }

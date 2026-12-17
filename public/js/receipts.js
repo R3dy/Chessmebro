@@ -170,9 +170,14 @@ function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
   const san = moveName(String(c.token));
   if (kind === 'legality') {
-    const side = c.deniedFrom.split(' ')[1] === 'w' ? 'White' : 'Black';
+    const source = c.checkedFrom || c.deniedFrom;
+    const side = source.split(' ')[1] === 'w' ? 'White' : 'Black';
     const where = c.after ? 'after the proposed ' + c.after
-      : 'in ' + (ctx.positions.find(p => p.fen === c.deniedFrom)?.name || 'the stated position');
+      : 'in ' + (ctx.positions.find(p => p.fen === source)?.name || 'the stated position');
+    if (c.legalCount != null) {
+      return side + ' has ' + c.legalCount + (c.legalCount === 1 ? ' legal move ' : ' legal moves ') +
+        esc(where) + (c.legal ? ', including ' : ', excluding ') + esc(c.token) + '.';
+    }
     return side + (c.ok ? ' cannot play ' : ' can play ') + esc(c.token) + ' ' + esc(where) + '.';
   }
   if (kind === 'prediction') {
@@ -321,7 +326,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
       <span class="rc-kind">${KIND_LABEL[displayKind(c)]}</span> <b class="mono">${esc(c.token)}</b>${c.via ? ` <span class="note">via ${esc(ev.via || VIA_LABEL[c.via] || c.via)}</span>` : ''}</div>
       <div class="rc-ev">${text}</div></li>`;
   }).join('');
-  const usesBoard = checks.some((c) => !refs.has(c) && !c.origin && !c.deniedFrom && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
+  const usesBoard = checks.some((c) => !refs.has(c) && !c.origin && !c.deniedFrom && !c.checkedFrom && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
   const boards = checks.some(c => claimKind(c) === 'move') ? moveCtx.positions : ctx.positions;
   const positions = usesBoard ? `<p class="note">Positions it was checked against: ${boards.map((p) => esc(p.name)).join('; ')}.</p>` : '';
   const notCheckedList = unchecked.length || skipped.length ? `<h4 class="rc-h nc">Not checked</h4><ul class="rc-unchecked">

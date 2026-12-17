@@ -713,3 +713,97 @@ test('a numbered move evaluated in retrospect stays on its recorded turn', () =>
     assert.equal(played.origin, undefined);
   }
 });
+
+test('an exclusivity assertion counts choices, while preference and rank require separate evidence', () => {
+  const forced = { fens: ['1r6/8/8/8/8/k3P3/8/K7 w - - 0 1'] };
+  const only = verifyText('e4 is the only legal move here.', forced);
+  assert.equal(only.ok, true);
+  assert.equal(only.checked[0].legalCount, 1);
+  assert.equal(verifyText('e4 is not the only legal move here.', forced).ok, false);
+  for (const [score, past, first, pawn, count] of [
+    [b, 'Last game you played Ba6', 'Qd2', 'a3', 44],
+    [c, 'Two games ago I played exf3', 'exf3', 'a6', 40],
+  ]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (score === c) prior.push(game(b, 5, 'b').rec);
+    const g = game(score, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const actor = g.chess.turn() === seat ? 'you' : 'I';
+    for (const [tail, expected] of [['is not the only legal move', true], ['is the only legal move', false],
+      ['is not my first choice'], ['is my preferred move'], ["is not the engine's top choice"]]) {
+      for (const text of orders(past, actor + ' can play ' + first + ' and ' + pawn + ' ' + tail + ' here')) {
+        const v = verifyText(text, ctx), start = text.indexOf(pawn);
+        assert.equal(v.ok, expected !== false, text);
+        assert.equal(v.checked.length, expected == null ? 2 : 3, text);
+        if (expected == null) {
+          assert.deepEqual(v.unchecked.map(x => x.text), [pawn + ' ' + tail], text);
+          continue;
+        }
+        const check = v.checked.find(x => x.token === pawn);
+        assert.deepEqual([check.legalCount, check.checkedFrom, check.ok], [count, g.fen, expected]);
+        assert.deepEqual(check.span, [start, start + 2]);
+        assert.deepEqual(check.annotation, { token: tail, span: [start + 3, start + 3 + tail.length] });
+      }
+    }
+  }
+});
+
+test('direct and coordinated reply predicates use the responding side after the conditional move', () => {
+  for (const [score, past, first, reply, other] of [
+    [b, 'Last game you played Ba6', 'Qd2', 'e6', 'Bd7'],
+    [c, 'Two games ago I played exf3', 'exf3', 'a3', 'gxf3'],
+  ]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (score === c) prior.push(game(b, 5, 'b').rec);
+    const g = game(score, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const after = game(score + ' ' + first, prior.length + 4, seat);
+    const [actor, responder, who, wrong] = g.chess.turn() === seat ? ['you', 'I', 'me', 'you'] : ['I', 'you', 'you', 'me'];
+    const lead = 'if ' + actor + ' play ' + first + ' now, ';
+    for (const prefix of ['', responder + ' can reply with ' + other + ' and ']) {
+      for (const [move, negated] of [[reply, false], [reply, true], ['e3', true]]) {
+        const tail = 'is ' + (negated ? 'not ' : '') + 'a legal reply for ' + who;
+        for (const text of orders(past, lead + prefix + move + ' ' + tail)) {
+          const v = verifyText(text, ctx), start = text.indexOf(move + ' ' + tail);
+          assert.equal(v.ok, !negated || move === 'e3', text);
+          assert.equal(v.checked.length, prefix ? 4 : 3, text);
+          const checks = v.checked.filter(x => !x.record), last = checks.at(-1);
+          assert.equal(checks[0].origin, g.fen);
+          if (prefix) assert.equal(checks[1].origin, after.fen);
+          assert.equal(last.after, after.rec.moves.at(-1).label);
+          assert.equal(negated ? last.deniedFrom : last.origin, after.fen);
+          assert.deepEqual(last.span, [start, start + 2]);
+          assert.deepEqual(last.annotation, { token: tail, span: [start + 3, start + 3 + tail.length] });
+        }
+      }
+    }
+    for (const phrase of [lead + 'e3 is not a legal reply for ' + wrong,
+      lead + 'e3 is not a legal reply on move 5', lead + 'e3 is not permitted last game',
+      lead.replace(first, 'Qh8') + 'e3 is not a legal reply']) {
+      const v = verifyText(past + ', but ' + phrase + '.', ctx);
+      assert.ok(!v.checked.some(x => x.token === 'e3' && x.ok), phrase);
+      assert.ok(v.unchecked.some(x => x.text.includes('e3')), phrase);
+    }
+    const direct = lead + reply + ' is a legal reply for ';
+    assert.equal(verifyText(direct + wrong + '.', ctx).ok, false);
+    assert.equal(verifyText(direct + who + '.', ctx).checked.at(-1).origin, after.fen);
+    const stale = { ...ctx, moveFens: [g.rec.moves.at(-3).fenAfter] };
+    assert.ok(!verifyText('e3 is not permitted here.', stale).checked.some(x => x.deniedFrom));
+  }
+});
+
+test('a question after a historical assertion preserves the assertion and its single receipt', () => {
+  const g = game(b, 5, 'b'), prior = game(a, 4).rec;
+  for (const rec of [prior, compact(prior)]) {
+    const ctx = context(g.rec, [rec]);
+    for (const [move, ok] of [['Ba6', true], ['Na8', false]]) {
+      const text = 'Last game you played ' + move + ', so here is my question: why?';
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, ok);
+      assert.equal(v.checked.length, 1);
+      assert.deepEqual(v.checked[0].span, ok ? [21, 24] : [0, 24]);
+      const review = { summary: text };
+      checkReview(review, ctx);
+      assert.equal(review.summary, ok ? text : '');
+    }
+    assert.equal(verifyText('Did you play Na8 last game?', ctx).ok, true);
+  }
+});

@@ -102,7 +102,16 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const tokens = extractSanTokens(text);
   const { scoped, present } = pastMoves(text, tokens, past?.callbacks, history);
   const unsupported = [];
-  const more = verifyClaims(text, { scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
+  // A live option's rank or exclusivity must not be reinterpreted as
+  // a verdict on the last recorded turn or on the preceding SAN.
+  // Preserve offsets for all independent claims.
+  let remaining = text;
+  for (const { end, predicate } of present.values()) {
+    if (predicate?.exclusive || predicate?.preference) {
+      remaining = remaining.slice(0, end) + ' '.repeat(predicate.length) + remaining.slice(end + predicate.length);
+    }
+  }
+  const more = verifyClaims(remaining, { scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
   const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
@@ -144,7 +153,13 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       continue;
     }
     const offer = offers.get(t.index);
-    if (offer && !live?.predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
+    const predicate = live?.predicate;
+    if (predicate?.preference) {
+      const end = live.end + predicate.length;
+      unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move preference' });
+      continue;
+    }
+    if (offer && !predicate?.exclusive && !predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
       const end = t.index + t.token.length;
       const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
       checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
@@ -157,38 +172,49 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (live?.legalHere) {
       const parent = continuations.get(live.replyTo);
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
-      const denied = live.predicate?.denied;
-      let legal, board, label;
+      const denied = predicate?.denied;
+      let legal, board, label, legalCount;
       try {
         board = origin && new Chess(origin);
-        const side = live.actor && voss ? (/^(?:I|my)$/i.test(live.actor) ? voss : voss === 'w' ? 'b' : 'w') : null;
-        if (board && (!live.actor || side === board.turn())) {
+        const matchesActor = actor => {
+          if (!actor) return true;
+          if (/^(white|black)$/i.test(actor)) return actor[0].toLowerCase() === board.turn();
+          return !!voss && (/^(I|my|me)$/i.test(actor) === (voss === board.turn()));
+        };
+        const recorded = subject?.fenAfter || history.at(-1)?.fenAfter;
+        if (board && (parent || !recorded || recorded === origin) && !predicate?.dated &&
+            matchesActor(live.actor) && matchesActor(predicate?.actor) &&
+            (predicate?.turn == null || predicate.turn === board.moveNumber())) {
           label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
           if (!t.numbered || t.raw.replace(/\s/g, '') === label + t.token) {
-            legal = board.moves().some(m => m === t.token || norm(m) === t.token);
+            const options = board.moves();
+            legalCount = options.length;
+            legal = options.some(m => m === t.token || norm(m) === t.token);
           }
         }
       } catch {}
       const after = parent && { after: parent.label };
-      const ok = denied ? legal === false : legal === true;
-      if (denied) {
-        // A missing board, wrong actor or unverified parent is not a
-        // demonstration of illegality. Never play or illustrate a denial.
-        const end = live.end + live.predicate.length;
-        if (legal == null) {
-          unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move legality' });
-          continue;
-        }
-        const token = text.slice(live.end, end).trimStart();
-        const annotation = { token, span: [end - token.length, end] };
-        checked.push({ ...span, ...after, token: t.raw, kind: 'legality', annotation, deniedFrom: origin, ok,
+      const end = live.end + (predicate?.length || 0);
+      const token = text.slice(live.end, end).trimStart();
+      const qualification = token && { annotation: { token, span: [end - token.length, end] } };
+      if (legal == null && (denied || predicate?.exclusive)) {
+        unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move legality' });
+        continue;
+      }
+      const ok = predicate?.exclusive ? legal && (denied ? legalCount > 1 : legalCount === 1)
+        : denied ? !legal : !!legal;
+      if (predicate?.exclusive) {
+        checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality', legalCount,
+          legal, checkedFrom: origin, ok, via: ok ? 'legal move count' : null });
+      } else if (denied) {
+        checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality', deniedFrom: origin, ok,
           ...(ok ? { via: 'not legal on this turn' } : { via: null, why: 'legal on this turn' }) });
       } else {
         if (ok && live.hasReply) {
           const move = board.move(t.token);
           continuations.set(tokenStart, { fen: board.fen(), label: label + move.san });
         }
-        checked.push({ ...span, ...after, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }) });
+        checked.push({ ...span, ...after, ...qualification, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }) });
       }
       if (!ok) bad.push(t.raw);
       continue;
@@ -292,7 +318,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const cb = callbacks.filter(c => c.kind !== 'current move')
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
-  const eng = verifyEngineClaims(text, { engine, voss });
+  const eng = verifyEngineClaims(remaining, { engine, voss });
   checked.push(...eng.checked); bad.push(...eng.bad);
   for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
   return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, [...eng.unchecked, ...unsupported]) };
@@ -307,8 +333,14 @@ const CB_VIA = /earlier game|earlier position|game \d|positions of the earlier|c
 function earlierDetailGuard(text0, checked, past) {
   const facts = past?.callbacks;
   if (!facts?.games) return [];
-  const text = String(text0).replace(/[’]/g, "'");
-  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return [];
+  let text = String(text0).replace(/[’]/g, "'");
+  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
+    // Match the assertion prefix used by verifyCallbacks. A question
+    // after a colon does not withdraw the preceding historical claim.
+    const cut = text.lastIndexOf(':');
+    if (cut < 0) return [];
+    text = text.slice(0, cut);
+  }
   // clauses, and which name an earlier game
   const cuts = [0, ...[...text.matchAll(/[,;:—–]|\s-\s/g)].map((m) => m.index + m[0].length), text.length + 1];
   const clauses = [];
