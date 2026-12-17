@@ -93,7 +93,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject: baseline });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
@@ -242,6 +242,7 @@ function uncheckedClaims(text, checked, extra = []) {
   // where each checked token sits ("your knight … with zero backup" covers everything between its parts)
   const spans = [];
   for (const c of checked) {
+    if (c.annotation) spans.push(c.annotation.span);
     if (c.span) { spans.push(c.span); continue; }
     const parts = String(c.token).toLowerCase().split(/\s*…\s*/).filter(Boolean);
     const a = low.indexOf(parts[0]);
@@ -266,9 +267,9 @@ function uncheckedClaims(text, checked, extra = []) {
 }
 
 // Split into sentences without breaking "12...Rd8" or "1.e4".
-// A move number can precede spaced SAN. A ply number ends a sentence.
+// A move number can precede spaced SAN. An explicit date can end a sentence.
 function moveNumber(piece) {
-  return /\b\d+\.{1,3}$/.test(piece) && !/\bply\s+\d+\.$/i.test(piece);
+  return /\b\d+\.{1,3}$/.test(piece) && !/\b(?:ply|move)\s+\d+\.$/i.test(piece);
 }
 
 export function splitSentences(text) {

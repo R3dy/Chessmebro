@@ -8,8 +8,10 @@ import { phraseStreak, withResults } from './verify-comparisons.js';
 // listed under the line's removed sentences, so it is counted like any other withheld sentence. The record is stamped
 // with the verifier's fingerprint, so this runs once per verifier change, not on every load.
 // This file only calls the verifier; the rules live in verify*.js.
+import { repairCaptureReceipts } from '../public/js/receipt-checks.js';
 import { checkReview } from './verify-review.js';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
@@ -113,7 +115,7 @@ export function reviewEngine(r) {
 // sentences are verified again. Returns the new { text, verification, withheld } or null when nothing changed.
 export function reverifyLine(e, ctx) {
   ctx = withResults(ctx);
-  const old = e.verification || { checks: [], removed: [], unchecked: [] };
+  const old = repairCaptureReceipts(e.verification) || { checks: [], removed: [], unchecked: [] };
   const removed = [...(old.removed || [])];
   // Existing withheld sentences retain their indices. Older records only
   // identify the failing tokens, so never infer a passing check's owner.
@@ -132,14 +134,15 @@ export function reverifyLine(e, ctx) {
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const text = spoken.join(' ').trim();
-  // A review can have a withheld sentence between two surviving ones.
-  // Preserve that interleaving if the fresh visible evidence is identical.
-  const unchanged = ctx.review && text === e.text && keptChecks.length &&
+  // A spoken line can have a withheld sentence between two surviving ones.
+  // Repairing a split capture can change property order. Compare values
+  // so that a repaired receipt stays in its original sentence order.
+  const unchanged = text === e.text && keptChecks.length &&
     old.checks.length === checks.length + keptChecks.length &&
-    JSON.stringify(checks) === JSON.stringify(old.checks.filter(c => c.shownIndex != null));
+    isDeepStrictEqual(checks, old.checks.filter(c => c.shownIndex != null));
   const verification = { checks: unchanged ? old.checks : [...checks, ...keptChecks], removed, unchecked };
   const same = text === (e.text || '').trim() && JSON.stringify(verification) === JSON.stringify({ checks: old.checks || [], removed: old.removed || [], unchecked: old.unchecked || [] });
-  if (same) return null;
+  if (same && (!e.verification || old === e.verification)) return null;
   return { text, verification, withheld: !text && removed.length > 0 };
 }
 

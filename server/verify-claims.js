@@ -1102,13 +1102,14 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { engine, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return { checked, bad }; // a question asserts nothing
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
+  const consequences = consequenceChecks(current, { history, fens, voss, written: review, subject, engine, previous });
   const results = [
     ...pinChecks(text, voss, pos.current),
     ...historyChecks(text, voss, history, pos.after),
@@ -1118,9 +1119,11 @@ export function verifyClaims(sentence, { previous = '', review = false, subject,
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
-    ...consequenceChecks(current, { history, fens, voss, written: review, subject }),
+    ...consequences,
     ...pastGameChecks(text, voss, past),
-    ...captureChecks(text, voss, history, past, pos),
+    // A resolved pronoun has a specific victim and a specific reply.
+    ...captureChecks(text, voss, history, past, pos).filter(c => !consequences.some(r => r.captureSpan &&
+      c.span[0] >= r.captureSpan[0] && c.span[1] <= r.captureSpan[1])),
     ...frozenChecks(text, voss, pos, fens),
     ...passedChecks(text, voss, pos),
     ...recaptureChecks(text, voss, fens, history),

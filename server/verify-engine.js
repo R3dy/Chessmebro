@@ -29,7 +29,10 @@ export function enginePosFromCands(fen, cands, played) {
 export function enginePosFromHuman(a) {
   if (!a?.fenBefore || !a.bestSan) return null;
   const bothMate = a.bestCpHuman <= -9000 && a.playedCpHuman <= -9000;
-  const tie = a.cpLoss <= 10 && (a.refined || bothMate);
+  // Loss is capped in lost positions. A displayed zero cannot turn a
+  // newly allowed forced mate into a tie with a non-mate alternative.
+  const allowedMate = a.bestCpHuman > -9000 && a.playedCpHuman <= -9000;
+  const tie = !allowedMate && a.cpLoss <= 10 && (a.refined || bothMate);
   return { fen: a.fenBefore, top: [a.bestSan, ...((a.isBest || tie) && norm(a.san) !== norm(a.bestSan) ? [a.san] : [])], played: a.san,
     only: typeof a.onlyMoveGap === 'number' ? a.onlyMoveGap >= 0.1 : null };
 }

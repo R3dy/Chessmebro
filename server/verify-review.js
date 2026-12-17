@@ -5,7 +5,7 @@ import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './ver
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { splitSentences, verifyText } from './verify.js';
 import { currentClauses } from './verify-claims.js';
-import { consequenceChecks, retainedTurn } from './verify-consequences.js';
+import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from './verify-consequences.js';
 
 function mentionsHistory(text, past) {
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
@@ -17,6 +17,7 @@ function mentionsHistory(text, past) {
 export function checkReview(review, ctx) {
   ctx = withResults(ctx);
   const { history, voss, past } = ctx;
+  const positions = boardEvidence();
   function clean(item, key) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
@@ -28,13 +29,15 @@ export function checkReview(review, ctx) {
       const sentence = phraseStreak(raw, ctx);
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
+      const resolved = moveReferences(current, history, voss);
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject }).ok) continue;
-      } else if (consequenceChecks(current, { history, voss, subject, written: true }).some(c => !c.ok)) {
+      } else if (consequenceChecks(current, { history, voss, subject, previous: kept.at(-1),
+        engine: ctx.engine, links: item.refs, written: true, positions, resolved }).some(c => !c.ok)) {
         continue;
       }
-      subject = retainedTurn(current, history, subject, voss);
+      subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
     }
     if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');

@@ -1,5 +1,6 @@
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
+import { actorColor, historyChecks, boardClaims } from './verify-history.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
 import { analyzeMove, extractSanTokens } from './chess/motifs.js';
@@ -37,16 +38,34 @@ function allowsFork(h, reply) {
     .some(m => m.captured && /[+#]/.test(m.san) && analyzeMove(reply.after, m.san)?.tags.includes('fork'));
 }
 
-function stopped(h, san, who, effect) {
+// Confine the cache to one sentence or one written review. Shared boards
+// are read-only. Any simulation that calls move() still owns its board.
+export function boardEvidence() {
+  const boards = new Map(), replies = new Map();
+  function board(fen) {
+    if (!boards.has(fen)) boards.set(fen, new Chess(fen));
+    return boards.get(fen);
+  }
+  function legal(fen, piece) {
+    const key = fen + ':' + piece;
+    if (!replies.has(key)) replies.set(key, board(fen).moves({ verbose: true, piece }));
+    return replies.get(key);
+  }
+  return { board, legal };
+}
+
+function threatOutcome(positions, h, san, who, effect) {
   if (!h?.fenBefore || !h.fenAfter || !san) return result(false, 'missing move or threat evidence');
-  const before = moveAt(nullMoveFen(h.fenBefore), san);
+  const fen = nullMoveFen(h.fenBefore);
+  const piece = /^O-O/.test(san) ? 'k' : /^[KQRBN]/.test(san) ? san[0].toLowerCase() : 'p';
+  const before = fen && positions.legal(fen, piece).find(m => norm(m.san) === norm(san));
   const mate = /#/.test(san) || effect === 'mate';
   const check = mate || /\+/.test(san) || effect === 'check';
   const works = m => mate ? /#/.test(m.san) : !check || /[+#]/.test(m.san);
   if (!before || (who && who !== before.color) || !works(before)) return result(false, 'no such threat before the move');
   // Disambiguation and the check suffix can both change. Follow the
   // original piece even when SAN now needs a file or rank qualifier.
-  const reply = new Chess(h.fenAfter).moves({ verbose: true }).find(m =>
+  const reply = positions.legal(h.fenAfter, piece).find(m =>
     m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
     (m.from === before.from || norm(m.san) === norm(san)));
   if (!reply) return result(true, 'reply no longer legal');
@@ -64,7 +83,8 @@ function forcedReply(h, san) {
   return result(only, only ? 'only legal reply' : moves.length + ' legal replies before the cited move');
 }
 
-const STOP = /\b(?:stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|parr(?:y|ies|ied|ying)|handl(?:e|es|ed)|deal(?:s|ing)? with|dealt with|answer(?:s|ed)?|defus(?:e|es|ed)|neutrali[sz](?:e|es|ed)|shut(?:s|ting)? down|rul(?:e|ed|es) out|took away|cut off|warded off|headed off)\s+(?:(my|your|our|the|that|his)\s+)?(?:(?:direct )?(?:threat|idea)(?: of)?\s+)?$/i;
+const STOP = /\b(?:sidestep(?:s|ped|ping)?|dodg(?:e|es|ed|ing)|avoid(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|parr(?:y|ies|ied|ying)|handl(?:e|es|ed)|deal(?:s|ing)? with|dealt with|answer(?:s|ed)?|defus(?:e|es|ed)|neutrali[sz](?:e|es|ed)|shut(?:s|ting)? down|rul(?:e|ed|es) out|took away|cut off|warded off|headed off)\s+(?:(my|your|our|the|that|his)\s+)?(?:(?:direct )?(?:threat|idea)(?: of)?\s+)?$/i;
+const MADE_ILLEGAL = /\b(?:made|makes|making|rendered|renders) $/i;
 const DEAD = /^\s*(?:(push|advance|check|threat|idea)\s+)?(?:(?:is|was|has been|just|now)\s+)*(dies|died|dead|gone|off the table|no longer (?:possible|legal|available|works)|doesn't work anymore)\b/i;
 const FORCED = /^\s+(?:is|was|looks|became)\s+(?:(?:the|your|my|our|absolutely|completely)\s+)*(?:forced|only (?:legal )?(?:move|reply|response|option|choice))\b(?! (?:that|which|to)\b)/i;
 const PROPOSAL = /\b(?:(my|your|the) (?:answer|reply|response) is|(I|you) (?:can |will )?(?:answer|reply|respond)(?: with)?)\s+$/i;
@@ -77,7 +97,7 @@ export function threatToken(text, t) {
   const lead = text.slice(0, t.index + t.token.length - t.raw.length);
   const tail = text.slice(t.index + t.token.length);
   if (PROPOSAL.test(lead) || /\bnext stop $/i.test(lead)) return false;
-  return STOP.test(lead) || DEAD.test(tail) ||
+  return (MADE_ILLEGAL.test(lead) && /^ (?:illegal|impossible)\b/i.test(tail)) || STOP.test(lead) || DEAD.test(tail) ||
     /\b(?:dodg\w*|avoid\w*|sidestep\w*|swerv\w*|threat(?:en\w*|s)?(?: of)?)\s+(?:(?:my|your|our|the)\s+)?$/i.test(lead);
 }
 
@@ -107,13 +127,6 @@ const MODAL = /\b(?:if|suppose|imagine|considered|considering|could|would|might|
 const PLAYED = /\b(?:played|chose)\s*(?:,?\s*(?:at|on) ply \d+\s*,?\s*)?$/i;
 const PLY = /\bply\s+(\d+)\b/gi;
 
-function actorColor(actor, voss) {
-  if (/^white$/i.test(actor)) return 'w';
-  if (/^black$/i.test(actor)) return 'b';
-  if (!actor || !voss) return null;
-  return /^you$/i.test(actor) ? other(voss) : voss;
-}
-
 function resolveMove(t, history, claim) {
   const numbered = t.numbered && /^(\d+)\.(\.\.)?/.exec(t.raw);
   const atNumber = numbered && history.find(h => h.num === +numbered[1] && h.color === (numbered[2] ? 'b' : 'w'));
@@ -134,7 +147,7 @@ function resolveMove(t, history, claim) {
 
 // The same resolved citations drive the opening board, proposals inside
 // the sentence and the turn inherited by the next retained sentence.
-function moveReferences(text, history, voss) {
+export function moveReferences(text, history, voss) {
   let cursor = 0, alternative = false, variation = false, actor;
   const refs = [];
   for (const t of extractSanTokens(text)) {
@@ -201,6 +214,7 @@ export function reviewSubject(text, history, fallback, voss, resolved = moveRefe
     if (ply != null) return history.find(m => m.ply === ply);
     if (proposal && !actual) return linked;
     if (!cited) continue;
+    if (t.bareSquare && !t.numbered && /^ (?:bishop|knight|pawn|queen|rook|king)\b/i.test(tail)) continue;
     if (t.numbered || move) return move;
     if (actual && linked) return linked;
     if (!actual && !FORCED.test(tail) && !MUST.test(lead) &&
@@ -213,8 +227,7 @@ export function reviewSubject(text, history, fallback, voss, resolved = moveRefe
   return first ? history.find(m => m.ply === +first[1]) : linked;
 }
 
-export function retainedTurn(text, history, fallback, voss) {
-  const resolved = moveReferences(text, history, voss);
+export function retainedTurn(text, history, fallback, voss, resolved = moveReferences(text, history, voss)) {
   let turn = reviewSubject(text, history, fallback, voss, resolved);
   for (const { ply, move } of resolved.refs) {
     if (ply != null) turn = history.find(m => m.ply === ply) ?? turn;
@@ -226,11 +239,12 @@ export function retainedTurn(text, history, fallback, voss) {
 
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
-export function consequenceChecks(text, { history = [], fens = [], voss, subject, written = false }) {
+export function consequenceChecks(text, { history = [], fens = [], voss, subject, engine, previous, links, written = false,
+  positions = boardEvidence(), resolved = moveReferences(text, history, voss) }) {
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const at = ply => history.find(h => h.ply === ply);
-  const resolved = moveReferences(text, history, voss);
+  const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect);
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
@@ -269,7 +283,8 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
       }
       if (evidence) add(t.raw, h, { ...evidence, span: [start, end] });
     }
-    const stop = proposal ? null : STOP.exec(lead);
+    const illegal = /^ (?:illegal|impossible)\b/i.test(tail) && MADE_ILLEGAL.exec(lead);
+    const stop = proposal ? null : illegal || STOP.exec(lead);
     const dead = DEAD.exec(tail);
     if (stop && /next $/i.test(lead.slice(0, stop.index))) continue;
     if (dead && t.bareSquare && !dead[1] && !/[+#]/.test(t.token)) continue;
@@ -278,10 +293,17 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
       const prefix = stop || /\b(my|your|our)\s+$/i.exec(lead);
       if (negated(lead.slice(0, prefix?.index ?? lead.length))) continue;
       const suffix = dead || /^\s+(?:from (?:giving|delivering) )?(check|mate|push|advance)\b/i.exec(tail);
-      const effect = (stop && /push|advance/i.test(suffix?.[1] || '')) || /possible|legal|available/i.test(dead?.[2] || '') ? 'illegal'
+      const effect = illegal || (stop && /push|advance/i.test(suffix?.[1] || '')) || /possible|legal|available/i.test(dead?.[2] || '') ? 'illegal'
         : /check|mate/i.test(suffix?.[1] || '') ? suffix[1].toLowerCase() : null;
       const who = /^(my|your|our)$/i.test(prefix?.[1]) ? owner(prefix[1], voss) : null;
-      add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
+      // A capture-promotion without a named piece denotes all legal promotions.
+      if (/^[a-h]x[a-h][18]$/.test(t.token) && /^\s*(?:,\s*)?(?:and )?(?:promot(?:e|es|ing|ion)|queening)\b/i.test(tail)) {
+        const choices = /^(?:\s*,?\s*(?:and )?queening)/i.test(tail) ? 'Q' : 'QRBN';
+        const outcomes = [...choices].map(piece => stopped(h, t.token + '=' + piece, who, 'illegal'));
+        add(t.raw, h, { ...(outcomes.find(r => !r.ok) || outcomes[0]), span: [start, end] });
+      } else {
+        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
+      }
       continue;
     }
     if (move) {
@@ -312,9 +334,11 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
+  historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add });
+  if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
-    positionChecks(text, h, voss, add, history);
+    positionChecks(text, h, voss, add, history, positions.board);
     balanceChecks(text, h, voss, add);
   }
   return checks;
@@ -338,14 +362,14 @@ function balanceChecks(text, h, voss, add) {
   }
 }
 
-function positionChecks(text, h, voss, add, history) {
+function positionChecks(text, h, voss, add, history, boardAt) {
   const to = h.uci?.slice(2, 4);
   if (!to || !/\b(?:knight|bishop|rook|queen|king|pawn|defender|guard|protector|doubly|triply|swap|trade|exchange)\b/i.test(text)) return;
-  const board = new Chess(h.fenAfter);
+  const board = boardAt(h.fenAfter);
   const from = h.uci.slice(0, 2);
   for (const m of text.matchAll(/\b(?:last|only) (?:guard|defender|protector) (?:of|on|for) ([a-h][1-8]) (?:is |was |now )*(?:gone|lost|removed)\b/gi)) {
     const color = board.get(m[1])?.color || board.turn();
-    const before = new Chess(h.fenBefore).attackers(m[1], color);
+    const before = boardAt(h.fenBefore).attackers(m[1], color);
     const after = board.attackers(m[1], color);
     add(m[0], h, result(before.length === 1 && !after.length, after.length ? 'still defended by ' + after.join(', ') : before.length === 1 ? 'last defender removed' : 'no sole defender before the move'));
   }
@@ -355,7 +379,7 @@ function positionChecks(text, h, voss, add, history) {
   }
   for (const m of text.matchAll(/\b(?:the|my|your) (queen|bishop|knight|rook|king|pawn) finally (?:props up|defends|covers|guards|protects) ([a-h][1-8])\b/gi)) {
     const added = board.get(to)?.type === types[m[1].toLowerCase()] && board.attackers(m[2], h.color).includes(to)
-      && !new Chess(h.fenBefore).attackers(m[2], h.color).includes(from);
+      && !boardAt(h.fenBefore).attackers(m[2], h.color).includes(from);
     add(m[0], h, result(added, added ? 'new defence by the moved piece' : 'no new defence by the moved piece'));
   }
   const piece = (sq, name, who) => {
@@ -366,7 +390,7 @@ function positionChecks(text, h, voss, add, history) {
     const sq = m[3], p = board.get(sq);
     const fen = p && board.turn() !== p.color ? nullMoveFen(h.fenAfter) : h.fenAfter;
     if (!fen) continue;
-    const escape = new Chess(fen).moves({ square: sq, verbose: true }).find(m => !losesMaterial(m));
+    const escape = boardAt(fen).moves({ square: sq, verbose: true }).find(m => !losesMaterial(m));
     add(m[0], h, result(piece(sq, m[2], owner(m[1], voss)) && !escape, escape ? escape.san + ' is available' : 'no safe legal exit'));
   }
   // A single safe non-capturing retreat disproves a forced exchange.
@@ -385,9 +409,9 @@ function positionChecks(text, h, voss, add, history) {
     let holds = piece(sq, m[3], color) && history.includes(h);
     for (let i = history.indexOf(h); holds && i >= 0; i--) {
       const step = history[i];
-      holds = step.fenAfter && new Chess(step.fenAfter).attackers(m[4], board.get(sq).color).includes(sq);
+      holds = step.fenAfter && boardAt(step.fenAfter).attackers(m[4], board.get(sq).color).includes(sq);
       if (step.uci?.slice(2, 4) === sq) break;
-      if (i === 0 && holds) holds = step.fenBefore && new Chess(step.fenBefore).attackers(m[4], board.get(sq).color).includes(sq);
+      if (i === 0 && holds) holds = step.fenBefore && boardAt(step.fenBefore).attackers(m[4], board.get(sq).color).includes(sq);
     }
     add(m[0], h, result(!!holds, holds ? 'continuous attack since arrival' : 'attack not continuous'));
   }
@@ -407,7 +431,7 @@ function positionChecks(text, h, voss, add, history) {
     if (negated(text.slice(0, m.index))) continue;
     const exchange = board.moves({ verbose: true }).some(r => r.to === to && r.captured &&
       (m[3] ? r.from === m[3] && piece(r.from, m[2], m[1] === 'the' ? null : owner(m[1], voss)) : r.piece === r.captured) &&
-      new Chess(r.after).moves({ verbose: true }).some(back => back.to === to && back.captured));
+      boardAt(r.after).moves({ verbose: true }).some(back => back.to === to && back.captured));
     add(m[0], h, result(exchange, exchange ? 'legal capture and recapture on ' + to : 'no legal exchange on ' + to));
   }
 }
