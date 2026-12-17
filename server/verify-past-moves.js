@@ -6,6 +6,8 @@ import { verifiedGame, verifiedMove } from './verify-record.js';
 const clean = s => String(s || '').replace(/[+#]/g, '');
 const current = /\b(?:now|currently|today|tonight|this (?:time|game|round)|on this board|in this position)\b/i;
 const boundary = /[,;—–]|\b(?:and|but|while|whereas|yet|unlike)\b/i;
+const choiceJoin = /^\s*(?:,|,?\s*(?:or|and))\s*$/i;
+const proposalVerb = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}play\s*$/i;
 const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
 const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally|actually|\w+ly)\s+){0,3}(?:(?:played|chose|tried|moved|went(?: for)?|answered with|replied with|took with|captured with)\s+)?$/i;
 const piece = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
@@ -36,7 +38,7 @@ function reference(text, refs, move, prev, next) {
   const live = current.test(text.slice(before?.end || prev, start)) || current.test(right) || here.test(left) ||
     (here.test(right) && !/\b(?:was|were|left|played|collected|took)\b/i.test(right));
   const conditional = /\bif\s+(I|you)\s+play\s*$/i.exec(left);
-  const proposal = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}play\s*$/i.exec(left);
+  const proposal = proposalVerb.exec(left);
   // A current legality claim needs a legal move on this turn. An earlier
   // score, a standing piece and a hypothetical line cannot stand in for it.
   const legal = /^\s*(?:is|looks|remains|would be)\b.*\b(?:legal|playable|possible|available)\b/i.test(right);
@@ -103,7 +105,7 @@ function variations(text, moves) {
       m.ref = null;
     }
     if (!next || next.ref?.start >= next.end) continue;
-    const list = /^\s*(?:,|,?\s*(?:or|and))\s*$/i.test(right);
+    const list = choiceJoin.test(right);
     const play = /^\s*(?:now|here)?\s*,?\s*(?:(?<join>and|or)\s+)?(?:independently\s+)?(?<then>then\s+)?(?<actor>I|you) can (?:also )?(?<verb>play|reply with)\s*$/i.exec(right)?.groups;
     const named = /^\s+is (?:also )?legal (?:now|here) and\s*$/i.test(right) &&
       /^\s+is (my|your) reply\b/i.exec(tail);
@@ -151,10 +153,17 @@ export function pastMoves(text, tokens, facts, history) {
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
   }));
   if (!refs.some(r => !r.where?.current)) return { scoped, present };
-  const moves = tokens.filter(t => t.numbered || !t.bareSquare).map(t => {
+  // "e3" is a square in ordinary prose, but a pawn push in an
+  // explicit list of moves. Keep it even when the push is illegal.
+  const moves = [];
+  let choosing = false, cursor = 0;
+  for (const t of tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
-    return { t, start, end };
-  });
+    const gap = text.slice(cursor, start);
+    choosing = proposalVerb.test(gap) || choosing && choiceJoin.test(gap);
+    if (t.numbered || !t.bareSquare || choosing) moves.push({ t, start, end });
+    cursor = end;
+  }
   // A date after a list applies to the joined moves as well. Stop at
   // an explicit date or a clause boundary, even for identical SAN.
   for (let i = moves.length - 1; i >= 0; i--) {

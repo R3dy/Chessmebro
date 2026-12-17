@@ -384,16 +384,18 @@ test('coordinated choices share a mover and a parent, including repeated SAN and
     ]],
     [game(c, 6).rec, [old, recent], 'Two games ago I played exf3', [
       'now I can play exf3 and I can play Qb4', 'I can play exf3, Qb4 or Qh8',
+      'I can play exf3, Qh8 or Qb6', 'I can play exf3 or Qb6', 'I can play exf3 or Nf6',
+      'I can play exf3 or e3', 'now I can play e3 or exf3',
     ]],
   ]) for (const proposal of proposals) for (const text of orders(prefix, proposal)) {
     const v = verifyText(text, context(live, past));
-    assert.equal(v.ok, !proposal.includes('Qh8'), text);
+    assert.equal(v.ok, !/Qh8|e3/.test(proposal), text);
     assert.equal(v.checked.filter(x => x.record).length, 1);
     const options = v.checked.filter(x => !x.record);
     assert.equal(options.length, proposal.includes(',') ? 3 : 2);
     for (const x of options) {
       assert.equal(text.slice(...x.span), x.token);
-      assert.equal(x.ok, x.token !== 'Qh8');
+      assert.equal(x.ok, !['Qh8', 'e3'].includes(x.token));
       if (x.ok) assert.equal(x.origin, live.moves.at(-1).fenAfter);
     }
   }
@@ -415,6 +417,7 @@ test('dated quiet moves and captures bind the replacement, seat, board and mappe
     for (const [actor, choice, ok] of [
       [who, '5.a3 instead of 5.Nf3', true], [who, '5. exf6 rather than 5. Nf3', true],
       [who, '5.a3 instead of 6.c4', false], [who, '5. exf6 rather than 6. c4', false],
+      [who, '5.Nh3 instead of 5.Nf3', true], [who, '5.Nh3 instead of 6.c4', false],
       [who, '5.a3+ instead of 5.Nf3', false], [who, '5.a3 instead of 5.Nf3+', false],
       [who, '5.a3 instead of 5...fxe5', false], [who, '5.exf6 instead of 5.Nc3', false],
       [seat === 'w' ? 'I' : 'you', '5.a3 instead of 5.Nf3', false],
