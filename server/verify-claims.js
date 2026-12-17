@@ -644,9 +644,10 @@ function earlierPositions(past, clause, sentence) {
   if (!games) return null;
   const out = [];
   for (const g of games) for (const mv of g.moves.values()) {
-    if (!mv.human || !mv.fenBefore) continue;
-    out.push({ fen: mv.fenBefore, board: boardOf(mv.fenBefore) });
-    try { const c = new Chess(mv.fenBefore); c.move(mv.san); out.push({ fen: c.fen(), board: boardOf(c.fen()) }); } catch {}
+    if (!mv.human || !mv.fenBefore || !['w', 'b'].includes(g.humanColor)) continue;
+    const speaker = other(g.humanColor);
+    out.push({ fen: mv.fenBefore, board: boardOf(mv.fenBefore), speaker });
+    try { const c = new Chess(mv.fenBefore); c.move(mv.san); out.push({ fen: c.fen(), board: boardOf(c.fen()), speaker }); } catch {}
   }
   return out;
 }
@@ -702,7 +703,11 @@ function hangingChecks(text, voss, pos, fens, history, past) {
       boards = ps;
     } else if (c.past) boards = gamePositions(history, fens);
     else { out.push({ token, ...presentHangs(pos, np, taker, fens) }); continue; }
-    let ok = boards.some(({ fen, board }) => piecesFor(np, board).some((p) => toMove(fen) !== p.color && (taker ? takerHits(board, p, taker, fen) : hangsOn(board, p))));
+    // Possessives follow the players across a change of sides. Explicit
+    // colours and unowned pieces keep their usual meanings.
+    const inGame = (n, speaker) => speaker && n ? { ...n, color: ownerColor(n.text.split(/\s/)[0], speaker) } : n;
+    let ok = boards.some(({ fen, board, speaker }) => piecesFor(inGame(np, speaker), board).some((p) =>
+      toMove(fen) !== p.color && (taker ? takerHits(board, p, inGame(taker, speaker), fen) : hangsOn(board, p))));
     // "... was hanging for two moves before I took it": it was taken there (#78: the a2 rook never was)
     const took = c.past && np.sq && /^[^.;!?]{0,40}?\b(?:before|and|so|until|then|till)\s+I\s+(?:finally\s+|just\s+|happily\s+|gladly\s+)?(?:took|grabbed|collected|ate|captured|snapped\s+up|scooped\s+up|picked\s+off)\s+(?:it|her|him|them)\b/i.test(text.slice(c.end));
     if (ok && took) {
@@ -987,7 +992,7 @@ function pastGameChecks(text, voss, past) {
   if (!(past?.text || past?.callbacks) || !PAST_GAME_RE.test(text)) return out;
   const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
   // only the clauses that talk about the earlier game: "that pawn on h6 just takes it, and that's ... last game"
-  const all = text.split(/[,;:—–]|\s+-\s+/);
+  const all = text.split(/[,;:—–]|\s+-\s+|\s+(?:but|and|while|whereas|unlike)\s+(?=(?:this|last|previous|prior) game\b|today\b|tonight\b|\w+ games ago\b)/i);
   const tr = trailingRef(text);
   const clauses = tr ? all.map((c) => `${c} ${tr}`) : all.filter((c) => PAST_GAME_RE.test(c));
   for (const c of clauses) for (const np of nounPhrases(c, voss)) {

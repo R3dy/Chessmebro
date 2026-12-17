@@ -1,0 +1,630 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+process.env.OUTPLAYED_DATA_DIR = mkdtempSync(join(tmpdir(), 'review-history-'));
+process.env.OUTPLAYED_STATELESS = '1';
+after(() => rmSync(process.env.OUTPLAYED_DATA_DIR, { recursive: true, force: true }));
+const { Chess } = await import('chess.js');
+const { Game, deps } = await import('../server/game.js');
+const { runWithContext } = await import('../server/runtime.js');
+const { lineContext, reverifyRecord, reverifyLine } = await import('../server/saved-lines.js');
+const { compact } = await import('../public/js/store.js');
+const { verifyText } = await import('../server/verify.js');
+const { assignChecks, locate } = await import('../public/js/receipt-checks.js');
+
+function game(num, humanColor, moves, exposed) {
+  const c = new Chess();
+  const g = { id: 'game' + num, num, createdAt: new Date(num * 1000).toISOString(), startFen: c.fen(),
+    humanColor, aiColor: humanColor === 'b' ? 'w' : 'b', status: 'over', termination: 'resignation', result: '0-1',
+    moves: [], humanMoves: [], decisions: [], transcript: [], evals: [], gameTags: [], trash: 2 };
+  for (const san of moves.split(' ')) {
+    const m = c.move(san), ply = g.moves.length + 1;
+    const label = Math.ceil(ply / 2) + (m.color === 'w' ? '.' : '...') + san;
+    const move = { ply, label, san, color: m.color, uci: m.lan, fenBefore: m.before, fenAfter: m.after };
+    g.moves.push(move);
+    if (m.color !== humanColor) continue;
+    const tags = exposed === san ? [{ tag: 'hung_piece', detail: label + ' left the bishop on ' + m.to + ' en prise' }] : [];
+    g.humanMoves.push({ ...move, tags, cpLoss: tags.length ? 350 : 0 });
+  }
+  return g;
+}
+
+function expect(rec, others, yes, no) {
+  const ctx = lineContext(rec, { kind: 'reaction', ply: rec.humanMoves.at(-1).ply }, { others });
+  for (const text of [...yes, ...no]) {
+    const v = verifyText(text, ctx);
+    const show = yes.includes(text);
+    assert.equal(v.ok, show, text + JSON.stringify(v.checked));
+    const saved = reverifyLine({ text }, ctx);
+    assert.equal(saved.text, show ? text : '', text);
+    const checks = assignChecks(show ? [text] : [], saved.verification)[show ? 'shown' : 'withheld'][0];
+    assert.ok(checks.some((x) => x.ok === show && ['earlier position', 'count'].includes(x.kind)
+      && JSON.stringify(locate(text, x)) === JSON.stringify(x.span)), text);
+  }
+}
+
+for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
+  const records = (...gs) => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const current = game(5, side === 'w' ? 'b' : 'w', 'e4 d5 Nc3 h5 d4 Nf6 e5 Ng4 a3 Nf6 exf6 a5');
+  const white = side === 'w';
+  const start = white ? 'd4 h6 Bg5' : 'h3 d5 a3 Bg4';
+  const escape = game(4, side, start + (white ? ' a6 Bf4' : ' b3 Bf5'), white ? 'Bg5' : 'Bg4');
+  const taken = game(4, side, start + (white ? ' hxg5' : ' hxg4'), white ? 'Bg5' : 'Bg4');
+  const sq = white ? 'g5' : 'g4';
+  const lucky = 'Last game your bishop wandered to ' + sq + " and got lucky; d6 won't be so forgiving.";
+  const loss = 'Last game you lost your bishop on ' + sq + '.';
+  const hung = 'Last game your bishop on ' + sq + ' was en prise.';
+  const decisive = 'Leaving pieces en prise keeps deciding our games, from the bishop on ' + sq + ' last game to today.';
+  const name = format + ' human ' + side;
+
+  test(name + ' counts a move by the historical player in each completed game', () => {
+    const prior = [1, 2, 3, 4].map((n) => game(n, side, white ? (n === 3 ? 'd4 e5 e3 c5 h4' : 'e4 c5 h4') : 'a3 h5 b3 h4'));
+    const claim = 'You played h4 in all four previous games.';
+    const shuffle = "That's the h4 shuffle from all four games, just flipped to the a-file.";
+    expect(current, records(...prior), [claim, shuffle], [claim.replace('four', 'five'), claim.replace('You', 'I'), shuffle.replace('h4', 'c4')]);
+    prior[1].humanColor = current.humanColor;
+    expect(current, records(...prior), [], [claim]);
+    prior[1].humanColor = side;
+    prior[1].status = 'active';
+    expect(current, records(...prior), [], [claim]);
+  });
+
+  test(name + ' exposure, loss and escape are different claims', () => {
+    const capture = 'Last game I took your bishop on ' + sq + '.';
+    expect(current, records(escape), [hung, lucky], [loss, capture, lucky.replace('your', 'my'), lucky.replace(sq, 'a5')]);
+    expect(current, records(taken), [hung, loss, capture], [lucky, decisive]);
+    const gap = compact(escape);
+    delete gap.humanMoves[1].reply;
+    expect(current, [gap], [], [loss, lucky]);
+  });
+
+  test(name + ' requires an observed escape and binds modified loss claims to the speaker', () => {
+    for (const human of [true, false]) {
+      const sideThen = human ? side : current.humanColor;
+      const who = human ? 'you' : 'I', other = human ? 'I' : 'you', owner = human ? 'your' : 'my';
+      const prior = (g) => records(game(4, sideThen, g.moves.map((m) => m.san).join(' ')));
+      const lost = ['a', 'one', owner].map((word) => `Last game ${who} also lost ${word} bishop on ${sq}.`);
+      const escaped = [`Last game ${who} never lost ${owner} bishop on ${sq}.`,
+        `Last game ${who} didn't lose a bishop on ${sq}.`, `Last game ${owner} bishop on ${sq} was never taken.`];
+      const wrong = lost.map((s) => s.replace(who + ' also', other + ' also'));
+      expect(current, prior(taken), lost, [...escaped, ...wrong, lost[0].replace(who + ' also', 'they also')]);
+      expect(current, prior(escape), escaped, [...lost, escaped[0].replace(who + ' never', other + ' never')]);
+      expect(current, records(game(4, sideThen, start)), [], [...lost, ...escaped]);
+      const [gap] = prior(escape);
+      const missing = escape.moves.at(-2).ply;
+      gap.moves = gap.moves.filter((m) => m.ply !== missing);
+      gap.humanMoves = gap.humanMoves.filter((m) => m.ply !== missing);
+      for (const m of gap.humanMoves) if (m.ply === missing - 1) delete m.reply;
+      expect(current, [gap], [], escaped);
+    }
+  });
+
+  test(name + ' checks each review field before saving, emitting, speaking and reloading', async (t) => {
+    const others = records(escape);
+    const games = new Map(others.map((g) => [g.id, g]));
+    await runWithContext({ games, saved: new Set() }, async () => {
+      const g = new Game(structuredClone(current));
+      const text = 'Keep this. ' + loss + ' ' + lucky;
+      const keep = 'Keep this. ' + lucky;
+      const ply = 2;
+      const data = { headline: text, summary: text, key_moments: [{ ply, comment: text }], strengths: [{ text, plies: [ply] }],
+        improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [ply, 500] }], spoken: text };
+      t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
+      const events = [];
+      await g.review((e) => events.push(structuredClone(e)));
+      const r = games.get(current.id);
+      const review = events.find((e) => e.type === 'review').review;
+      assert.deepEqual(review, r.review);
+      const i = review.improvements[0];
+      for (const s of [review.headline, review.summary, review.keyMoments[0].comment, review.strengths[0].text,
+        i.focus, i.why, i.habit, review.spoken]) assert.equal(s, keep);
+      assert.equal(i.refs[0].label, current.moves[1].label);
+      assert.deepEqual(review.droppedRefs, [500]);
+      assert.equal(events.filter((e) => e.type === 'speech_part').map((e) => e.text).join(' '), keep);
+      assert.equal(r.transcript.at(-1).verification.removed[0].sentence, loss);
+      r.review.summary = r.review.spoken = text;
+      r.verifiedWith = 'old';
+      reverifyRecord(r, { others });
+      assert.deepEqual(r.review, review);
+      assert.equal(r.transcript.at(-1).text, keep);
+    });
+  });
+}
+
+test('a ply number ends the valid sentence and each cited loss needs its own evidence', () => {
+  const previous = game(2, 'w', 'e4 c5 h4 e5 Nf3 Bd6 Ng5 Nf6 Nf3 Bc7 a4 Nxe4 Nc3 Nd6 Nd5 Nf5 Ng5 h6 Nxf7 Kxf7 Bc4 Ba5 Qf3 d6 Ba6 Nc6 Bc4', 'Ba6');
+  const current = game(3, 'b', 'e4 d5 Nc3 h5');
+  const first = 'Both pieces you lost this game went to squares my pawns already covered: the knight on f6 at ply 10 and the bishop on b4 at ply 24.';
+  const bad = "Losing pieces that way has shown up in every game we've played, from 13.Ba6 last game to 9.Nc3 two games ago.";
+  const last = 'Check the destination before moving.';
+  const second = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+  for (const others of [[second, previous], [compact(second), compact(previous)]]) {
+    const rec = structuredClone(current);
+    rec.review = { summary: [first, bad, last].join(' '), headline: 'Last game you lost your bishop after 13.Ba6.' };
+    reverifyRecord(rec, { others });
+    assert.equal(rec.review.summary, first + ' ' + last);
+    assert.equal(rec.review.headline, '');
+    expect(rec, others, ['Last game your bishop on a6 was en prise.'], ['Last game you lost your bishop after 13.Ba6.']);
+  }
+});
+
+test('the earlier a5 bishop escaped while a different piece was captured', async (t) => {
+  const previous = game(1, 'w', 'Nf3 Nc6 h4 Nf6 Ng5 h6 Nf3 e5 d4 e4 e3 exf3 Bd2 d5 gxf3 Qe7 Qe2 Be6 Kd1 Qd8 h5 Be7 Ba5 Nxh5 Bxc7', 'Ba5');
+  const current = game(2, 'b', 'c4 Nf6 Nf3 h5 Nc3 Ng4 e4 Nf6 e5 d5 d4 e6 Qa4+ Nfd7 Bg5 Be7 Bd2 dxc4 Rd1 a6 Qxc4 b5 Qd3 Bd6');
+  const yes = "Last game your bishop wandered to a5 and got lucky; d6 won't be so forgiving.";
+  const no = yes.replace('got lucky', 'got taken');
+  for (const others of [[previous], [compact(previous)]]) {
+    expect(current, others, [yes], [no, 'Last game I took your bishop on a5.']);
+    const g = new Game(current);
+    const ctx = lineContext(current, { kind: 'reaction', ply: 24 }, { others });
+    let text;
+    const mock = t.mock.method(deps, 'llmStream', async (role, opts, { onText }) => {
+      onText(text);
+      return { text, meta: {} };
+    });
+    for (text of [yes, no]) {
+      const parts = [];
+      await g.speak({ kind: 'reaction', ply: 24, verifyCtx: ctx, emit(e) { if (e.type === 'speech_part') parts.push(e.text); } });
+      assert.equal(parts.join(' '), text === yes ? yes : '');
+    }
+    mock.mock.restore();
+  }
+});
+
+test('a recorded trade proves a loss but cannot establish a decisive result or a pawn capture across a gap', () => {
+  const old = game(1, 'w', 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6');
+  const rec = game(2, 'b', 'e4 e5');
+  const claim = 'Last game you lost your bishop on c6.';
+  for (const prior of [old, compact(old)]) {
+    expect(rec, [prior], [claim, 'Last game after 4.Bxc6 your bishop was taken by a pawn.'], [claim.replace('bishop', 'rook'), claim.replace('on c6.', 'on c6 and it decided the game.')]);
+  }
+  const gap = compact(old);
+  delete gap.humanMoves.at(-1).reply;
+  expect(rec, [gap], [], [claim, 'Last game after 4.Bxc6 your bishop was taken by a pawn.']);
+});
+
+const priorA = game(4, 'w', 'e4 c5 h4 e5 Nf3 Bd6 Ng5 Nf6 Nf3 Bc7 a4 Nxe4 Nc3 Nd6 Nd5 Nf5 Ng5 h6 Nxf7 Kxf7 Bc4 Ba5 Qf3 d6 Ba6 Nc6 Bc4', 'Ba6');
+const wholeA = game(4, 'w', priorA.moves.map((m) => m.san).join(' ') +
+  ' Kf8 c3 Rb8 g4 e4 Qf4 Ne5 d3 Ng6 Qxe4 Nfe7 Rh3 Nxd5 Qxg6 Qe8+ Qxe8+ Kxe8', 'Ba6');
+const currentB = game(5, 'b', 'e4 d5 Nc3 h5 d4 Nf6 e5 Ng4 a3 Nf6 exf6 a5');
+
+async function reviewCases(t, others, yes, no, receipts) {
+  const games = new Map(others.map((g) => [g.id, g]));
+  await runWithContext({ games, saved: new Set() }, async () => {
+    const g = new Game(structuredClone(currentB));
+    const text = [...yes, ...no].join(' ');
+    const data = { headline: text, summary: text, key_moments: [{ ply: 10, comment: text }],
+      strengths: [{ text, plies: [10] }], improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [10] }], spoken: text };
+    t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
+    const events = [];
+    await g.review((e) => events.push(structuredClone(e)));
+    assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), yes);
+    const saved = games.get(currentB.id);
+    const review = events.find((e) => e.type === 'review').review;
+    assert.deepEqual(saved.review, review);
+    const i = review.improvements[0];
+    for (const field of [review.headline, review.summary, review.keyMoments[0].comment,
+      review.strengths[0].text, i.focus, i.why, i.habit, review.spoken]) assert.equal(field, yes.join(' '));
+    const verify = () => {
+      const e = saved.transcript.at(-1);
+      assert.equal(e.text, yes.join(' '));
+      assert.deepEqual(e.verification.removed.map((x) => x.sentence), no);
+      const { shown, withheld } = assignChecks(yes, e.verification);
+      for (const [sets, sentences, show] of [[shown, yes, true], [withheld, no, false]]) {
+        sets.forEach((cs, index) => {
+          const checks = cs.filter((c) => c.span);
+          assert.ok(checks.some((c) => c.ok === show), sentences[index]);
+          for (const c of checks) assert.deepEqual(locate(sentences[index], c), c.span, c.token);
+        });
+      }
+      receipts(shown, withheld);
+    };
+    verify();
+    saved.review.summary = saved.review.spoken = text;
+    saved.verifiedWith = 'old';
+    reverifyRecord(saved, { others });
+    assert.deepEqual(saved.review, review);
+    verify();
+  });
+}
+
+for (const format of ['full', 'compact']) {
+  const records = (...gs) => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const others = records(game(1, 'w', 'e4 c5 h4'), game(2, 'w', 'e4 c5 h4'), game(3, 'w', 'e4 c5 a3 d6 h4'), priorA);
+  const yes = [
+    'You played h4 by move three in all four previous games.',
+    'I also played c5 on move one in all four previous games.',
+    'You played e4 and h4 in all four previous games.',
+    'Last game your knight on f7 was taken and your bishop on a6 escaped.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on f6.',
+    'You lost your knight on f6 this game, unlike last game when your bishop on a6 escaped.',
+    'Last game you never lost your bishop on a6.',
+    'Last game you also lost one knight on f7.',
+    'Last game you also lost a knight on f7.',
+    'Last game I also lost one pawn on f7.',
+    'Last game I also lost a pawn on f7.',
+    'You played h4 in all four previous games and you played h5 this game.',
+    'Last game your knight on f7 was taken and so was my pawn on f7.',
+    'You played h4 in all four previous games and this game you played h5.',
+    'This game you played h5 and you played h4 in all four previous games.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on f6 to my pawn.',
+    'This game you lost your knight on f6 to my pawn but last game your bishop on a6 escaped.',
+  ];
+  const no = [
+    'You played h4 on move two in all four previous games.',
+    'I also played h4 in all four previous games.',
+    'You never played h4 in all four previous games.',
+    'You played h4 and a4 in all four previous games.',
+    'Last game your knight on f7 was taken and your bishop on a6 was taken.',
+    'Last game you lost your knight on f7 and your bishop on a6.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on b8.',
+    'You lost your knight on f6 this game, unlike last game when your knight on f7 escaped.',
+    'Last game you never lost your knight on f7.',
+    'Last game I also lost one knight on f7.',
+    'Last game I also lost a knight on f7.',
+    'Last game I never lost my pawn on f7.',
+    'You played h4 in all four previous games and this game I played h5.',
+    'This game you played h5 on move one and you played h4 in all four previous games.',
+    'Last game your knight on f7 was taken and so was your bishop on a6.',
+    'You played h4 in all four previous games and a4 and this game you played h5.',
+    'This game you played h5 and you played h4 and a4 in all four previous games.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on f6 to my rook.',
+    'This game you lost your knight on f6 to my rook but last game your bishop on a6 escaped.',
+  ];
+
+  test(format + ' historical move lists bind every actor, time and conjunct', () => {
+    expect(currentB, others, [
+      'You played 1.e4 and I played 1...c5 in all four previous games.',
+      'In all four previous games, you played h4.',
+      'In all four previous games, you played h4 and this game you played h5.',
+      'You played h4 in all four previous games, but this game you played h5.',
+      'You played h4 in all four previous games while this game I played e4.',
+      'You played e4 then h4 in all four previous games.',
+      'You played h4 in all four previous games and I played c5 in all four previous games.',
+      'You played h4 in all four previous games by move three.',
+      'Last game your bishop on a6 escaped and this game you lost your knight on f6.',
+      'This game you lost your knight on f6 but last game your bishop on a6 escaped.',
+      'Last game your bishop on a6 was en prise and your knight on f7 was taken.',
+      'Last game your bishop on a6 was not taken.',
+      'Last game your bishop on a6 escaped to c4.',
+      'Last game you also lost a knight on f7 and one pawn on e4.',
+    ], [
+      'They played h4 in all four previous games.',
+      'You played h4 then e4 in all four previous games.',
+      'You played h4 in all four previous games and a4.',
+      'You played h4 in all four previous games by move three and a4 and this game you played h5.',
+      'You played h4 in all four previous games, and a4, but this game you played h5.',
+      'Last game your knight on f7 and your bishop on a6 were taken.',
+      'Last game I also lost a pawn on f7 and one knight on f7.',
+      'Last game you never lost your bishop on a6 and your knight on f7.',
+      'Last game your bishop on a6 got lucky and escaped to h4.',
+      "You didn't play h4 in all four previous games.",
+      'You played h4 in all four previous games on move two.',
+      'You played h4 in all four previous games and I played h4 in all four previous games.',
+      'You played 2.h4 in all four previous games.',
+      'You played h4 and I played e4 in all four previous games.',
+    ]);
+  });
+
+  test(format + ' each review field, spoken sentence and reloaded receipt keeps its own evidence', async (t) => {
+    await reviewCases(t, others, yes, no, (shown, withheld) => {
+      for (const [set, token, ok] of [
+        [shown, 'you never lost your bishop on a6', true],
+        [withheld, 'you never lost your knight on f7', false],
+        [shown, 'you also lost one knight on f7', true],
+        [withheld, 'I also lost one knight on f7', false],
+        [withheld, 'I also lost a knight on f7', false],
+        [withheld, 'so was your bishop on a6', false],
+        [shown, 'You played h4 in all four previous games', true],
+        [shown, 'this game you played h5', true],
+        [shown, 'you lost your knight on f6 to my pawn', true],
+        [withheld, 'you lost your knight on f6 to my rook', false],
+      ]) assert.ok(set.flat().some((c) => c.token === token && c.ok === ok), token);
+      const losses = withheld[4].filter((c) => c.kind === 'earlier position');
+      assert.deepEqual(losses.map((c) => [c.token, c.ok]), [['your knight on f7 was taken', true], ['your bishop on a6 was taken', false]]);
+    });
+  });
+
+  test(format + ' separates active loss lists from later independent outcomes in both orders', async (t) => {
+    const knight = 'your knight on f7', pawn = 'your pawn on e4', bishop = 'your bishop on a6';
+    const spared = bishop + ' was never taken', queen = 'your queen on f3 was never taken';
+    const taken = 'your queen on e8 was taken by my king';
+    const cases = [];
+    for (const [second, separator, last] of [
+      [bishop, ', but ', queen], [pawn, ', but ', spared], [pawn, ', and ', taken],
+      [bishop, ' while ', queen], [pawn, ', whereas ', spared], [pawn, ' and ', taken],
+    ]) {
+      for (const [x, y] of [[knight, second], [second, knight]]) {
+        const first = 'you lost ' + x;
+        const checks = [[first, x !== bishop], [y, y !== bishop], [last, true]];
+        cases.push({ text: 'Last game ' + first + ' and ' + y + separator + last + '.', checks });
+      }
+    }
+    const yes = cases.filter(({ checks }) => checks.every(([, ok]) => ok)).map((c) => c.text);
+    const no = cases.filter(({ checks }) => checks.some(([, ok]) => !ok)).map((c) => c.text);
+    yes.push(
+      'Last game your pawn on e4 and your knight on f7 were taken, but your bishop on a6 was never taken.',
+      'Last game your knight on f7, your pawn on e4, and your queen on e8 were taken.',
+      'Last game you lost your knight on f7 and your pawn on e4, and your bishop on a6 and your queen on f3 were never taken.',
+      'Last game your pawn on e4 and your knight on f7 got taken, but your bishop on a6 was never taken.',
+      'Last game you lost your knight on f7 and your pawn on e4, but your bishop on a6 and your queen on f3 were never taken.',
+      'Last game you lost your knight on f7 to my king and your pawn on e4 to my knight, but your bishop on a6 was never taken.',
+      'Last game your bishop on a6 was never taken, but you lost your pawn on e4 and your knight on f7.',
+    );
+    no.push(
+      'Last game you lost your knight on f7 and your bishop on a6, but your queen on f3 and your knight on c3 were never taken.',
+      'Last game you lost your knight on f7, but your pawn on e4 and your knight on d5 were taken by my king.',
+      'Last game my king took your knight on f7 and your pawn on e4, but your bishop on a6 was never taken.',
+      'Last game your bishop on a6 and your knight on f7 got taken, but your queen on f3 was never taken.',
+    );
+    await reviewCases(t, records(wholeA), yes, no, (shown, withheld) => {
+      for (const { text, checks } of cases) {
+        const assigned = yes.includes(text) ? shown[yes.indexOf(text)] : withheld[no.indexOf(text)];
+        const outcomes = assigned.filter((c) => c.kind === 'earlier position');
+        assert.deepEqual(outcomes.map((c) => [c.token, c.ok]), checks, text);
+        for (const c of outcomes) assert.equal(text.slice(...c.span), c.token, text);
+      }
+    });
+  });
+
+  test(format + ' starts a shared passive subject after a separate loss or escape', async (t) => {
+    const knight = 'your knight on f7', pawn = 'your pawn on e4', queen = 'your queen on e8';
+    const loss = 'you lost ' + knight, escape = 'your bishop on a6 was never taken';
+    const leads = [['', ''], [loss, ', but '], [escape, ', but ']];
+    for (const separator of [' and ', ', and ']) {
+      leads.push([loss, separator], [escape, separator], ['your bishop on a6 escaped', separator, 'escaped'],
+        ['your bishop on a6 was en prise', separator]);
+    }
+    const yes = [], no = [], expected = new Map();
+    for (const [lead, separator, receipt = lead] of leads) for (const verb of ['got', 'were']) {
+      for (const [x, y] of [[pawn, queen], [queen, pawn], [knight, queen], [queen, knight]]) {
+        const last = y + ' ' + verb + ' taken by my king';
+        const text = 'Last game ' + lead + separator + x + ' and ' + last + '.';
+        const checks = [[x, x !== pawn], [last, y !== pawn]];
+        if (lead) checks.unshift([receipt, true]);
+        expected.set(text, checks);
+        (checks.every(([, ok]) => ok) ? yes : no).push(text);
+      }
+    }
+    yes.push(
+      'Last game you lost your knight on f7, your pawn on e4, and your queen on e8.',
+      'Last game you lost your knight on f7 and your pawn on e4, and your queen on e8 got taken by my king.',
+      'Last game your knight on f7, your pawn on e4, and your queen on e8 got taken.',
+      'Last game you lost your knight on f7 and your pawn on e4, and your queen on e8 was taken by my king.',
+      'Last game you lost your knight on f7 and your pawn on e4, and your bishop on a6 and your queen on f3 never got taken.',
+    );
+    no.push(
+      'Last game you lost your knight on f7, your bishop on a6, and your queen on e8.',
+      'Last game you lost your knight on f7 and your bishop on a6, and your queen on f3 never got taken.',
+      'Last game you lost your knight on f7, your queen on e8, and your bishop on a6.',
+      'Last game your bishop on a6, your pawn on e4, and your queen on e8 got taken.',
+      'Last game you lost your knight on f7 and your bishop on a6, and your queen on f3 was never taken.',
+    );
+    await reviewCases(t, records(wholeA), yes, no, (shown, withheld) => {
+      for (const [text, checks] of expected) {
+        const assigned = yes.includes(text) ? shown[yes.indexOf(text)] : withheld[no.indexOf(text)];
+        const outcomes = assigned.filter((c) => c.kind === 'earlier position');
+        // A matching placement alone cannot satisfy the capture claim.
+        assert.deepEqual(outcomes.map((c) => [text.slice(...c.span), c.ok]), checks, text);
+        assert.deepEqual(outcomes.map((c) => c.token), checks.map(([token]) => token), text);
+      }
+    });
+  });
+
+  test(format + ' omitted passive verbs retain polarity and each victim’s own capturer', async (t) => {
+    const knight = ['your knight on f7', 'my king', true];
+    const pawn = ['your pawn on e4', 'my knight', true];
+    const bishop = ['your bishop on a6', 'my king', true];
+    const cases = [];
+    for (const [verb, a, b] of [
+      ['was taken', knight, pawn],
+      ['was taken', knight, ['your pawn on e4', 'my queen', false]],
+      ['was never taken', bishop, ['your queen on f3', 'my knight', true]],
+      ['was never taken', bishop, ['your pawn on e4', 'my knight', false]],
+    ]) {
+      for (const [x, y] of [[a, b], [b, a]]) for (const join of [' and ', ', and ']) {
+        for (const repeat of [true, false]) {
+          const first = x[0] + ' ' + verb + ' by ' + x[1];
+          const second = y[0] + (repeat ? ' ' + verb : '') + ' by ' + y[1];
+          cases.push({ text: 'Last game ' + first + join + second + '.', checks: [[first, x[2]], [second, y[2]]] });
+        }
+      }
+    }
+    const yes = cases.filter(({ checks }) => checks.every(([, ok]) => ok)).map((c) => c.text);
+    const no = cases.filter(({ checks }) => checks.some(([, ok]) => !ok)).map((c) => c.text);
+    yes.push(
+      'Last game your knight on f7 was captured and your pawn on e4 by my knight.',
+      'Last game your knight on f7 was taken by my king, while your pawn on e4 by my knight.',
+      'Last game your knight on f7 was taken by my king and your pawn on e4 by my knight, and your bishop on a6 and your queen on f3 were never taken.',
+    );
+    no.push(
+      'Last game your knight on f7 was captured and your pawn on e4 by your knight.',
+      'Last game your knight on f7 was taken by my king, while your pawn on e4 by my queen.',
+      'Last game your knight on f7 was taken by my king and your pawn on e4 not by my knight.',
+      'Last game your knight on f7 was taken by my king and your pawn on e4 by my queen, and your bishop on a6 and your queen on f3 were never taken.',
+    );
+    await reviewCases(t, records(wholeA), yes, no, (shown, withheld) => {
+      for (const { text, checks } of cases) {
+        const assigned = yes.includes(text) ? shown[yes.indexOf(text)] : withheld[no.indexOf(text)];
+        const outcomes = assigned.filter((c) => c.kind === 'earlier position');
+        assert.deepEqual(outcomes.map((c) => [c.token, c.ok]), checks, text);
+        for (const c of outcomes) assert.equal(text.slice(...c.span), c.token, text);
+      }
+    });
+  });
+
+  test(format + ' a denied capturer is checked against the loss of the named side’s pawn', async (t) => {
+    // Both players lost a pawn on e4. Black played Nxe4 and White later played Qxe4.
+    const cases = [];
+    for (const [victim, actual, other] of [
+      ['your pawn on e4', 'my knight', 'my queen'],
+      ['my pawn on e4', 'your queen', 'your knight'],
+    ]) {
+      for (const [taker, denied] of [[actual, false], [other, true]]) {
+        for (const wording of ['was never taken by', 'was not taken by', 'was taken not by', 'was taken by']) {
+          const claim = [victim, wording, taker].join(' ');
+          cases.push([[claim, wording === 'was taken by' ? !denied : denied]]);
+        }
+        const lead = ['your knight on f7 was taken by my king', true];
+        for (const wording of ['not by', 'was not taken by']) {
+          cases.push([lead, [[victim, wording, taker].join(' '), denied]]);
+        }
+        const escape = ['your bishop on a6 was never taken by my king', true];
+        cases.push([escape, [victim + ' by ' + taker, denied]]);
+        cases.push([[victim + ' was never taken by ' + taker, denied], ['your bishop on a6 by my king', true]]);
+      }
+      cases.push([[victim + ' was never taken', false]]);
+    }
+    cases.push([['your knight on f7 was taken by my king', true], ['your bishop on a6 not by my queen', true]],
+      [['your pawn on e4 was never taken by your queen', false]],
+      [['my pawn on e4 was never taken by my knight', false]],
+      [['the pawn on e4 was never taken by a rook', false]]);
+    const sentence = (checks) => 'Last game ' + checks.map(([token]) => token).join(' and ') + '.';
+    const yes = cases.filter((checks) => checks.every(([, ok]) => ok)).map(sentence);
+    const no = cases.filter((checks) => checks.some(([, ok]) => !ok)).map(sentence);
+    await reviewCases(t, records(wholeA), yes, no, (shown, withheld) => {
+      for (const checks of cases) {
+        const text = sentence(checks);
+        const assigned = yes.includes(text) ? shown[yes.indexOf(text)] : withheld[no.indexOf(text)];
+        const outcomes = assigned.filter((c) => c.kind === 'earlier position');
+        assert.deepEqual(outcomes.map((c) => [c.token, c.ok]), checks, text);
+        for (const c of outcomes) assert.equal(text.slice(...c.span), c.token, text);
+      }
+    });
+  });
+
+  test(format + ' a named denial needs a resolved victim and consistent capture evidence', () => {
+    const claim = 'Last game your pawn on e4 was never taken by my queen.';
+    const pair = 'Last game your knight on f7 was taken by my king and your pawn on e4 not by my queen.';
+    expect(currentB, records(wholeA), [claim, pair], []);
+    for (const change of [null, { san: 'Qxe4' }, { uci: 'd8e4' }, { label: '6...Qxe4' }, { color: 'w' }]) {
+      const [prior] = records(wholeA);
+      const before = prior.humanMoves.find((m) => m.ply === 11);
+      if (change) Object.assign(prior.compact ? before.reply : prior.moves[11], change);
+      else if (prior.compact) delete before.reply;
+      else prior.moves.splice(11, 1);
+      expect(currentB, [prior], [], [claim, pair]);
+      const ctx = lineContext(currentB, { kind: 'review', ply: currentB.moves.length }, { others: [prior] });
+      const failed = verifyText(pair, ctx).checked.filter((c) => !c.ok);
+      assert.ok(failed.some((c) => c.token === 'your pawn on e4 not by my queen'), JSON.stringify(change));
+    }
+    const twoVisitors = game(4, 'w', 'e4 d5 e5 Nf6 d3 Ne4 dxe4 dxe4');
+    expect(currentB, records(twoVisitors), ['Last game your pawn on e4 was taken by my pawn.'], [claim]);
+    // Even if SAN agrees with the edited label and coordinates, the
+    // following position still shows the first pawn's earlier visit.
+    for (const edit of [{ san: 'a3', label: '1.a3' }, { san: 'a3', label: '1.a3', uci: 'a2a3' }]) {
+      const [prior] = records(twoVisitors);
+      Object.assign(prior.humanMoves[0], edit);
+      if (!prior.compact) Object.assign(prior.moves[0], edit);
+      expect(currentB, [prior], [], [claim]);
+    }
+    const returning = game(4, 'w', 'Nf3 d5 Ng1 e5 Nf3 e4 a3 exf3');
+    expect(currentB, records(returning), ['Last game your knight on f3 was never taken by my queen.'],
+      ['Last game your knight on f3 was never taken by my pawn.']);
+
+    // An unrelated missing reply is recoverable from the next board.
+    const [unrelated] = records(wholeA);
+    if (unrelated.compact) delete unrelated.humanMoves.find((m) => m.ply === 39).reply;
+    else unrelated.moves.splice(39, 1);
+    expect(currentB, [unrelated], [claim, pair, 'Last game my pawn on e4 was never taken by your knight.',
+      'Last game your bishop on a6 was never taken.'], ['Last game you lost two knights.']);
+  });
+
+  for (const [ply, corrupt] of [[0, false], [4, false], [8, false], [4, true], [8, true]]) {
+    const state = !ply ? 'intact' : (corrupt ? 'contradictory' : 'missing') + ' ply ' + ply;
+    test(format + ' repeated pawn denials remain ambiguous with ' + state, async (t) => {
+      const [prior] = records(game(4, 'w', 'e4 d5 d3 dxe4 dxe4 Nf6 h3 Nxe4'));
+      if (ply) {
+        const before = prior.humanMoves.find((m) => m.ply === ply - 1);
+        if (corrupt) (prior.compact ? before.reply : prior.moves[ply - 1]).san = 'a6';
+        else if (prior.compact) delete before.reply;
+        else prior.moves.splice(ply - 1, 1);
+      }
+      const lead = 'your pawn on e4 was taken by my ' + (ply === 4 ? 'knight' : 'pawn');
+      const no = ['pawn', 'knight', 'queen'].flatMap((piece) => [
+        'Last game your pawn on e4 was never taken by my ' + piece + '.',
+        'Last game ' + lead + ' and your pawn on e4 not by my ' + piece + '.',
+      ]);
+      await reviewCases(t, [prior], ['Last game ' + lead + '.'], no, (shown, withheld) => {
+        const outcomes = (cs) => cs.filter((c) => c.kind === 'earlier position').map((c) => [c.token, c.ok]);
+        assert.deepEqual(outcomes(shown[0]), [[lead, true]]);
+        withheld.forEach((cs, i) => {
+          const tokens = no[i].slice('Last game '.length, -1).split(' and ');
+          assert.deepEqual(outcomes(cs), tokens.map((token, j) => [token, j < tokens.length - 1]), no[i]);
+        });
+      });
+    });
+  }
+
+  for (const gap of [0, 40]) test(format + ' coordinated captures and exact totals ' + (gap ? 'without ply 40' : 'on a complete score'), async (t) => {
+    const [prior] = records(wholeA);
+    if (gap && prior.compact) delete prior.humanMoves.find((m) => m.ply === gap - 1).reply;
+    else if (gap) prior.moves = prior.moves.filter((m) => m.ply !== gap);
+    const both = (a, b, end, lead = '') => [[a, b], [b, a]].map(([x, y]) => `Last game ${lead}${x} and ${y}${end}.`);
+    const knight = 'your knight on f7', pawn = 'your pawn on e4', bishop = 'your bishop on a6';
+    const byKnight = ' were taken by my knight';
+    const verified = [
+      'Last game you lost your knight on f7.',
+      'Last game you lost your queen on e8.',
+      ...both(knight, 'a pawn', '', 'you lost '),
+      ...both(bishop, 'your queen on f3', ' were never taken'),
+      ...both(knight + ' was taken by my king', pawn + ' was taken by my knight', ''),
+      ...both(knight + ' to my king', 'a pawn to my knight', '', 'you lost '),
+      ...both('a pawn', 'a queen', '', 'I lost '),
+    ];
+    const rejected = [
+      'Last game you lost one knight.',
+      ...both(knight, pawn, byKnight),
+      ...both(knight, pawn, '', 'my knight took '),
+      'Last game your pawn on e4, your knight on f7 and your knight on d5 were taken by my knight.',
+      ...both(knight, pawn, ' to my knight', 'you lost '),
+      ...both(knight, pawn, ' with my knight', 'I took '),
+      ...both(knight, bishop, ' were never taken'),
+      ...both(knight, 'a rook', '', 'you lost '),
+      ...both('a pawn', 'a rook', '', 'I lost '),
+    ];
+    (gap ? rejected : verified).push('Last game you lost two knights.',
+      'Last game your pawn on e4, your knight on f7 and your knight on d5 were taken.',
+      ...both('your knight on d5', pawn, '', 'my knight took '),
+      ...both('your knight on d5', pawn, byKnight), ...both('your knight on d5', pawn, ' to my knight', 'you lost '));
+    await reviewCases(t, [prior], verified, rejected, (shown, withheld) => {
+      const outcomes = (text) => withheld[rejected.indexOf(text)].filter((c) => c.kind === 'earlier position').map((c) => [c.token, c.ok]);
+      assert.deepEqual(outcomes(both(knight, pawn, byKnight)[0]), [[knight, false], [pawn + byKnight, true]]);
+      assert.deepEqual(outcomes(both(knight, pawn, byKnight)[1]), [[pawn, true], [knight + byKnight, false]]);
+      assert.deepEqual(outcomes(both(knight, 'a rook', '', 'you lost ')[0]), [['you lost ' + knight, true], ['a rook', false]]);
+      const counts = (gap ? withheld : shown)[(gap ? rejected : verified).indexOf('Last game you lost two knights.')];
+      assert.deepEqual(counts.map((c) => [c.token, c.ok]), [['you lost two knights', !gap]]);
+      if (gap) assert.match(counts[0].why, /complete move record/);
+    });
+  });
+
+  test(format + ' rejects inconsistent replies even when a hanging tag identifies the victim', () => {
+    const g = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const claims = ['Last game you lost your bishop on g5.', 'Last game I took your bishop on g5.',
+      'Last game your bishop on g5 was taken by a pawn.'];
+    expect(currentB, records(g), claims, ['Last game your bishop on g5 was not taken.', 'Last game you lost two bishops on g5.']);
+    for (const change of [{ label: '2...a6' }, { san: 'Nxf6' }, { ply: 8 }, { color: 'w' }, { by: 'human' },
+      { uci: 'h7g5' }, { fenBefore: g.startFen }, { fenAfter: g.startFen }, { label: undefined }]) {
+      const prior = records(g);
+      const reply = prior[0].compact ? prior[0].humanMoves.at(-1).reply : prior[0].moves.at(-1);
+      Object.assign(reply, change);
+      expect(currentB, prior, [], claims);
+    }
+  });
+
+  test(format + ' a repeated pawn move and a returning knight need the cited earlier moves', () => {
+    const pawn = '2.h4, the same h-pawn lunge from games one and two; develop something first.';
+    const knight = "Didn't have that on my list, but I've seen this exact knight before: 4...Nb4, two games ago, and it bailed back to c6 then.";
+    const route = game(3, 'b', 'e4 c5 c3 h5 Bc4 Nc6 Nf3 Nb4 Ne5 Nc6');
+    const current = game(5, 'b', 'e4 c5 c3 h5 Bc4 Nc6 Nf3 Nb4');
+    const ctx = lineContext(current, { kind: 'reaction', ply: 8 }, { others: [...others.slice(0, 2), ...records(route, priorA)] });
+    for (const [text, ok] of [[pawn, true], [pawn.replace('two', 'three'), false], [knight, true], [knight.replace('c6', 'a6'), false]]) {
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+      assert.ok(v.checked.some((c) => c.kind === 'which game' && c.ok === ok && locate(text, c)), text);
+    }
+  });
+}

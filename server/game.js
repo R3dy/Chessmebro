@@ -1,4 +1,5 @@
 // Game orchestration: the decision loop, persistent strategic intent, live speech.
+import { checkReview } from './verify-review.js';
 import { Chess } from 'chess.js';
 import crypto from 'node:crypto';
 import { engines, scoreCp, winChances, MATE_CP } from './engine.js';
@@ -1133,6 +1134,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       meta: out.meta, at: now(),
     };
     const ctx = { review: true, fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) };
+    checkReview(review, ctx);
     const sc = review.spoken ? scrubText(review.spoken, ctx) : null;
     if (sc) review.spoken = sc.text;
     r.review = review;
