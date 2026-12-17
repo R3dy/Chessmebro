@@ -511,9 +511,53 @@ for (const format of ['full', 'compact']) {
       const failed = verifyText(pair, ctx).checked.filter((c) => !c.ok);
       assert.ok(failed.some((c) => c.token === 'your pawn on e4 not by my queen'), JSON.stringify(change));
     }
-    const repeated = game(4, 'w', 'e4 d5 d3 dxe4 dxe4 Nf6 h3 Nxe4');
-    expect(currentB, records(repeated), [], [claim]);
+    const twoVisitors = game(4, 'w', 'e4 d5 e5 Nf6 d3 Ne4 dxe4 dxe4');
+    expect(currentB, records(twoVisitors), ['Last game your pawn on e4 was taken by my pawn.'], [claim]);
+    // Even if SAN agrees with the edited label and coordinates, the
+    // following position still shows the first pawn's earlier visit.
+    for (const edit of [{ san: 'a3', label: '1.a3' }, { san: 'a3', label: '1.a3', uci: 'a2a3' }]) {
+      const [prior] = records(twoVisitors);
+      Object.assign(prior.humanMoves[0], edit);
+      if (!prior.compact) Object.assign(prior.moves[0], edit);
+      expect(currentB, [prior], [], [claim]);
+    }
+    const returning = game(4, 'w', 'Nf3 d5 Ng1 e5 Nf3 e4 a3 exf3');
+    expect(currentB, records(returning), ['Last game your knight on f3 was never taken by my queen.'],
+      ['Last game your knight on f3 was never taken by my pawn.']);
+
+    // An unrelated missing reply is recoverable from the next board.
+    const [unrelated] = records(wholeA);
+    if (unrelated.compact) delete unrelated.humanMoves.find((m) => m.ply === 39).reply;
+    else unrelated.moves.splice(39, 1);
+    expect(currentB, [unrelated], [claim, pair, 'Last game my pawn on e4 was never taken by your knight.',
+      'Last game your bishop on a6 was never taken.'], ['Last game you lost two knights.']);
   });
+
+  for (const [ply, corrupt] of [[0, false], [4, false], [8, false], [4, true], [8, true]]) {
+    const state = !ply ? 'intact' : (corrupt ? 'contradictory' : 'missing') + ' ply ' + ply;
+    test(format + ' repeated pawn denials remain ambiguous with ' + state, async (t) => {
+      const [prior] = records(game(4, 'w', 'e4 d5 d3 dxe4 dxe4 Nf6 h3 Nxe4'));
+      if (ply) {
+        const before = prior.humanMoves.find((m) => m.ply === ply - 1);
+        if (corrupt) (prior.compact ? before.reply : prior.moves[ply - 1]).san = 'a6';
+        else if (prior.compact) delete before.reply;
+        else prior.moves.splice(ply - 1, 1);
+      }
+      const lead = 'your pawn on e4 was taken by my ' + (ply === 4 ? 'knight' : 'pawn');
+      const no = ['pawn', 'knight', 'queen'].flatMap((piece) => [
+        'Last game your pawn on e4 was never taken by my ' + piece + '.',
+        'Last game ' + lead + ' and your pawn on e4 not by my ' + piece + '.',
+      ]);
+      await reviewCases(t, [prior], ['Last game ' + lead + '.'], no, (shown, withheld) => {
+        const outcomes = (cs) => cs.filter((c) => c.kind === 'earlier position').map((c) => [c.token, c.ok]);
+        assert.deepEqual(outcomes(shown[0]), [[lead, true]]);
+        withheld.forEach((cs, i) => {
+          const tokens = no[i].slice('Last game '.length, -1).split(' and ');
+          assert.deepEqual(outcomes(cs), tokens.map((token, j) => [token, j < tokens.length - 1]), no[i]);
+        });
+      });
+    });
+  }
 
   for (const gap of [0, 40]) test(format + ' coordinated captures and exact totals ' + (gap ? 'without ply 40' : 'on a complete score'), async (t) => {
     const [prior] = records(wholeA);

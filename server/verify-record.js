@@ -28,7 +28,7 @@ function playRecorded(g, x, board) {
 
 // A saved position can establish later events after a gap. Exact totals
 // need every transition from the start of the game.
-export function verifiedGame(g) {
+export function verifiedGame(g, { unrelatedTo } = {}) {
   if (g.rec.status !== 'over' || !g.rec.startFen || !['w', 'b'].includes(g.humanColor)) return null;
   if (g.rec.aiColor && g.rec.aiColor !== (g.humanColor === 'w' ? 'b' : 'w')) return null;
   const moves = [...g.moves.values()];
@@ -45,6 +45,18 @@ export function verifiedGame(g) {
       played.push(board.move(opening[0].san));
     }
     for (const x of moves) {
+      // For a square-specific claim only, bridge an unrelated omitted ply
+      // if the next position identifies one legal transition. Never infer
+      // a visit, departure or capture on the square under investigation.
+      if (unrelatedTo && x.ply === played.length + 2 && x.fenBefore && !entries(g, x.ply - 1).length) {
+        const candidates = board.moves({ verbose: true }).filter((m) => m.after === x.fenBefore);
+        if (candidates.length !== 1) return null;
+        const before = board.get(unrelatedTo);
+        const inferred = board.move(candidates[0].san);
+        const after = board.get(unrelatedTo);
+        if (before?.type !== after?.type || before?.color !== after?.color) return null;
+        played.push(inferred);
+      }
       const move = playRecorded(g, x, board);
       if (!move) return null;
       played.push(move);

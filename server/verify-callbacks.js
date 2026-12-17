@@ -1257,6 +1257,36 @@ function verifiedEscape(g, piece, square, human) {
   });
 }
 
+// A single surviving capture is not proof of a unique victim. Follow
+// identities from the starting board, including visits after the capture.
+// Returning to the same square is fine only for the same piece.
+function uniqueVisitor(g, piece, square, human) {
+  const moves = verifiedGame(g, { unrelatedTo: square });
+  if (!moves) return false;
+  const initial = boardOf(g.rec.startFen);
+  const ids = new Map(Object.keys(initial).map((sq) => [sq, sq]));
+  const visitors = new Set();
+  const visit = (sq, type, color) => {
+    if (sq === square && (color === g.humanColor) === human && pieceOf(type.toUpperCase()) === piece) {
+      visitors.add(ids.get(sq));
+    }
+  };
+  if (initial[square]) visit(square, initial[square].type, initial[square].color);
+  const relocate = (from, to, type, color) => {
+    ids.set(to, ids.get(from));
+    ids.delete(from);
+    visit(to, type, color);
+  };
+  for (const m of moves) {
+    if (m.isEnPassant()) ids.delete(m.to[0] + m.from[1]);
+    relocate(m.from, m.to, m.promotion || m.piece, m.color);
+    if (m.isKingsideCastle()) relocate('h' + m.to[1], 'f' + m.to[1], 'r', m.color);
+    if (m.isQueensideCastle()) relocate('a' + m.to[1], 'd' + m.to[1], 'r', m.color);
+    if (visitors.size > 1) return false;
+  }
+  return visitors.size === 1;
+}
+
 // A cited move and a real exposure do not by themselves establish a loss.
 // Bind the victim to the original opportunity, including stationary pieces,
 // and follow it only until it moves, disappears or the record runs out.
@@ -1336,7 +1366,8 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
         reason = 'no verified capture by a different piece';
         if (captures.length !== 1) return false;
         const [capture] = captures;
-        return verifiedCapture(g, capture.move, capture.human, piece) && !byTaker(capture.move);
+        return !byTaker(capture.move) && verifiedCapture(g, capture.move, capture.human, piece)
+          && uniqueVisitor(g, piece, location[3], humanLost);
       }
       const moves = verifiedGame(g);
       if (!moves) {
