@@ -847,3 +847,13 @@ test('compact prior games cannot supply a missing rook capture on reload', () =>
   reverifyRecord(current, { others: [compact(prior)] });
   assert.deepEqual(current, snapshot);
 });
+
+test('each cited defence gets its own board even when the first and last succeed', () => {
+  const game = record('c4 c5 Nc3 Nc6 g3 e6 Bg2 g6 Nf3 d5 d4 cxd4 O-O dxc3 bxc3 Nf6 Nd4 Bc5 Bh6 Nxd4 Bg7 Nxe2+ Qxe2 Rg8 Qe4 dxe4 Bxf6 Qxf6 Bxe4 Ke7 Kg2 Rd8 h4 Rd2 Kh1 Rxf2 Rg1 Qxc3 Rad1 Re2 Rb1 Bxg1 Rxg1');
+  game.aiThreats = ['Rxg7', 'Rxf1+', 'Qe3', 'Rh2+'].map((san, i) => ({ san, ply: [26, 36, 40, 42][i] }));
+  const good = '14.Bxf6, 19.Rg1 and 22.Rxg1 all correctly answered direct threats of mine.';
+  const bad = good.replace(' and', ', 21.Rb1 and');
+  const checks = surfaces(game, bad, false, { retrospective: true });
+  assert.deepEqual(checks.filter(c => !c.ok).map(c => c.ply), [41]);
+  surfaces(game, good, true, { retrospective: true });
+});

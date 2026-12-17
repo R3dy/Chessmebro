@@ -134,7 +134,8 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
     }
   }
 
-  const defence = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text);
+  const defence = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text)
+    || /\b(?:each|both|all) (?:correctly |successfully )?(?:answered|parried|neutralized|stopped) (?:my |the |direct |immediate )*threats?\b/i.exec(text);
   if (defence && /\bthreats?\b/i.test(text) && !hypothetical(text.slice(0, defence.index))) {
     const moves = numbered.length ? numbered.map(r => r.move) : links?.length
       ? links.map(l => history.find(x => x.ply === l.ply)) : [h];
