@@ -121,30 +121,42 @@ function predicateWords(phrase) {
   return phrase.trim().replace(/^['’]ve +/i, '').replace(adverbs, '').toLowerCase().split(/ +/);
 }
 
-// A result complement belongs to the preceding predicate. Use the
-// same parse when choosing a subject and when checking its whole verb
-// phrase. In particular, “boxed in” can describe an object, whereas
-// “boxed in my king” can be an embedded action with its own object.
+// A perception can take either a person in a state or an embedded
+// action. Use the same distinction when selecting the subject and
+// when verifying the preceding predicate of a shared response.
 const causative = /^(?:kept|left|held|caught|had|got|made|rendered)$/;
-const observedState = /^(?:found|saw|noticed|felt|watched|discovered)$/;
-function objectState(governor, phrase) {
-  if (!causative.test(governor) && !observedState.test(governor)) return false;
-  if (/\bboth\b/i.test(phrase)) return false;
-  const [state, ...tail] = predicateWords(phrase);
-  if (!/^(?:\w+ed|stuck|cut|caught|beaten|frozen|bound|busy|helpless|alone)$/.test(state)) return false;
-  // A bare particle, adjunct or locative phrase can complete a state.
-  // Do not swallow a further clause or the object of a transitive verb.
-  if (/^(?:in|out|off|up|down|back|away)$/.test(tail[0]) && !determiner.test(tail[1])) tail.shift();
-  while (/^(?:again|still|early|late|\w+ly)$/.test(tail[0])) tail.shift();
-  if (!tail.length) return true;
-  const [preposition, ...place] = tail;
-  if (!/^(?:by|on|at|in|of|against|behind|near|with|under|between)$/.test(preposition)) return false;
-  if (place.length === 1) return recipient.test(place[0]) || /^(?:place|[a-h][1-8])$/.test(place[0]);
-  if (preposition === 'in') {
-    return determiner.test(place[0]) && place.slice(1, -1).every(word => modifier.test(word))
-      && /^(?:corner|cent(?:er|re)|position|middle|opening|endgame|trouble)$/.test(place.at(-1));
+const observation = /^(?:found|saw|noticed|felt|watched|discovered|spotted|observed|detected|glimpsed|recognized)$/;
+const preposition = /^(?:by|on|at|in|of|against|behind|near|beside|with|under|between|along|across|around|inside|outside|within|beyond|over|below|above|beneath|among|from|to|next|alongside|off|up|down|through)$/;
+const particle = /^(?:in|out|off|up|down|back|away)$/;
+const trailingAdverb = /^(?:again|still|early|late|\w+ly)$/;
+
+function complementRole(governor, phrase) {
+  if (!causative.test(governor) && !observation.test(governor)) return;
+  const [verb, ...tail] = predicateWords(phrase);
+  if (/\bboth\b/i.test(phrase) || !/^(?:\w+ed|stuck|cut|caught|beaten|frozen|bound|busy|helpless|alone)$/.test(verb)) return;
+
+  while (trailingAdverb.test(tail.at(-1))) tail.pop();
+  if (!tail.length) return 'state';
+  // “Pinned my knight” and “boxed in my king” have a direct
+  // object. A particle can also end a state or precede a location.
+  if (recipient.test(tail[0])) return tail.length === 1 ? 'action' : 'unknown';
+  if (determiner.test(tail[0])) return topic(tail, false) ? 'action' : 'unknown';
+  if (particle.test(tail[0])) {
+    if (tail.length === 1) return 'state';
+    if (preposition.test(tail[1])) tail.shift();
+    else if (/^(?:pawn|knight|bishop|rook|queen|king|piece)s?$/.test(tail.at(-1))
+      && topic(tail.slice(1), false)) return 'action';
   }
-  return topic(place, false);
+  // A preposition introduces its whole complement (“in place”,
+  // “on the far wing”). A second clause cannot be a location.
+  if (!preposition.test(tail[0]) || tail.length < 2) return 'unknown';
+  const location = tail.slice(1);
+  if (determiner.test(location.at(-1)) || preposition.test(location.at(-1))) return 'unknown';
+  for (const [i, word] of location.entries()) {
+    if (/^(?:i|we|they|he|she|who|when|while|if|could|would|might|can|will|should)$/.test(word)) return 'unknown';
+    if (finiteVerb(word) && !(modifier.test(word) && i < location.length - 1)) return 'unknown';
+  }
+  return 'state';
 }
 
 function coordinatedVerb(phrase) {
@@ -155,7 +167,10 @@ function coordinatedVerb(phrase) {
     if (finiteVerb(action[0])) [verb, ...rest] = action;
   }
   if (!finiteVerb(verb)) return false;
-  if (recipient.test(rest[0]) && objectState(verb, rest.slice(1).join(' '))) return true;
+  if (recipient.test(rest[0])) {
+    const role = complementRole(verb, rest.slice(1).join(' '));
+    if (role) return role === 'state';
+  }
   // An embedded pronoun would already have won subject selection.
   // Never let an unresolved report inherit the speaker. In particular,
   // the “me” in “told me someone spotted” is not the whole object.
@@ -183,7 +198,9 @@ function subjectBoundary(lead, relative, subject, phrase) {
   const governor = words.at(-1);
   // An unparsed complement of a causative is not evidence that its
   // object acted. The outer predicate still has to verify the phrase.
-  if (causative.test(governor) || objectState(governor, phrase)) return false;
+  if (causative.test(governor)) return false;
+  const role = complementRole(governor, phrase);
+  if (role) return role === 'action';
   const [verb] = predicateWords(phrase);
   return finiteVerb(verb) || introducesSubject(lead);
 }

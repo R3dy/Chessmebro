@@ -2042,6 +2042,37 @@ for (const side of ['w', 'b']) {
           ['You knew' + marker + ' I boxed in your king and',
             'You found' + marker + ' someone boxed in my king and'].map(response));
       }
+      // A location modifies the observed state. Only an action with
+      // its own object changes the actor of the coordinated defense.
+      for (const observer of ['saw', 'spotted', 'noticed']) {
+        for (const state of ['pinned', 'pinned in place', 'badly trapped in the open',
+          'boxed in by the rook', 'completely pinned on the far wing', 'stranded beyond the pawn chain']) {
+          const player = observer + ' me ' + state;
+          const voss = observer + ' you ' + state;
+          paired(ctx, ['You ' + player + ' and', 'I ' + voss + ' but you',
+            'It was you who ' + player + ' and'].map(response),
+            ['I ' + voss + ' and', 'You never ' + player + ' and', 'You ' + player + ' but I',
+              'It was someone else who ' + voss + ' and'].map(response));
+        }
+        for (const marker of ['', ' that']) {
+          const lead = observer + marker;
+          paired(ctx, ['I ' + lead + ' you pinned my knight and',
+            'I ' + lead + ' you boxed in my king and'].map(response),
+            ['You ' + lead + ' I pinned your knight and', 'You ' + lead + ' I boxed in your king and',
+              'I ' + lead + ' you never pinned my knight and'].map(response));
+        }
+      }
+      paired(ctx, [response('You saw me pinned by the dark-squared bishop and')],
+        ['You saw me pinned by the and', 'You spotted me pinned when someone attacked and',
+          'I saw you pinned when someone attacked and'].map(response));
+      const located = response('I saw you pinned in place and');
+      const observed = response('You spotted me pinned and');
+      await surfaces(t, rec, others, 'review', [[located, ''], [observed, observed]]);
+      for (const sentence of [located, observed]) {
+        const check = scrubText(sentence, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(sentence.slice(...check.span), count);
+        assert.equal(check.ok, sentence === observed);
+      }
       const boxed = response('I got you boxed in and');
       const boxInverse = response('You got me boxed in and');
       await surfaces(t, rec, others, 'review', [[boxed, ''], [boxInverse, boxInverse]]);
