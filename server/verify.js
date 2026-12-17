@@ -182,7 +182,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const cb = verifyCallbacks(text, { review, readResults, previous, history, past, voss, fens })
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
-  const eng = verifyEngineClaims(text, { engine, voss });
+  const eng = verifyEngineClaims(text, { engine, voss, checks: more.checked });
   checked.push(...eng.checked); bad.push(...eng.bad);
   for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
   return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, eng.unchecked) };

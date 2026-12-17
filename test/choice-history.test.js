@@ -37,6 +37,11 @@ for (const [score, voss, san] of [['e4', 'b', 'e4'], ['d4 d5', 'w', 'd5']]) {
     const wrong = { strengths: [{ refs: [{ ply: h.ply + 1 }], text: top + '.' }] };
     checkReview(wrong, ctx);
     assert.equal(wrong.strengths[0].text, '');
+    ctx.engine.positions[0].top.unshift('a3');
+    const tied = verifyText(top + '.', ctx);
+    assert.equal(tied.ok, false);
+    assert.equal(tied.checked.filter(c => /top choice/.test(c.token)).length, 1);
+    ctx.engine.positions[0].top.shift();
     ctx.engine.positions[0].fen = h.fenAfter;
     assert.equal(verifyText(top + '.', ctx).ok, false);
     assert.equal(verifyText('Only good move you had.', { ...ctx, engine: null }).ok, false);
@@ -140,4 +145,30 @@ test('pressure on the queen and the newly opened diagonal must both exist', () =
     assert.equal(verifyText('It dealt with my idea of Nd2.', ctx).ok, works);
     assert.equal(verifyText('It made Nd2 illegal.', ctx).ok, false);
   }
+});
+
+test('fronted and trailing dates keep the same pawn, attacker and capture', () => {
+  const ctx = game('e4 e5 Nf3 d6 h3 a6 d4 exd4', 'w');
+  pair(ctx, 'Since 2...d6, your e-pawn was guarded.', 'Since 1...e5, your e-pawn was guarded.');
+  const line = game('Re1 Kh7', 'b', '7k/8/4p3/8/8/8/8/R5NK w - - 0 1');
+  pair(line, 'Since 1.Re1, you have had a rook attacking my pawn on e6.',
+    'Since 1.Re1, you have had a rook attacking your pawn on e6.');
+  const pawns = game('d4 c5 c3 cxd4 cxd4 e6 d5', 'b');
+  pair(pawns, 'You wanted to push this pawn to d5 since move three.',
+    'You wanted to push this pawn to d5 since move one.');
+  pair(pawns, 'Since move three, you wanted to push this pawn to d5.',
+    'Since move one, you wanted to push this pawn to d5.');
+  const gift = game('Qe3 dxe3 a3', 'b', '7k/8/8/8/3p4/8/P3Q3/7K w - - 0 1');
+  pair(gift, 'With 1.Qe3, you gave me your queen, and then 2.a3.',
+    'With 1.Qe3, you gave me my queen, and then 2.a3.');
+});
+
+test('retained discovery has its own evidence even without an engine grade', () => {
+  const ctx = game('Bxa1', 'w', '5r1k/8/5b2/8/5N2/8/8/R6K b - - 0 1');
+  const raw = 'It was the only move that kept you in this, and it uncovered your f8 rook on my f4 knight.';
+  const clean = scrubText(raw, ctx);
+  assert.equal(clean.text, 'It uncovered your f8 rook on my f4 knight.');
+  assert.equal(clean.checks.length, 1);
+  assert.equal(clean.text.slice(...clean.checks[0].span), clean.checks[0].token);
+  assert.equal(scrubText(raw.replace('f8', 'e8'), ctx).text, '');
 });

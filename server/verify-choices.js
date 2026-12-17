@@ -13,7 +13,7 @@ export function narrowChoice(text) {
   if (!/\bonly move that\b/i.test(text)) return text;
   return text
     .replace(/(engine['’]s (?:first|top) choice) and the only move that kept (?:my|your|the) (?:edge|advantage)(?=[.!]?$)/i, '$1')
-    .replace(/\bit was the only move that kept (?:you|me) in (?:this|it), and (?=it uncovered )/i, '')
+    .replace(/\bit was the only move that kept (?:you|me) in (?:this|it), and it (?=uncovered )/i, (_, i) => i ? 'it ' : 'It ')
     .replace(/\b([KQRBN][a-h]?x?[a-h][1-8][+#]?) was the only move that held, (?=(?:your|my) )/i, '$1, ');
 }
 
@@ -23,6 +23,9 @@ export function choiceChecks(text, { refs, subject, linked, links, engine, writt
   for (const re of [exclusive, rank]) {
     for (const m of text.matchAll(re)) {
       const lead = text.slice(0, m.index);
+      // A grade total or an entire range has no single subject. Ranges
+      // are checked separately by historyChecks.
+      if (re === rank && /(?:\bmoves graded: \d+|\bmove\(s\) matched|\bfrom \d+\.[^,;]+ (?:through|to) \d+\.[^,;]+) (?:the )?$/i.test(lead)) continue;
       if (/\b(?:not|never|isn't|wasn't|find|look for|whether|what is) (?:the |your |my )?$/i.test(lead) || /\?$/.test(text)) continue;
       const before = refs.findLast(r => r.end <= m.index && !/[,;]|\b(?:but|then)\b/i.test(lead.slice(r.end)));
       const after = refs.find(r => r.start >= m.index && /^\s*(?:(?:is|was)\s+|[:—-]\s*)$/i.test(text.slice(m.index + m[0].length, r.start)));

@@ -46,13 +46,14 @@ function legalIn(fen, san) {
   try { return new Chess(fen).moves().some((m) => norm(m) === norm(san)); } catch { return false; }
 }
 
-function bestClaims(text, engine) {
+function bestClaims(text, engine, covered) {
   const out = [], unchecked = [];
   // moves named in the sentence, with where they are (pawn moves look like squares: kept only if legal somewhere)
   let from = 0;
   const tokens = extractSanTokens(text).map((t) => { const at = text.indexOf(t.raw, from); from = at + t.raw.length; return { ...t, at }; })
     .filter((t) => !t.bareSquare || engine.positions.some((p) => legalIn(p.fen, t.token)));
   for (const m of text.matchAll(BEST_RE)) {
+    if (covered(m)) continue;
     const lead = text.slice(0, m.index);
     if (SKIP_BEFORE.test(lead) || /\?\s*$/.test(text)) { unchecked.push({ text: m[0], kind: 'best move', why: 'not an assertion' }); continue; }
     // the move the claim is about: "best move was Nd2" / "best move: Nd2"; "it's / that's the best move" and a
@@ -135,16 +136,20 @@ function evalClaims(text, engine, voss) {
   return { out, unchecked };
 }
 
-export function verifyEngineClaims(sentence, { engine = null, voss = null } = {}) {
+export function verifyEngineClaims(sentence, { engine = null, voss = null, checks = [] } = {}) {
+  // An exact rank already checked on the cited turn takes precedence
+  // over this broader search, which also permits near ties.
+  const covered = m => checks.some(c => c.kind === 'consequence' && c.span &&
+    c.span[0] >= m.index && c.span[1] === m.index + m[0].length);
   const text = String(sentence).replace(/[’]/g, "'");
   const checked = [], bad = [], unchecked = [];
   if (!engine) {
-    for (const m of text.matchAll(BEST_RE)) unchecked.push({ text: m[0], kind: 'best move', why: 'no engine verdict in context' });
+    for (const m of text.matchAll(BEST_RE)) if (!covered(m)) unchecked.push({ text: m[0], kind: 'best move', why: 'no engine verdict in context' });
     for (const m of [...text.matchAll(EVAL_RE), ...text.matchAll(EQUAL_RE), ...text.matchAll(BARE_RE)]) unchecked.push({ text: m[0].trim(), kind: 'evaluation', why: 'no engine evaluation in context' });
     return { checked, bad, unchecked };
   }
   engine = { ...engine, positions: (engine.positions || []).filter(Boolean) };
-  const b = bestClaims(text, engine), e = evalClaims(text, engine, voss);
+  const b = bestClaims(text, engine, covered), e = evalClaims(text, engine, voss);
   for (const r of [...b.out, ...e.out]) { checked.push(r); if (!r.ok) bad.push(r.token); }
   unchecked.push(...b.unchecked, ...e.unchecked);
   return { checked, bad, unchecked };
