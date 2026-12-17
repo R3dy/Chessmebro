@@ -194,6 +194,29 @@ function rankParts(m, source, refs) {
   return { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous };
 }
 
+// In a list of recommendations each "A instead of B" has its own
+// recorded move B and pre-move ranking. No single subject covers the list.
+function rankedReplacements(m, text, { refs, engine, positions, links, voss }, put) {
+  if (!/ (?:wanted|preferred|recommended)$/i.test(m[0])) return false;
+  const list = refs.filter(r => r.start >= m.index + m[0].length);
+  if (list.length < 4 || !/^(?:instead of|rather than)$/i.test(text.slice(list[0].end, list[1].start).trim())) return false;
+  const actor = /\b(you|I) (?:chose|played)\b/i.exec(text.slice(m.index, list[0].start))?.[1];
+  for (let i = 0; i < list.length; i += 2) {
+    const pick = list[i], actual = list[i + 1], turn = actual?.move;
+    const first = turn?.fenBefore && engine?.positions?.find(p => p.fen === turn.fenBefore)?.top?.[0];
+    const ok = first && !pick.invalid && !actual.invalid && pick.t.numbered && actual.t.numbered &&
+      /^(?:instead of|rather than)$/i.test(text.slice(pick.end, actual.start).trim()) &&
+      datedTurn(turn, [], pick.t) && norm(pick.t.token) === norm(first) && norm(first) !== turn.san &&
+      (!actor || voss && side(actor, voss) === turn.color) &&
+      (!links?.length || links.some(l => l.ply === turn.ply)) &&
+      hasLegalSan(positions.board(turn.fenBefore).moves(), pick.t.token);
+    const phrase = text.slice(pick.start, actual?.end ?? pick.end);
+    put({ 0: phrase, index: pick.start }, turn, ok, ok ? turn.label + ', recorded first choice ' + first :
+      'missing or conflicting recommendation at this turn');
+  }
+  return true;
+}
+
 function rankClaim(m, text, context, put) {
   const { refs, history, subject, linked, links, engine, voss, positions, add } = context;
   const { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous } = rankParts(m, text, refs);
@@ -292,6 +315,7 @@ export function choiceChecks(text, context) {
       if (/\b(?:look for|whether|what is|don't assume that's|(?:try to |need to |should )find) (?:the |your |my )?$/i.test(lead) ||
           /^find (?:the |your )?$/i.test(lead) || /\?$/.test(text)) continue;
       if (re === rank) {
+        if (rankedReplacements(m, text, context, put)) continue;
         const group = /\b(?:were (?:both |all )?|each was )(?:the )?$/i.test(lead);
         if (!group && /choices$/i.test(m[0])) continue;
         if (group) {

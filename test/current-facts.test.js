@@ -139,3 +139,20 @@ test('one grouped receipt requires a separate first choice at every turn', () =>
   ctx.engine.positions[0].top = ['e4'];
   assert.equal(verifyText(line, ctx).ok, false);
 });
+
+test('a list of recommendations has a separate pre-move board per pair', () => {
+  const ctx = game('d4 d5 c4 e6', 'b'), [a,,b] = ctx.history;
+  ctx.engine = { positions: [{ fen: a.fenBefore, top: ['e4'] }, { fen: b.fenBefore, top: ['Nf3'] }] };
+  const line = 'The engine preferred active play and you chose pawn moves: 1.e4 instead of 1.d4 and 2.Nf3 rather than 2.c4.';
+  function clean(text, plies = [1, 3]) {
+    const review = { improvements: [{ refs: plies.map(ply => ({ ply })), why: text }] };
+    checkReview(review, ctx);
+    return review.improvements[0].why;
+  }
+  assert.equal(clean(line), line);
+  for (const wrong of ['1.Nf3', '2.Nf3+', '2.e4']) assert.equal(clean(line.replace('2.Nf3', wrong)), '');
+  assert.equal(clean(line.replace('you chose', 'I chose')), '');
+  assert.equal(clean(line, [1]), '');
+  ctx.engine.positions.shift();
+  assert.equal(clean(line), '');
+});
