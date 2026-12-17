@@ -21,7 +21,7 @@ const pressure = dated(/(I|you)(?:'ve| have)? had a rook (?:pointed at|attacking
 const planned = dated(/(I|you)(?:'ve| have)? (?:wanted|planned) to (?:push|shove|advance) this pawn to ([a-h][1-8])/.source, 'since move (' + NW + ')');
 const gift = dated(/(I|you) gave (me|you) (my|your) queen/.source, /with (\d+\.(?:\.\.)?\s*Q\w+[+#]?)/.source);
 const push = new RegExp("\\bthe pawn (?:(I|you) pushed|that took on ([a-h][1-8])) on move (" + NW + ") (?:just )?(?:went|moved|advanced) to ([a-h][1-8])", 'gi');
-const connection = new RegExp("\\b(my|your|that|the) rook waited (" + NW + ") moves for (?:daylight|a connection)(?:,? and (my|your) (bishop|rook|queen|knight|pawn|king) (?:ate|captured|took) it)?", 'gi');
+const connection = new RegExp("\\b(my|your|that|the) rook waited (" + NW + ") moves? for (?:daylight|a connection)(?:,? and (my|your) (bishop|rook|queen|knight|pawn|king) (?:ate|captured|took) it)?", 'gi');
 const types = { bishop: 'b', knight: 'n', king: 'k', queen: 'q', pawn: 'p', rook: 'r' };
 const clean = s => s?.replace(/[+#\s]/g, '');
 const squareAt = (piece, ply) => piece.steps.findLast(s => s.h.ply <= ply)?.to ?? piece.origin;
@@ -47,14 +47,22 @@ export function continuityChecks(text, history, turn, voss, boardAt, record, add
     return true;
   }
   function checkGuard(m, actor, file, start) {
-    const s = last();
-    const dest = /\btakes? on ([a-h][1-8])\b/i.exec(text)?.[1];
-    const ok = s?.type === 'p' && s.from[0] === file && turn.color === side(actor) &&
-      (!dest || s.victim && dest === s.to) && throughout(start, end - 1, (b, p) => {
-        const sq = squareAt(s.piece, p);
-        return b.get(sq)?.type === 'p' && b.attackers(sq, turn.color).length;
+    const color = side(actor), step = last();
+    const taking = /^(?: like [^,;]+)?,? (?:and |but )?(?:now )?(?:it )?(?:now )?(?:walks out and )?(?:takes|took) on ([a-h][1-8])\b/i
+      .exec(text.slice(m.index + m[0].length));
+    const departed = step?.type === 'p' && step.piece.color === color && step.from[0] === file && step.to[0] !== file;
+    // A file-changing capture closes the old file's interval immediately
+    // before the capture. A quiet last move still has to preserve the guard.
+    const through = departed ? end - 1 : end;
+    const candidates = [...(record(turn)?.live ?? [])].filter(([sq, p]) =>
+      p.type === 'p' && p.color === color && (departed ? p === step.piece : sq[0] === file));
+    const pawn = candidates.length === 1 && candidates[0][1];
+    const ok = pawn && (!taking || departed && step.victim && step.to === taking[1]) &&
+      throughout(start, through, (b, ply) => {
+        const sq = squareAt(pawn, ply);
+        return sq[0] === file && b.get(sq)?.color === color && b.get(sq).type === 'p' && b.attackers(sq, color).length;
       });
-    check(m, ok, 'pawn defended on every board from ply ' + start + ' before ' + turn.label);
+    check(m, ok, 'pawn defended on every board from ply ' + start + ' through ' + through);
   }
   for (const m of text.matchAll(duration)) checkGuard(m, m[1], m[2], end - 2 * numOf(m[3]));
   for (const { m, date, args } of guarded(text)) checkGuard(m, args[0], args[1], named(date)?.ply);
@@ -104,15 +112,35 @@ export function continuityChecks(text, history, turn, voss, boardAt, record, add
     'queen captured by ' + back?.label, back, true);
   }
   for (const m of text.matchAll(connection)) {
-    const s = last(), rook = s?.victim, n = numOf(m[2]);
+    const s = last(), victim = s?.victim?.type === 'r' && s.victim;
+    const owner = /^(my|your)$/i.test(m[1]) ? side(m[1]) : null;
+    const taker = m[3] && side(m[3]);
+
+    // The captured rook no longer appears in live. Restore it for the
+    // interval ending on the last board before its capture.
+    const rooks = [...(record(turn)?.live.values() ?? [])].filter(p => p.type === 'r');
+    if (victim) rooks.push(victim);
     let first;
-    const ok = rook?.type === 'r' && history[0].ply === 1 && (!/my|your/i.test(m[1]) || rook.color === side(m[1])) &&
-      (!m[3] || turn.color === side(m[3]) && s.type === types[m[4].toLowerCase()]) &&
-      throughout(1, end - 1, (b, ply) => {
-        if (!first && b.attackers(squareAt(rook, ply), rook.color).some(sq => b.get(sq)?.type === 'r')) first = ply;
+    const found = rooks.some(rook => {
+      if ((owner && rook.color !== owner) || (taker && rook !== victim)) return false;
+      return rooks.some(partner => {
+        if (partner === rook || partner.color !== rook.color) return false;
+        const through = rook === victim || partner === victim ? end - 1 : end;
+        let connected;
+        const continuous = throughout(1, through, (b, ply) => {
+          const a = squareAt(rook, ply), z = squareAt(partner, ply);
+          const linked = b.get(a)?.type === 'r' && b.get(z)?.type === 'r' && b.attackers(a, rook.color).includes(z);
+          if (linked) connected ??= ply;
+          return linked || !connected;
+        });
+        if (!continuous || !connected || Math.floor((connected - 1) / 2) !== numOf(m[2])) return false;
+        first = connected;
         return true;
-      }) && first && Math.floor((first - 1) / 2) === n;
-    check(m, ok, 'first rook connection at ply ' + first + ', captured by ' + turn.label, turn, true);
+      });
+    });
+    const ok = history[0].ply === 1 && found &&
+      (!taker || turn.color === taker && s.type === types[m[4].toLowerCase()]);
+    check(m, ok, 'first rook connection at ply ' + first + (taker ? ', captured by ' + turn.label : ''), turn, !!taker);
   }
   for (const m of text.matchAll(/\b(I|you) chased (my|your) (queen|rook|bishop|knight) off ([a-h][1-8])/gi)) {
     const color = side(m[2], voss);

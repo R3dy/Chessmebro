@@ -404,7 +404,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       span: [m.index, m.index + m[0].length] });
   }
   if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish)\b/i.test(text)) {
-    choiceChecks(text, { refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
+    choiceChecks(text, { history, refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
   }
   // An explicit two-ply line needs its own board for the recapture.
   for (let i = 1; i < resolved.refs.length; i++) {

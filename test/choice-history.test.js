@@ -172,3 +172,92 @@ test('retained discovery has its own evidence even without an engine grade', () 
   assert.equal(clean.text.slice(...clean.checks[0].span), clean.checks[0].token);
   assert.equal(scrubText(raw.replace('f8', 'e8'), ctx).text, '');
 });
+
+for (const [score, voss, move, alternative, label] of [
+  ['e4', 'b', 'e4', 'd4', '1.'],
+  ['e4 e6', 'w', 'e6', 'e5', '1...'],
+]) {
+  test('an option and a played move have independent rank and polarity ' + move, () => {
+    const ctx = game(score, voss), turn = ctx.history.at(-1);
+    const grade = { fen: turn.fenBefore, played: move, top: [alternative, move] };
+    ctx.engine = { positions: [grade], subject: move, subjectOwner: 'your' };
+    const rank = "the engine's top choice";
+    const yes = alternative + ' was ' + rank + '.';
+    const no = move + ' was ' + rank + '.';
+    for (const [truth, wrong] of [
+      [yes, no], [label + yes, '2' + label.slice(1) + yes],
+      ['The engine’s top choice here was ' + alternative + '.', 'The engine’s top choice here was ' + move + '.'],
+      ['You played ' + move + ', but ' + yes, 'You played ' + move + ', but ' + no],
+      [yes.slice(0, -1) + ', but you played ' + move + '.', no.slice(0, -1) + ', but you played ' + move + '.'],
+      ['Your ' + yes, 'My ' + yes],
+      ['You missed ' + rank + '.', 'I missed ' + rank + '.'],
+      ["You didn't play " + rank + '.', 'You played ' + rank + '.'],
+      ['You did not actually play ' + rank + '.', 'You actually played ' + rank + '.'],
+      ['That was not ' + rank + '.', 'That was ' + rank + '.'],
+      [move + " wasn't " + rank + '.', alternative + " wasn't " + rank + '.'],
+      [yes, 'You played ' + label + alternative + ', ' + rank + '.'],
+      ['You played ' + move + ", which wasn't " + rank + '.', 'You played ' + move + ', which was ' + rank + '.'],
+      [yes, 'The engine’s top choice was ' + label + 'Qa8.'],
+      [yes, 'On ply ' + (turn.ply + 1) + ', ' + yes],
+    ]) pair(ctx, truth, wrong);
+    const evidence = verifyText(label + yes, ctx).checked;
+    assert.equal(evidence.find(c => c.token === label + alternative).origin, turn.fenBefore);
+    assert.equal(evidence.find(c => c.token.includes('top choice')).ply, turn.ply);
+    assert.equal(verifyText("You didn't play " + rank + '.', { ...ctx, engine: null }).ok, false);
+    grade.top.reverse();
+    pair(ctx, 'You played ' + rank + '.', "You didn't play " + rank + '.');
+    pair(ctx, no, yes);
+  });
+}
+
+test('a retrospective rank cannot borrow a current grade or consume a later move', () => {
+  const ctx = game('e4 e5 Nf3 Nc6 Bb5', 'b');
+  const [first, , third] = ctx.history;
+  ctx.engine = { positions: [{ fen: first.fenBefore, top: ['d4'] }, { fen: third.fenBefore, top: ['Nf3'] }] };
+  const text = "1.d4 was the engine's top choice, but you played 1.e4 and then 2.Nf3.";
+  const result = verifyText(text, ctx);
+  assert.ok(result.ok, JSON.stringify(result));
+  assert.ok(result.checked.some(c => c.token === '2.Nf3' && c.via === 'history'));
+  assert.equal(result.checked.find(c => c.token.includes('choice')).ply, 1);
+  for (const ply of [1, 3]) {
+    const review = { keyMoments: [{ ply, comment: text }], summary: text };
+    checkReview(review, ctx);
+    assert.equal(review.summary, text);
+    assert.equal(review.keyMoments[0].comment, ply === 1 ? text : '');
+  }
+  for (const s of [text.replace('1.d4', '1.e4'), text.replace('1.d4', '2.d4'), text.replace('choice', 'choice on ply 3')]) {
+    assert.equal(verifyText(s, ctx).ok, false, s);
+  }
+});
+
+for (const voss of ['w', 'b']) {
+  test('a guarded pawn can stay put, move later, or lose its guard ' + voss, () => {
+    const owner = voss === 'b' ? 'My' : 'Your';
+    const claim = owner + ' e-pawn has been guarded since 2...d6';
+    const score = 'e4 e5 Nf3 d6';
+    for (const suffix of ['', ' h3 a6', ' h3 a6 d4', ' h3 a6 d4 exd4']) {
+      const ctx = game(score + suffix, voss);
+      pair(ctx, claim + '.', claim.replace('2...d6', '1...e5') + '.');
+      pair(ctx, 'Since 2...d6, ' + owner + ' e-pawn was guarded.', 'Since 1...e5, ' + owner + ' e-pawn was guarded.');
+      const withCapture = claim + ', and now it takes on d4.';
+      assert.equal(verifyText(withCapture, ctx).ok, suffix.endsWith('exd4'));
+      assert.equal(verifyText(withCapture.replace('d4', 'c4'), ctx).ok, false);
+    }
+    for (const suffix of [' h3 d5', ' h3 d5 a3 Nc6']) {
+      assert.equal(verifyText(claim + '.', game(score + suffix, voss)).ok, false);
+    }
+  });
+  test('first rook connection needs a victim only for an explicit capture ' + voss, () => {
+    const fen = '7k/8/8/8/8/8/1b5P/RN2R2K w - - 0 1';
+    const owner = voss === 'w' ? 'My' : 'Your', opponent = voss === 'w' ? 'your' : 'my';
+    const line = owner + ' rook waited one move for a connection';
+    for (const suffix of [' Nd2', ' Nd2 Kh8 h4', ' Nd2 Kh8 h4 Bxa1']) {
+      const ctx = game('h3 Kh7' + suffix, voss, fen);
+      pair(ctx, line + '.', line.replace('one move', '0 moves') + '.');
+      assert.equal(verifyText(line + ', and ' + opponent + ' bishop ate it.', ctx).ok, suffix.endsWith('Bxa1'));
+    }
+    for (const suffix of ['', ' Nd2 Kh8 Nb1', ' Nd2 Kh8 Nb1 Kh7 Nd2']) {
+      assert.equal(verifyText(line + '.', game('h3 Kh7' + suffix, voss, fen)).ok, false);
+    }
+  });
+}

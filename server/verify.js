@@ -98,7 +98,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
@@ -120,6 +120,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       if (!offer.move) bad.push(t.raw);
       continue;
     }
+    if (more.checked.some(c => c.origin && c.span?.[0] === t.index + t.token.length - t.raw.length && c.token === t.raw)) continue;
     if (t.numbered) {
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
