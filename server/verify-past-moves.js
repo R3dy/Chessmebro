@@ -164,15 +164,22 @@ function describesSquare(verb, phrase, following, comparison, move) {
   const location = /\b(?:square|place|spot|target|outpost|weakness|empty|vacant|open|(?:un)?occupied|occupancy)\b/i.exec(phrase);
   const coverage = /\b(?:protection|coverage|(?:un)?(?:defended|protected|guarded|covered|controlled|supported|secured|reinforced)|control|guard|support)\b/i.exec(phrase);
   if ([state, location, coverage].some(head => head && (!play || head.index < play.index))) return true;
-  if (play || move) return false;
   // "Under the strongest pressure" compares the condition itself.
   // A second article ("under pressure the best defense") starts a
   // separate predicate. Keep modifiers on either side of "better".
   const before = phrase.slice(0, comparison.index);
   const under = /\bunder\s+(?:the\s+)?(.*)$/i.exec(before);
-  const object = phrase.slice(comparison.index + comparison[0].length);
-  if (under && !/\b(?:a|an|the)\s+$/i.test(under[1]) &&
-      /\b(?:cover|watch|defen[cs]e|pressure|attack|surveillance)\b/i.test(object)) return true;
+  if (under && !/\b(?:a|an|the)\s+$/i.test(under[1])) {
+    const object = /\b(?:cover|watch|defen[cs]e|pressure|attack|surveillance)\b/i.exec(phrase.slice(comparison.index));
+    if (object) {
+      const start = comparison.index + object.index;
+      // "Possible" and "available" can qualify the cover itself.
+      // An action in a later explanation cannot change its subject.
+      if ((!play || play.index > start) &&
+          (!move || move.index > start || /^(?:possible|available)$/i.test(move[0]))) return true;
+    }
+  }
+  if (play || move) return false;
 
   // The first preposition can supply the agent of a passive or name
   // the piece that belongs on the square. Don't scan its explanation.
