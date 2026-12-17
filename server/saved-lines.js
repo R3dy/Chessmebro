@@ -96,7 +96,8 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const f = fenAt(e.ply);
       // the evaluation at that point (#84: "a dead-level position" at +2.55)
       const atEnd = { ...rec, evals: (rec.evals || []).filter((x) => x.ply <= e.ply) };
-      return { fens: f ? bothSides(f) : [], lines: [], history, voss, engine: reviewEngine(atEnd) };
+      return { fens: f ? bothSides(f) : [], lines: [], history, voss,
+        past: pastWith(over ? cb() : cb({ ply: e.ply + 1 }), earlier), engine: reviewEngine(atEnd) };
     }
     default:
       return null; // lessons and anything else are not fact-checked lines

@@ -29,6 +29,7 @@ export function buildHistory(rec) {
   const worries = new Map((rec.decisions || []).map(d => [d.ply + 1, d.intent?.predictions?.worry?.map(p => norm(p.move))]));
   const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
   return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
+    tags: grades.get(m.ply)?.tags,
     worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));

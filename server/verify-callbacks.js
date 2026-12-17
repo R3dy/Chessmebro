@@ -1,3 +1,4 @@
+import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 // Checks of what Voss says about earlier games, against the callback facts (callbacks.js), which the verify context
 // carries as `past.callbacks`. Arbiter (8586496) found four wrong details the move-token check let through, because a
 // move that exists in some earlier game passed whatever was said about it:
@@ -6,7 +7,7 @@
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
-import { completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
+import { gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { hangingOutcome, positionAt } from './callback-history.js';
 import { Chess } from 'chess.js';
@@ -146,7 +147,9 @@ const KEYWORDS = [
 const GIFTS = 'gifts|giveaways|freebies|presents|donations';
 function countClaims(text) {
   const out = [];
-  const taken = [];
+  // The result verifier owns "we drew both games" even when another
+  // clause counts a habit in the same sentence.
+  const taken = [...text.matchAll(new RegExp(gameCount, 'gi'))].map(m => [m.index, m.index + m[0].length]);
   const push = (m, c, span = [m.index, m.index + m[0].length], token = m[0]) => {
     if (taken.some(([a, b]) => span[0] < b && span[1] > a)) return;
     if (/\b(?:move|ply)\s+$/i.test(text.slice(0, span[0]))) return; // "on move six across three games": a move number
@@ -830,7 +833,7 @@ export function verifyCallbacks(sentence, { review, readResults, previous = '', 
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
-  out.push(...resultChecks(text, facts, history, review, readResults));
+  out.push(...resultChecks(text, facts, history, review, readResults), ...tallyChecks(text, facts, history));
   if (!facts?.games) return out;
   const refs = [...text.matchAll(REF_RE)];
   for (const m of refs) {
@@ -885,7 +888,7 @@ function repeatChecks(text, toks, facts, history, fens = []) {
     if (/\b(?:parried|stopped|answered|met)\b[^,;]*\bthreats?\b/i.test(cl.text) && /\bgames\b/i.test(cl.text)) {
       // Positive responses aren't in the negative habit list. A repeated
       // parry must not be scored by the number of threats missed.
-      ok = facts.games.filter((g) => [...g.moves.values()].some((mv) => mv.human && mv.tags.includes('parried_threat'))).length >= 2;
+      ok = repeatedDefense(facts);
     } else if (kindUnc && facts.uncastled) {
       const u = facts.uncastled;
       // in a reaction: this move makes it another game uncastled at move ten, or (before move ten) the player has not

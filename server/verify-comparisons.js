@@ -32,7 +32,7 @@ export function tripNumber(moves, ply) {
   return events.filter(e => e.from === events.at(-1).from).length;
 }
 
-function currentMoves(history, startFen) {
+export function currentMoves(history, startFen) {
   const moves = [];
   try {
     const board = new Chess(startFen);
@@ -367,14 +367,16 @@ const predicateEnd = String.raw`(?=(?: ${manner.source})*(?:${clauseEnd.source}|
 // A possessive outcome introduces its own result, even inside an
 // explanation of another game. Its date and method belong to that owner.
 const ownedOutcome = String.raw`(?:my|your) (?:victory|(?=\b${resultNoun.source})(?:win|loss|draw))\b`;
-const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?:(?<subject>I|you) (?<predicate>${beatOpponent.source}|(?:${resultVerb.source})${predicateEnd})|(?<leadingOutcome>${ownedOutcome})${predicateEnd})`;
+const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?:(?<subject>I|you) ${purposeModifiers.source}(?<predicate>${beatOpponent.source}|(?:${resultVerb.source})${predicateEnd})|(?<leadingOutcome>${ownedOutcome})${predicateEnd})`;
 // The date can also follow a modifier. Use it to select the game without
 // stretching the receipt across words we did not verify.
 const modifier = String.raw`(?:${manner.source}|${adjunct.source}(?: (?!and\b|but\b|I\b|you\b|${ownedOutcome}|(?:${resultDate.source})\b)[\w'-]+)*?)`;
 const trailingDate = String.raw`(?:,? (?<date>${resultDate.source})|(?=,? ${modifier}(?:,? ${resultMethod.source})?,? (?<lateDate>${resultDate.source})\b))`;
-const subjectFirst = String.raw`(?:(?<!\b${materialObject.source} )(?<actor>I|you) (?<verb>${resultVerb.source}|${beatOpponent.source})|(?<outcome>${ownedOutcome}))(?:,? (?<earlyMethod>${resultMethod.source}))?${trailingDate}`;
+const subjectFirst = String.raw`(?:(?<!\b${materialObject.source} )(?<actor>I|you) ${purposeModifiers.source}(?<verb>${resultVerb.source}|${beatOpponent.source})|(?<outcome>${ownedOutcome}))(?:,? (?<earlyMethod>${resultMethod.source}))?${trailingDate}`;
 const separatedMethod = new RegExp(String.raw`^,? ${modifier}(?:,? ${resultDate.source})?,? (${resultMethod.source})\b`, 'i');
 const drawnGame = String.raw`(?<drawDate>${resultDate.source}) was a ${drawNoun.source}`;
+export const gameCount = new RegExp(String.raw`\b(I|you|we)(?:['’]ve| have| had)? ${purposeModifiers.source}(won|lost|drew) (no|zero|both|all(?: ${NW})?|${NW}) (?:(straight|consecutive) )?games?\b`, 'i');
+const methodPart = new RegExp(String.raw`^(?:,? (?:and )?|[—:] *)(?:(both|all|one|${NW}) )?(${resultMethod.source})\b`, 'i');
 const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|${drawnGame})(?:,? (?<method>${resultMethod.source}))?\b`, 'i');
 
 // Present-tense conditions need a destination or reward. Match the
@@ -396,7 +398,7 @@ function prospective(text, match) {
   if (/^ (?:would|will|could|might|should|away|to go)\b/i.test(after)) return true;
   if (match[1] || !/\bmore wins?\b/i.test(match[0]) || /in a row/i.test(match[0])
     || !/(?:^|[,;]\s*|\b(?:and|but)\s+)(?:just\s+)?$/i.test(before)) return false;
-  if (!match[4] && numOf(match[2]) === 1 && /^[.!?…]*$/.test(after)) return true;
+  if (!match[4] && numOf(match[2]) === 1 && /^(?:[.!?…]*$|,? but\b)/i.test(after)) return true;
   const consequence = /^,?\s+and\s+(?:I|you|we)\b(.+)/i.exec(after)?.[1];
   if (!consequence) return false;
   if (/^(?:['’]ll|['’]d| (?:will|would|could|might|can))\b/i.test(consequence)) return true;
@@ -404,7 +406,7 @@ function prospective(text, match) {
 }
 
 export function mentionsResults(text) {
-  return perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text)
+  return perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
     || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
 }
@@ -502,6 +504,39 @@ function outcome(noun, human) {
   return /^loss/i.test(noun) ? !human : human;
 }
 
+function methodOf(game) {
+  return game.draw ? game.draw.replace('threefold ', '') : game.mate ? 'mate' : 'resignation';
+}
+
+function methodName(phrase) {
+  return phrase.toLowerCase().replace(/^(?:by|because of|due to) (?:the |threefold )?/, '').replace(/^checkmate$/, 'mate');
+}
+
+// An unqualified method narrows the set being counted. After a comma,
+// "both" and the individual parts describe the already counted games.
+function countedResult(text, match, list, winner, straight) {
+  const start = match.index + match[0].length;
+  let tail = text.slice(start);
+  const stop = list.findIndex(g => g.human !== winner);
+  const games = straight ? list.slice(0, stop < 0 ? list.length : stop) : list.filter(g => g.human === winner);
+  let count = games.length, ok = true;
+  const seen = new Set();
+  for (let part; (part = methodPart.exec(tail));) {
+    const name = methodName(part[2]);
+    const actual = games.filter(g => methodOf(g) === name).length;
+    if (!part[1] && /^ [a-z]/i.test(part[0]) && !seen.size && !straight) count = actual;
+    else {
+      const expected = /^both$/i.test(part[1]) ? 2 : numOf(part[1]) ?? count;
+      if (expected !== actual || (numOf(part[1]) > COUNT_CAP) || (/^both$/i.test(part[1]) && count !== 2)) ok = false;
+    }
+    if (seen.has(name)) ok = false;
+    seen.add(name);
+    tail = tail.slice(part[0].length);
+  }
+  const end = text.length - tail.length;
+  return { count, ok, match: end === start ? match : { 0: text.slice(match.index, end), index: match.index } };
+}
+
 function resultClaims(text, snapshot) {
   const claims = [];
   for (const re of [score, perfect]) for (const m of occurrences(text, re)) {
@@ -521,15 +556,13 @@ function resultClaims(text, snapshot) {
     const human = actor ? /^you/i.test(actor) : joined ? previous.human : false;
     const winner = outcome(noun, human);
     const { list } = snapshot;
-    const count = list.filter(x => x.human === winner).length;
     const straight = /straight|consecutive|in a row/i.test(m[0]);
-    const stop = list.findIndex(x => x.human !== winner);
-    const run = stop === -1 ? list.length : stop;
-    const ok = list.length > 0 && (straight ? run : count) === n
+    const checked = countedResult(text, m, list, winner, straight);
+    const ok = list.length > 0 && checked.ok && checked.count === n
       && (total == null || total === list.length) && (stated == null || stated === total)
       && (!m.groups?.owner || /^you$/i.test(m.groups.owner) === human)
       && (!prefix || /^you/i.test(prefix[1]) === human);
-    claims.push({ match: m, n, total, human, noun, straight, ok });
+    claims.push({ match: checked.match, n, total, human, noun, straight, ok });
   }
   return claims.sort((a, b) => a.match.index - b.match.index);
 }
@@ -539,6 +572,16 @@ export function resultChecks(text, facts, history, review, readResults) {
   const snapshot = readResults ? readResults() : results(facts, history, review), out = [];
   for (const { match, ok, n, total } of resultClaims(text, snapshot)) {
     out.push(receipt(match, ok && n <= COUNT_CAP && (total == null || total <= COUNT_CAP), 'count'));
+  }
+  for (const m of occurrences(text, gameCount)) {
+    const { list } = snapshot;
+    const human = /^you$/i.test(m[1]);
+    const winner = /^drew$/i.test(m[2]) ? null : /^won$/i.test(m[2]) ? human : !human;
+    const both = /^both$/i.test(m[3]), all = /^all$/i.test(m[3]);
+    const n = both ? 2 : all ? list.length : numOf(m[3].replace(/^all /i, '')) ?? 0;
+    const checked = countedResult(text, m, list, winner, !!m[4]);
+    out.push(receipt(checked.match, list.length && checked.ok && n === checked.count
+      && (!(both || /^all /i.test(m[3])) || list.length === n) && (all || n <= COUNT_CAP) && (winner === null || !/^we$/i.test(m[1])), 'count'));
   }
   // Losing every game also rules out draws. Having no wins does not.
   if (namedOutcome.test(text) || perfect.test(text) || streak.test(text)) {

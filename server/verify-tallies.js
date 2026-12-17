@@ -1,0 +1,132 @@
+import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
+import { completeHistory, currentMoves } from './verify-comparisons.js';
+import { boardEvidence, threatOutcome } from './verify-consequences.js';
+import { verifiedGame } from './verify-record.js';
+
+export const castleRun = new RegExp(String.raw`\b(${OW}) (?:game (?:running|straight|in a row)|(?:straight|consecutive) game)[, :—]+(?:(my|your|the) )?(?:king )?(?:still )?(?:uncastled|without castling|not (?:yet )?castled)\b`, 'i');
+const deadline = String.raw`(?:(?:you|I)(?:'ve| have)? |(?:your|my) king )?(?:hit|reached) move (?:ten|10) (?:with (?:your|my) king )?(?:still )?(?:uncastled|without castling)`;
+const fraction = new RegExp(String.raw`\b(${NW}) of (?:our |the )?(${NW}) games,? ${deadline}\b`, 'i');
+const together = new RegExp(String.raw`\b(${NW}) games(?: together)?,? (?:and )?in all (${NW}) ${deadline}\b`, 'i');
+const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)\b`, 'i');
+const defense = /parried|stopped|answered|neutralized|defended against/;
+const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
+const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
+const passive = new RegExp(String.raw`\b${amount} (?:(?:were |was )?(?:${defense.source})|you (?:${defense.source}))\b`, 'i');
+export function mentionsTally(text) {
+  return [castleRun, fraction, together, castles, active, passive].some(re => re.test(text));
+}
+
+function receipt(m, ok) {
+  return { token: m[0], span: [m.index, m.index + m[0].length], kind: 'count', ok: !!ok,
+    via: ok ? 'game records and replayed positions' : null,
+    ...(!ok && { why: 'the recorded positions do not support this tally' }) };
+}
+
+function uncastled(moves, color) {
+  const own = moves.filter(m => m.color === color).slice(0, 10);
+  return own.length === 10 && !own.some(m => /^O-O/.test(m.san));
+}
+
+// Count backwards to the first break, including the human's tenth move
+// at emission. A later castle doesn't change the earlier observation.
+function runMatches(m, facts, history) {
+  const n = numOf(m[1]);
+  if (!completeHistory(facts) || !facts.current.startFen || !n || n > COUNT_CAP) return false;
+  const seat = g => /^my$/i.test(m[2]) ? g.aiColor : g.humanColor;
+  const moves = currentMoves(history, facts.current.startFen);
+  if (!uncastled(moves, seat(facts.current))) return false;
+  let run = 1;
+  for (const g of facts.games) {
+    const played = verifiedGame(g);
+    if (!played) return false;
+    if (!uncastled(played, seat(g.rec))) break;
+    if (++run > n) return false;
+  }
+  return run === n;
+}
+
+function deadlineMatches(re, m, facts, history) {
+  if (!completeHistory(facts) || !facts.current.startFen) return false;
+  const actor = /\b(?:I|my)\b/i.test(m[0]) ? 'aiColor' : 'humanColor';
+  const total = numOf(re === fraction ? m[2] : m[1]);
+  const n = numOf(re === fraction ? m[1] : m[2]) ?? 0;
+  if (total > COUNT_CAP || total !== facts.games.length + Number(!!history.length) || re === together && n !== total) return false;
+  const group = facts.games.map(g => [verifiedGame(g), g.rec[actor]]);
+  if (history.length) group.push([currentMoves(history, facts.current.startFen), facts.current[actor]]);
+  if (group.some(([moves, color]) => !moves || moves.filter(x => x.color === color).length < 10)) return false;
+  return group.filter(([moves, color]) => uncastled(moves, color) === (re !== castles)).length === n;
+}
+
+// Compact records retain the threat SAN in the grade detail. A tag
+// identifies a candidate only. Rebuild both boards from the legal score.
+function threatGrade(tags) {
+  return tags?.find(t => t.tag === 'parried_threat' || t.tag === 'missed_threat');
+}
+
+function defenses(moves, grades, human, positions) {
+  if (!moves?.length || !grades || !['w', 'b'].includes(human)) return null;
+  const byPly = new Map(grades.map(h => [h.ply, h]));
+  let stopped = 0, total = 0, unknown = 0;
+  for (const [i, move] of moves.entries()) {
+    if (move.color !== human) continue;
+    const h = byPly.get(i + 1);
+    if (!Array.isArray(h?.tags)) return null;
+    const grade = threatGrade(h.tags);
+    if (!grade) continue;
+    total++;
+    const detail = /(?:threat of|was threatening) ([^ ;]+)/.exec(grade.detail || '')?.[1];
+    const san = h.aiThreatBefore?.san || h.threat || detail;
+    if (!san || (detail && detail !== san)) { unknown++; continue; }
+    const turn = { fenBefore: move.before, fenAfter: move.after, uci: move.lan };
+    const verdict = threatOutcome(positions, turn, san, human === 'w' ? 'b' : 'w', null, []);
+    if (verdict.ok) stopped++;
+    else if (verdict.why === 'no such threat before the move') unknown++;
+  }
+  return { stopped, total, unknown };
+}
+
+function defenseTotals(facts, history) {
+  if (!completeHistory(facts) || !facts.current.startFen) return null;
+  const positions = boardEvidence();
+  const rows = facts.games.map(g => defenses(verifiedGame(g), g.rec.humanMoves, g.humanColor, positions));
+  if (history.length) {
+    rows.push(defenses(currentMoves(history, facts.current.startFen), history, facts.current.humanColor, positions));
+  }
+  return rows;
+}
+
+export function repeatedDefense(facts) {
+  return defenseTotals(facts, [])?.filter(r => r?.stopped).length >= 2;
+}
+
+function supported(m, rows) {
+  if (!rows || rows.some(r => !r)) return false;
+  const sum = key => rows.reduce((n, row) => n + row[key], 0);
+  const total = sum('total'), stopped = sum('stopped'), denominator = numOf(m[2]);
+  if (!total || (denominator != null && denominator !== total)) return false;
+  if (/^most$/i.test(m[1])) return stopped * 2 > total;
+  if (/^(all|every|both)$/i.test(m[1])) return stopped === total && (!/^both$/i.test(m[1]) || total === 2);
+  const n = numOf(m[1]) ?? 0;
+  const upper = stopped + sum('unknown');
+  if (/\bat least /i.test(m[0])) return stopped >= n;
+  if (/\bmore than /i.test(m[0])) return stopped > n;
+  if (/\bat most /i.test(m[0])) return upper <= n;
+  if (/\bfewer than /i.test(m[0])) return upper < n;
+  return stopped === upper && n === stopped;
+}
+
+export function tallyChecks(text, facts, history) {
+  const out = [];
+  for (const m of text.matchAll(new RegExp(castleRun, 'gi'))) out.push(receipt(m, runMatches(m, facts, history)));
+  for (const re of [fraction, together, castles]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
+    out.push(receipt(m, deadlineMatches(re, m, facts, history)));
+  }
+  let rows;
+  for (const re of [active, passive]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
+    const actor = /\b(I|you)(?:'ve| have)? $/i.exec(text.slice(0, m.index));
+    const ok = !/^I$/i.test(actor?.[1]) && ![m[1], m[2]].some(word => numOf(word) > COUNT_CAP)
+      && supported(m, rows ??= defenseTotals(facts, history));
+    out.push(receipt(m, ok));
+  }
+  return out;
+}

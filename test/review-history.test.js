@@ -1685,3 +1685,126 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     }
   });
 }
+
+for (const side of ['w', 'b']) for (const format of ['full', 'compact']) {
+  const label = 'callback totals ' + side + ' ' + format + ': ';
+  const other = side === 'w' ? 'b' : 'w';
+  const prior = (...gs) => format === 'compact' ? gs.map(compact) : gs;
+  const win = (i, color) => ({ ...game(i, color, color === 'w' ? 'f3 e5 g4 Qh4#' : 'e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#'),
+    termination: 'checkmate', result: color === 'w' ? '0-1' : '1-0' });
+
+  test(label + 'checks each past clause after a goal or a verified replacement', async t => {
+    const wins = Array.from({ length: 6 }, (_, i) => win(i + 1, i % 2 ? side : other));
+    const current = wins.pop();
+    const cases = [];
+    for (const [lead, kept] of [['One more win and I make it seven', 'One more win and I make it seven'],
+      ['Six straight wins', 'My winning streak continues']]) {
+      const suffix = ', but you won zero games.';
+      cases.push([lead + suffix, kept + suffix], [lead + ', but you won two games.', ''],
+        [lead + ', but I won six games.', ''], [lead + ', but last game you easily beat me.', '']);
+    }
+    await surfaces(t, current, prior(...wins), 'review', cases);
+    const two = 'One more win and I make it seven, but you won two games.';
+    const humanWins = [win(1, side), win(2, other)].map(g => ({
+      ...game(g.num, g.aiColor, g.moves.map(m => m.san).join(' ')), result: g.result, termination: 'checkmate',
+    }));
+    await surfaces(t, win(8, side), prior(...humanWins, ...[3, 4, 5, 6, 7].map(i => win(i, other))), 'review', [[two, two]]);
+  });
+
+  test(label + 'binds the winner, date and method despite intervening modifiers', async t => {
+    const last = { ...game(1, other, 'e4 e5'), result: other === 'w' ? '0-1' : '1-0' };
+    const current = win(2, side);
+    const text = 'Last game I easily beat you by resignation.';
+    const tail = 'I really beat you by checkmate this game.';
+    const split = 'Two wins for me, one by resignation and one by checkmate.';
+    await surfaces(t, current, prior(last), 'review', [[text, text], [tail, tail], [split, split],
+      [text.replace('I easily beat you', 'you just beat me'), ''], [text.replace('resignation', 'checkmate'), ''],
+      [tail.replace('this', 'last'), ''], [split.replace('checkmate', 'resignation'), '']]);
+    delete last.termination;
+    await surfaces(t, current, prior(last), 'review', [[text, ''], [tail, tail]]);
+  });
+
+  test(label + 'distinguishes a method split from an aggregate draw total', async t => {
+    const repeat = (n, color) => ({ ...game(n, color, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'),
+      result: '1/2-1/2', termination: 'threefold repetition' });
+    const stale = { ...game(2, side, 'd4 d6 Qd2 e5 a4 e4 Qf4 f5 h3 Be7 Qh2 Be6 Ra3 c5 Rg3 Qa5+ Nd2 Bh4 f3 Bb3 d5 e3 c4 f4'),
+      result: '1/2-1/2', termination: 'stalemate' };
+    const split = 'Two draws, one by repetition and one by stalemate.';
+    const both = 'Two draws, both by repetition.';
+    const verb = 'We drew both games by repetition.';
+    for (const rec of [stale, repeat(2, side)]) {
+      await surfaces(t, rec, prior(repeat(1, other)), 'review', [[split, rec === stale ? split : ''],
+        [verb, rec === stale ? '' : verb], [both, rec === stale ? '' : both], ['Two draws, both by stalemate.', '']]);
+    }
+  });
+
+  test(label + 'uses the tenth human move in each game, even if the opponent castled', async t => {
+    const score = color => color === 'w'
+      ? 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 Nc3 O-O a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2'
+      : 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 O-O d6 a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7';
+    const earlier = [1, 2, 3, 4].map(i => game(i, i % 2 ? side : other, score(i % 2 ? side : other)));
+    const current = game(5, side, score(side));
+    const text = "Move ten, and I'm collecting on my opening bet: fifth game running, king still uncastled.";
+    for (const kind of ['reaction', 'review']) await surfaces(t, current, prior(...earlier), kind,
+      [[text, text], [text.replace('fifth', 'fourth'), ''], [text.replace('fifth', 'sixth'), ''], [text.replace('king', 'my king'), '']]);
+    earlier[2] = game(3, side, score(other));
+    const fraction = "Three of our four games, you've hit move ten with your king still uncastled.";
+    const together = 'Four games together, and in all four your king reached move ten without castling.';
+    const castles = 'Four games, one castle by move ten.';
+    const intro = lineContext(current, { kind: 'intro', ply: 0 }, { others: prior(...earlier) });
+    paired(intro, [fraction, castles], [together, castles.replace('one castle', 'zero castles'), fraction.replace('Three', 'Two')]);
+    const two = text.replace('fifth', 'second');
+    await surfaces(t, current, prior(...earlier), 'review', [[text, ''], [two, two]]);
+  });
+
+  test(label + 'replays each graded threat and counts only verified defenses', async t => {
+    const threat = (n, color, stops) => {
+      const white = color === 'w';
+      const g = game(n, color, (white ? 'e4 d5 ' : 'd4 e5 a3 ') + (stops ? white ? 'e5' : 'e4' : white ? 'a3' : 'a6'));
+      const m = g.humanMoves.at(-1);
+      m.aiThreatBefore = { san: white ? 'dxe4' : 'dxe5' };
+      m.tags = [{ tag: 'parried_threat', detail: m.label + ' dealt with my threat of ' + m.aiThreatBefore.san }];
+      return g;
+    };
+    const all = 'You stopped every serious threat across our games.';
+    const most = 'Across our games you parried most of my serious threats.';
+    const exact = 'You parried two of three serious threats across our games.';
+    const passive = 'Two of three serious ones parried across our games.';
+    const first = threat(1, other, true), last = threat(3, side, true);
+    for (const stops of [true, false]) {
+      const middle = threat(2, side, stops);
+      await surfaces(t, last, prior(first, middle), 'review', [[most, most], [all, stops ? all : ''],
+        [exact, stops ? '' : exact], [passive, stops ? '' : passive], [passive.replace('Two of three', '29 of 34'), '']]);
+    }
+    delete first.humanMoves.at(-1).aiThreatBefore;
+    delete first.humanMoves.at(-1).tags[0].detail;
+    const lower = 'You stopped at least two serious threats across our games.';
+    const upper = 'You stopped at most two serious threats across our games.';
+    await surfaces(t, last, prior(first, threat(2, other, true)), 'review',
+      [[most, most], [all, ''], [exact, ''], [lower, lower], [upper, '']]);
+  });
+}
+
+for (const side of ['w', 'b']) test('gameover stream and reload use resignation only after emission ' + side, async t => {
+  let text;
+  t.mock.method(deps, 'llmStream', async (_, opts, { onText }) => { onText(text); return { text, meta: {} }; });
+  for (const ai of [false, true]) {
+    const rec = { ...game(1, side, 'e4 e5 Nf3'), status: 'active', result: null, termination: null };
+    const good = (ai ? 'You' : 'I') + ' won this game by resignation.';
+    text = good + ' ' + good.replace('resignation', 'checkmate');
+    const parts = [];
+    await runWithContext({ games: new Map(), saved: new Set() }, async () => {
+      const g = new Game(rec);
+      t.mock.method(g, 'review', async () => {});
+      const emit = e => { if (e.type === 'speech_part') parts.push(e.text); };
+      if (ai) await g.aiResign(emit);
+      else await g.playResign(emit);
+    });
+    assert.equal(parts.join(' '), good);
+    const before = lineContext(rec, { kind: side === 'w' ? 'reaction' : 'move', ply: 3 });
+    assert.equal(scrubText(good, before).text, '');
+    delete rec.verifiedWith;
+    reverifyRecord(rec);
+    assert.equal(rec.transcript.at(-1).text, good);
+  }
+});
