@@ -1309,6 +1309,64 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     ]);
   });
 
+  test(label + 'draw predicates survive explanations and stay separate from draw offers', async t => {
+    const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const goal = 'One more win and ' + winner + ' get the prize.';
+    const suffix = 'this game was a draw because of repetition.';
+    const drawCases = [], mateCases = [];
+    for (const ending of [' by repetition.', ' because of repetition.', ' due to threefold repetition.',
+      ' despite the attack.', ', despite the attack.', ' too.', ', too!', '.']) {
+      const text = 'This game was a draw' + ending;
+      drawCases.push([text, text]);
+      mateCases.push([text, '']);
+    }
+    const offer = 'This game was a draw offer.';
+    drawCases.push([offer, offer, true], ['This game was a draw by stalemate.', '']);
+    const material = 'This game ' + winner + ' lost no material.';
+    mateCases.push([material, material, true], [offer, offer, true], [lead + ', but ' + suffix, ''],
+      [lead + ', and one more win and ' + winner + ' get the prize, but ' + suffix, ''],
+      [winner + ' won this game by stalemate.', '']);
+    const split = lead + '. ' + goal + ' This game was a draw despite the attack.';
+    const kept = (side === 'w' ? 'My' : 'Your') + ' winning streak continues. ' + goal;
+    const others = prior(wins.slice(0, -1));
+    const ctx = lineContext(wins[5], { kind: 'review', ply: 4 }, { others });
+    const { shown, withheld } = assignChecks(splitSentences(kept), scrubText(split, ctx));
+    assert.deepEqual(shown.map(cs => cs.map(c => c.ok)), [[true], []]);
+    assert.deepEqual(withheld.flat().map(c => [c.token, c.ok]), [['This game was a draw', false]]);
+    mateCases.push([split, kept]);
+    await surfaces(t, draw, [], 'review', drawCases);
+    await surfaces(t, wins[5], others, 'review', mateCases);
+  });
+
+  test(label + 'singular score receipts require both the result count and the stated denominator', async t => {
+    const reversed = { ...game(1, wins[0].aiColor, 'f3 e5 g4 Qh4#'), termination: 'checkmate' };
+    const draw = { ...game(2, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const others = prior([reversed, draw, ...wins.slice(2, 4)]);
+    const ctx = lineContext(wins[4], { kind: 'review', ply: 4 }, { others });
+    const cases = [];
+    for (const [actor, unit] of [[loser, 'win'], [winner, 'loss'], ['we', 'draw']]) {
+      for (const denominator of ['in five games', 'out of five games', 'across five games']) {
+        const token = 'one ' + unit + ' ' + denominator;
+        const text = actor + ' have ' + token + ', and no draw offers.';
+        const { shown } = assignChecks([text], scrubText(text, ctx));
+        assert.deepEqual(shown[0].map(c => text.slice(...locate(text, c))), [token]);
+        cases.push([text, text], [text.replace('five', 'four'), '']);
+      }
+    }
+    const goal = 'One more win and ' + winner + ' win the match, but ';
+    const actual = goal + loser + ' have one win out of five.';
+    const owner = side === 'w' ? 'you' : 'me';
+    const lateOwner = 'One win across five games for ' + owner + '.';
+    cases.push([lateOwner, lateOwner], ['One win across five games for ' + (side === 'w' ? 'me' : 'you') + '.', ''],
+      [actual, actual], [goal + winner + ' have one win out of five.', ''],
+      ['Five games, one draw out of four.', ''], ['One draw out of five and one draw offer.', 'One draw out of five and one draw offer.']);
+    await surfaces(t, wins[4], others, 'review', cases);
+    await surfaces(t, wins[5], prior([reversed, draw, ...wins.slice(2, 5)]), 'review', [
+      ['One draw out of six games.', ''], [loser + ' have one win across six games.', ''],
+    ]);
+  });
+
   test(label + 'date-first and subject-first results check the winner and method after a rewrite', async t => {
     const rec = wins.at(-1), others = prior(wins.slice(0, -1));
     const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });

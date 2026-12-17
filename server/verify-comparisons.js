@@ -323,13 +323,14 @@ export function exposureChecks(text, facts, games, history) {
 // Game totals and winning streaks are different claims. Resolve each
 // speaker locally, including in a second count after "and" or "but".
 const unit = /wins?|loss(?:es)?|draws?/;
-// The outcome must be the head of the counted phrase. A further noun
-// ("draw offers") or an object ("loss of tempo") changes the unit.
-// Plural totals stand on their own even before a new predicate. For a
-// singular noun require a clause boundary, predicate or result qualifier.
-const outcomeEnd = /(?=(?<=wins|losses|draws)\b(?! of\b)|$|[,.!?;:…)—]| (?:and|or|but|plus|yet|while|with|without|against|over|for|in|on|at|by|to|from|after|before|since|during|this|last|so far|now|already|today|total|each|apiece|straight|running|is|are|was|were|would|will|could|might|should|away)\b)/i;
-const namedOutcome = new RegExp(String.raw`\b(?:${unit.source})${outcomeEnd.source}`, 'i');
-const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|${NW}) (?:(?:straight|consecutive|more) )?(${unit.source})${outcomeEnd.source}(?: in a row)?(?: for (me|you))?\b`, 'i');
+// Exclude objects and compounds that name something other than a game
+// result. The explanation following a result is not part of this decision.
+const drawNoun = /draws?\b(?![ -](?:offers?|proposals?|requests?|claims?|agreements?|chances?|odds|rules?)\b)/;
+const resultNoun = new RegExp(String.raw`(?:${drawNoun.source}|loss(?:es)?\b(?! of\b)|wins?\b(?![ -](?:rates?|percentages?|chances?|probability)\b))`, 'i');
+const namedOutcome = new RegExp(String.raw`\b${resultNoun.source}`, 'i');
+// "Out of five" can omit "games". "In five moves" is not a denominator.
+const scoreDenominator = new RegExp(String.raw`(?: (?:in|across) (?<games>${NW}) games?| out of (?<outOf>${NW})(?: games?)?)`, 'i');
+const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|${NW}) (?:(?:straight|consecutive|more) )?(${resultNoun.source})(?: in a row)?(?: for (me|you))?(?:${scoreDenominator.source}(?: for (?<owner>me|you))?)?\b`, 'i');
 const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\b', 'i');
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
@@ -338,10 +339,12 @@ const resultVerb = /won|lost|drew|beat (?:me|you)/;
 // In "the pieces you lost this game", the object of "lost" is the
 // material. The date alone does not turn that into a result.
 const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:on|at|from) [a-h][1-8])?(?:,? (?:that|which))?/;
-const resultMethod = /by (?:checkmate|mate|resignation)/;
+const resultMethod = /(?:by|because of|due to) (?:checkmate|mate|resignation|(?:threefold )?repetition|stalemate|insufficient material|the 50-move rule)/;
 const subjectFirst = String.raw`(?<!\b${materialObject.source} )(I|you) (${resultVerb.source}) (${resultDate.source})`;
-const dateFirst = String.raw`(${resultDate.source}),? (I|you) (${resultVerb.source})(?=[,.!?;]|$| (?:and|but|too|${resultMethod.source})\b)`;
-const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${resultDate.source}) was a draw${outcomeEnd.source})(?: (${resultMethod.source}))?\b`, 'i');
+// An explicit object in "last game you lost your bishop" belongs
+// to the material verifier. An explanation does not hide the result.
+const dateFirst = String.raw`(${resultDate.source}),? (I|you) (${resultVerb.source})(?! (?:(?:only|just|exactly|even) )?(?:a|an|the|my|your|our|that|both|all|some|no|nothing|zero|${NW}|${materialObject.source})\b)`;
+const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${resultDate.source}) was a ${drawNoun.source})(?:,? (${resultMethod.source}))?\b`, 'i');
 
 // Present-tense conditions need a destination or reward. Match the
 // complement locally so a later goal cannot license a preceding tally.
@@ -393,7 +396,7 @@ function recordedResult(moves, humanColor, ago, record, startFen) {
   const draw = !mate && drawReason(board, moves);
   // A move may itself end the game. A resignation is known only once
   // the result has been recorded, even when it shares the same ply.
-  if (!record) return mate || draw ? { human: mate ? last.color === humanColor : null, mate, ago } : null;
+  if (!record) return mate || draw ? { human: mate ? last.color === humanColor : null, mate, draw, ago } : null;
   const { result, termination } = record;
   const winner = result === '1-0' ? 'w' : result === '0-1' ? 'b' : null;
   if (mate) {
@@ -405,7 +408,7 @@ function recordedResult(moves, humanColor, ago, record, startFen) {
   } else if (!winner || termination !== (winner === humanColor ? 'resignation (AI)' : 'resignation')) {
     return null;
   }
-  return { human: winner ? winner === humanColor : null, mate, ago };
+  return { human: winner ? winner === humanColor : null, mate, draw, ago };
 }
 
 // A standalone result for this game depends on its score alone. Prior
@@ -454,7 +457,7 @@ export function withResults(ctx) {
 const occurrences = (text, re) => text.matchAll(new RegExp(re.source, 'gi'));
 // A count without a noun inherits the local topic. A new topic can
 // change the outcome being counted or leave game results altogether.
-const topic = new RegExp(String.raw`\b(?:as for|regarding|when it comes to|of|about|with) (?:(?:the|my|your|our) )?(?:${NW} )?(\w+)|\b(${unit.source}|winning streak)\b`, 'i');
+const topic = new RegExp(String.raw`\b(?:as for|regarding|when it comes to|(?<!out )of|about|with) (?:(?:the|my|your|our) )?(?:${NW} )?(\w+)|\b(${unit.source}|winning streak)\b`, 'i');
 function comparisonUnit(before) {
   const last = [...occurrences(before, topic)].at(-1);
   const noun = last?.[1] || last?.[2];
@@ -473,9 +476,11 @@ function resultClaims(text, snapshot) {
   for (const re of [score, perfect]) for (const m of occurrences(text, re)) {
     if (re === score && prospective(text, m)) continue;
     const n = numOf(re === perfect ? m[1] : m[2]) ?? 0;
-    const total = numOf(re === perfect ? m[2] : m[1]);
+    const stated = numOf(re === perfect ? m[2] : m[1]);
+    const denominator = numOf(m.groups?.games ?? m.groups?.outOf);
+    const total = denominator ?? stated;
     const noun = re === perfect ? 'wins' : m[3];
-    const owner = re === perfect ? m[3] : m[4];
+    const owner = re === perfect ? m[3] : m[4] || m.groups.owner;
     const prefix = scoreActor.exec(text.slice(0, m.index));
     // In "you have two wins and three losses" only the unit changes.
     const previous = claims.at(-1);
@@ -489,7 +494,9 @@ function resultClaims(text, snapshot) {
     const straight = /straight|consecutive|in a row/i.test(m[0]);
     const stop = list.findIndex(x => x.human !== winner);
     const run = stop === -1 ? list.length : stop;
-    const ok = list.length > 0 && (total == null || total === list.length) && (straight ? run : count) === n
+    const ok = list.length > 0 && (straight ? run : count) === n
+      && (total == null || total === list.length) && (stated == null || stated === total)
+      && (!m.groups?.owner || /^you$/i.test(m.groups.owner) === human)
       && (!prefix || /^you/i.test(prefix[1]) === human);
     claims.push({ match: m, n, total, human, noun, straight, ok });
   }
@@ -537,7 +544,9 @@ export function resultChecks(text, facts, history, review, readResults) {
     const valid = !verb.startsWith('beat ') || verb === (human ? 'beat me' : 'beat you');
     const game = ago ? snapshot.list.find(x => x.ago === ago) : snapshot.current;
     const method = m[8];
-    const matchesMethod = !method || (winner !== null && game?.mate === /mate$/i.test(method));
+    const matchesMethod = !method || (winner === null
+      ? !!game?.draw && method.toLowerCase().endsWith(game.draw.replace('threefold ', ''))
+      : /\b(?:checkmate|mate|resignation)$/i.test(method) && game?.mate === /mate$/i.test(method));
     const check = receipt(m, valid && matchesMethod && game?.human === winner, 'which game');
     if (!ago && check.ok) check.via = 'result of this game';
     out.push(check);
