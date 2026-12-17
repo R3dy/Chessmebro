@@ -1106,7 +1106,7 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { scoped, engine, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { scoped, present, engine, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
@@ -1123,7 +1123,13 @@ export function verifyClaims(sentence, { scoped, engine, previous = '', review =
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
-    ...consequences,
+    // A reply in an explicit variation is checked on the proposed
+    // board. Keep separate claims about its effects.
+    ...consequences.filter(c => {
+      const move = c.span && present?.get(c.span[0]);
+      return move?.replyTo == null || c.token !== move.t.raw || c.span[1] !== move.end ||
+        (c.why !== 'unavailable to the stated side' && c.via !== 'legal reply on this turn');
+    }),
     ...pastGameChecks(text, voss, past, scoped),
     // A resolved pronoun has a specific victim and a specific reply.
     ...captureChecks(text, voss, history, past, pos).filter(c => !consequences.some(r => r.captureSpan &&

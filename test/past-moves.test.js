@@ -274,3 +274,100 @@ test('the mixed sentence passes or fails as a unit across speech, written fields
     }
   }
 });
+
+function orders(past, proposal) {
+  return [past + ', but ' + proposal + '.', proposal + ', but ' + past + '.'];
+}
+
+test('coordinated choices share a turn, replies advance it, and neither borrows the dated move', () => {
+  const old = game(a, 4).rec, live = game(b, 5, 'b').rec;
+  const before = live.moves.at(-1).fenAfter;
+  const after = game(b + ' Qd2', 5, 'b').fen;
+  for (const rec of [old, compact(old)]) {
+    const ctx = context(live, [rec]);
+    for (const [proposal, ok, reply] of [
+      ['I can play Qd2 or Qh8', false],
+      ['I can play Qh8 or Qd2', false],
+      ['I can play Qd2 or Qxd1+', false],
+      ['I can play Qd2 or Qd3', true],
+      ['I can play Qd2 or Ba6', true],
+      ['I can play Qd2 or 9. Ba6', true],
+      ['you can play Qd2 or Ba6', false],
+      ['if I play Qd2 now, you can play Bd7', true, true],
+      ['if I play Qd2 now, you can play Qh8', false, true],
+      ['if I play Qd2 now, I can play Bd7', false, true],
+      ['after 9.Qd2 you can play 9...Bd7', true, true],
+      ['I can play Qd2 and then you can play Bd7', true, true],
+      ['I can play Qd2 now and you can reply with Bd7', true, true],
+    ]) for (const text of orders('Last game you played Ba6', proposal)) {
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, ok, text);
+      assert.deepEqual(v.checked.filter(x => x.record).map(x => x.record.ply), [19], text);
+      const choices = v.checked.filter(x => !x.record);
+      assert.equal(choices.length, 2, text);
+      if (proposal.startsWith('you')) assert.ok(choices.every(x => !x.ok));
+      for (const [i, check] of choices.entries()) {
+        assert.equal(text.slice(...check.span), check.token);
+        if (check.ok) assert.equal(check.origin, i && reply ? after : before, text);
+      }
+    }
+  }
+});
+
+test('a trailing date cannot overwrite the other game in an after clause', () => {
+  const ctx = context(game(c, 6).rec, [game(a, 4).rec, game(b, 5, 'b').rec]);
+  for (const label of ['6.d4', '6. d4']) {
+    const phrase = 'I played exf3 after ' + label + ' two games ago';
+    const v = verifyText('Last game ' + phrase + ', but exf3 works now.', ctx);
+    assert.deepEqual(v.checked.map(x => x.record?.ply || x.via), [11, 'legal']);
+    assert.deepEqual(v.unchecked.map(x => x.text), ['exf3']);
+    for (const prefix of ['', 'Two games ago ', 'In game 4 ']) {
+      assert.deepEqual(verifyText(prefix + phrase + '.', ctx).checked.map(x => x.record?.ply), [12, 11]);
+    }
+  }
+});
+
+test('mixed alternatives and replies keep their positions across speech, writing and saved text', async () => {
+  const old = game(a, 4).rec, recent = game(b, 5, 'b').rec;
+  const past = 'Two games ago you played 6.d4';
+  for (const pack of [r => r, compact]) {
+    for (const [prefix, proposal, ok] of [
+      ['Last game you played Ba6', 'I can play Qd2 or Qh8', false],
+      ['Last game you played Ba6', 'if I play Qd2 now, you can play Bd7', true],
+      ['Two games ago I played exf3', 'I can play exf3 or Qh8', false],
+      ['Two games ago I played exf3', 'if I play exf3 now, you can play gxf3', true],
+      [past, 'you could have played 5.exf6 instead of 5.Nf3 this game', true],
+      [past, 'this game you could have played 5.exf6', true],
+      [past, 'you could have played 5.exf6 two games ago', false],
+      [past, 'this game you could have played 6.exf6', false],
+    ]) for (const text of orders(prefix, proposal)) {
+      const isB = prefix.startsWith('Last');
+      const others = (isB ? [old] : [old, recent]).map(pack);
+      const g = isB ? game(b, 5, 'b') : game(prefix === past ? c.split(' ').slice(0, 11).join(' ') : c, 6);
+      const ply = g.rec.moves.length, events = [];
+      deps.llmStream = async (_, opts, { onText }) => {
+        for (const ch of text) onText(ch);
+        return { text, meta: {} };
+      };
+      await g.speak({ kind: 'reaction', ply, verifyCtx: context(g.rec, others), emit: e => events.push(e) });
+      const end = events.find(e => e.type === 'speech_end');
+      assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), ok ? [text] : [], text);
+      assert.equal(end.text, ok ? text : '', text);
+      if (ok && prefix === past) {
+        const alt = end.verification.checks.find(x => x.token === '5.exf6');
+        assert.equal(alt.origin, g.rec.moves[8].fenBefore);
+        assert.notEqual(alt.via, 'history');
+        assert.equal(alt.insteadOf, '5.Nf3');
+      }
+      if (ok) for (const check of end.verification.checks) assert.ok(locateRanges(text, check).length, text);
+      const saved = structuredClone(g.rec);
+      saved.verifiedWith = 'old';
+      Object.assign(saved.transcript[0], { text, verification: { checks: [], removed: [] } });
+      saved.review = { summary: text, strengths: [{ text }], keyMoments: [{ ply, comment: text }] };
+      reverifyRecord(saved, { others });
+      for (const result of [saved.transcript[0].text, saved.review.summary, saved.review.strengths[0].text, saved.review.keyMoments[0].comment]) {
+        assert.equal(result, end.text, text);
+      }
+    }
+  }
+});

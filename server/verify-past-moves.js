@@ -23,7 +23,10 @@ function reference(text, refs, move, prev, next) {
     !/['’]s$/i.test(text.slice(r.start, r.end)) && !/^['’]s\b/.test(text.slice(r.end)) &&
     /^\s*(?:(?:collected|took|captured) it|cost (?:you|me) (?:a|the) \w+)?\s*,?\s*(?:(?:back )?(?:from|in|during) )?$/i.test(
       text.slice(end, r.start).replace(passive, '')));
-  if (after && !after.where?.current) return after;
+  if (after && !after.where?.current) {
+    if (before && before.end > prev && !boundary.test(text.slice(before.end, start)) && !sameGame(before, after)) move.conflict = true;
+    return after;
+  }
 
   const gap = text.slice(Math.max(prev, before?.end || 0), start);
   const left = gap.split(boundary).at(-1);
@@ -32,15 +35,16 @@ function reference(text, refs, move, prev, next) {
   const here = /\bhere\b/i;
   const live = current.test(text.slice(before?.end || prev, start)) || current.test(right) || here.test(left) ||
     (here.test(right) && !/\b(?:was|were|left|played|collected|took)\b/i.test(right));
+  const conditional = /\bif\s+(I|you)\s+play\s*$/i.exec(left);
   const proposal = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}play\s*$/i.exec(left);
   // A current legality claim needs a legal move on this turn. An earlier
   // score, a standing piece and a hypothetical line cannot stand in for it.
   const legal = /^\s*(?:is|looks|remains|would be)\b.*\b(?:legal|playable|possible|available)\b/i.test(right);
   const action = /^\s*(?:(?:also|still|even|might|could|would|\w+ly)\s+)*(?:works?|wins?|plays?)\b/i.test(right);
-  if (legal || (proposal && (live || contrast || /\bcan\b/i.test(proposal[0]))) ||
+  if (conditional || legal || (proposal && (live || contrast || /\bcan\b/i.test(proposal[0]))) ||
       (action && (live || contrast || here.test(gap))) || (live && /^\s*(?:now|here|today|this time)\b/i.test(right))) {
     move.legalHere = true;
-    move.actor = proposal?.[1] || /\b(my|your)\s+$/i.exec(left)?.[1];
+    move.actor = conditional?.[1] || proposal?.[1] || /\b(my|your)\s+$/i.exec(left)?.[1];
     return null;
   }
   if (live || after?.where?.current || (contrast && !/\b(?:played|took|collected|replied|answered|was|were)\b/i.test(left + ' ' + right))) {
@@ -49,6 +53,57 @@ function reference(text, refs, move, prev, next) {
   }
   if (!before || /\b(?:same|as)\s+$/i.test(text.slice(0, before.start))) return null;
   return before;
+}
+
+function sameGame(a, b) {
+  if (a === b) return true;
+  const games = a.where?.games;
+  return games?.length === 1 && b.where?.games?.length === 1 && games[0] === b.where.games[0];
+}
+
+// Carry a choice across "or", but advance the position for an answer.
+// A new date or a new clause ends the choice.
+function variations(text, moves) {
+  for (const [i, m] of moves.entries()) {
+    const prev = moves[i - 1], next = moves[i + 1];
+    const left = text.slice(prev?.end ?? 0, m.start);
+    const right = text.slice(m.end, next?.start);
+    const tail = next && text.slice(next.end, moves[i + 2]?.start);
+    const replaced = next?.t.numbered && /^\s*(?:instead of|rather than)\s*$/i.test(right);
+    const clause = left.split(boundary).at(-1) + ' ' + (replaced ? tail : right).split(boundary)[0];
+    const datedHere = /\bthis game\b/i.test(clause) &&
+      ![...clause.matchAll(REF_RE)].some(r => !/^this game$/i.test(r[0]));
+    if (m.t.numbered && !m.conflict && datedHere &&
+        (replaced || /\b(?:could have played|should have played|missed|was available)\b/i.test(clause))) {
+      m.alternative = true;
+      m.ref = null;
+      if (replaced) {
+        next.replacement = true;
+        next.ref = null;
+      }
+      continue;
+    }
+    if (next && /^\s*(?:and|or)\s*$/i.test(right) && /^\s+are (?:both )?legal (?:here|now)\b/i.test(tail)) {
+      m.legalHere = true;
+      m.ref = null;
+    }
+    if (prev?.legalHere && /^\s*(?:,\s*)?(?:or|and)\s*$/i.test(left) && !(m.ref?.start >= m.end)) {
+      m.legalHere = true;
+      m.actor = prev.actor;
+      m.replyTo = prev.replyTo;
+      m.ref = null;
+    }
+    const reply = /^\s*(?:now|here)?\s*,?\s*(?:and\s+)?(?:then\s+)?(I|you) can (?:play|reply with)\s*$/i.exec(right);
+    const namedReply = /^\s+is (?:also )?legal (?:now|here) and\s*$/i.test(right) &&
+      /^\s+is (my|your) reply\b/i.exec(tail);
+    if (next && (reply || namedReply) && (m.legalHere || /\bafter\s*$/i.test(left)) && !(next.ref?.start >= next.end)) {
+      m.legalHere = next.legalHere = true;
+      m.ref = next.ref = null;
+      next.actor = (reply || namedReply)[1];
+      next.replyTo = m.start;
+      m.hasReply = true;
+    }
+  }
 }
 
 function occurrence(game, { t, who }, prior, within = 2) {
@@ -92,18 +147,22 @@ export function pastMoves(text, tokens, facts, history) {
     m.ref = reference(text, refs, m, moves[i - 1]?.end || 0, next?.start ?? text.length);
     if (m.legalHere) continue;
     if (next?.ref && next.t.numbered && /^\s+after\s+$/i.test(text.slice(m.end, next.start))) {
-      m.ref = next.ref;
-      m.after = next;
+      if (m.ref && !sameGame(m.ref, next.ref)) m.conflict = true;
+      else {
+        m.ref = next.ref;
+        m.after = next;
+      }
     }
     if (!m.ref && next?.ref && /^\s*(?:,|and|then|,\s*and)?\s*$/i.test(text.slice(m.end, next.start)) &&
         !current.test(text.slice(0, m.start).split(/[,;—–]/).at(-1))) m.ref = next.ref;
   }
+  variations(text, moves);
   let anchor;
   for (const [i, item] of moves.entries()) {
     const { t, start, end, ref } = item;
     const next = moves[i + 1]?.start ?? text.length;
     if (!ref || ref.where?.current) {
-      if (item.current || item.legalHere) present.set(start, item);
+      if (item.current || item.legalHere || item.alternative || item.replacement) present.set(start, item);
       anchor = null;
       continue;
     }
@@ -112,7 +171,7 @@ export function pastMoves(text, tokens, facts, history) {
     // A missing game must not promote an older score to "last game".
     // At the intro the new game's number is still provisional.
     const dated = named && (!history.length || !facts.current?.num || named.num + named.ago === facts.current.num);
-    const game = dated || ref.where?.num ? named : null;
+    const game = !item.conflict && (dated || ref.where?.num) ? named : null;
     // A bare follow-up is evidence of the sequence only if its
     // numbered anchor was established in this very game.
     if (item.after) anchor = { ref, move: occurrence(game, item.after) };

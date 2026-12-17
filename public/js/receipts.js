@@ -186,7 +186,11 @@ function evidence(c, ctx, S, R) {
     return `Game ${esc(r.game)} (${when}). ${describe(r)}.${r.reply ? ' The reply was ' + describe(r.reply) + '.' : ''}`;
   }
   if (kind === 'callback') return `Matches the record of your earlier games${c.via ? ` (${esc(c.via)})` : ''}.`;
+  if (c.origin && c.insteadOf) {
+    return { text: `A legal alternative in this game before ${esc(c.insteadOf)}.`, board: { fen: c.origin, san } };
+  }
   if (c.via === 'legal') {
+    if (c.origin && c.after) return { text: `A legal reply after the proposed ${esc(c.after)}.`, board: { fen: c.origin, san } };
     const p = c.origin ? ctx.positions.find(x => x.fen === c.origin) : ctx.positions.find(x => legalIn(x.fen, san));
     if (c.origin && !p) return { text: 'A legal move in the stated variation.', board: { fen: c.origin, san } };
     return p ? { text: `A legal move in ${p.name}.`, board: { fen: p.fen, san } } : 'A legal move in the position he was talking about.';
@@ -293,7 +297,8 @@ export function receiptHtml(R, idx, S, boardSpec) {
     <p>${unchecked.length ? 'The checker found nothing it can test in this sentence. The claims below are his own words.' : 'The checker found nothing it can test in this sentence.'} None of it is verified.</p>`;
   else verdict = `<div class="rc-verdict part">Checked: ${esc(counts)} · the rest is not checked</div>
     <p>${unchecked.length ? 'Only the items under “Checked” were tested. The claims under “Not checked” are his own words: nobody verified them.' : 'Only the items under “Checked” were tested. The rest of the sentence is his own words and was not verified.'}</p>`;
-  const illustration = [...refs.values()].find(ref => ref.board);
+  const reply = checks.find(c => c.ok && c.after && c.origin);
+  const illustration = reply ? evidence(reply, moveCtx, S, R) : [...refs.values()].find(ref => ref.board);
   let board = illustration ? boardSpec(illustration.board) : '';
   const rows = checks.map((c) => {
     const context = claimKind(c) === 'move' ? moveCtx : ctx;
@@ -305,7 +310,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
       <span class="rc-kind">${KIND_LABEL[displayKind(c)]}</span> <b class="mono">${esc(c.token)}</b>${c.via ? ` <span class="note">via ${esc(ev.via || VIA_LABEL[c.via] || c.via)}</span>` : ''}</div>
       <div class="rc-ev">${text}</div></li>`;
   }).join('');
-  const usesBoard = checks.some((c) => !refs.has(c) && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
+  const usesBoard = checks.some((c) => !refs.has(c) && !c.origin && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
   const boards = checks.some(c => claimKind(c) === 'move') ? moveCtx.positions : ctx.positions;
   const positions = usesBoard ? `<p class="note">Positions it was checked against: ${boards.map((p) => esc(p.name)).join('; ')}.</p>` : '';
   const notCheckedList = unchecked.length || skipped.length ? `<h4 class="rc-h nc">Not checked</h4><ul class="rc-unchecked">

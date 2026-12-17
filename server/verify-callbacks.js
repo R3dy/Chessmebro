@@ -829,7 +829,7 @@ function overFiveChecks(text) {
   return out;
 }
 
-export function verifyCallbacks(sentence, { scoped, review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
+export function verifyCallbacks(sentence, { scoped, present, review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
@@ -850,9 +850,9 @@ export function verifyCallbacks(sentence, { scoped, review, readResults, previou
     // "You've also reached move ten without castling three times now, so here's my question: can ...?")
     const cut = text.lastIndexOf(':');
     if (cut < 0) return out;
-    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens, scoped)];
+    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens, scoped, present)];
   }
-  return [...out, ...claimChecks(text, facts, history, voss, fens, scoped)];
+  return [...out, ...claimChecks(text, facts, history, voss, fens, scoped, present)];
 }
 // ---- repeats with no number (#84, item 3): "You keep doing this", "Party snacks, again", "You've hung a bishop
 // again", "another game uncastled at move ten", "you keep leaving pieces en prise". Arbiter (21b9bb5) found 28 of 47
@@ -1604,9 +1604,12 @@ function scopedOutcomes(text, toks, facts, history) {
   });
 }
 
-function claimChecks(text, facts, history, voss, fens = [], scoped) {
+function claimChecks(text, facts, history, voss, fens = [], scoped, present) {
   const out = [];
-  const toks = attribute(text, facts, history);
+  const toks = attribute(text, facts, history).filter(t => {
+    const move = present?.get(t.start);
+    return !move?.legalHere && !move?.alternative && !move?.replacement;
+  });
   const games = namedGames(facts, text, text) || [];
   const positions = positionChecks(text, games, facts, history, namedGames);
   const offers = exposureChecks(text, facts, games, history);

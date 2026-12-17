@@ -97,8 +97,9 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const tokens = extractSanTokens(text);
   const { scoped, present } = pastMoves(text, tokens, past?.callbacks, history);
   const unsupported = [];
-  const more = verifyClaims(text, { scoped, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
-  const callbacks = verifyCallbacks(text, { scoped, review, readResults, previous, history, past, voss, fens });
+  const more = verifyClaims(text, { scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
+  const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
+  const continuations = new Map();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {
     const san = norm(t.token);
@@ -137,7 +138,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       continue;
     }
     if (live?.legalHere) {
-      const origin = moveFens.at(-1);
+      const parent = continuations.get(live.replyTo);
+      const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
       let ok = false;
       try {
         const board = new Chess(origin);
@@ -145,8 +147,12 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         const side = live.actor && voss ? (/^(?:I|my)$/i.test(live.actor) ? voss : voss === 'w' ? 'b' : 'w') : null;
         ok = !!origin && (!side || board.turn() === side) && (!t.numbered || t.raw.replace(/\s/g, '') === label + t.token) &&
           board.moves().some(m => m === t.token || norm(m) === t.token);
+        if (ok && live.hasReply) {
+          const move = board.move(t.token);
+          continuations.set(tokenStart, { fen: board.fen(), label: label + move.san });
+        }
       } catch {}
-      checked.push({ ...span, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }) });
+      checked.push({ ...span, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }), ...(parent && { after: parent.label }) });
       if (!ok) bad.push(t.raw);
       continue;
     }
@@ -154,6 +160,17 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
       const inHist = history.some((h) => h.num === num && h.color === color && h.san === san);
+      // An explicitly current proposal is scoped to the named turn.
+      // Its replacement, if any, is the move that must appear in the score.
+      if (live?.alternative || live?.replacement) {
+        const turn = history.find(h => h.num === num && h.color === color);
+        const alt = live.alternative && turn && alternativeMove(text, t, { history, engine });
+        const ok = live.replacement ? inHist : !!alt;
+        checked.push({ ...span, token: t.raw, ok, via: !ok ? null : alt ? 'alternative at that move (legal there, not losing)' : 'history',
+          ...(alt && { origin: turn.fenBefore, insteadOf: turn.label }) });
+        if (!ok) bad.push(t.raw);
+        continue;
+      }
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
       const inPast = !live && !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
@@ -202,7 +219,14 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
-  for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
+  for (const c of fam) {
+    const move = c.span && present.get(c.span[0]);
+    // The dated alternative already checks material on the named turn.
+    // A generic tactic receipt can also read other games for this SAN.
+    if (move?.alternative && c.kind === 'tactic' && c.span[1] === move.end) continue;
+    checked.push(c);
+    if (!c.ok) bad.push(c.token);
+  }
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
