@@ -387,3 +387,61 @@ test('a completed predicate with an intervening threat precedes a separate pair'
   checkReview(r, ctx);
   assert.equal(r.strengths[0].text, '');
 });
+
+for (const voice of ['w','b']) {
+  for (const color of ['w','b']) {
+    test('every contrasted move uses its own grade, ' + color + ' with voice ' + voice, () => {
+      const ctx = game('e4 c5 Nf3 d6 d4 Nf6 Nc3 g6 Be2 Bg7', voice);
+      const moves = ctx.history.filter(h => h.color === color);
+      const [a,b,c,d,e] = moves.map(h => h.label);
+      const alternatives = color === 'w' ? ['d4', 'Nc3', 'Bc4', 'Be2', 'Bg5'] : ['e5', 'Nc6', 'e6', 'Nc6', 'a6'];
+      const grades = moves.map((h, i) => ({ fen: h.fenBefore, top: [i < 2 ? alternatives[i] : h.san] }));
+      const pair = d + ' and ' + e + ' were both top choices.';
+      function check(text, ok) {
+        const v = verifyText(text, ctx);
+        assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+        const strengths = [moves.slice(3), moves].map(list => ({ text, refs: list.map(({ ply }) => ({ ply })) }));
+        const review = { strengths, summary: text };
+        checkReview(review, ctx);
+        for (const x of [review.summary, ...review.strengths.map(y => y.text)]) assert.equal(x, ok ? text : '', text);
+        return v.checked.filter(x => x.kind === 'consequence');
+      }
+      ctx.engine = { positions: grades };
+      for (const prefix of ['Unlike ', 'In contrast to ']) {
+        for (const order of [[a,c],[c,a]]) check(prefix + order.join(' and ') + ', ' + pair, false);
+        for (const order of [[a,b],[b,a],[moves[1].san,a],[a,moves[1].san]]) {
+          const text = prefix + order.join(' and ') + ', ' + pair;
+          const checks = check(text, true);
+          for (const h of moves.slice(0,2)) {
+            const x = checks.find(y => y.ply === h.ply);
+            assert.equal(text.slice(...x.span), x.token);
+            assert.match(x.via, /recorded first choice/);
+          }
+          assert.equal(checks.at(-1).via, 'recorded first choices ' + d + ', ' + e);
+        }
+      }
+      const triple = 'Unlike ' + a + ', ' + b + ' and ' + c + ', ' + pair;
+      check(triple, false);
+      ctx.engine.positions = grades.with(2, { ...grades[2], top: [alternatives[2]] });
+      check(triple, true);
+      for (const index of [0,1,3,4]) {
+        for (const top of [[], [index < 2 ? moves[index].san : alternatives[index]]]) {
+          ctx.engine.positions = grades.with(index, { ...grades[index], top });
+          check('Unlike ' + a + ' and ' + b + ', ' + pair, false);
+          check('After ' + a + ' and ' + b + ', ' + pair, index < 2);
+        }
+      }
+      for (const top of [[], [alternatives[0]], [moves[0].san]]) {
+        ctx.engine.positions = grades.with(0, { ...grades[0], top });
+        const first = top[0] === moves[0].san;
+        for (const pred of [" wasn't first, but ", ' wasn’t the top choice, but ', ' was not first whereas ']) {
+          check(a + pred + pair, !!top.length && !first);
+        }
+        for (const pred of [' was ranked first, and ', ' was the engine’s top choice, and ', ' was first, but ']) {
+          check(a + pred + pair, first);
+        }
+        check(a + ' was played, but ' + pair, true);
+      }
+    });
+  }
+}

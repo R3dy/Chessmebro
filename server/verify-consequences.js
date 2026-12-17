@@ -4,7 +4,7 @@ import { positionFacts } from './verify-position.js';
 import { actorColor, historyChecks, boardClaims } from './verify-history.js';
 import { movementChecks } from './verify-motion.js';
 import { identityChecks } from './verify-identities.js';
-import { choiceChecks } from './verify-choices.js';
+import { afterRankClause, choiceChecks } from './verify-choices.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
 import { analyzeMove, extractSanTokens } from './chess/motifs.js';
@@ -277,7 +277,7 @@ export function moveReferences(text, history, voss) {
     const start = t.index + t.token.length - t.raw.length;
     const lead = text.slice(0, start);
     const gap = text.slice(cursor, start);
-    const clause = gap.split(/[;—]|\bbut\b/i).at(-1);
+    const clause = afterRankClause(gap).split(/[;—]|\bbut\b/i).at(-1);
     const end = t.index + t.token.length;
     const tail = text.slice(end);
     // A date immediately after SAN belongs to this move, even in a
@@ -338,10 +338,10 @@ export function moveReferences(text, history, voss) {
     const datedReply = actual && ply != null;
     // A passive history assertion can precede a separate recommendation
     // or ranking. It needs its own turn, irrespective of the field links.
-    const passive = !hypothetical && /^\s+(?:was played|came earlier|happened earlier)\b/i.test(tail);
+    const passive = !hypothetical && /^\s+(?:was played|(?:came|happened) (?:earlier|first|before)|was (?:my|your) move)\b/i.test(tail);
     if (cited && (t.numbered || played || datedReply || passive)) {
       if (suffix) dates.push(suffix);
-      const mover = passive ? /\b(my|your|white's|black's)\s+$/i.exec(lead)?.[1] : actor;
+      const mover = passive ? /^\s+was (my|your) move/i.exec(tail)?.[1] ?? /\b(my|your|white's|black's)\s+$/i.exec(lead)?.[1] : actor;
       const claim = (played || datedReply || passive) && {
         color: datedReply ? voss : actorColor(mover, voss), dates: dates.map(d => +d[1]),
       };
@@ -424,7 +424,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
       span: [m.index, m.index + m[0].length] });
   }
-  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|was not first|unlike|in contrast to)\b/i.test(text)) {
+  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|unlike|in contrast to)\b/i.test(text)) {
     choiceChecks(text, { history, refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
   }
   for (const m of text.matchAll(/\b(?:shut|shuts|shutting) (my|your) (knight|bishop|rook|king|queen|pawn) out of ([a-h][1-8])\b/gi)) {
