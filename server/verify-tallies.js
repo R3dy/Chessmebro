@@ -7,13 +7,24 @@ export const castleRun = new RegExp(String.raw`\b(${OW}) (?:game (?:running|stra
 const deadline = String.raw`(?:(?:you|I)(?:'ve| have)? |(?:your|my) king )?(?:hit|reached) move (?:ten|10) (?:with (?:your|my) king )?(?:still )?(?:uncastled|without castling)`;
 const fraction = new RegExp(String.raw`\b(${NW}) of (?:our |the )?(${NW}) games,? ${deadline}\b`, 'i');
 const together = new RegExp(String.raw`\b(${NW}) games(?: together)?,? (?:and )?in all (${NW}) ${deadline}\b`, 'i');
-const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)\b`, 'i');
+const tailOwner = String.raw`(?:,? (?:for|by) (?<owner>me|you))?`;
+const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)${tailOwner}\b`, 'i');
 const defense = /parried|stopped|answered|neutralized|defended against/;
 const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
-const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
-const passive = new RegExp(String.raw`\b${amount} (?:(?:were |was )?(?:${defense.source})|you (?:${defense.source}))\b`, 'i');
+const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}${tailOwner}\b`, 'i');
+const passive = new RegExp(String.raw`\b${amount} (?:(?:were |was )?(?:${defense.source})|(?<subject>you|I) (?:\w+ly )*(?:${defense.source}))${tailOwner}\b`, 'i');
 export function mentionsTally(text) {
   return [castleRun, fraction, together, castles, active, passive].some(re => re.test(text));
+}
+
+// A possessive inside "my threats" names the attacker. Only the
+// subject of the response or an explicit owner can name the defender.
+const subject = /\b(I|you|my|your|for me|for you)(?:'ve| have| had)?(?: (?:also|just|still|even|very|really|once|again|[a-z]+ly))*,? $/i;
+function owner(text, m) {
+  const prefix = subject.exec(text.slice(0, m.index))?.[1];
+  const seats = [prefix, m.groups?.owner, m.groups?.subject].filter(Boolean)
+    .map(word => /you/i.test(word) ? 'humanColor' : 'aiColor');
+  return seats.every(s => s === seats[0]) ? seats[0] || 'humanColor' : null;
 }
 
 function receipt(m, ok) {
@@ -22,32 +33,45 @@ function receipt(m, ok) {
     ...(!ok && { why: 'the recorded positions do not support this tally' }) };
 }
 
-function uncastled(moves, color) {
-  const own = moves.filter(m => m.color === color).slice(0, 10);
-  return own.length === 10 && !own.some(m => /^O-O/.test(m.san));
+function uncastled(moves, color, turn = 10) {
+  const own = moves.filter(m => m.color === color).slice(0, turn);
+  return own.length === turn && !own.some(m => /^O-O/.test(m.san));
+}
+
+export function castleDate(text, m) {
+  const before = text.slice(0, m.index).split(/[;.!?]|\bbut\b/i).at(-1);
+  const after = text.slice(m.index + m[0].length);
+  const date = /^ (?:at|by|on) move (\w+)/i.exec(after)
+    || [...before.matchAll(/\bmove (\w+)/gi)].at(-1);
+  return date ? numOf(date[1]) : null;
 }
 
 // Count backwards to the first break, including the human's tenth move
 // at emission. A later castle doesn't change the earlier observation.
-function runMatches(m, facts, history) {
+function runMatches(text, m, facts, history) {
   const n = numOf(m[1]);
   if (!completeHistory(facts) || !facts.current.startFen || !n || n > COUNT_CAP) return false;
   const seat = g => /^my$/i.test(m[2]) ? g.aiColor : g.humanColor;
   const moves = currentMoves(history, facts.current.startFen);
-  if (!uncastled(moves, seat(facts.current))) return false;
+  // Without a stated date "still" refers to the position at emission.
+  // Do not let an unrelated earlier turn erase a later castle.
+  const date = castleDate(text, m);
+  const turn = date ?? moves.filter(x => x.color === seat(facts.current)).length;
+  if (turn < 10 || !uncastled(moves, seat(facts.current), turn)) return false;
   let run = 1;
   for (const g of facts.games) {
     const played = verifiedGame(g);
     if (!played) return false;
-    if (!uncastled(played, seat(g.rec))) break;
+    if (!uncastled(played, seat(g.rec), turn)) break;
     if (++run > n) return false;
   }
   return run === n;
 }
 
-function deadlineMatches(re, m, facts, history) {
+function deadlineMatches(text, re, m, facts, history) {
   if (!completeHistory(facts) || !facts.current.startFen) return false;
-  const actor = /\b(?:I|my)\b/i.test(m[0]) ? 'aiColor' : 'humanColor';
+  const actor = re === castles ? owner(text, m) : /\b(?:I|my)\b/i.test(m[0]) ? 'aiColor' : 'humanColor';
+  if (!actor) return false;
   const total = numOf(re === fraction ? m[2] : m[1]);
   const n = numOf(re === fraction ? m[1] : m[2]) ?? 0;
   // The opening move of the next game cannot add a move-ten observation.
@@ -74,7 +98,8 @@ function defenses(moves, grades, human, positions) {
   for (const [i, move] of moves.entries()) {
     if (move.color !== human) continue;
     const h = byPly.get(i + 1);
-    if (!Array.isArray(h?.tags)) return null;
+    if (!Array.isArray(h?.tags) || h.tags.some(t => typeof t?.tag !== 'string' || !t.tag)
+      || h.tags.filter(t => t.tag === 'parried_threat' || t.tag === 'missed_threat').length > 1) return null;
     const grade = threatGrade(h.tags);
     if (!grade) continue;
     total++;
@@ -121,14 +146,14 @@ function supported(m, rows) {
 
 export function tallyChecks(text, facts, history) {
   const out = [];
-  for (const m of text.matchAll(new RegExp(castleRun, 'gi'))) out.push(receipt(m, runMatches(m, facts, history)));
+  for (const m of text.matchAll(new RegExp(castleRun, 'gi'))) out.push(receipt(m, runMatches(text, m, facts, history)));
   for (const re of [fraction, together, castles]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
-    out.push(receipt(m, deadlineMatches(re, m, facts, history)));
+    out.push(receipt(m, deadlineMatches(text, re, m, facts, history)));
   }
   let rows;
   for (const re of [active, passive]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
-    const actor = /\b(I|you)(?:'ve| have)? $/i.exec(text.slice(0, m.index));
-    const ok = !/^I$/i.test(actor?.[1]) && ![m[1], m[2]].some(word => numOf(word) > COUNT_CAP)
+    // Only human turns carry defense grades.
+    const ok = owner(text, m) === 'humanColor' && ![m[1], m[2]].some(word => numOf(word) > COUNT_CAP)
       && supported(m, rows ??= defenseTotals(facts, history));
     out.push(receipt(m, ok));
   }

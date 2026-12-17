@@ -1810,3 +1810,67 @@ for (const side of ['w', 'b']) test('gameover stream and reload use resignation 
     assert.equal(rec.transcript.at(-1).text, good);
   }
 });
+
+for (const side of ['w', 'b']) {
+  const late = 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 d6 Nc3 Nf6 a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7 O-O' + (side === 'b' ? ' O-O' : '');
+  test('turn ten versus the present after a late castle ' + side, async t => {
+    const current = game(2, side, late);
+    const prior = game(1, side, late);
+    const line = 'second game running, your king still uncastled.';
+    const dated = 'Move ten, ' + line;
+    for (const earlier of [prior, compact(prior)]) {
+      const others = [earlier];
+      const atTen = lineContext(current, { kind: 'reaction', ply: side === 'w' ? 19 : 20 }, { others });
+      paired(atTen, [line, dated], ['Move eleven, ' + line]);
+      await surfaces(t, current, others, 'reaction', [[line, ''], ['Move eleven, ' + line, ''], [dated, dated]]);
+    }
+  });
+
+  test('tally owners follow the seat in each game ' + side, () => {
+    const other = side === 'w' ? 'b' : 'w';
+    const score = color => color === 'w'
+      ? 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 Nc3 O-O a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7'
+      : 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 O-O d6 a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7';
+    const prior = [game(1, side, score(side)), game(2, other, score(other)), game(3, side, late),
+      game(4, other, late), game(5, side, late)];
+    const current = game(6, side, late);
+    for (const others of [prior, prior.map(compact)]) {
+      const intro = lineContext(current, { kind: 'intro', ply: 0 }, { others });
+      const zero = 'Five games, zero castles by move ten';
+      const two = 'Five games, two castles by move ten';
+      paired(intro, [zero + '.', zero + ' for you.', two + ' for me.', 'For me, ' + two + '.'],
+        [two + ' for you.', zero + ' for me.', 'For me, ' + zero + '.']);
+    }
+  });
+
+  test('browser history keeps empty grades and never transfers a defense to the AI ' + side, async t => {
+    const storage = new Map();
+    globalThis.localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v),
+      removeItem: k => storage.delete(k), key: i => [...storage.keys()][i], get length() { return storage.size; } };
+    t.after(() => { delete globalThis.localStorage; });
+    const store = await import('../public/js/store.js');
+    const prior = game(1, side, side === 'w' ? 'e4 d5 e5' : 'd4 e5 a3 e4');
+    const h = prior.humanMoves.at(-1);
+    h.tags = [{ tag: 'parried_threat', detail: h.label + ' dealt with my threat of ' + (side === 'w' ? 'dxe4' : 'dxe5') }];
+    const rec = game(2, side, 'e4 e5');
+    const wire = () => JSON.parse(JSON.stringify(store.history(rec.id)));
+    const majority = "Across our games you've parried most of the serious threats I've made.";
+    for (const saved of [prior, compact(prior)]) {
+      store.put(saved);
+      const others = wire();
+      assert.deepEqual(others[0].humanMoves[0].tags, []);
+      await surfaces(t, rec, others, 'review', [[majority, majority], ['I very easily parried one serious threat.', '']]);
+      const ctx = lineContext(rec, { kind: 'review', ply: 2 }, { others });
+      paired(ctx, ['You easily parried one serious threat.', 'One serious threat was parried by you.'],
+        ['I easily parried one serious threat.', 'One serious threat was parried by me.', 'I have also parried most of the serious threats.']);
+    }
+    for (const tags of [undefined, null, {}, [null], [{}]]) {
+      const broken = structuredClone(prior);
+      broken.humanMoves[0].tags = tags;
+      store.put(broken);
+      const others = wire();
+      assert.equal(others[0].humanMoves[0].tags, undefined);
+      paired(lineContext(rec, { kind: 'review', ply: 2 }, { others }), [], [majority]);
+    }
+  });
+}

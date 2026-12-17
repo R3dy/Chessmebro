@@ -263,11 +263,13 @@ export function latestActive() {
 // before the fix).
 // A tag goes as its name and detail; the server has the rest (label, category, polarity) in TAG_INFO.
 function slim(r) {
+  // Keep an explicit empty grade distinct from a missing or malformed one.
+  const valid = tags => Array.isArray(tags) && tags.every(t => typeof t?.tag === 'string' && t.tag);
   const tagOf = (t) => ({ tag: t.tag, detail: t.detail });
-  return { ...r, humanMoves: (r.humanMoves || []).map((m) => (m.tags?.length ? { ...m, tags: m.tags.map(tagOf) }
+  return { ...r, humanMoves: (r.humanMoves || []).map((m) => (valid(m.tags) && m.tags.length ? { ...m, tags: m.tags.map(tagOf) }
     : { ply: m.ply, at: m.at, label: m.label, san: m.san, cpLoss: m.cpLoss, phase: m.phase, classification: m.classification,
       // Untagged moves can repeat a piece or answer a delayed capture. Old compact records lack UCI.
-      uci: m.uci, reply: m.reply,
+      uci: m.uci, reply: m.reply, tags: valid(m.tags) ? [] : undefined,
       ...((m.cpLoss >= 150 || !m.uci || m.ply === 2 || /^O-O/.test(m.san)) && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
     gameTags: (r.gameTags || []).map((t) => ({ ...t, label: undefined, category: undefined })) };
 }
