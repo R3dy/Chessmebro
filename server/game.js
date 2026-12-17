@@ -1,3 +1,4 @@
+import { phraseStreak, withResults } from './verify-comparisons.js';
 // Game orchestration: the decision loop, persistent strategic intent, live speech.
 import { checkReview } from './verify-review.js';
 import { Chess } from 'chess.js';
@@ -264,7 +265,9 @@ export class Game {
       if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
       emit({ type: 'speech_part', id, kind, ply, text });
     };
+    verifyCtx = withResults(verifyCtx);
     const say = (s) => {
+      s = phraseStreak(s, verifyCtx);
       const n = P.countWords(s);
       // A replacement gets a fresh budget. Keep the verified line until a candidate fits and passes verification.
       if (wordCeiling && spoken.length && (revisionPending ? n > wordCeiling : overCeiling || words + n > wordCeiling)) {
@@ -809,9 +812,11 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       for (const raw of ready) {
         if (talk.spoken.length >= talk.max) break;
         // notes on the writing itself are never spoken (issue #89)
-        const { text: sentence, meta: selfNote } = selfTalk(raw);
-        if (selfNote || !sentence) continue;
-        const v = verifyText(sentence, { ...verifyCtx(), previous: talk.spoken.at(-1) });
+        const { text: draft, meta: selfNote } = selfTalk(raw);
+        if (selfNote || !draft) continue;
+        const ctx = withResults(verifyCtx());
+        const sentence = phraseStreak(draft, ctx);
+        const v = verifyText(sentence, { ...ctx, previous: talk.spoken.at(-1) });
         if (!recordSentence(talk, sentence, talk.spoken.length, v)) continue;
         talk.spoken.push(sentence);
         talk.queue.push(sentence);
@@ -1131,7 +1136,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       droppedRefs: [...(v.key_moments || []).map((k) => k.ply), ...(v.strengths || []).flatMap((s) => s.plies), ...(v.improvements || []).flatMap((s) => s.plies)].filter((p) => !valid.has(p)),
       meta: out.meta, at: now(),
     };
-    const ctx = { review: true, fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) };
+    const ctx = withResults({ review: true, fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
     checkReview(review, ctx);
     const sc = review.spoken ? scrubText(review.spoken, ctx) : null;
     if (sc) review.spoken = sc.text;
@@ -1189,10 +1194,16 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       '## THE QUESTION', `"${q}"`,
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
+    // A resignation can occur while the answer streams, without advancing
+    // the ply. Save what the prompt and verifier knew at generation time.
+    const resultKnown = r.status === 'over';
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
       verifyCtx: { ...answerBoards(this.fen, r.moves.at(-1), lastDec), lines, history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(r.humanMoves.at(-1))].filter(Boolean), evalVoss: null, subject: null } } });
-    if (res?.entry) res.entry.engineChecks = checks;
+    if (res?.entry) {
+      res.entry.engineChecks = checks;
+      res.entry.resultKnown = resultKnown;
+    }
     this.save();
   }
 

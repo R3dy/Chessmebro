@@ -1354,3 +1354,31 @@ test('interrupted capture annotations and coordinated loss cutoffs stay attached
   }
   await reviewCases(t, cases);
 });
+
+test('migrating split capture citations keeps the withheld sentence between surviving claims', async () => {
+  const { scrubText } = await import('../server/verify.js');
+  const prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  const game = record('Qxe8+ Kg7 Qxa8 Kh7 Qa3 Kg7', 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1', 'w', 2);
+  const entry = { speaker: 'ai', kind: 'review', ply: 6 };
+  const first = 'I took your second rook on a8 after 1...Kg7 with 2.Qxa8.';
+  const middle = first.replace('2.Qxa8', '2...Kh7');
+  const last = 'After 2.Qxa8, your first rook on e8 was gone.';
+  for (const others of [[prior], [compact(prior)]]) {
+    const { text, ...verification } = scrubText([first, middle, last].join(' '), lineContext(game, entry, { others }));
+    assert.equal(text, first + ' ' + last);
+    assert.deepEqual(verification.checks.filter(c => c.annotation).map(c => c.ok), [true, false]);
+    const legacy = JSON.parse(JSON.stringify(verification));
+    legacy.checks = legacy.checks.flatMap(({ annotation, ...head }) => {
+      if (!annotation) return head;
+      if (!head.ok) legacy.removed[head.removedIndex].bad.push(annotation.token);
+      return [head, { ...head, ...annotation }];
+    });
+    const saved = { ...game, transcript: [{ ...entry, text, verification: legacy }] };
+    for (let pass = 0; pass < 2; pass++) {
+      delete saved.verifiedWith;
+      assert.equal(reverifyRecord(saved, { others }), pass === 0 ? 1 : 0);
+      assert.deepEqual(saved.transcript[0].verification, verification);
+    }
+  }
+});

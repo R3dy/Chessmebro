@@ -1,3 +1,4 @@
+import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
 // validate the prose attached to an arbitrary earlier ply of this game.
@@ -8,12 +9,13 @@ import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from '
 
 function mentionsHistory(text, past) {
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
-  return named || /\b(?:games|(?:every|each|earlier) game|between us|previously|before last)\b/i.test(text);
+  return named || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
 }
 
 // Walk the mapped fields once. Neither a current-game failure nor a
 // historical failure may change the position for the next sentence.
 export function checkReview(review, ctx) {
+  ctx = withResults(ctx);
   const { history, voss, past } = ctx;
   const positions = boardEvidence();
   function clean(item, key) {
@@ -24,7 +26,8 @@ export function checkReview(review, ctx) {
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
-    for (const sentence of sentences) {
+    for (const raw of sentences) {
+      const sentence = phraseStreak(raw, ctx);
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
@@ -38,7 +41,7 @@ export function checkReview(review, ctx) {
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
     }
-    if (kept.length !== sentences.length) item[key] = kept.join(' ');
+    if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');
   }
   clean(review, 'headline');
   clean(review, 'summary');
