@@ -7,7 +7,9 @@ const clean = s => String(s || '').replace(/[+#]/g, '');
 const current = /\b(?:now|currently|today|tonight|this (?:time|game|round)|on this board|in this position)\b/i;
 const boundary = /[,;—–]|\b(?:and|but|while|whereas|yet|unlike)\b/i;
 const choiceJoin = /^\s*(?:,|,?\s*(?:or|and))\s*$/i;
-const proposalVerb = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}play\s*$/i;
+const choiceTail = /^\s*(?:$|[.,;!?—–]|(?:and|or|but|while|whereas|yet|now|here|instead|then|for|with|works|is (?:also )?(?:legal|possible|playable|available))\b)/i;
+const conditionalVerb = /\bif\s+(I|you)\s+play\s*$/i;
+const proposalVerb = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}(?:play|reply with)\s*$/i;
 const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
 const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally|actually|\w+ly)\s+){0,3}(?:(?:played|chose|tried|moved|went(?: for)?|answered with|replied with|took with|captured with)\s+)?$/i;
 const piece = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
@@ -37,7 +39,7 @@ function reference(text, refs, move, prev, next) {
   const here = /\bhere\b/i;
   const live = current.test(text.slice(before?.end || prev, start)) || current.test(right) || here.test(left) ||
     (here.test(right) && !/\b(?:was|were|left|played|collected|took)\b/i.test(right));
-  const conditional = /\bif\s+(I|you)\s+play\s*$/i.exec(left);
+  const conditional = conditionalVerb.exec(left);
   const proposal = proposalVerb.exec(left);
   // A current legality claim needs a legal move on this turn. An earlier
   // score, a standing piece and a hypothetical line cannot stand in for it.
@@ -160,7 +162,11 @@ export function pastMoves(text, tokens, facts, history) {
   for (const t of tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(cursor, start);
-    choosing = proposalVerb.test(gap) || choosing && choiceJoin.test(gap);
+    const introduced = proposalVerb.test(gap) || conditionalVerb.test(gap);
+    // A joined square can start a new assertion ("and e3 is empty").
+    // Inherit the move verb only for another option in the list.
+    const option = !t.bareSquare || t.numbered || choiceTail.test(text.slice(end));
+    choosing = introduced || choosing && choiceJoin.test(gap) && option;
     if (t.numbered || !t.bareSquare || choosing) moves.push({ t, start, end });
     cursor = end;
   }

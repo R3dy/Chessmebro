@@ -456,3 +456,56 @@ test('the historical date on a replacement cannot produce a current proposal rec
     assert.equal(v.checked.find(x => x.token === '5.Nf3').record.game, 4);
   }
 });
+
+test('a square assertion ends a list, while a pawn choice or conditional reply gets its own board', () => {
+  const old = game(a, 4).rec, recent = game(b, 5, 'b').rec;
+  for (const seat of ['w', 'b']) {
+    for (const [score, number, past, prefix, earlier, first, proposals] of [
+      [b, 5, [old], 'Last game you played Ba6', 19, 'Qd2', [
+        ['and e3 is empty'], [', e3 is a target'], ['and a3 is empty'], [', and a3 is a square'],
+        ['or a3', 'a3', true], ['or e3', 'e3', false], ['or e3 is legal here', 'e3', false],
+      ]],
+      [c, 6, [old, recent], 'Two games ago I played exf3', 12, 'exf3', [
+        ['and e3 is occupied'], [', and e3 is a target'], ['and a3 is empty'], ['or e3', 'e3', false],
+      ]],
+    ]) {
+      const live = game(score, number, seat), ctx = context(live.rec, past);
+      const [actor, other] = live.chess.turn() === seat ? ['you', 'I'] : ['I', 'you'];
+      function check(phrase, expected) {
+        for (const text of orders(prefix, phrase)) {
+          const v = verifyText(text, ctx);
+          assert.equal(v.ok, expected.every(([, ok]) => ok), text);
+          assert.deepEqual(v.checked.filter(x => x.record).map(x => x.record.ply), [earlier], text);
+          const moves = v.checked.filter(x => !x.record);
+          assert.equal(moves.length, expected.length, text);
+          for (const [i, [token, ok, board = live.fen, parent]] of expected.entries()) {
+            const start = text.indexOf(phrase) + phrase.indexOf(token);
+            const x = moves[i];
+            assert.deepEqual([x.token, x.span, x.ok, x.origin, x.after],
+              [token, [start, start + token.length], ok, ok ? board : undefined, parent], text);
+          }
+        }
+      }
+      for (const [tail, option, ok] of proposals) {
+        const phrase = actor + ' can play ' + first + (tail.startsWith(',') ? '' : ' ') + tail;
+        check(phrase, [[first, true], ...(option ? [[option, ok]] : [])]);
+      }
+      const after = game(score + ' ' + first, number, seat);
+      const parent = after.rec.moves.at(-1).label;
+      const legal = number === 5 ? 'e6' : 'a3', label = number === 5 ? '9...' : '8.';
+      for (const verb of ['play', 'reply with']) for (const date of ['', label, label + ' ']) {
+        for (const [reply, ok] of [[legal, true], ['e3', false]]) {
+          const move = date + reply;
+          check('if ' + actor + ' play ' + first + ' now, ' + other + ' can ' + verb + ' ' + move,
+            [[first, true], [move, ok, after.fen, parent]]);
+        }
+      }
+      check('if ' + actor + ' play ' + first + ' now, ' + actor + ' can reply with ' + legal,
+        [[first, true], [legal, false, after.fen, parent]]);
+      if (score === b) for (const start of ['a3', '9.a3', '9. a3']) {
+        check('if ' + actor + ' play ' + start + ' now, ' + other + ' can play Bd7',
+          [[start, true], ['Bd7', true, game(b + ' a3', 5, seat).fen, '9.a3']]);
+      }
+    }
+  }
+});
