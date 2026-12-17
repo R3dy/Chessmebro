@@ -88,7 +88,19 @@ for (const [color, fen, score, dated, wrongSide] of [
 
 test('a real later repeat does not validate an earlier proposal with the wrong date', () => {
   const state = play('e4 e5 Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 a3');
-  const { boards, html } = verifiedReceipt(state, 'After 2.Nf3 my reply is 4...Nf6.', 'b');
+  const text = 'After 2.Nf3 my reply is 4...Nf6.';
+  const rec = { moves: state.moves, aiColor: 'b', humanColor: 'w', humanMoves: [], decisions: [] };
+  const ctx = lineContext(rec, { ply: state.moves.length, kind: 'reaction' });
+  const result = scrubText(text, ctx);
+  assert.equal(result.text, '');
+  assert.ok(result.checks.some(c => c.token === '4...Nf6' && c.via === 'history' && c.ok));
+  assert.ok(result.checks.some(c => c.kind === 'consequence' && c.ply === 3 && !c.ok));
+
+  // Simulate a stale pass from an older verifier to retain the renderer guard.
+  const { checks } = verifiedReceipt(state, text.replace('2.Nf3', '4.Nf3'), 'b');
+  const stale = checks.map(c => c.kind === 'consequence' ? { ...c, ply: 3 } :
+    c.token === '4.Nf3' ? { ...c, token: '2.Nf3' } : c);
+  const { boards, html } = render(state, text, stale);
   assert.match(html, /<b>4\.\.\.Nf6<\/b>/);
   assert.match(html, /does not identify a reliable position/);
   assert.deepEqual(boards, []);
