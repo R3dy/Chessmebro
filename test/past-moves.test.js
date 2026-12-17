@@ -959,6 +959,11 @@ test('comparison modifiers preserve each option unless they describe the square'
       ['is a better home for the knight', true], ['is better shielded by the bishop', true],
       ['is the better move for the queen'], ['is by far the better move'],
       ['is by far the best supported square', true],
+      ['is the best legal defense'], ['is under these circumstances the best legal move'],
+      ['is under pressure the best defense'], ['is the best defence here'], ['is better under time pressure'],
+      ['is the strongest defense ' + (sibling ? responder : actor) + ' can play'],
+      ['is under better defense', true], ['is under better guard after the legal move', true],
+      ['is better supported because the move is legal', true],
     ]) for (const move of ['e3', 'a3']) for (const text of orders(past, prefix + ' and ' + move + ' ' + tail)) {
       const v = verifyText(text, ctx), ok = square || move === 'a3';
       assert.equal(v.ok, ok, text);

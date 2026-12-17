@@ -155,16 +155,22 @@ function citation(game, move) {
 // A comparative can modify a noun ("has better support"), a state
 // ("best left open") or the proposed move itself ("best played now").
 // Compare heads within the complement, before any reason or time clause.
-function describesSquare(verb, phrase, following) {
+function describesSquare(verb, phrase, following, comparison, move) {
   if (/\b(?:has|had|holds|contains)\s+$/i.test(verb)) return true;
   // Permission adjectives can modify either noun ("available square"
   // or "available move"). Only the action or noun fixes the subject.
   const play = /\b(?:play(?:ed|ing)?|made|moves?|push(?:ed)?|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea|try)\b/i.exec(phrase);
-  const state = /\b(?:under|left|kept|held|remains?|stays?)\b/i.exec(phrase);
+  const state = /\b(?:left|kept|held|remains?|stays?)\b/i.exec(phrase);
   const location = /\b(?:square|place|spot|target|outpost|weakness|empty|vacant|open|(?:un)?occupied|occupancy)\b/i.exec(phrase);
-  const coverage = /\b(?:defen[cs]e|protection|coverage|(?:un)?(?:defended|protected|guarded|covered|controlled|supported|secured|reinforced)|control|guard|support)\b/i.exec(phrase);
+  const coverage = /\b(?:protection|coverage|(?:un)?(?:defended|protected|guarded|covered|controlled|supported|secured|reinforced)|control|guard|support)\b/i.exec(phrase);
   if ([state, location, coverage].some(head => head && (!play || head.index < play.index))) return true;
-  if (play) return false;
+  // "Under" may introduce a circumstance around a proposed move.
+  // It describes the square only when the comparison modifies the
+  // condition itself, as in "under better defense".
+  if (play || move) return false;
+  const before = phrase.slice(0, comparison.index);
+  if (/\bunder\b/i.test(before) && !/\b(?:a|an|the)\s+$/i.test(before) &&
+      /\b(?:defen[cs]e|pressure|attack|surveillance)\b/i.test(phrase.slice(comparison.index))) return true;
 
   // The first preposition can supply the agent of a passive or name
   // the piece that belongs on the square. Don't scan its explanation.
@@ -195,7 +201,7 @@ export function squarePredicate(tail) {
   const move = /\b(?:legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
   const claim = move || comparison;
   if (!claim) return { description: true };
-  if (comparison && describesSquare(verb[0], phrase, complement.slice(phrase.length))) {
+  if (comparison && describesSquare(verb[0], phrase, complement.slice(phrase.length), comparison, move)) {
     return { description: true, comparative: true };
   }
   const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
