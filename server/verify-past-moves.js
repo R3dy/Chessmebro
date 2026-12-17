@@ -283,12 +283,21 @@ function predicateClause(tail) {
   // and explicit pawn wording in the same receipt as the move.
   const availability = /\b(?:un)?available\b/i.test(phrase);
   const player = availability && /\b(?:to|for)\s+(?:(White|Black|you|me)\b(?!['’]s)|the player to move\b)/i.exec(qualified);
-  const asMove = availability && /\bas\s+(?:(?:a|the)\s+)?(?:pawn\s+)?(?:move|push|advance)\b/i.exec(qualified);
-  if (availability && /\bas\s+(?:(?:a|an|the)\s+)?(?:target|square|outpost|weakness)\b/i.test(qualified)) return { description: true };
-  const pieceDestination = destination || (!player && /\b(?:un)?available to\b/i.test(qualified));
+  // Read the head of the "as" complement before interpreting a bare
+  // square as pawn SAN. A landing square can have a named route, but
+  // availability alone says nothing about which piece gets there.
+  const role = availability && /\bas\s+((?:(?!(?:for|by|with|from|at|on|in|via|to|after|before)\b)[\w-]+\s+)*?(target|outpost|weakness|point|square|destination|spot|move|push|advance)\b)/i.exec(qualified);
+  if (role && /^(?:target|outpost|weakness|point)$/i.test(role[2])) return { description: true };
+  const squareRole = role && /^(?:square|destination|spot)$/i.test(role[2]);
+  const asMove = !squareRole && role;
+  const pieceDestination = destination || squareRole || (!player && /\b(?:un)?available to\b/i.test(qualified));
   const pieceMove = pieceDestination || availability || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
-  const asPiece = availability && /\bas (?:a |the )?(bishop|knight|rook|queen|king) move\b/i.exec(qualified);
-  const destinationPiece = pieceMove ? (mover?.[2] || asPiece?.[1])?.toLowerCase() : undefined;
+  const asPiece = asMove && /\b(bishop|knight|rook|queen|king|pawn)\s+(?:move|push|advance)\s*$/i.exec(role[1]);
+  // Unsourced pawn pushes still require pawn SAN. An explicit source
+  // must also match the piece on the very same board.
+  const piece = (mover?.[2] || asPiece?.[1])?.toLowerCase();
+  const pawnRoute = !!asPiece && piece === 'pawn' && !mover;
+  const destinationPiece = pieceMove && (!pawnRoute || /\b(?:from\b|(?:on|at)\s+(?!move\b|this\b))/i.test(qualified)) ? piece : undefined;
   if (pieceDestination && !destinationPiece) return { description: true };
   const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
@@ -332,7 +341,7 @@ function predicateClause(tail) {
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
   const length = scope.slice(0, Math.max(verb[0].length + phrase.length,
-    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, asPiece, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
+    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
   const actors = qualifiers.map(m => m[1]);
   if (player?.[1] && /^to\b/i.test(player[0])) actors.push(player[1]);
@@ -341,7 +350,7 @@ function predicateClause(tail) {
   const object = mover ?? player;
   const preposition = object && /^(?:for|to)\s+/i.exec(object[0]);
   const relation = preposition ? qualified.slice(0, object.index + preposition[0].length) : undefined;
-  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, availability, relation, negativeAdjective, origins, unresolved,
+  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, pawnRoute, availability, relation, negativeAdjective, origins, unresolved,
     turns: turns.map(m => Number(m[1])), dated };
 }
 

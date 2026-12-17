@@ -208,10 +208,11 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             });
             if (!conflict && resolved && !actors.includes(undefined)) {
               if (destinationPiece) {
-                // The token names a destination, not pawn SAN. Keep the
-                // actual routes without inventing a unique continuation.
+                // A named route must reach the destination. Explicit
+                // pawn pushes must also match SAN, excluding captures.
                 routes = board.moves({ verbose: true })
-                  .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece] && (!origins.length || origins.includes(m.from)))
+                  .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece] &&
+                    (!predicate.pawnRoute || norm(m.san) === t.token) && (!origins.length || origins.includes(m.from)))
                   .map(({ san, from }) => ({ san, from }));
                 legal = routes.length > 0;
               } else {

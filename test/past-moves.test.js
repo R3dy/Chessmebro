@@ -1382,3 +1382,55 @@ test('availability to a player and to a piece use the same sibling board', () =>
     }
   }
 });
+
+test('pawn actions bind the stated source while square descriptions do not imply pushes', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const player = white === 'I' ? 'me' : 'you';
+    const prefix = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3'
+      : white + ' can play Qd2';
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const turn = board.chess.moveNumber(), bishop = reply ? 'f1' : 'c4';
+    const cases = [];
+    for (const source of ['a2', 'b2', 'a6']) for (const denial of [false, true]) {
+      const verb = denial ? 'is unavailable to ' : 'is available to ';
+      const proof = source === 'a6' ? [] : [[source, (source === 'a2') !== denial]];
+      cases.push(
+        ['a3', verb + 'White as a pawn push from ' + source, proof],
+        ['a3', verb + player + ' on move ' + turn + ' as a pawn advance from ' + source, proof],
+        ['a3', verb + 'White as a pawn move from ' + source + ' on move ' + turn, proof],
+        ['a3', verb + 'White as a pawn move from ' + source + ' on move 20', denial ? [] : [[source, false]]],
+      );
+    }
+    for (const [square, phrase, expected] of [
+      ...cases,
+      ['d3', 'is available to White as a landing square', []],
+      ['d3', 'is available to ' + player + ' as a useful central square here', []],
+      ['a3', 'is not available to White as an escape square', []],
+      ['d3', 'is available to White as a landing square for the bishop on ' + bishop, [[bishop, true]]],
+      ['a3', 'is available to Black as a pawn push from a2', [['a2', false]]],
+      ['a3', 'is not available to White as a pawn push from b2', [['b2', true]]],
+      ...['to', 'is available to'].map(join => ['a3', 'is available to White as a pawn move from a2 and ' +
+        join + ' ' + player + ' as a pawn push from b2', [['a2', true], ['b2', false]]]),
+    ]) for (const text of orders(past, [prefix, 'and', square, phrase].join(' '))) {
+      const v = verifyText(text, ctx), routes = v.checked.filter(x => x.token === square);
+      assert.equal(v.checked.length, (reply ? 3 : 2) + expected.length, text);
+      assert.deepEqual(routes.map(x => [x.source, x.ok]), expected, text);
+      assert.deepEqual(v.bad, expected.filter(([, ok]) => !ok).map(() => square), text);
+      assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
+      assert.equal(v.checked.find(x => x.token === (reply ? 'gxf3' : 'Qd2')).origin, board.fen);
+      for (const [i, x] of routes.entries()) {
+        assert.equal(x.checkedFrom, board.fen);
+        assert.equal(x.after, reply ? '7...exf3' : undefined);
+        assert.equal(text.slice(...x.span), square);
+        assert.equal(text.slice(...x.annotation.span), phrase.split(' and ')[i]);
+        if (!x.why) assert.deepEqual(x.routes, x.source === 'b2' ? [] :
+          [{ san: square === 'd3' ? 'Bd3' : 'a3', from: x.source }]);
+      }
+    }
+  }
+});
