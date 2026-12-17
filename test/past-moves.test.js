@@ -880,3 +880,58 @@ test('positive comparisons check only the proposed move on its own turn', () => 
     }
   }
 });
+
+test('square protection and personal rankings do not substitute for move legality', () => {
+  for (const [score, past, first, pawn, sibling, reply] of [
+    [b, 'Last game you played Ba6', 'Qd2', 'a3', 'Bd7', 'e6'],
+    [c, 'Two games ago I played exf3', 'exf3', 'a6', 'gxf3', 'a3'],
+  ]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (score === c) prior.push(game(b, 5, 'b').rec);
+    const g = game(score, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const after = game(score + ' ' + first, g.rec.num, seat);
+    if (score === b) {
+      assert.deepEqual(g.chess.attackers('e3', 'w').sort(), ['f2', 'g5']);
+      assert.deepEqual(after.chess.attackers('e3', 'w').sort(), ['d2', 'f2', 'g5']);
+    }
+    const [actor, responder] = g.chess.turn() === seat ? ['you', 'I'] : ['I', 'you'];
+    const options = actor + ' can play ' + first;
+    const replies = 'if ' + actor + ' play ' + first + ' now, ' + responder + ' can reply with ' + sibling;
+    for (const [prefix, who, board, legal, count] of [
+      [options, actor, g, pawn, 2], [replies, responder, after, reply, 3],
+    ]) {
+      const [owner, object, wrong] = who === 'I' ? ['my', 'me', 'your'] : ['your', 'you', 'my'];
+      for (const [move, tail, ok] of [
+        ['e3', 'is better defended after that move'],
+        [legal, 'is better defended after that move'],
+        ['e3', 'is much better protected now'],
+        ['e3', 'is not better controlled by my queen'],
+        ['e3', 'is clearly better defended next move'],
+        [legal, 'is the best available square for my bishop'],
+        ['e3', 'is ' + owner + ' preferred move'],
+        [legal, 'is not ' + owner + ' best legal move'],
+        ['e3', 'is even better right now', false],
+        ['e3', 'is ' + owner + ' best legal move here', false],
+        [legal, 'is ' + owner + ' best legal move here', true],
+        [legal, 'is ' + wrong + ' best legal move here', false],
+        ['e3', 'is the best legal move for ' + object + ' here', false],
+        [legal, 'is the best legal move for ' + object + ' here', true],
+      ]) for (const text of orders(past, prefix + ' and ' + move + ' ' + tail)) {
+        const v = verifyText(text, ctx);
+        assert.equal(v.ok, ok !== false, text);
+        assert.equal(v.checked.length, count + Number(ok != null), text);
+        assert.equal(v.checked.find(x => x.record)?.record.ply, score === b ? 19 : 12);
+        const live = v.checked.filter(x => !x.record);
+        assert.equal(live[0].origin, g.fen);
+        if (board === after) assert.equal(live[1].origin, after.fen);
+        if (ok == null) continue;
+        const check = live.at(-1), start = text.indexOf(move + ' ' + tail);
+        assert.deepEqual(check.span, [start, start + 2], text);
+        assert.equal(check.origin, ok ? board.fen : undefined);
+        assert.equal(check.annotation, undefined);
+        assert.deepEqual(v.bad, ok ? [] : [move]);
+        assert.deepEqual(v.unchecked.map(x => x.text), [tail.replace(/ (?:here|right now)$/, '')]);
+      }
+    }
+  }
+});

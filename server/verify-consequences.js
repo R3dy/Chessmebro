@@ -1,6 +1,7 @@
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
 import { actorColor, historyChecks, boardClaims } from './verify-history.js';
+import { squarePredicate } from './verify-past-moves.js';
 import { movementChecks } from './verify-motion.js';
 import { identityChecks } from './verify-identities.js';
 import { pathChecks } from './verify-paths.js';
@@ -397,7 +398,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       add(text.slice(worry.index, end), h, { ...result(ok, ok ? 'legal recorded worry' : 'no such legal recorded worry'),
         prediction: t.raw, span: [worry.index, end] });
     }
-    if (/^ (?:is|was|would have been) (?:much|far|clearly|significantly) (?:better|stronger)\b/i.test(tail)) {
+    if (/^ (?:is|was|would have been) (?:much|far|clearly|significantly) (?:better|stronger)\b/i.test(tail) &&
+        !(t.bareSquare && !t.numbered && squarePredicate(tail)?.comparative)) {
       const number = /^(\d+)\.(\.\.)?/.exec(t.raw);
       const turn = number ? history.find(s => s.num === +number[1] && s.color === (number[2] ? 'b' : 'w')) : h;
       const pick = engine?.positions?.find(p => p.fen === turn?.fenBefore)?.top?.[0];
