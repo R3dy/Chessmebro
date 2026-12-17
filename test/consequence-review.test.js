@@ -1289,3 +1289,58 @@ test('an ordinal loss checks the entire cited predicate before applying action o
     }
   }
 });
+
+test('interrupted capture annotations and coordinated loss cutoffs stay attached to each victim', async t => {
+  const cases = [], prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  for (const white of [true, false]) {
+    const flip = s => white ? s : s.replace(/[1-8]/g, d => 9 - d);
+    const game = record(flip('Qxe8+ Kg7 Qxa8 Kh7 Qa3 Kg7'), white ? 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1'
+      : '6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', white ? 'w' : 'b', 2);
+    const ctx = lineContext(game, { kind: 'review', ply: 6 });
+    const [first, king, second, later] = game.moves;
+    const a = flip('your first rook on e8 was gone'), victim = flip('your second rook on a8'), b = victim + ' was gone';
+    function check(phrase, receipts, spans, mapped = false) {
+      const sentence = phrase + '.';
+      for (const written of [true, false]) {
+        const checks = consequenceChecks(sentence, { ...ctx, written });
+        assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, phrase);
+        assert.deepEqual(checks.map(c => sentence.slice(...locate(sentence, c))), spans, phrase);
+      }
+      if (!mapped) return;
+      const text = 'Nice game. ' + sentence + ' Good luck.', keep = receipts.every(([, ok]) => ok);
+      cases.push({ game, prior, link: 3, text, receipts, spans, reloadCompact: true,
+        expected: keep ? text : 'Nice game. Good luck.', indices: receipts.map(() => keep ? [1, undefined] : [undefined, 0]) });
+    }
+    for (const at of [king, second, later]) {
+      for (const before of [true, false]) {
+        const intro = (before ? 'Before ' : 'After ') + at.label + ', ';
+        const ok = before ? at.ply > 3 : at.ply >= 3;
+        const loss = [ok ? 3 : at.ply, ok], time = [at.ply, true];
+        check(intro + b, [time, loss], [at.label, b]);
+        check(intro + a + ' and ' + b, [time, [1, true], loss], [at.label, a, b], true);
+        check(intro + b + ' and ' + a, [time, loss, [1, true]], [at.label, b, a]);
+        const lost = 'you had already lost ' + victim;
+        check(intro + a + ' and ' + lost, [time, [1, true], loss], [at.label, a, lost]);
+        check(intro + a + ' and after ' + second.label + ', ' + b,
+          [time, [1, true], [3, true], [3, true]], [at.label, a, second.label, b]);
+        check(intro + a + ' and ' + b + ' before ' + second.label,
+          [time, [1, true], [3, true], [3, false]], [at.label, a, second.label, b]);
+      }
+    }
+    const when = king.label + ' at ply 2';
+    for (const [claim, prep] of [['I took ' + victim, 'with'], [victim + ' was captured', 'by'], [victim + ' fell', 'to']]) {
+      for (const move of [first, king, second, later]) {
+        const suffix = prep + ' ' + move.label + ' at ply ' + move.ply;
+        const time = [2, move.ply > 2], take = [move.ply, move === second];
+        check(claim + ' after ' + when + ', ' + suffix, [time, take, take], [when, claim, suffix], true);
+        check(claim + ' ' + suffix + ' after ' + when, [time, take], [when, claim + ' ' + suffix]);
+      }
+      for (const bad of [claim.replace('second', 'first'), claim.replace('your', 'my'), claim.replace(flip('a8'), flip('e8')), claim]) {
+        const suffix = prep + ' ' + second.label + (bad === claim ? ' at ply 2' : '');
+        check(bad + ' after ' + when + ' ' + suffix, [[2, true], [3, false], [3, false]], [when, bad, suffix]);
+      }
+    }
+  }
+  await reviewCases(t, cases);
+});

@@ -28,6 +28,7 @@ function lossPredicate(text, nounEnd, refs, leading) {
   const result = /^(?:'s worth of [\w -]+)? (?:is |was |has |had |already |just |now |been )*(?:gone|lost|taken|captured|fell|fallen|falls|down)\b/i.exec(text.slice(nounEnd));
   let end = nounEnd + (result?.[0].length ?? 0);
   const trailing = [];
+  let time, headEnd;
   while (end < text.length) {
     const tail = text.slice(end);
     const date = /^,?\s+(?:at|on) (?:ply|move) \d+\b/i.exec(tail);
@@ -38,20 +39,29 @@ function lossPredicate(text, nounEnd, refs, leading) {
     const cause = leading && !trailing.length && /\bgone$/i.test(result?.[0]);
     const prep = /^,?\s+(?:to|with|by)\s+/i.exec(tail) || (cause && /^\s+after\s+/i.exec(tail));
     const ref = prep && refs.find(r => r.cited && r.start === end + prep[0].length);
-    if (!ref) break;
-    trailing.push(ref);
-    end = ref.end;
+    if (ref) {
+      trailing.push(ref);
+      end = ref.end;
+      continue;
+    }
+    // The time clause can interrupt the predicate ("took A after X
+    // with Y"). Resume at its end so Y still names the capture.
+    if (time) break;
+    time = lossTime(text, end, text.length, refs);
+    if (!time) break;
+    headEnd = end;
+    end = time.stop;
   }
   const completed = result && /\b(?:gone|down|already|had|has)\b/i.test(result[0]);
-  const time = lossTime(text, end, text.length, refs);
-  return { result, completed, end, trailing, time };
+  return { result, completed, end, headEnd: headEnd ?? end, trailing, time };
 }
 
 // Resolve citations within one event. Dates qualify that event even
 // when its SAN is already unambiguous.
-function citedEvent(text, start, end, citations, history) {
+function citedEvent(text, start, end, citations, history, time) {
   const local = citations.filter(r => r.start >= start && r.end <= end);
-  const dates = [...text.slice(start, end).matchAll(/\b(ply|move) (\d+)\b/gi)];
+  const dates = [...text.slice(start, end).matchAll(/\b(ply|move) (\d+)\b/gi)]
+    .filter(d => !time || start + d.index < time.begin || start + d.index >= time.stop);
   const dated = x => dates.every(d => (/^ply$/i.test(d[1]) ? x.ply : x.num) === +d[2]);
   const matches = !local.length ? history : history.filter(x => local.every(({ t, move }) =>
     (t.numbered ? move === x : norm(t.token) === x.san) &&
@@ -137,11 +147,15 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
       !/^ (?:is|was|has|can|still)\b/i.test(text.slice(m.index + m[0].length));
     if (!verb && !predicate.result && !(continued && (!lead.trim() || /^\s*(?:after|at|on|with) /i.test(lead)))) continue;
 
-    end = predicate.time?.stop ?? predicate.end;
-    const capture = citedEvent(text, start, predicate.end, citations, history);
+    end = predicate.end;
+    const capture = citedEvent(text, start, end, citations, history, predicate.time);
     for (const ref of predicate.trailing) checked.add(ref);
-    const sharedTime = !times.length && previous?.state && /^\s*,?\s*and\s*$/i.test(gap);
-    const state = (times.length > 0 || sharedTime) && completed;
+    // Share the intersection of completed-state bounds, including
+    // strict "before". An explicit time starts a new scope.
+    const coordinated = /^and$/i.test(join?.[0]) && /^\s*,?\s*$/.test(gap.slice(0, join.index));
+    const share = coordinated && !times.length && (completed || (continued && !verb && !predicate.result));
+    const bounds = share && previous ? previous.bounds : [];
+    const state = bounds.length > 0 || (completed && times.length > 0);
     const explicit = capture.local.length > 0 || capture.dates.some(d => /^ply$/i.test(d[1]));
     // An explicit citation is binding, even when the ordinal alone
     // would identify a real capture. Never substitute that capture for
@@ -151,8 +165,6 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
       const onSquare = square && history.filter(x => to(x) === square && x.captured === piece && capture.dated(x));
       event = onSquare?.length === 1 ? onSquare[0] : h ?? taken.at(-1);
     }
-    let bound = sharedTime ? previous.bound : undefined;
-    let inTime = !sharedTime || !state || (event && bound && event.ply <= bound.ply);
     for (const time of times) {
       const prior = timeEvent(text, time, history, voss, state ? null : event);
       const move = prior.event;
@@ -163,25 +175,29 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
       const valid = move && prior.dated(move) && (state || sameLoss || ordered);
       add(text.slice(prior.begin, time.stop), move, { ...evidence(valid, valid ? 'recorded ' + move.label
         : 'the specified move or date does not match the sequence'), span: [prior.begin, time.stop] });
-      if (state) {
-        bound = move;
-        inTime &&= event && move && (time.before ? event.ply < move.ply : event.ply <= move.ply);
-      }
+      if (state) bounds.push({ move, through: valid ? move.ply - Number(time.before) : 0 });
     }
+    const missed = bounds.find(b => !event || event.ply > b.through);
 
     // In "you lost X and Y" the inherited subject is still the victim.
     // A new verb or named actor can change that role.
     const loss = verb ? /^los/i.test(verb[2]) : continued && previous.loss;
     const inherit = continued && (!verb || !capture.local.some(r => r.end <= m.index));
     const actor = verb?.[1] ? actorColor(verb[1], voss) : inherit ? previous.actor : null;
-    previous = { actor, loss, state, bound, direct };
-    const ok = event && event === expected && inTime &&
+    previous = { actor, loss, bounds, direct };
+    const ok = event && event === expected && !missed &&
       (!square || to(event) === square) &&
       (!actor || actor === (loss ? victim : event.color)) &&
       capture.dated(event);
     const begin = Math.min(capture.begin, verb ? start + verb.index : m.index);
-    add(m[0], !explicit && !inTime ? bound : event, { ...evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
-      : 'capture order, date, square or players do not match the recorded move'), span: [begin, predicate.end] });
+    const verdict = evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
+      : 'capture order, date, square or players do not match the recorded move');
+    const target = !explicit && missed ? missed.move : event;
+    add(m[0], target, { ...verdict, span: [begin, predicate.headEnd] });
+    // A receipt has one contiguous span. Keep the intervening time
+    // reference out of the capture annotation's highlight.
+    const suffix = predicate.time?.start;
+    if (suffix < end) add(text.slice(suffix, end), target, { ...verdict, span: [suffix, end] });
   }
   return checked;
 }
