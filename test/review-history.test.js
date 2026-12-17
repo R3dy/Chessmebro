@@ -728,6 +728,7 @@ for (const format of ['full', 'compact']) {
 
   test(format + ' rephrases only verified long streaks on live speech, in reviews and after reload', async t => {
     const rec = game(6, 'w', 'f3 e5 g4 Qh4#');
+    rec.termination = 'checkmate';
     const others = records(...[1, 2, 3, 4, 5].map(n => game(n, 'w', 'e4 e5')));
     const ctx = at(rec, others, 4, 'move');
     const intro = at(rec, others, 0, 'intro');
@@ -756,5 +757,142 @@ for (const format of ['full', 'compact']) {
     assert.ok(e.verification.checks.some(c => c.ok && c.shownIndex === 0 && c.kind === 'count'));
     delete rec.verifiedWith;
     assert.equal(reverifyRecord(rec, { others }), 0);
+  });
+}
+
+// Exercise both original model output and an unstamped save from a build
+// that accepted it. Browser checks must belong to the actual displayed or
+// withheld sentence even when a number was replaced.
+const { splitSentences } = await import('../public/js/receipt-checks.js');
+async function surfaces(t, rec, others, kind, cases) {
+  const ply = kind === 'intro' ? 0 : rec.moves.length;
+  const ctx = lineContext(rec, { kind, ply }, { others });
+  let text;
+  const stream = t.mock.method(deps, 'llmStream', async (_, opts, { onText }) => {
+    onText(text);
+    return { text, meta: {} };
+  });
+  try {
+    for (const [input, expected] of cases) {
+      text = input;
+      const parts = [];
+      const result = await runWithContext({ games: new Map(), saved: new Set() }, () =>
+        new Game(structuredClone(rec)).speak({ kind, ply, verifyCtx: ctx, emit(e) {
+          if (e.type === 'speech_part') parts.push(e.text);
+        } }));
+      assert.equal(parts.join(' '), expected, input);
+      const review = { headline: input, summary: input, strengths: [{ text: input }], keyMoments: [{ comment: input }],
+        improvements: [{ why: input, focus: input, habit: input }] };
+      const saved = { ...structuredClone(rec), review: structuredClone(review),
+        transcript: [{ kind, ply, speaker: 'ai', text: input, verification: {} }] };
+      checkReview(review, ctx);
+      for (const field of [review.headline, review.summary, review.strengths[0].text, review.keyMoments[0].comment,
+        ...Object.values(review.improvements[0])]) assert.equal(field, expected, input);
+      reverifyRecord(saved, { others });
+      assert.equal(saved.transcript[0].text, expected, input);
+      assert.deepEqual(saved.review, review);
+      for (const verification of [result.entry.verification, saved.transcript[0].verification]) {
+        const sentences = splitSentences(expected);
+        const { shown, withheld } = assignChecks(sentences, verification);
+        const failed = verification.removed.length > 0;
+        const checks = failed ? withheld.flat() : shown.flat();
+        assert.ok(checks.some(c => c.ok !== failed && c.span && locate(failed
+          ? verification.removed[c.removedIndex].sentence : sentences[c.shownIndex], c)), input);
+      }
+      delete saved.verifiedWith;
+      assert.equal(reverifyRecord(saved, { others }), 0, input);
+    }
+  } finally { stream.mock.restore(); }
+}
+
+for (const format of ['full', 'compact']) {
+  const records = gs => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const prior = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+  const current = game(2, 'w', 'd4 h6 Bg5');
+  const castle = n => game(n, 'w', 'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O d6 d3 Nf6');
+  const intro = game(7, 'w', 'e4 e5');
+  const wins = Array.from({ length: 6 }, (_, i) => ({
+    ...game(i + 1, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate',
+  }));
+  const ctx = (rec, gs, kind = 'review') => lineContext(rec, { kind, ply: kind === 'intro' ? 0 : rec.moves.length }, { others: records(gs) });
+
+  test(format + ' checks stated origins even when the two pawns match', async t => {
+    const exact = 'My h6-pawn started on h7, and last game that exact bishop on g5 was taken by that exact pawn.';
+    const plain = 'Last game my pawn took your bishop on g5 after starting on h7.';
+    await surfaces(t, current, records([prior]), 'reaction',
+      [[exact, exact], [exact.replace('h7', 'g7'), ''], [plain, plain], [plain.replace('h7', 'g7'), '']]);
+    const reversed = exact.replace('My', 'Your');
+    paired(ctx(game(2, 'b', 'd4 h6 Bg5'), [game(1, 'b', 'd4 h6 Bg5 hxg5')]), [reversed], [reversed.replace('h7', 'g7')]);
+  });
+
+  test(format + ' scopes deadlines and their receipt to each actor and rejects missing games', async t => {
+    const rec = game(2, 'w', 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 d6 Nc3 Nf6');
+    const s = 'Last game you castled by move four, and your queen was not attacked.';
+    const c = ctx(rec, [castle(1)]);
+    const receipt = verifyText(s, c).checked.find(x => x.kind === 'earlier position');
+    assert.equal(s.slice(...locate(s, receipt)), 'you castled by move four');
+    await surfaces(t, rec, records([castle(1)]), 'review', [[s, s], [s.replace('four', 'three'), '']]);
+    const both = 'Last game you castled by move four but I had not castled by move five.';
+    paired(c, [both, 'Last game you castled by move four without losing a pawn.'],
+      [both.replace('had not', 'had'), both.replace('four', 'three'), 'Last game I castled by move four.']);
+    const count = 'You castled by move four in all three of our games.';
+    const ordinal = '2.Nf3, your third game opening with it.';
+    const gap = ctx(castle(3), [castle(1)]);
+    paired(gap, [], [count, count.replace('three', 'two'), ordinal, ordinal.replace('third', 'second')]);
+    paired(ctx(castle(3), [castle(1), castle(2)]), [count, ordinal], [count.replace('three', 'two'), ordinal.replace('third', 'second')]);
+    const partial = records([castle(1), castle(2)]);
+    partial[0].humanMoves.splice(1, 1);
+    const broken = lineContext(castle(3), { kind: 'review', ply: 10 }, { others: partial });
+    paired(broken, [], [count, ordinal]);
+  });
+
+  test(format + ' verifies a denial independently of the exposed landing square', async t => {
+    const rec = game(2, 'b', 'e4 e5');
+    const lead = 'A piece went to a square with no defender and I did not take it.';
+    const echo = " This has come up in earlier games as well, including last game's 2.Bg5.";
+    const positive = lead.replace('did not take', 'took');
+    await surfaces(t, rec, records([prior]), 'review', [[lead + echo, lead], [positive + echo, positive + echo]]);
+    const escaped = game(1, 'w', 'd4 h6 Bg5 a6 Bf4', 'Bg5');
+    const delayed = game(1, 'w', 'd4 h6 Bg5 a6 a4 hxg5', 'Bg5');
+    const first = lead.replace('it.', 'it immediately.');
+    await surfaces(t, rec, records([escaped]), 'review', [[lead + echo, lead + echo], [positive + echo, positive]]);
+    await surfaces(t, rec, records([delayed]), 'review', [[lead + echo, lead], [first + echo, first + echo]]);
+    const reverse = lead.replace('I did', 'you did');
+    await surfaces(t, rec, records([game(1, 'b', 'd4 h6 Bg5 hxg5')]), 'review', [[reverse + echo, reverse]]);
+  });
+
+  test(format + ' requires consistent winners before any streak replacement', async t => {
+    const exact = 'Six for six.', phrase = 'My winning streak continues.';
+    const bad = structuredClone(wins);
+    bad[5] = { ...game(6, 'w', 'e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#'), termination: 'checkmate' };
+    await surfaces(t, intro, records(bad), 'intro', [[exact, ''], [phrase, '']]);
+    for (const change of [g => { g.aiColor = 'w'; }, g => { g.result = '1-0'; }, g => { delete g.result; },
+      g => { g.termination = 'stalemate'; }, g => { g.humanMoves[1].san = 'a4'; }, g => { g.status = 'active'; }]) {
+      const gs = structuredClone(wins);
+      change(gs[4]);
+      const c = ctx(intro, gs, 'intro');
+      assert.equal(scrubText(exact, c).text, '');
+      assert.equal(scrubText(phrase, c).text, '');
+    }
+    const resigned = [...wins.slice(0, 5), game(6, 'w', 'e4 e5')];
+    assert.equal(scrubText(exact, ctx(intro, resigned, 'intro')).text, phrase);
+    resigned[5].termination = 'resignation (AI)';
+    assert.equal(scrubText(exact, ctx(intro, resigned, 'intro')).text, '');
+    const other = wins.map(g => ({ ...game(g.num, 'b', 'f3 e5 g4 Qh4#'), termination: 'checkmate' }));
+    await surfaces(t, intro, records(other), 'intro', [["You're six for six.", 'Your winning streak continues.'], [exact, '']]);
+  });
+
+  test(format + ' binds every win count and result clause before display', async t => {
+    const mixed = [{ ...game(1, 'b', 'f3 e5 g4 Qh4#'), termination: 'checkmate' }, ...wins.slice(1)];
+    const pair = 'Five wins for me and one win for you.';
+    const checks = verifyText(pair, ctx(intro, mixed, 'intro')).checked.filter(c => c.kind === 'count');
+    assert.deepEqual(checks.map(c => pair.slice(...locate(pair, c))), ['Five wins for me', 'one win for you']);
+    await surfaces(t, intro, records(mixed), 'intro', [[pair, pair], [pair.replace('one win', 'six wins'), ''], [pair.replace('one win', 'five wins'), '']]);
+    await surfaces(t, intro, records(wins), 'intro', [
+      ['Ready? Six for six. Your move.', 'Ready? My winning streak continues. Your move.'],
+      ['Six for six, and I lost last game.', ''], ['Six for six, and last game you won.', ''],
+      ['Six for six, and I won last game.', 'My winning streak continues, and I won last game.'],
+      ['Six for six, and six wins for me.', ''], ['Quiet start, round six.', ''],
+    ]);
   });
 }

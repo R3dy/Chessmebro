@@ -32,9 +32,10 @@ export function tripNumber(moves, ply) {
   return events.filter(e => e.from === events.at(-1).from).length;
 }
 
-function currentMoves(history) {
-  const board = new Chess(), moves = [];
+function currentMoves(history, startFen) {
+  const moves = [];
   try {
+    const board = new Chess(startFen);
     for (const h of history) {
       const m = board.move(h.san);
       if (h.ply !== moves.length + 1 || h.color !== m.color || (h.uci && h.uci !== m.lan)) return [];
@@ -49,27 +50,29 @@ function receipt(m, ok, kind = 'earlier position') {
     via: ok ? 'earlier game record' : null, ...(!ok && { why: 'the recorded games do not support this comparison' }) };
 }
 
-function pawnIdentity(text, games, history, humanColor) {
+function pawnIdentity(text, games, history, current) {
+  const humanColor = current?.humanColor;
   const pawn = /\b(my|your|the|that) (?:exact )?(?:([a-h][1-8])[- ])?pawn (?:that )?(?:took|ate|captured) (your|my|the) (knight|bishop|rook|queen|pawn) on ([a-h][1-8])/i.exec(text);
   const exact = /\bthat exact (knight|bishop|rook|queen|pawn) on ([a-h][1-8]).*?\b(?:taken|eaten|captured) by that exact pawn/i.exec(text);
   if ((!exact && !pawn) || !games.length) return [];
-  const origin = /\b(?:started|began|originated|came) (?:on|from|at) ([a-h][1-8])/i.exec(text)?.[1];
+  const origins = [...text.matchAll(/\b(?:start(?:ed|ing)|began|beginning|originated|came) (?:on|from|at) ([a-h][1-8])/gi)];
   const human = pawn ? /^your$/i.test(pawn[1]) || /^my$/i.test(pawn[3]) : /\byour [a-h][1-8][- ]pawn/i.test(text);
   const square = exact?.[2] || pawn[5], victim = (exact?.[1] || pawn[4]).toLowerCase();
   const livePawn = /\b(my|your) ([a-h][1-8])[- ]pawn/i.exec(text)?.[2];
-  const live = exact && track(currentMoves(history));
+  const live = exact && track(currentMoves(history, current?.startFen));
   const livePiece = sq => live.events.findLast(e => e.m.to === sq)?.m;
   const ok = games.length && games.every(g => {
     const moves = verifiedGame(g);
     if (!moves) return false;
     return track(moves).events.some(({ m, from, victim: id, sq }) => {
       if (m.piece !== 'p' || (m.color === g.humanColor) !== human || sq !== square || type(m.captured) !== victim) return false;
+      if (origins.some(origin => origin[1] !== from)) return false;
       if (exact) return live.at.get(square) === id && live.at.get(livePawn) === from
         && livePiece(livePawn)?.piece === 'p' && (livePiece(livePawn).color === humanColor) === human
         && type(livePiece(square)?.piece) === victim && (livePiece(square).color === humanColor) !== human;
       if (/^(my|your)$/i.test(pawn[1]) && /^your$/i.test(pawn[1]) !== human) return false;
       if (/^(my|your)$/i.test(pawn[3]) && /^your$/i.test(pawn[3]) === human) return false;
-      return (!origin || origin === from) && (!pawn[2] || pawn[2] === from || pawn[2] === m.from);
+      return !pawn[2] || pawn[2] === from || pawn[2] === m.from;
     });
   });
   return [receipt({ index: 0, 0: text }, ok)];
@@ -77,6 +80,7 @@ function pawnIdentity(text, games, history, humanColor) {
 
 const exposure = /\b(?:undefended|no defender|hung|hanging|en prise|exposed|unprotected)\b/i;
 const capture = /\b(?:took|won|captured|ate|taken|eaten|lost|fell|disappeared)\b/i;
+const denial = /\b(?:(?:did not|didn't|never) (?:take|capture|eat|get|win|took|captured|ate|got|won)|(?:was not|wasn't|never|not) (?:taken|captured|eaten|lost))\b/i;
 const immediate = /\b(?:immediately|straight away|right away|in reply|next move)\b/i;
 const escape = /\b(?:escaped|got away|survived)\b/i;
 
@@ -88,13 +92,20 @@ function comparison(text, previous, toks, games) {
   const exposureOnly = /^(?:this|that) (?:exposure|hang|offer)\b/i.test(text);
   const named = /\b(?:your|my|the|a) (queen|knight|bishop|rook|pawn) (?:went|landed|was|hung|fell|escaped)\b/i.exec(subject);
   const move = new RegExp('\\b(?:a |the )?(queen|rook|knight|bishop|pawn) move on move (' + NW + ')', 'i').exec(text);
-  const inherited = follow && toks.length && (exposureOnly || exposure.test(subject) || capture.test(subject) || escape.test(subject));
+  const denied = denial.test(subject.replace(/’/g, "'"));
+  const inherited = follow && toks.length && (denied || exposureOnly || exposure.test(subject) || capture.test(subject) || escape.test(subject));
+  if (follow && toks.length && !previous && /^(?:this|that|it) (?:has |had )?(?:come up|happened)\b/i.test(text)) {
+    return [receipt({ index: 0, 0: text }, false)];
+  }
   if (!games.length || !(move || inherited)) return [];
   const ok = games.length && games.every(g => {
     const moves = verifiedGame(g);
     if (!moves) return false;
     const { events } = track(moves);
-    const actor = !/\b(?:my (?:piece|knight|bishop|rook|queen)|you (?:took|captured|ate) it)\b/i.test(subject);
+    const owner = /\b(my|your) (?:piece|knight|bishop|rook|queen|pawn)\b/i.exec(subject)?.[1];
+    const taker = /\b(I|you) (?:(?:did not|didn['’]t|never|eventually|immediately|later) )*(?:take|capture|eat|get|win|took|captured|ate|got|won) it\b/i.exec(subject)?.[1];
+    const actor = owner ? /^your$/i.test(owner) : !/^you$/i.test(taker);
+    if (!exposureOnly && taker && /^you$/i.test(taker) === actor) return false;
     const side = actor ? g.humanColor : g.rec.aiColor;
     const anchors = move ? [2 * numOf(move[2]) - 1 - Number(side === 'w')]
       : toks.filter(t => !t.where || t.where.games.includes(g)).map(t => g.moves.get(t.key)?.ply - 1);
@@ -108,7 +119,11 @@ function comparison(text, previous, toks, games) {
       if (exposureOnly) return true;
       const rest = events.slice(i + 1);
       const next = rest.find(e => e.from === start.from || e.victim === start.from);
-      if (capture.test(subject)) {
+      if (denied) {
+        // An immediate denial needs an observed reply. An unqualified
+        // denial requires that very piece to have left the square safely.
+        if (immediate.test(subject) ? !rest.length || rest[0].victim === start.from : next?.from !== start.from) return false;
+      } else if (capture.test(subject)) {
         const delayed = /\b(?:later|eventually|finally)\b/i.test(subject);
         if (next?.victim !== start.from || (immediate.test(subject) && next !== rest[0]) || (delayed && next === rest[0])) return false;
       }
@@ -119,8 +134,16 @@ function comparison(text, previous, toks, games) {
   return [receipt({ index: 0, 0: text }, ok)];
 }
 
+// A browser can retain game numbers after older records have fallen out
+// of storage. Never turn the remaining subset into a lifetime total.
+export function completeHistory(facts) {
+  return facts?.current?.num === facts?.games?.length + 1 && facts.games.every((g, i) =>
+    g.num === facts.current.num - i - 1 && g.rec.status === 'over' && ['w', 'b'].includes(g.humanColor)
+    && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
+}
+
 export function comparisonChecks(text, previous, toks, games, facts, history) {
-  const out = [...pawnIdentity(text, games, history, facts.current?.humanColor), ...comparison(text, previous, toks, games)];
+  const out = [...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
@@ -128,10 +151,10 @@ export function comparisonChecks(text, previous, toks, games, facts, history) {
     const tk = toks[0], human = !ordinal || /^your$/i.test(ordinal[1]);
     const has = (moves, color) => moves?.some((m, i) => i + 1 === tk.num * 2 - (tk.color === 'w' ? 1 : 0)
       && (m.color === color) === human && norm(m.san) === tk.san);
-    const current = has(currentMoves(history), facts.current?.humanColor);
+    const current = has(currentMoves(history, facts.current?.startFen), facts.current?.humanColor);
     if (ordinal) {
       const n = numOf(ordinal[2]), prior = facts.games.map(g => has(verifiedGame(g), g.humanColor));
-      out.push(receipt(ordinal, current && prior.every(x => x != null) && n <= COUNT_CAP && n === 1 + prior.filter(Boolean).length
+      out.push(receipt(ordinal, completeHistory(facts) && current && prior.every(x => x != null) && n <= COUNT_CAP && n === 1 + prior.filter(Boolean).length
         && (!ordinal[3] || numOf(ordinal[3]) === tk.num), 'count'));
     } else out.push(receipt(copied, current && games.length && games.every(g => has(verifiedGame(g), g.humanColor))));
   }
@@ -141,38 +164,64 @@ export function comparisonChecks(text, previous, toks, games, facts, history) {
       return moves.some((m, i) => m.color === color && norm(m.san) === trip[1] && type(m.piece) === trip[2]
         && tripNumber(moves, i + 1) === numOf(trip[3]));
     };
-    out.push(receipt(trip, matches(currentMoves(history), facts.current?.humanColor) && games.every(g => matches(verifiedGame(g), g.humanColor))));
+    out.push(receipt(trip, matches(currentMoves(history, facts.current?.startFen), facts.current?.humanColor) && games.every(g => matches(verifiedGame(g), g.humanColor))));
   }
   return out;
 }
 
 const deadline = new RegExp('\\b(?:by |at |on |reached )move (' + NW + ')', 'i');
 const total = new RegExp('\\ball (?:of )?(?:our )?(' + NW + ') (?:of our )?(previous |earlier |prior )?games\\b', 'i');
-export function positionChecks(text, games, facts, history) {
+// Split coordinated claims at a new subject, keeping a leading date
+// ("By move ten, ...") and its predicate together. Resolve each local
+// game name before falling back to a shared one.
+export function positionChecks(text, games, facts, history, resolve) {
+  if (!deadline.test(text)) return [];
+  const boundary = /;\s*|(?:,\s*|\s+)(?:and|but|while|whereas)\s+(?=(?:I|you|last game|game \w+|(?:my|your) (?!king\b))\b)/gi;
+  const out = [];
+  let start = 0;
+  for (const cut of [...text.matchAll(boundary), { index: text.length, 0: '' }]) {
+    const body = text.slice(start, cut.index);
+    if (deadline.test(body)) {
+      const group = resolve(facts, body, text) || games;
+      for (const check of positionClause(body, group, facts, history)) {
+        out.push({ ...check, span: check.span.map(at => start + at) });
+      }
+    }
+    start = cut.index + cut[0].length;
+  }
+  return out;
+}
+
+function positionClause(text, games, facts, history) {
   const when = deadline.exec(text);
-  const home = [...text.matchAll(/\b([a-h][1-8]) (knight|bishop)\b/gi)];
-  const castling = /\b(?:uncastled|castled|castling)\b/i.test(text);
+  const predicate = /\b(?:uncastled|(?:(?:had |have |did )?not |hadn't |haven't |didn't |never |without (?:having )?)?castl(?:e|ed|ing))\b/i.exec(text);
+  const home = [...text.matchAll(/\b([a-h][1-8]) (knight|bishop)\b/gi)].filter(m => /\bhome\b/i.test(text.slice(m.index)));
   const all = total.exec(text);
-  if (!when || (!castling && !home.length) || (!games.length && !all && !/earlier games|every game/i.test(text))) return [];
+  const every = /\bevery game\b/i.test(text);
+  if ((!predicate && !home.length) || (!games.length && !all && !every && !/earlier games/i.test(text))) return [];
   const n = numOf(when[1]);
-  const body = all && all.index > when.index ? text.slice(0, all.index) : text;
-  const negative = /uncastled|without|hadn't|not |never/i.test(body);
-  const human = !/\b(?:I(?:'ve)? (?:castled|reached|hadn't)|my king)/i.test(body);
+  const negative = predicate && /uncastled|without|n't |not |never/i.test(predicate[0]);
+  const actor = /\b(I|you|my|your)(?:'ve|'d)?(?: (?:now|king's|king|had|have|still|already|finally))*\s*$/i
+    .exec(text.slice(0, predicate?.index ?? when.index))
+    || /\b(I|you)(?:'ve| had)?\s*$/i.exec(text.slice(0, when.index));
+  const human = !/^(I|my)$/i.test(actor?.[1]);
   function matches(moves, color) {
     const side = human ? color : color === 'w' ? 'b' : 'w';
     const ply = 2 * n - (side === 'w' ? 1 : 0);
     if (!moves?.length || !moves[ply - 1]) return false;
     const before = moves.slice(0, ply).filter(m => m.color === side);
     const castle = before.find(m => /^O-O/.test(m.san));
-    if (castling && (!!castle === negative || !negative && /^on /i.test(when[0]) && castle !== before.at(-1))) return false;
+    const onTurn = /^on /i.test(when[0]) && !/had|have|uncastled/i.test(predicate?.[0]);
+    if (predicate && (onTurn ? castle === before.at(-1) : !!castle) === negative) return false;
     const board = new Chess(before.at(-1).after);
     return home.every(([, sq, piece]) => board.get(sq)?.color === side && type(board.get(sq).type) === piece.toLowerCase());
   }
-  const group = all || !games.length ? facts.games : games;
+  const group = all || every || !games.length ? facts.games : games;
   const prior = group.map(g => {
     // Legacy compaction omitted unrelated replies. A personal castling
     // deadline needs all of that player's turns through the deadline.
     const side = human ? g.humanColor : g.rec.aiColor;
+    if (!human) return matches(verifiedGame(g), g.humanColor);
     const byPly = new Map([...g.moves.values()].map(m => [m.ply, m]));
     const turns = [];
     for (let i = 1; i <= n; i++) {
@@ -184,10 +233,16 @@ export function positionChecks(text, games, facts, history) {
     return matches(turns, g.humanColor);
   });
   const include = history.length > 0 && (all ? !all[2] : /every game|same story|picture we've seen/i.test(text));
-  const ok = group.length && (all || games.length || /every game/i.test(text) ? prior.every(Boolean) : prior.some(Boolean))
-    && (!include || matches(currentMoves(history), facts.current?.humanColor))
-    && (!all || numOf(all[1]) === group.length + Number(include));
-  return [receipt({ index: 0, 0: text.slice(0, all ? all.index + all[0].length : text.length) }, ok, all ? 'count' : 'earlier position')];
+  const ok = group.length && (!(all || every) || completeHistory(facts))
+    && (all || games.length || every ? prior.every(Boolean) : prior.some(Boolean))
+    && (!include || matches(currentMoves(history, facts.current?.startFen), facts.current?.humanColor))
+    && (!all || numOf(all[1]) <= COUNT_CAP && numOf(all[1]) === group.length + Number(include));
+  // Only mark the words that supplied the deadline and position. A
+  // separate assertion after it still needs independent evidence.
+  const parts = [when, predicate, actor, all, ...home].filter(Boolean);
+  const index = Math.min(...parts.map(m => m.index));
+  const end = Math.max(...parts.map(m => m.index + m[0].length));
+  return [receipt({ index, 0: text.slice(index, end) }, ok, all ? 'count' : 'earlier position')];
 }
 
 const offerCount = new RegExp('\\b(knight|bishop|rook|queen)s? on ([a-h][1-8]) (once|twice|thrice|' + NW + ' times)\\b', 'i');
@@ -210,7 +265,7 @@ export function exposureChecks(text, facts, games, history) {
   function offered(g, piece, square) {
     return instances.filter(x => x.gameId === g.id && x.squares.some((sq, i) => {
       if (square && sq !== square || piece !== 'piece' && x.pieces[i] !== piece) return false;
-      const move = g === facts.current ? (live ??= currentMoves(history))[x.ply - 1] : verifiedMove(g, x, true);
+      const move = g === facts.current ? (live ??= currentMoves(history, facts.current?.startFen))[x.ply - 1] : verifiedMove(g, x, true);
       if (!move || move.color !== g.humanColor || norm(move.san) !== norm(x.san)) return false;
       const board = new Chess(move.after);
       return board.get(sq)?.color === g.humanColor && type(board.get(sq).type) === x.pieces[i] && board.isAttacked(sq, board.turn());
@@ -232,72 +287,114 @@ export function exposureChecks(text, facts, games, history) {
   return out;
 }
 
-// A move line can arrive before the result is stored. Count that game only
-// when the played score itself ends in mate, never from a predicted line.
-const score = new RegExp('\\b(?:(' + NW + ') games?(?:,? and|,)? )?(' + NW + ') (?:(?:straight|consecutive) )?wins?(?: for (me|you))?\\b', 'i');
-const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')\\b', 'i');
+// Game totals and winning streaks are different claims. Resolve each
+// speaker locally, including in a second count after "and" or "but".
+const score = new RegExp('\\b(?:(' + NW + ') games?(?:,? and|,)? )?(' + NW + ') (?:(?:straight|consecutive) )?wins?(?: in a row)?(?: for (me|you))?\\b', 'i');
+const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\b', 'i');
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
+const lastResult = /\b(?:(I|you) (won|lost|drew) (?:the )?(?:last|previous) game|(?:last|previous) game,? (I|you) (won|lost|drew)(?=[,.!?;]|$| (?:and|but)\b))\b/i;
 export function mentionsResults(text) {
-  return score.test(text) || perfect.test(text) || mates.test(text) || streak.test(text);
+  return score.test(text) || perfect.test(text) || mates.test(text) || streak.test(text) || lastResult.test(text);
+}
+
+function recordedResult(g) {
+  const { result, termination, aiColor, humanColor } = g.rec;
+  const moves = verifiedGame(g);
+  if (!moves?.length || aiColor !== (humanColor === 'w' ? 'b' : 'w')) return null;
+  const last = moves.at(-1), board = new Chess(last.after);
+  const winner = result === '1-0' ? 'w' : result === '0-1' ? 'b' : null;
+  const mate = board.isCheckmate();
+  if (mate) {
+    // Some imports use the generic resignation label. A checkmating
+    // score and matching winner establish the result independently.
+    if (!['checkmate', 'resignation'].includes(termination) || winner !== last.color) return null;
+  } else if (winner) {
+    // On a resignation the board need not be terminal. The saved reason
+    // identifies the resigning player independently of the result string.
+    if (board.isDraw() || (winner === humanColor ? termination !== 'resignation (AI)' : termination !== 'resignation')) return null;
+  } else if (result !== '1/2-1/2' || !['stalemate', '50-move rule', 'threefold repetition', 'insufficient material'].includes(termination)) {
+    return null;
+  }
+  return { human: winner ? winner === humanColor : null, mate, ago: g.ago };
 }
 
 function results(facts, history) {
-  if (!facts?.current) return [];
+  if (!completeHistory(facts)) return [];
+  const { humanColor, aiColor, startFen } = facts.current;
+  const finished = facts.current.finished?.ply === history.length ? facts.current.finished : null;
+  if (!['w', 'b'].includes(humanColor) || aiColor && aiColor !== (humanColor === 'w' ? 'b' : 'w')) return [];
   const list = [];
-  const final = currentMoves(history).at(-1);
-  if (final && new Chess(final.after).isCheckmate()) list.push({ human: final.color === facts.current.humanColor, mate: true });
-  for (const [i, g] of facts.games.entries()) {
-    if (g.num !== facts.current.num - i - 1 || g.rec.status !== 'over' || !['w', 'b'].includes(g.humanColor)) return [];
-    const winner = g.rec.result === '1-0' ? 'w' : g.rec.result === '0-1' ? 'b' : null;
-    if (!winner && g.rec.result !== '1/2-1/2') return [];
-    list.push({ human: winner ? winner === g.humanColor : null, mate: g.rec.termination === 'checkmate', g });
+  // A move line can arrive before the result has been stored. Never use
+  // a later result to verify an earlier line when rebuilding a transcript.
+  const final = currentMoves(history, startFen).at(-1);
+  if (history.length && !final) return [];
+  if (final && new Chess(final.after).isCheckmate()) {
+    if (finished && (finished.result !== (final.color === 'w' ? '1-0' : '0-1') || !['checkmate', 'resignation'].includes(finished.termination))) return [];
+    list.push({ human: final.color === humanColor, mate: true, ago: 0 });
+  } else if (finished?.termination === 'checkmate') return [];
+  for (const g of facts.games) {
+    const result = recordedResult(g);
+    if (!result) return [];
+    list.push(result);
   }
-  return facts.current.num === facts.games.length + 1 ? list : [];
+  return list;
 }
 
-function resultClaim(text, list) {
-  const pair = perfect.exec(text), wins = score.exec(text);
-  if (!pair && !wins) return null;
-  const n = numOf(pair?.[1] || wins[2]), total = numOf(pair?.[2] || wins?.[1]);
-  const human = wins?.[3] ? /^you$/i.test(wins[3]) : /\b(?:you(?:'re| are)|your)\b/i.test(text.slice(0, (pair || wins).index));
-  const count = list.filter(x => x.human === human).length;
-  const straight = /straight|consecutive|in a row|streak/i.test(text);
-  const ok = n > 0 && (total == null || total === list.length) && (straight && total == null
-    ? list.findIndex(x => x.human !== human) === n || list.length === n && count === n
-    : count === n && (!straight || list.slice(0, n).every(x => x.human === human)));
-  return { match: pair || wins, n, total, human, ok };
+const occurrences = (text, re) => text.matchAll(new RegExp(re.source, 'gi'));
+function resultClaims(text, list) {
+  const claims = [];
+  for (const re of [score, perfect]) for (const m of occurrences(text, re)) {
+    const n = numOf(re === perfect ? m[1] : m[2]);
+    const total = numOf(re === perfect ? m[2] : m[1]);
+    const prefix = /\b(I|you|my|your)(?:['’]m|['’]re|['’]ve| am| are| have| had| got)? $/i.exec(text.slice(0, m.index));
+    const human = m[3] ? /^you$/i.test(m[3]) : /^you/i.test(prefix?.[1]);
+    const count = list.filter(x => x.human === human).length;
+    const straight = /straight|consecutive|in a row/i.test(m[0]);
+    const stop = list.findIndex(x => x.human !== human);
+    const run = stop === -1 ? list.length : stop;
+    const ok = n > 0 && (total == null || total === list.length) && (straight ? run : count) === n
+      && (!prefix || /^you/i.test(prefix[1]) === human);
+    claims.push({ match: m, n, total, human, straight, ok });
+  }
+  return claims.sort((a, b) => a.match.index - b.match.index);
 }
 
 export function resultChecks(text, facts, history) {
   if (!mentionsResults(text)) return [];
   const list = results(facts, history), out = [];
-  const claim = resultClaim(text, list);
-  if (claim) out.push(receipt(claim.match, claim.ok && claim.n <= COUNT_CAP && (claim.total == null || claim.total <= COUNT_CAP), 'count'));
-  const run = streak.exec(text);
-  if (run) out.push(receipt(run, list.length >= 2 && list.slice(0, 2).every(x => x.human === /^your/i.test(run[0])), 'count'));
-  const mate = mates.exec(text);
-  if (mate) {
-    const n = /^time$/i.test(mate[1]) ? 1 : numOf(mate[1]);
-    out.push(receipt(mate, n > 0 && n <= COUNT_CAP && list.length >= n && list.slice(0, n).every(x => {
-      if (!x.mate || x.human !== false) return false;
-      if (!x.g) return true;
-      const last = verifiedGame(x.g)?.at(-1);
-      return last && last.color !== x.g.humanColor && new Chess(last.after).isCheckmate();
-    }), 'count'));
+  for (const { match, ok, n, total } of resultClaims(text, list)) {
+    out.push(receipt(match, ok && n <= COUNT_CAP && (total == null || total <= COUNT_CAP), 'count'));
+  }
+  for (const m of occurrences(text, streak)) {
+    out.push(receipt(m, list.length >= 2 && list.slice(0, 2).every(x => x.human === /^your/i.test(m[0])), 'count'));
+  }
+  for (const m of occurrences(text, mates)) {
+    const n = /^time$/i.test(m[1]) ? 1 : numOf(m[1]);
+    out.push(receipt(m, n > 0 && n <= COUNT_CAP && list.length >= n
+      && list.slice(0, n).every(x => x.mate && x.human === false), 'count'));
+  }
+  // Board-only contexts have no historical referent. They cannot
+  // generate a replacement and still check the current clause separately.
+  if (!facts?.games) return out;
+  for (const m of occurrences(text, lastResult)) {
+    const human = /^you$/i.test(m[1] || m[3]);
+    const verb = (m[2] || m[4]).toLowerCase();
+    const winner = verb === 'drew' ? null : verb === 'won' ? human : !human;
+    out.push(receipt(m, list.find(x => x.ago === 1)?.human === winner, 'which game'));
   }
   return out;
 }
 
-// Only replace a verified perfect record. The original still fails the
-// numeric gate. The replacement and all remaining words go through it anew.
+// Only rephrase a supported lead. Every remaining claim, including any
+// second count, still passes through the ordinary verifier with fresh spans.
 export function phraseStreak(text, { past, history = [] }) {
-  if (!score.test(text) && !perfect.test(text)) return text;
-  const claim = resultClaim(text, results(past?.callbacks, history));
-  const consecutive = /\b(?:straight|consecutive) wins\b/i.test(claim.match[0]);
-  if (!claim.ok || claim.n <= COUNT_CAP || !(claim.total === claim.n || consecutive && claim.total == null)) return text;
+  const lead = perfect.exec(text) || score.exec(text);
+  if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;
+  const [claim] = resultClaims(text, results(past?.callbacks, history));
+  if (!claim.ok || claim.n <= COUNT_CAP || !(claim.total === claim.n || claim.straight && claim.total == null)) return text;
   const prefix = text.slice(0, claim.match.index);
-  if (!/^(?:that makes |that's |I'm |you're )?$/i.test(prefix)) return text;
+  if (!/^(?:that makes |that['’]s |I['’]m |you['’]re |I am |you are )?$/i.test(prefix)) return text;
   if (claim.human && /the streak is still mine/i.test(text)) return text;
   const suffix = text.slice(claim.match.index + claim.match[0].length).replace(/^,? and the streak is still mine\b/i, '');
   return (claim.human ? 'Your' : 'My') + ' winning streak continues' + suffix;

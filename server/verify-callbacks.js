@@ -6,7 +6,7 @@
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
-import { tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
+import { completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { hangingOutcome, positionAt } from './callback-history.js';
 import { Chess } from 'chess.js';
@@ -447,7 +447,7 @@ function allGamesMoves(text, facts, history) {
 function historicalMoves(text, facts) {
   const checks = [];
   const games = facts.games.filter((g) => g.rec.status === 'over');
-  const known = facts.games.every((g) => ['over', 'active'].includes(g.rec.status));
+  const known = completeHistory(facts);
   let from = 0;
   for (const count of text.matchAll(ALL_GAMES)) {
     const n = numOf(count[1]);
@@ -1357,12 +1357,28 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
   }
   const active = ACTIVE_LOSS.exec(text);
   const passive = PASSIVE_LOSS.exec(text);
+  // "I castled without losing a pawn" is a denial through that move.
+  // Check the separate material claim without changing castling polarity.
+  if (active && /^losing /i.test(active[0]) && /without $/i.test(text.slice(0, active.index))) {
+    const castle = /\b(I|you) (?:had |have )?castled\b/i.exec(text.slice(0, active.index));
+    if (castle) {
+      const human = /^you$/i.test(castle[1]);
+      const games = refs.flatMap(r => r.games);
+      const ok = games.length > 0 && owns(active[2], human) && games.every(g => {
+        const moves = verifiedGame(g);
+        const end = moves?.findIndex(m => (m.color === g.humanColor) === human && /^O-O/.test(m.san));
+        return end >= 0 && !moves.slice(0, end).some(m => (m.color === g.humanColor) !== human
+          && m.captured && pieceOf(m.captured.toUpperCase()) === active[3].toLowerCase());
+      });
+      return [check({ 0: 'without ' + active[0], index: active.index - 8 }, ok, 'a loss before castling cannot be excluded')];
+    }
+  }
   const inherited = shared?.inherited;
   const loss = inherited || active || passive || /\b(?:(?:lost|losing) (?:your |the |a |my )?pieces?|(?:was |were |got )(?:taken|captured|lost|eaten|picked off|snapped up)|(?:bishop|rook|knight|queen|pawn)(?: on [a-h][1-8])? (?:fell|died|went down))\b/i.exec(text);
   const exposed = /\b(?:hanging|hung|en prise|exposed)\b/i.exec(text);
   if ((!loss && !exposed) || (!current && !refs.length && !(loss && every))) return [];
   const anchors = toks.filter((t) => t.where && !t.where.current && t.game?.moves.get(t.key)?.human);
-  const location = new RegExp('\\b(my|your|the|a|that|' + NW + ') (knight|rook|bishop|queen|pawn)s? (?:(?:wandered|walked|moved|went|landed|jumped|hopped) )?(?:on|at|to|onto) ([a-h][1-8])\\b', 'i').exec(text);
+  const location = new RegExp('\\b(my|your|the|a|that|' + NW + ') (?:exact )?(knight|rook|bishop|queen|pawn)s? (?:(?:wandered|walked|moved|went|landed|jumped|hopped) )?(?:on|at|to|onto) ([a-h][1-8])\\b', 'i').exec(text);
   if (!anchors.length && !location && !loss) return [];
   const object = inherited && VICTIM.exec(text);
   const predicate = inherited ? location || object : loss || exposed;
@@ -1383,7 +1399,8 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
   const actor = subject ? /^you$/i.test(subject[1]) : shared?.captureVictim;
   const namedOwner = /^(my|your)$/i.test(owner) ? /^your$/i.test(owner) : null;
   const impliedOwner = /^(my|your)$/i.test(taker?.[1]) ? /^my$/i.test(taker[1]) : null;
-  const victimOwner = actor ?? namedOwner ?? shared?.humanLost ?? impliedOwner;
+  const pawn = /\bby that exact pawn\b/i.test(text) && /\b(my|your) [a-h][1-8][- ]pawn\b/i.exec(text);
+  const victimOwner = actor ?? namedOwner ?? shared?.humanLost ?? impliedOwner ?? (pawn ? /^my$/i.test(pawn[1]) : null);
   const humanLost = victimOwner ?? true;
   const negatedTaker = /\b(?:not|never) (?:by|to)\b/i.test(claim[0]);
   const negative = negatedTaker || /\b(?:never|not)\b|n['’]t\b/i.test(inherited || predicate[0]);
@@ -1588,7 +1605,7 @@ function claimChecks(text, facts, history, voss, fens = []) {
   const out = [];
   const toks = attribute(text, facts, history);
   const games = namedGames(facts, text, text) || [];
-  const positions = positionChecks(text, games, facts, history);
+  const positions = positionChecks(text, games, facts, history, namedGames);
   const offers = exposureChecks(text, facts, games, history);
   out.push(...positions, ...offers);
   const outcomes = scopedOutcomes(text, toks, facts, history);

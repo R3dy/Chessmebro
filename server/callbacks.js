@@ -133,7 +133,11 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
   }
   uncastled.total = uncastled.instances.length + (uncastled.live ? 1 : 0);
   uncastled.games = uncastled.total;
-  return { games, uncastled, repeats, captures, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor, date: String(current.createdAt || '').slice(0, 10) } : null,
+  return { games, uncastled, repeats, captures, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor,
+    aiColor: current.aiColor, startFen: current.startFen,
+    finished: current.status === 'over' && (ply == null || ply >= current.moves?.length - 1)
+      ? { ply: current.moves?.length, result: current.result, termination: current.termination } : null,
+    date: String(current.createdAt || '').slice(0, 10) } : null,
     habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
     liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
     tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
