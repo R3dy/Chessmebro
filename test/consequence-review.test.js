@@ -273,6 +273,99 @@ test('unique SAN and explicit links resolve without falling back to the final po
   assert.equal(r.review.spoken, text);
 });
 
+// Exercise the complete review boundary including raw fields, mapped
+// links, the review transcript and a second pass on the retained text.
+async function reviewCases(t, cases) {
+  let data;
+  t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
+  for (const { game, link, text, expected, receipts } of cases) {
+    const games = new Map();
+    await runWithContext({ games, saved: new Set() }, async () => {
+      const events = [];
+      data = { headline: text, summary: text, spoken: text, key_moments: [{ ply: link, comment: text }],
+        strengths: [{ plies: [link], text }], improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [link] }] };
+      await new Game(structuredClone(game)).review(e => events.push(structuredClone(e)));
+      const saved = games.get(game.id), emitted = events.find(e => e.type === 'review').review;
+      const entry = saved.transcript.at(-1);
+      assert.deepEqual(emitted, saved.review);
+      assert.equal(emitted.strengths[0].refs[0].ply, link);
+      for (const field of [emitted.summary, emitted.spoken, emitted.headline, emitted.keyMoments[0].comment,
+        emitted.strengths[0].text, emitted.improvements[0].why, entry.text]) assert.equal(field, expected, text);
+      const checks = entry.verification.checks.filter(c => c.kind === 'consequence');
+      assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
+      for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
+      const snapshot = structuredClone([saved.review, saved.transcript]);
+      saved.verifiedWith = 'stale';
+      reverifyRecord(saved);
+      assert.deepEqual([saved.review, saved.transcript], snapshot, text);
+    });
+  }
+}
+
+test('only retained actual citations advance the turn between review sentences', async t => {
+  const cases = [];
+  for (const [score, color, actual, mine, theirs] of [
+    ['d4 Nf6 c3', 'b', 'Nf6', 'Nc6', 'Nc3'],
+    ['e4 e5 Bc4 c6', 'w', 'Bc4', 'Nf3', 'Nc6'],
+  ]) {
+    const game = record(score, undefined, color);
+    const { label, ply } = game.moves.at(-1), link = ply - 1;
+    const opening = 'I answer with ' + actual;
+    const own = ' I can reply with ' + mine + '.', other = ' You can reply with ' + theirs + '.';
+    for (const ending of [' and you played ' + label, ', then at ply ' + ply + ' I can reply with ' + mine]) {
+      const first = opening + ending + '.';
+      const initial = [[link, true]];
+      if (ending.includes('ply')) initial.push([ply, true]);
+      for (const ok of [true, false]) {
+        cases.push({ game, link, text: first + (ok ? own : other), expected: first + (ok ? own : ''),
+          receipts: [...initial, [ply, ok]] });
+      }
+    }
+    for (const optional of [' and you could have played ' + label, ' and you can reply with ' + label]) {
+      const first = opening + optional + '.';
+      const initial = [[link, true]];
+      if (optional.includes('can reply')) initial.push([link, true]);
+      cases.push({ game, link, text: first + other + own, expected: first + other,
+        receipts: [...initial, [link, true], [link, false]] });
+    }
+    const transition = opening + '.' + other.slice(0, -1) + ', then you played ' + label + '.' + own;
+    cases.push({ game, link, text: transition, expected: transition, receipts: [[link, true], [link, true], [ply, true]] });
+    const rejected = ' At ply ' + ply + ' you can reply with ' + theirs + '.';
+    cases.push({ game, link, text: opening + '.' + rejected + other, expected: opening + '.' + other,
+      receipts: [[link, true], [ply, false], [link, true]] });
+  }
+  await reviewCases(t, cases);
+});
+
+test('a date on a relative pawn event constrains the move without advancing it twice', async t => {
+  const cases = [];
+  for (const [score, color, target, later] of [
+    ['b4 c5 bxc5 h6 c6', 'w', 'c5', 'c6'],
+    ['c4 b5 Nf3 bxc4 h3 c3', 'b', 'c4', 'c3'],
+  ]) {
+    const game = record(score, undefined, color);
+    const link = game.moves.at(-5).ply, { ply, label } = game.moves.at(-3);
+    const date = 'at ply ' + ply;
+    for (const ok of [true, false]) {
+      const claim = 'my b-pawn went to ' + (ok ? target : later);
+      for (const clause of [date + ', ' + claim, claim + ' ' + date, label + ', ' + claim, claim + ' on ' + label]) {
+        const text = 'On my next move, ' + clause + '.';
+        cases.push({ game, link, text, expected: ok ? text : '', receipts: [[ply, ok]] });
+      }
+    }
+    const first = 'At ply ' + link + ', on my next move, ' + date + ', my b-pawn went to ' + target + '.';
+    cases.push({ game, link, text: first, expected: first, receipts: [[ply, true]] });
+    const conflict = 'At ply ' + link + ', on my next move my b-pawn went to ' + later + ' at ply ' + (ply + 2) + '.';
+    cases.push({ game, link, text: conflict, expected: '', receipts: [[ply, false]] });
+    const ctx = lineContext(game, { kind: 'review', ply: game.moves.length });
+    for (const dates of ['', ', ' + date + ' and at ply ' + (ply + 2) + ',']) {
+      const v = verifyText('On my next move' + dates + ' my b-pawn went to ' + later + '.', ctx);
+      assert.ok(!v.checked.some(c => c.kind === 'consequence' && c.ok));
+    }
+  }
+  await reviewCases(t, cases);
+});
+
 test('mixed review preserves the original order, evidence and indices of spoken removals', async t => {
   const prior = record('d4 h6 Bg5 a6 Bf4');
   prior.humanMoves = prior.moves.filter(m => m.color === 'w').map(m => ({

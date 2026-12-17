@@ -5,7 +5,7 @@
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
-import { threatToken, reviewSubject } from './verify-consequences.js';
+import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
@@ -68,10 +68,11 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { previous = '', review = false, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { previous = '', review = false, reviewTurn, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
-  const subject = review ? reviewSubject(currentClauses(text, past), history,
-    previous ? reviewSubject(currentClauses(previous, past), history, undefined, voss) : undefined, voss) : undefined;
+  const baseline = review && previous && reviewTurn === undefined
+    ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
+  const subject = review ? reviewSubject(currentClauses(text, past), history, baseline, voss) : undefined;
   if (subject?.fenBefore && subject?.fenAfter) moveFens = [subject.fenBefore, subject.fenAfter];
   const legal = new Set(), threat = new Set();
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
@@ -91,7 +92,7 @@ export function verifyText(text0, { previous = '', review = false, fens = [], mo
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject: baseline });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
@@ -293,11 +294,26 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
   return result.ok;
 }
 
+// Keep the same review context across live scrubbing and saved-line
+// rechecks. A rejected sentence changes neither the text nor the turn.
+export function sentenceVerifier(ctx) {
+  let previous = '', reviewTurn = null;
+  return sentence => {
+    const result = verifyText(sentence, { ...ctx, previous, reviewTurn });
+    if (result.ok) {
+      previous = sentence;
+      if (ctx.review) reviewTurn = retainedTurn(currentClauses(sentence, ctx.past), ctx.history ?? [], reviewTurn, ctx.voss) ?? null;
+    }
+    return result;
+  };
+}
+
 // Remove sentences that contain unverifiable move claims.
 export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
+  const verify = sentenceVerifier(ctx);
   for (const s of splitSentences(text)) {
-    const v = verifyText(s, { ...ctx, previous: kept.at(-1) });
+    const v = verify(s);
     if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };

@@ -55,41 +55,55 @@ function pawnClauses(text, pattern) {
 }
 
 function interval(text, history, asOf, voss, event) {
-  const next = /\b(?:on )?(my|your|our|white's|black's) next move\b/i.exec(text);
+  const next = /\b(?:(on|by) )?(my|your|our|white's|black's) next move\b/i.exec(text);
   let after = 0, through = Infinity, explicit = false;
-  function bound(word, ply) {
+  const baselines = new Set(), dates = new Set();
+  function bound(word, ply, index) {
     explicit = true;
-    if (/^(after|since)$/i.test(word)) after = Math.max(after, ply);
+    // "At ply 1, on my next move" dates the starting position.
+    // "On my next move, at ply 3" dates the event itself.
+    if (next && index < next.index) baselines.add(ply);
+    else if (next && /^(at|on)$/i.test(word)) dates.add(ply);
+    else if (/^(after|since)$/i.test(word)) after = Math.max(after, ply);
     else {
       through = Math.min(through, ply - Number(/^before$/i.test(word)));
       if (event && /^(at|on)$/i.test(word)) after = Math.max(after, ply - 1);
     }
   }
-  for (const m of text.matchAll(/\b(after|since|before|by|at|on|as of|through)\s+ply\s+(\d+)\b/gi)) {
+  for (const m of text.matchAll(/\b(?:(after|since|before|by|at|on|as of|through)\s+)?ply\s+(\d+)\b/gi)) {
+    if (!m[1] && !next) continue;
     if (!history.some(h => h.ply === +m[2])) return null;
-    bound(m[1], +m[2]);
+    bound(m[1] || 'at', +m[2], m.index);
   }
   for (const t of extractSanTokens(text).filter(t => t.numbered)) {
-    const when = /\b(after|since|before|by|at|on|as of|through)\s+$/i.exec(text.slice(0, t.index + t.token.length - t.raw.length));
-    if (!when) continue;
+    const start = t.index + t.token.length - t.raw.length;
+    const when = /\b(after|since|before|by|at|on|as of|through)\s+$/i.exec(text.slice(0, start));
+    if (!when && !next) continue;
     const move = history.find(h => h.label.replace(/[+#]/g, '') === t.raw.replace(/[+#\s]/g, ''));
     if (!move) return null;
-    bound(when[1], move.ply);
+    bound(when?.[1] || 'at', move.ply, start);
   }
-  if (/\b(?:once|after) (?:the |both )?queens (?:came off|were traded|were exchanged)\b/i.test(text)) {
+  const trade = /\b(?:once|after) (?:the |both )?queens (?:came off|were traded|were exchanged)\b/i.exec(text);
+  if (trade) {
     const last = history.find(m => m.captured === 'q' && m.fenAfter && !/q/i.test(m.fenAfter.split(' ')[0]));
     if (!last) return null;
-    bound('after', last.ply);
+    bound('after', last.ply, trade.index);
   }
   if (next) {
-    // A relative move needs a starting turn. An unlinked summary may
-    // have none, in which case a visit elsewhere proves nothing.
-    const from = Number.isFinite(through) ? through : after || asOf;
-    if (from == null || !voss) return null;
-    const color = claimedColor(next[1], voss);
-    const move = history.find(m => m.ply > from && m.color === color);
-    if (!move) return { after: from, through: from };
-    return { after: move.ply - 1, through: move.ply };
+    if (!voss || baselines.size > 1 || dates.size > 1) return null;
+    const [baseline = asOf] = baselines;
+    const [date] = dates;
+    if (baseline == null && date == null) return null;
+    const color = claimedColor(next[2], voss);
+    // Without a baseline an exact citation still identifies the event,
+    // but an undated relative reference cannot select a board.
+    const move = baseline == null ? history.find(m => m.ply === date)
+      : history.find(m => m.ply > baseline && m.color === color);
+    const ply = move?.ply ?? date ?? baseline;
+    if (move?.color !== color || (date != null && date !== ply) || ply <= after || ply > through) {
+      return { conflict: true, through: ply };
+    }
+    return { after: /^by$/i.test(next[1]) ? after : ply - 1, through: ply };
   }
   // A field's ply limits an otherwise undated observation. Explicit
   // retrospectives may describe later events in the recorded game.
@@ -130,6 +144,12 @@ export function pathChecks(text, history, h, voss, add, asOf) {
   for (const { match: m, clause } of pawnClauses(text, march)) {
     const range = interval(clause, history, asOf, voss, !/\bhad\b/i.test(m[0]));
     if (!range || !voss) continue;
+    const anchor = range.through === Infinity ? history.at(-1) : history.find(step => step.ply === range.through);
+    const span = [m.index, m.index + m[0].length];
+    if (range.conflict) {
+      add(m[0], anchor, { span, ok: false, why: 'the stated date does not match the next move by that side' });
+      continue;
+    }
     const named = [[m[1], m[2]]];
     if (m[4]) named.push([m[3] || m[1], m[4]]);
     const target = m[5].toLowerCase();
@@ -140,8 +160,6 @@ export function pathChecks(text, history, h, voss, add, asOf) {
       if (!visits) continue;
       (visits.has(file.toLowerCase()) ? reached : missing).push(file + '-pawn');
     }
-    const anchor = range.through === Infinity ? history.at(-1) : history.find(step => step.ply === range.through);
-    const span = [m.index, m.index + m[0].length];
     if (missing.length) add(m[0], anchor, { span, ok: false, why: missing.join(' and ') + ' did not reach ' + target + ' in that interval' });
     else if (reached.length === named.length) add(m[0], anchor, { span, ok: true, via: reached.join(' and ') + ' reached ' + target + ' in that interval' });
   }

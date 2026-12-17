@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
-import { answerBoards, buildHistory, verifyText, recordSentence, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { answerBoards, buildHistory, sentenceVerifier, recordSentence, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
 import { checkCurrentReview } from './verify-current-review.js';
 import { callbackFacts } from './callbacks.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
@@ -109,13 +109,19 @@ export function reverifyLine(e, ctx) {
   const legacyRemoved = new Set((old.checks || []).some(c => c.removedIndex != null)
     ? [] : removed.map(r => r.sentence));
   const checks = [], unchecked = [], spoken = [];
+  const verify = sentenceVerifier(ctx);
   for (const s of splitSentences(e.text || '')) {
     if (legacyRemoved.has(s)) continue;
-    const v = verifyText(s, { ...ctx, previous: spoken.at(-1) });
+    const v = verify(s);
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
-  const verification = { checks: [...checks, ...keptChecks], removed, unchecked };
   const text = spoken.join(' ').trim();
+  // A review can have a withheld sentence between two surviving ones.
+  // Preserve that interleaving if the fresh visible evidence is identical.
+  const unchanged = ctx.review && text === e.text && keptChecks.length &&
+    old.checks.length === checks.length + keptChecks.length &&
+    JSON.stringify(checks) === JSON.stringify(old.checks.filter(c => c.shownIndex != null));
+  const verification = { checks: unchanged ? old.checks : [...checks, ...keptChecks], removed, unchecked };
   const same = text === (e.text || '').trim() && JSON.stringify(verification) === JSON.stringify({ checks: old.checks || [], removed: old.removed || [], unchecked: old.unchecked || [] });
   if (same) return null;
   return { text, verification, withheld: !text && removed.length > 0 };

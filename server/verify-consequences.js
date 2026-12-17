@@ -101,10 +101,17 @@ function replyEvidence(h, t, proposal, voss) {
   return result(true, actual ? 'played by the speaker from the recorded position' : 'legal reply on this turn');
 }
 
+// A proposed continuation can mention a move that also happened to be
+// played. It does not establish a new turn in the game record.
+function conditional(lead) {
+  const clause = lead.split(/[,;—]|\b(?:but|then)\b/i).at(-1);
+  return /\b(?:if|suppose|imagine|could|would|might|(?:can|will) (?:play|try|reply|answer|respond))\b/i.test(clause);
+}
+
 // A first-person present reply can identify a turn in an unlinked
 // review. A later citation must not change the board for earlier words.
 export function reviewSubject(text, history, fallback, voss) {
-  const ply = /\bply (\d+)\b/i.exec(text);
+  const ply = [...text.matchAll(/\bply (\d+)\b/gi)].find(m => !conditional(text.slice(0, m.index)));
   const linked = fallback ?? (history.length === 1 ? history[0] : undefined);
   const cited = ply && history.find(m => m.ply === +ply[1]);
   for (const t of extractSanTokens(text)) {
@@ -112,7 +119,9 @@ export function reviewSubject(text, history, fallback, voss) {
     if (threatToken(text, t)) continue;
     const lead = text.slice(0, t.index + t.token.length - t.raw.length);
     const actual = voss && PRESENT_REPLY.test(lead) && !hypothetical(lead);
-    if (!actual && PROPOSAL.test(lead)) continue;
+    // A proposal before a new citation belongs to the incoming turn.
+    if (!actual && PROPOSAL.test(lead)) return linked;
+    if (conditional(lead)) continue;
     if (t.numbered) return history.find(m => norm(m.label) === norm(t.raw.replace(/\s/g, '')));
     if (actual && linked) return linked;
     if (!actual && !FORCED.test(text.slice(t.index + t.token.length)) && !MUST.test(lead) &&
@@ -122,6 +131,26 @@ export function reviewSubject(text, history, fallback, voss) {
     return matches.length === 1 ? matches[0] : undefined;
   }
   return ply ? cited : linked;
+}
+
+// The opening subject remains in force for the start of this sentence.
+// Only commit its final actual citation once the whole sentence survives.
+export function retainedTurn(text, history, fallback, voss) {
+  let turn = reviewSubject(text, history, fallback, voss);
+  let last = -1;
+  for (const m of text.matchAll(/\bply (\d+)\b/gi)) {
+    if (conditional(text.slice(0, m.index))) continue;
+    const move = history.find(h => h.ply === +m[1]);
+    if (move) { turn = move; last = m.index; }
+  }
+  for (const t of extractSanTokens(text)) {
+    if (!t.numbered || t.index < last || threatToken(text, t)) continue;
+    const lead = text.slice(0, t.index + t.token.length - t.raw.length);
+    if (conditional(lead) || (PROPOSAL.test(lead) && !PRESENT_REPLY.test(lead))) continue;
+    const move = history.find(h => norm(h.label) === norm(t.raw.replace(/\s/g, '')));
+    if (move) turn = move;
+  }
+  return turn;
 }
 
 // Numbered moves are local anchors, including separate anchors within a
@@ -152,7 +181,7 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
     const start = t.index + t.token.length - t.raw.length;
     const lead = text.slice(0, start), tail = text.slice(t.index + t.token.length);
     const localPly = citation && [...text.slice(cursor, start).matchAll(/\bply (\d+)\b/gi)].at(-1);
-    if (localPly) h = at(+localPly[1]);
+    if (localPly && !conditional(text.slice(0, cursor + localPly.index))) h = at(+localPly[1]);
     else if (!written && !cursor && citation && citation.index > start) h = history.at(-1);
     cursor = t.index + t.token.length;
     const proposal = PROPOSAL.exec(lead);
@@ -186,7 +215,7 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
       add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
       continue;
     }
-    if (t.numbered) {
+    if (t.numbered && !proposal && !conditional(lead)) {
       const n = /^(\d+)\.(\.\.)?/.exec(t.raw);
       h = history.find(m => m.num === +n[1] && m.color === (n[2] ? 'b' : 'w') && m.san === norm(t.token));
       if (h) cited.push(h);

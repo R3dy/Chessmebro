@@ -3,7 +3,7 @@
 // final position as a fallback for an unanchored claim.
 import { currentClauses } from './verify-claims.js';
 import { buildHistory, splitSentences } from './verify.js';
-import { consequenceChecks, reviewSubject } from './verify-consequences.js';
+import { consequenceChecks, retainedTurn } from './verify-consequences.js';
 
 export function checkCurrentReview(review, rec) {
   if (!review || review.error || review.engineOnly) return;
@@ -19,8 +19,9 @@ export function checkCurrentReview(review, rec) {
     const kept = sentences.filter(sentence => {
       const current = currentClauses(sentence.replace(/’/g, "'"));
       const checks = consequenceChecks(current, { history, voss, subject, written: true });
-      subject = reviewSubject(current, history, subject, voss);
-      return checks.every(c => c.ok);
+      if (checks.some(c => !c.ok)) return false;
+      subject = retainedTurn(current, history, subject, voss);
+      return true;
     });
     if (kept.length !== sentences.length) item[key] = kept.join(' ');
   }
