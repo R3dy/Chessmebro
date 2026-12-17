@@ -280,3 +280,57 @@ for (const [side, fen, score, capture, knight, dots] of [
     }
   });
 }
+
+// The f-pawn is free. Taking the d-pawn permits a bishop recapture.
+// A legal knight move is also available, but wins neither pawn.
+for (const [fen, push, free, defended, quiet, prefix] of [
+  ['4kb2/5p2/3p4/4P3/8/8/8/4K1N1 b - - 0 6', 'f6', 'exf6', 'exd6', 'Nf3', '7.'],
+  ['4k1n1/8/8/8/4p3/3P4/5P2/4KB2 w - - 0 7', 'f3', 'exf3', 'exd3', 'Nf6', '7...'],
+]) {
+  test('both choice owners and the move earning the gain matter for ' + free, () => {
+    for (const voss of ['w', 'b']) {
+      const ctx = position(fen, push, voss);
+      const own = voss === new Chess(ctx.fens.at(-1)).turn();
+      const [right, wrong, who] = own ? ['My', 'Your', 'I'] : ['Your', 'My', 'You'];
+      for (const label of ['', prefix]) for (const [first, second] of [
+        [quiet, free], [free, quiet], [defended, free], [free, defended],
+      ]) {
+        const a = label + first, b = label + second;
+        const wins = first === free;
+        for (const [line, ok, credited] of [
+          [right + ' ' + a + ' is available instead of ' + b, true],
+          [wrong + ' ' + a + ' is available instead of ' + b, false],
+          ['Instead of ' + b + ', ' + right + ' ' + a + ' is available', true],
+          ['Instead of ' + b + ', ' + wrong + ' ' + a + ' is available', false],
+          [right + ' ' + a + ' is available instead of ' + wrong + ' ' + b, false],
+          ['Instead of ' + wrong + ' ' + b + ', ' + right + ' ' + a + ' is available', false],
+          [who + ' can play ' + a + ' instead of ' + b, true],
+          [who + ' can play ' + a + ' instead of ' + b + ' for a free pawn', wins, first],
+          [a + ' wins a free pawn instead of ' + b, wins, first],
+          ['Instead of ' + b + ', ' + a + ' wins a free pawn', wins, first],
+          [who + ' can play ' + a + ' instead of ' + b + ', which wins a free pawn', !wins, second],
+        ]) {
+          const text = line + '.';
+          const result = verifyText(text, ctx);
+          assert.equal(result.ok, ok, text + JSON.stringify(result.checked));
+          assert.equal(verifyText(text, { ...ctx, history: [] }).ok, ok, text);
+          for (const c of result.checked) assert.ok(locateRanges(text, c).length, text);
+          if (ok) {
+            const moves = result.checked.filter(c => c.via === 'legal');
+            assert.deepEqual(moves.map(c => c.token), [a, b], text);
+            for (const move of moves) assert.equal(move.origin, ctx.fens.at(-1), text);
+          }
+          if (credited) {
+            const gain = result.checked.find(c => c.kind === 'free material');
+            assert.equal(gain?.ok, ok, text);
+            if (ok) assert.ok(gain.via.startsWith(credited + ' '), text);
+          }
+          const review = { summary: text, strengths: [{ text, refs: [{ ply: 1 }] }] };
+          checkReview(review, ctx);
+          assert.equal(review.summary, ok ? text : '', text);
+          assert.equal(review.strengths[0].text, review.summary, text);
+        }
+      }
+    }
+  });
+}
