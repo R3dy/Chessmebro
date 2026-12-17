@@ -166,6 +166,9 @@ function historyChecks(text, voss, history, board) {
   for (const m of text.matchAll(RE)) {
     const np = npBefore(nps, m.index);
     if (!np?.type) continue;
+    // A dated stay before this turn's departure is checked against the
+    // pawn's actual arrival, including captures onto another file.
+    if (/\b(my|your) [a-h][- ]pawn (?:has |had )?been (?:parked |sitting |standing )?on [a-h][1-8] $/i.test(text.slice(0, m.index))) continue;
     // "hasn't moved since move 4": the move number may follow the verb
     const n = m[1] || /^\s+since\s+move\s+(one|two|three|\d+)\b/i.exec(text.slice(m.index + m[0].length))?.[1];
     const since = n ? (WORDNUM[n.toLowerCase()] ?? Number(n)) : 1;
@@ -185,6 +188,7 @@ function historyChecks(text, voss, history, board) {
   // "Nf3, the knight's first move" / "for the first time": the piece that just moved has no earlier move
   for (const m of text.matchAll(/\b(?:for\s+the\s+first\s+time|(?:its|his|her|the\s+\w+'s)\s+first\s+move)\b/gi)) {
     const tok = extractSanTokens(text.slice(0, m.index)).at(-1);
+    if (/^for/i.test(m[0]) && tok && !/^[ ,]*$/.test(text.slice(tok.index + tok.token.length, m.index))) continue;
     const sqM = tok && /([a-h][1-8])/.exec(tok.token.replace(/=.*/, '').slice(-2));
     if (!sqM) continue;
     const to = sqM[1];
@@ -337,6 +341,7 @@ function turnChecks(text, voss, history, pos, fens, previous) {
   // any earlier departure of either rook.
   for (const m of text.matchAll(/\b(my|your|our)\s+(pawn|knight|bishop|rook|queen|king)\s+(?:has\s+)?(?:just\s+)?(?:left|(?:stepped|moved|came|went)\s+(?:off|from)|vacated)\s+([a-h][1-8])\b/gi)) {
     const color = ownerColor(m[1], voss);
+    if (m[2].toLowerCase() === 'pawn' && /\b(?:was a queen|queened|promoted to a queen) on [a-h][18]\b/i.test(text.slice(m.index))) continue;
     const h = history.slice(-2).findLast(h => h.color === color);
     if (color && last) add(m, motion(h, PIECE[m[2].toLowerCase()])?.from === m[3].toLowerCase());
   }
@@ -1102,10 +1107,16 @@ export function verifyClaims(sentence, { engine, previous = '', review = false, 
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
-  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return { checked, bad }; // a question asserts nothing
+  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
+    // A rhetorical question can presuppose a concrete free capture.
+    if (!/\bhad a free\b/i.test(text)) return { checked, bad };
+    const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject })
+      .filter(c => c.kind === 'free capture');
+    return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
+  }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, fens, voss, written: review, subject, engine, previous });
+  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, previous });
   const results = [
     ...pinChecks(text, voss, pos.current),
     ...historyChecks(text, voss, history, pos.after),

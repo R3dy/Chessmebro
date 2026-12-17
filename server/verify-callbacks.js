@@ -798,6 +798,10 @@ const OVER_RES = [
 function overFiveChecks(text) {
   const out = [];
   for (const re of OVER_RES) for (const m of text.matchAll(re)) {
+    // A duration in an instruction is not a count of past games.
+    const lead = text.slice(0, m.index);
+    if (/ games$/i.test(m[0]) && (/\bnext $/i.test(lead) ||
+      (/\bfor $/i.test(lead) && /^(?:do|try|practice|repeat|pause|ask|say|check)\b/i.test(lead)))) continue;
     const ns = [m[1], m[2], m[3]].filter(Boolean).map(numOf).filter((n) => n != null);
     if (!ns.some((n) => n > COUNT_CAP)) continue;
     if (/\b(?:move|moves|ply|game|round)\s+$/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
