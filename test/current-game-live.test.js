@@ -7,11 +7,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lineContext, reverifyLine, reverifyRecord, VERIFIER_STAMP } from '../server/saved-lines.js';
+import { compact } from '../public/js/store.js';
 import { assignChecks, tally } from '../public/js/receipt-checks.js';
 import { scrubText, splitSentences } from '../server/verify.js';
 
 process.env.OUTPLAYED_DATA_DIR = mkdtempSync(join(tmpdir(), 'current-game-'));
 delete process.env.OUTPLAYED_STATELESS;
+const { paths, saveGame } = await import('../server/store.js');
 const { engines } = await import('../server/engine.js');
 const { Game, deps } = await import('../server/game.js');
 const { reactionWordCeiling } = await import('../server/prompts.js');
@@ -28,14 +30,18 @@ after(() => {
 
 async function live(kind, text, brief = false, score = 'Nf3 d5 Nd4 e5 Nb3 Nf6 e3 Be7 d3', humanColor = 'w', candidate) {
   const g = Game.create({ humanColor });
-  for (const san of score.split(' ')) {
-    const before = g.fen, move = g.chess.move(san);
-    g.pushMove(move, move.color === humanColor ? 'human' : 'ai', before);
-  }
+  play(g, score);
   return verifyLive(g, kind, text, brief, undefined, candidate);
 }
 
-async function verifyLive(g, kind, text, brief, question, candidate) {
+function play(g, score) {
+  for (const san of score.split(' ')) {
+    const before = g.fen, move = g.chess.move(san);
+    g.pushMove(move, move.color === g.rec.humanColor ? 'human' : 'ai', before);
+  }
+}
+
+async function verifyLive(g, kind, text, brief, question, candidate, others = []) {
   const events = [], emit = e => events.push(e);
   if (kind === 'move') {
     g.startRead = g.startPonder = g.checkPredictions = () => null;
@@ -62,7 +68,7 @@ async function verifyLive(g, kind, text, brief, question, candidate) {
   assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), splitSentences(end.text));
   const entry = g.rec.transcript.find(e => e.id === end.id);
   assert.deepEqual(entry.verification, end.verification);
-  const ctx = lineContext(g.rec, entry);
+  const ctx = lineContext(g.rec, entry, { others });
   const saved = reverifyLine(entry, ctx) || entry;
   assert.equal(saved.text, end.text);
   const sentences = splitSentences(end.text);
@@ -71,11 +77,11 @@ async function verifyLive(g, kind, text, brief, question, candidate) {
   const assigned = assignChecks(sentences, end.verification);
   const reload = JSON.parse(JSON.stringify(g.rec));
   assert.equal(reload.verifiedWith, VERIFIER_STAMP);
-  assert.equal(reverifyRecord(reload), 0);
+  assert.equal(reverifyRecord(reload, { others }), 0);
   const restored = reload.transcript.find(e => e.id === end.id);
   assert.deepEqual(render(restored.verification), receipts);
   reload.verifiedWith = 'previous';
-  reverifyRecord(reload);
+  reverifyRecord(reload, { others });
   assert.equal(reload.verifiedWith, VERIFIER_STAMP);
   assert.equal(restored.text, end.text);
   assert.deepEqual(render(restored.verification), receipts);
@@ -83,6 +89,33 @@ async function verifyLive(g, kind, text, brief, question, candidate) {
   assert.deepEqual(render(saved.verification), receipts);
   return { g, entry, end, html: receipts.at(-1), receipts, assigned, ctx, saved };
 }
+
+test('earlier placement and ordinary past tense remain separate from a current alternative', async t => {
+  const prior = Game.create({});
+  play(prior, 'e4 e5 h4 d5 d3 Nc6');
+  Object.assign(prior.rec, { num: 5, status: 'over', result: '0-1', termination: 'resignation',
+    humanMoves: prior.rec.moves.filter(m => m.color === 'w').map(m => ({ ...m, tags: [], cpLoss: 0 })) });
+  t.after(() => rmSync(paths.game(prior.rec.id), { force: true }));
+  for (const other of [prior.rec, compact(prior.rec)]) {
+    saveGame(other);
+    const g = Game.create({});
+    t.after(() => rmSync(paths.game(g.rec.id), { force: true }));
+    play(g, 'd4 d5 c4');
+    assert.equal(g.rec.num, 6);
+    const old = 'In game five after 2.h4 your pawn was on e4 and you had space';
+    const earlier = old.replace('had space', 'could breathe');
+    const mixed = earlier + ', but if I play dxc4 now I would be up one point';
+    const answer = [old, old.replace('e4', 'd5'), mixed, mixed.replace('one point', 'two points'),
+      mixed.replace('e4', 'd5')].join('. ') + '.';
+    const { end, receipts, assigned } = await verifyLive(g, 'answer', answer, false, 'What happened last game?', undefined, [other]);
+    assert.equal(end.text, old + '. ' + mixed + '.');
+    assert.equal(end.verification.removed.length, 3);
+    assert.match(receipts[0], /Matches the record of your earlier games/);
+    assert.ok(assigned.shown[0].some(c => c.kind === 'earlier position' && c.ok));
+    assert.ok(!assigned.shown[0].some(c => c.origin));
+    assert.match(receipts[1], /Material after dxc4/);
+  }
+});
 
 for (const kind of ['reaction', 'move']) {
   test(kind + ' uses the preceding accepted sentence live and on reload', async () => {
@@ -289,8 +322,9 @@ for (const [human, score, actual, push, capture, reply, uci, gain, loss, before,
     const illegal = `If I play ${capture} now, I would be up ${gain}.`;
     const punctuated = both.replace(capture, capture + ',').replace(reply, reply + ',');
     const leading = illegal.replace('If I', 'Now, if I').replace(' now,', ',');
-    const result = await verifyLive(g, 'answer', illegal + ' ' + leading + ' ' + punctuated, false, 'Why not ' + capture + '?');
-    assert.equal(result.end.text, punctuated);
+    const connected = both.replace(capture, capture + ' and then');
+    const result = await verifyLive(g, 'answer', [illegal, leading, punctuated, connected].join(' '), false, 'Why not ' + capture + '?');
+    assert.equal(result.end.text, punctuated + ' ' + connected);
     assert.equal(end.text, first + ' ' + second);
     for (const html of receipts) {
       assert.ok(html.includes('position after ' + before));
@@ -323,6 +357,18 @@ for (const [human, score, actual, push, san, uci, number, word, dots, prior, cur
     g.pushMove(g.chess.move(push), 'human', fen);
     t.mock.method(engines.helper, 'analyze', async () => ({ lines: [{ pv: [uci], score: { cp: 0 } }] }));
     const ask = text => verifyLive(g, 'answer', text, false, 'Why not ' + san + '?');
+    const square = san.slice(-2);
+    const target = human === 'w' ? 'e4' : 'e5';
+    const relation = `If I play ${san} now, my knight on ${square} would attack ${target}.`;
+    const balance = `After ${current} I am now down two points.`;
+    const probe = await ask([relation, relation.replace(target, human === 'w' ? 'e5' : 'e4'), balance,
+      balance.replace('two points', 'one point')].join(' '));
+    assert.equal(probe.end.text, relation + ' ' + balance);
+    assert.equal(probe.end.verification.removed.length, 2);
+    assert.deepEqual(probe.assigned.shown[0].filter(c => c.origin).map(c => c.token), [san]);
+    assert.match(probe.receipts[0], /A legal move in the position after/);
+    assert.match(probe.receipts[1], /Matches the material on the board/);
+    assert.match(probe.receipts[1], /A move played in this game/);
     const old = `If I had played ${san}, you would be up one point`;
     const now = `After ${san} now you would be up two points`;
     const numbered = `After ${number}${dots}${san}, you would be up one point`;

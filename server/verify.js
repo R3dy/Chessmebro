@@ -79,7 +79,7 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
-  const branches = answer ? answerVariations(text, answer, voss) : [];
+  const branches = answer ? answerVariations(text, answer, voss, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
@@ -516,7 +516,26 @@ function linePositions(fens, lines) {
 // A hypothetical is local to its clause. Keep the offset of each move
 // because identical SAN can refer to different turns in the same answer.
 const MOVE_DATE = new RegExp(`\\bmove\\s+(${NW})|\\b(${OW})\\s+move\\b`, 'gi');
-function answerVariations(text, answer, voss) {
+// SAN extraction also returns descriptive squares. Read only a move
+// sequence, stopping at the prose about the resulting position.
+function variationMoves(condition) {
+  const moves = [];
+  for (const token of extractSanTokens(condition)) {
+    const prev = moves.at(-1);
+    const from = prev ? prev.index + prev.token.length : 0;
+    const gap = condition.slice(from, token.index + token.token.length - token.raw.length);
+    if (prev) {
+      const continuation = /^[\s,]*(?:(?:and\s+)?then\s+|and\s+|followed by\s+)?(?:(?:I|you|white|black)\s+(?:play|plays|reply with|answer with)\s+)?$/i;
+      if (!continuation.test(gap)) break;
+    } else if (token.bareSquare && !token.numbered) {
+      if (!/\b(?:after|if|once|when|play|plays|played|push|pushes|pushed|go|went|choose|chose|with)\s+$/i.test(gap)) break;
+    }
+    moves.push(token);
+  }
+  return moves;
+}
+
+function answerVariations(text, answer, voss, callbacks = { games: [] }) {
   const branches = [];
   // Keep commas inside a sequence ("After Qxg2, Bxg2, ...").
   const clauses = /[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while)\b|,\s*(?=now\b|currently\b|today\b)|\band\s+(?=now\b|currently\b|today\b|after\b|if\b))/gi;
@@ -524,20 +543,28 @@ function answerVariations(text, answer, voss) {
     const clause = part[0];
     const intro = /\b(?:after|if|once|when)\b/i.exec(clause);
     if (!intro) continue;
+    // Resolve references per clause so a callback cannot consume a
+    // separate hypothetical about this game in the same sentence.
+    if ([...clause.matchAll(REF_RE)].some(m => {
+      const ref = resolveRef(m[0], callbacks, text);
+      return ref && !ref.current;
+    })) continue;
     // A recollection ("when 1.e4 was played") belongs to the history
     // verifier, even when neither available position permits that move.
-    if (!/\b(?:if|would|could|will|might|instead|now|currently|today|had)\b/i.test(clause)
+    if (!/\b(?:if|would|could|will|might|instead|now|currently|today)\b/i.test(clause)
         && !materialClaims(clause).length) continue;
     const condition = clause.slice(intro.index).split(/\b(?:would|will|could|might)\b/i)[0];
-    const tokens = extractSanTokens(condition);
+    const tokens = variationMoves(condition);
     if (!tokens.length) continue;
     const lead = condition.slice(0, tokens[0].index);
-    // A square in prose ("if the pawn on g2 ...") is not a pawn push.
-    if (tokens[0].bareSquare && !tokens[0].numbered && /\b(?:on|at|from|to)\s+$/i.test(lead)) continue;
     const start = part.index + intro.index;
     const branch = { start, end: part.index + clause.length, steps: [], variation: { fen: null } };
     branches.push(branch);
-    const now = /\b(?:now|currently|today|this turn)\b/i.test(clause);
+    // "Play Nf6 now" dates the move. "I am now down two" dates
+    // the resulting balance, which can follow the recorded last move.
+    const end = intro.index + tokens.at(-1).index + tokens.at(-1).token.length;
+    const now = /\b(?:now|currently|today|this turn)\b/i.test(clause.slice(0, end))
+      || /^\s+(?:now|currently|today|this turn)\b/i.test(clause.slice(end));
     const past = /\bhad\b/i.test(lead) || /\b(?:instead|would have|back then)\b/i.test(clause);
     const dates = [...clause.matchAll(MOVE_DATE)].map(m => numOf(m[1] || m[2]));
     const actor = subjects(lead).at(-1)?.who;
