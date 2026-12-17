@@ -336,10 +336,14 @@ export function moveReferences(text, history, voss) {
       if (prior.invalid) ref.invalid = true;
     }
     const datedReply = actual && ply != null;
-    if (cited && (t.numbered || played || datedReply)) {
+    // A passive history assertion can precede a separate recommendation
+    // or ranking. It needs its own turn, irrespective of the field links.
+    const passive = !hypothetical && /^\s+(?:was played|came earlier|happened earlier)\b/i.test(tail);
+    if (cited && (t.numbered || played || datedReply || passive)) {
       if (suffix) dates.push(suffix);
-      const claim = (played || datedReply) && {
-        color: datedReply ? voss : actorColor(actor, voss), dates: dates.map(d => +d[1]),
+      const mover = passive ? /\b(my|your|white's|black's)\s+$/i.exec(lead)?.[1] : actor;
+      const claim = (played || datedReply || passive) && {
+        color: datedReply ? voss : actorColor(mover, voss), dates: dates.map(d => +d[1]),
       };
       Object.assign(ref, resolveMove(t, history, claim));
     }

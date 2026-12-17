@@ -3,7 +3,7 @@
 import { other } from './chess/board.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
-const rank = /\b(?:(?:first|top|last) choices|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choice|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
+const rank = /\b(?:(?:first|top|last) choices|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
 const norm = s => s?.replace(/[+#!?]/g, '');
 const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;
 
@@ -302,25 +302,38 @@ function rankClaim(m, text, context, put) {
     turn.label + ', recorded first choice ' + top + (near && measured ? ', difference ' + gap + ' cp' : ''));
 }
 
-// Start with the whole list. A join such as "then" or "as well as"
-// must not turn a claim about all the moves into one about its suffix.
-// Only discard dates governed by a temporal preposition, including
-// coordinated dates in "After A and B, C and D ...".
+// Scope to the subject of the predicate, not to a fixed vocabulary of
+// list separators. A completed clause can introduce another subject.
+// A recap ("A escaped and B defended; both were ...") keeps both.
 export function rankSubjects(refs, end = Infinity) {
-  let temporal = false, previous;
   const named = [];
+  let previous, temporal = false;
   for (const r of refs) {
     if (r.end > end) break;
     const gap = r.lead.slice(previous?.end ?? 0);
-    temporal = /\b(?:after|before|since|following)\s+(?:(?:my|your)\s+)?$/i.test(gap) ||
-      temporal && /^\s+and\s+(?:(?:my|your)\s+)?$/i.test(gap);
-    // A bare list member must not disappear either. A square inside a
-    // predicate ("escaped from a4") is not a new subject.
-    const member = !previous || /^\s*(?:,\s*)?(?:and(?: then)?|then|as well as|plus|along with|followed by)?\s*(?:(?:my|your)\s+)?$/i.test(gap);
-    if (!temporal && (r.t.numbered || member)) named.push(r);
+    const separate = /\b(?:but(?! also)|whereas|although|yet|however)\b/i.test(gap) ||
+      /\b(?:was played|came (?:first|earlier)|happened earlier)\b/i.test(gap) ||
+      /[a-z].*;/i.test(gap);
+    if (separate) named.length = 0;
+    const context = /\b(?:after|before|since|following|unlike|compared (?:with|to)|in contrast to)\s+(?:(?:my|your)\s+)?$/i.test(gap);
+    const onward = /\bfrom\s+$/i.test(gap) && /^\s+onward/i.test(r.tail);
+    const continues = /^\s*,?\s*(?:and|then|and then)\s+(?:(?:my|your)\s+)?$/i.test(gap);
+    temporal = (!separate && context) || onward || (temporal && continues);
+    // A destination or threat inside a predicate isn't a list member.
+    const object = !r.t.numbered && /\b(?:on|(?:idea|threat) of|from|prepared|threatened|against)\s+$/i.test(gap);
+    if (!temporal && !object) named.push(r);
     previous = r;
   }
   return named;
+}
+
+// Grades cannot resolve an ambiguous occurrence. Resolve the history
+// first, narrowing by explicit links when the field supplies them.
+function rankMove(r, { history, links, voss }) {
+  if (r.t.numbered) return r.move;
+  const candidates = history.filter(h => matchesRankSubject(r, h, voss) &&
+    (r.ply == null || r.ply === h.ply) && (!links?.length || links.some(l => l.ply === h.ply)));
+  return candidates.length === 1 ? candidates[0] : undefined;
 }
 
 export function matchesRankSubject(r, h, voss) {
@@ -347,10 +360,10 @@ export function choiceChecks(text, context) {
         const group = /\b(?:were (?:both |all )?|each was )(?:the )?$/i.test(lead);
         if (!group && /choices$/i.test(m[0])) continue;
         if (group) {
-          const named = rankSubjects(refs, m.index);
+          const named = rankSubjects(refs, m.index).map(r => ({ ...r, move: rankMove(r, context) }));
           const distinct = new Set(named.map(r => r.move?.ply));
           const pair = /\b(?:were both|both were) (?:the )?$/i.test(lead);
-          if (named.length < 2 || pair && named.length !== 2 ||
+          if (distinct.has(undefined) || named.length < 2 || pair && named.length !== 2 ||
               distinct.size !== named.length || /\blast\b/i.test(m[0])) {
             put(m, null, false, 'no distinct dated subjects for this comparison');
             continue;
@@ -362,6 +375,13 @@ export function choiceChecks(text, context) {
               hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
               (!links?.length || links.some(l => l.ply === h.ply));
           });
+          // Keep the bare SAN on its historical board even when it is
+          // also legal in the final position.
+          for (const r of named) {
+            if (!r.t.numbered) {
+              add(r.t.raw, r.move, { ok: true, via: 'history', span: [r.start, r.end] });
+            }
+          }
           // One phrase, one receipt. Do not imply that all the choices
           // were evaluated at the position of any single move.
           put(m, null, ok, ok ? 'recorded first choices ' + named.map(r => r.move.label).join(', ') :

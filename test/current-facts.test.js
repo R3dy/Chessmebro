@@ -290,3 +290,66 @@ for (const voice of ['w', 'b']) {
     pair(pawn, recap, recap.replace('collected', 'just collected'));
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('bare members count at every position and independent history is not ranked, ' + voice, () => {
+    const ctx = game('e4 c5 Nf3 d6 d4 Nf6', voice);
+    function written(text, plies) {
+      const review = { strengths: [{ text, refs: plies.map(ply => ({ ply })) }], summary: text };
+      checkReview(review, ctx);
+      return [review.strengths[0].text, review.summary];
+    }
+    for (const plies of [[1,3,5], [2,4,6]]) {
+      const turns = plies.map(ply => ctx.history[ply - 1]);
+      const labels = turns.map(h => h.label);
+      const grades = turns.map(h => ({ fen: h.fenBefore, top: [h.san] }));
+      const alternatives = plies[0] === 1 ? ['d4', 'Nc3', 'Bc4'] : ['e5', 'Nc6', 'g6'];
+      for (const i of [0,1,2]) {
+        const pieces = labels.with(i, turns[i].san);
+        const s = pieces[0] + ' together with ' + pieces[1] + ' and finally ' + pieces[2] + ' were all top choices.';
+        for (const top of [[alternatives[i]], [], grades[i].top]) {
+          ctx.engine = { positions: grades.with(i, { ...grades[i], top }) };
+          const ok = top === grades[i].top;
+          const v = verifyText(s, ctx);
+          assert.equal(v.ok, ok, s);
+          const rank = v.checked.find(c => c.token === 'top choices');
+          assert.equal(rank.ok, ok);
+          if (ok) {
+            assert.equal(rank.via, 'recorded first choices ' + labels.join(', '));
+            const move = v.checked.find(c => c.token === turns[i].san);
+            assert.equal(move.ply, plies[i]);
+            assert.equal(s.slice(...move.span), move.token);
+          }
+          assert.deepEqual(written(s, plies), ok ? [s,s] : ['','']);
+        }
+      }
+      ctx.engine = { positions: grades.slice(1) };
+      const pair = labels.slice(1).join(' and ');
+      for (const gap of [' was played, but ', ' came earlier; ', ' was played, whereas ']) {
+        const start = labels[0] + gap + pair;
+        const s = start + ' were both top choices.';
+        const v = verifyText(s, ctx);
+        assert.equal(v.ok, true, s);
+        assert.ok(v.checked.some(c => c.token === labels[0] && c.via === 'history'));
+        assert.equal(v.checked.find(c => c.token === 'top choices').via, 'recorded first choices ' + labels.slice(1).join(', '));
+        assert.deepEqual(written(s, plies.slice(1)), [s,s]);
+        const past = start + ' were played.';
+        const rank = ' were the engine’s top choice.';
+        assert.equal(written(past + ' Both' + rank, plies.slice(1))[0], past + ' ' + pair + rank);
+        assert.deepEqual(written(s.replace(labels[0], '1.Nc3'), plies.slice(1)), ['', '']);
+      }
+    }
+  });
+}
+
+test('links resolve a repeated SAN before the grade is considered', () => {
+  const ctx = game('Nf3 d5 Ng1 e6 Nf3 c5 g3', 'b');
+  const s = 'Nf3 and 4.g3 were both top choices.';
+  ctx.engine = { positions: ctx.history.map(h => ({ fen: h.fenBefore, top: h.ply === 1 ? ['e4'] : [h.san] })) };
+  const v = verifyText(s, ctx);
+  assert.equal(v.ok, false);
+  assert.ok(!v.checked.some(c => c.ok && c.token === 'top choices'));
+  const review = { strengths: [[1,7],[5,7],[1,5,7]].map(plies => ({ text: s, refs: plies.map(ply => ({ ply })) })) };
+  checkReview(review, ctx);
+  assert.deepEqual(review.strengths.map(x => x.text), ['',s,'']);
+});
