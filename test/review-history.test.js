@@ -2099,6 +2099,29 @@ for (const side of ['w', 'b']) {
       }
       paired(ctx, [response('You saw me trapped a square from safety and')],
         [response('I saw you trapped a square from safety and')]);
+      for (const state of ['immobilized one square in front of the pawn',
+        'immobilized one square in front of the pawn by the rook',
+        'moved one square to the left by the rook',
+        'paralyzed by the bishop two squares behind the pawn', 'restrained a file to the left of the king']) {
+        paired(ctx, ['You saw me ' + state + ' and', 'I noticed you ' + state + ' but you'].map(response),
+          ['I saw you ' + state + ' and', 'You never saw me ' + state + ' and',
+            'I never spotted you ' + state + ' and', 'Someone saw you ' + state + ' and',
+            'You saw me ' + state + ' but I'].map(response));
+      }
+      for (const marker of ['', ' that']) {
+        paired(ctx, ['controlled a square in front of the pawn', 'moved one square forward',
+          'immobilized my rook'].map(action => response('I saw' + marker + ' you ' + action + ' and')),
+          ['controlled a square in front of the pawn', 'immobilized your rook']
+            .map(action => response('You saw' + marker + ' I ' + action + ' and')));
+      }
+      const seen = response('You saw me immobilized one square in front of your pawn by your rook and');
+      const seeing = response('I saw you immobilized one square in front of my pawn by my rook and');
+      await surfaces(t, rec, others, 'review', [[seen, seen], [seeing, '']]);
+      for (const line of [seen, seeing]) {
+        const proof = scrubText(line, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(line.slice(...proof.span), count);
+        assert.equal(proof.ok, line === seen);
+      }
       const occupied = response('I saw you occupied a square in the center and');
       await surfaces(t, rec, others, 'review', [[occupied, occupied]]);
       const objectCheck = scrubText(occupied, ctx).checks.find(c => c.kind === 'count');

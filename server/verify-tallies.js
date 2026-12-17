@@ -145,6 +145,8 @@ function locationPhrase(tail) {
   if (determiner.test(location.at(-1)) || preposition.test(location.at(-1))) return false;
   for (const [i, word] of location.entries()) {
     if (/^(?:i|we|they|he|she|who|when|while|if|could|would|might|can|will|should)$/.test(word)) return false;
+    // In a location “the left” is a direction, not a second verb.
+    if (word === 'left' && determiner.test(location[i - 1])) continue;
     if (finiteVerb(word) && !(modifier.test(word) && i < location.length - 1)) return false;
   }
   return true;
@@ -169,20 +171,19 @@ function actionModifiers(words, i) {
 }
 
 const motionVerb = /^(?:moved|traveled|travelled|shifted)$/;
-const resultState = /^(?:trapped|pinned|stuck|stranded|isolated|surrounded|cornered|boxed|marooned|helpless|frozen|caught|bound|beaten|alone|busy)$/;
-
-// A counted chess noun can fill a direct object slot (“controlled two
-// squares in the center”). Motion takes an extent instead. A passive
-// state or a relative distance (“a file away from ...”) leaves the
-// location attached to the observed person.
+// A unit in a measured location is not itself evidence that the person
+// acted. Require a verb that can take this kind of chess object. In
+// particular, “in” can start either “in the center” or “in front of”.
+const boardAction = /^(?:occupied|controlled|guarded|protected|covered|attacked|targeted|secured|claimed|opened|closed|cleared|ruled)$/;
+const moveAction = /^(?:considered|selected|planned|calculated|examined|analyzed|analysed|studied|evaluated|weighed|identified)$/;
 function measuredObject(verb, tail) {
-  if (!chessNoun.test(tail[1]) || motionVerb.test(verb) || intransitive.test(verb)) return false;
-  if (resultState.test(verb)) return false;
-  // A locative complement after an ambiguous participle may still
-  // describe the person (“blocked two ranks behind the pawn”).
-  if (tail[2] === 'by' || tail[2] === 'away') return false;
-  if (!preposition.test(tail[2]) || /^(?:with|in|on|at|for)$/.test(tail[2])) return true;
-  return /^(?:occupied|controlled|guarded|covered|attacked|targeted|secured|claimed|opened|closed|considered|selected|planned|calculated|examined|analyzed|analysed)$/.test(verb);
+  const unit = tail[1];
+  if (/^moves?$/.test(unit)) return moveAction.test(verb);
+  if (!/^(?:squares?|files?|ranks?)$/.test(unit)) return false;
+  // “Blocked a file” has an object. With a following location the
+  // participle may describe the observed person instead.
+  if (verb === 'blocked') return tail.length === 2;
+  return boardAction.test(verb);
 }
 
 function complementRole(governor, pronoun, phrase) {
@@ -203,7 +204,11 @@ function complementRole(governor, pronoun, phrase) {
   // Resolve a direct object before processing optional adjuncts.
   // A particle may also separate the verb from its object.
   const measured = measure(tail, 0);
-  const object = !measured || measuredObject(verb, tail);
+  // A passive agent may precede or follow a location. Inspect the
+  // entire complement before committing to a measured object or motion.
+  const agent = tail.some((word, i) => word === 'by' && !measure(tail, i + 1)
+    && !/^[a-z]{2,}ing$/.test(tail[i + 1]));
+  const object = !measured || (!agent && measuredObject(verb, tail));
   if (object && (recipient.test(tail[0]) || determiner.test(tail[0]) || quantity.test(tail[0]))) {
     const end = recipient.test(tail[0]) ? 1 : nounEnd(tail);
     return end > 0 && actionModifiers(tail, end) ? action : 'unknown';
@@ -214,14 +219,11 @@ function complementRole(governor, pronoun, phrase) {
       return actionModifiers(tail, end) ? action : 'unknown';
     }
   }
-  // An explicit passive agent belongs to the state, even after a
-  // modifier (“well defended by the rook”).
-  const by = tail.indexOf('by');
   // Distance describes motion in “moved one square”, but can also
   // qualify a location (“trapped one square from safety”). The unit
   // alone cannot establish an embedded subject.
   const motion = measured && motionVerb.test(verb);
-  if (observation.test(governor) && (by < 0 || measure(tail, by + 1))
+  if (observation.test(governor) && !agent
     && (intransitive.test(verb) || motion) && actionModifiers(tail, 0)) return action;
 
   while (trailingAdverb.test(tail.at(-1))) tail.pop();
