@@ -44,6 +44,7 @@ function reference(text, refs, move, prev, next) {
   if (conditional || legal || (proposal && (live || contrast || /\bcan\b/i.test(proposal[0]))) ||
       (action && (live || contrast || here.test(gap))) || (live && /^\s*(?:now|here|today|this time)\b/i.test(right))) {
     move.legalHere = true;
+    move.conditional = !!conditional;
     move.actor = conditional?.[1] || proposal?.[1] || /\b(my|your)\s+$/i.exec(left)?.[1];
     return null;
   }
@@ -61,24 +62,31 @@ function sameGame(a, b) {
   return games?.length === 1 && b.where?.games?.length === 1 && games[0] === b.where.games[0];
 }
 
-// Carry a choice across "or", but advance the position for an answer.
-// A new date or a new clause ends the choice.
+// A choice shares the preceding move's parent. Only an answer uses
+// the preceding move itself as parent, even when both say "can play".
 function variations(text, moves) {
   for (const [i, m] of moves.entries()) {
     const prev = moves[i - 1], next = moves[i + 1];
     const left = text.slice(prev?.end ?? 0, m.start);
     const right = text.slice(m.end, next?.start);
     const tail = next && text.slice(next.end, moves[i + 2]?.start);
-    const replaced = next?.t.numbered && /^\s*(?:instead of|rather than)\s*$/i.test(right);
-    const clause = left.split(boundary).at(-1) + ' ' + (replaced ? tail : right).split(boundary)[0];
-    const datedHere = /\bthis game\b/i.test(clause) &&
-      ![...clause.matchAll(REF_RE)].some(r => !/^this game$/i.test(r[0]));
-    if (m.t.numbered && !m.conflict && datedHere &&
-        (replaced || /\b(?:could have played|should have played|missed|was available)\b/i.test(clause))) {
+    const replaced = next?.t.numbered && /^\s*(?:for a free \w+\s+)?(?:instead of|rather than)\s*$/i.test(right);
+    const prefix = left.split(/\b(?:and|but|while|whereas|yet|unlike)\b|[;—–]/i).at(-1);
+    const clause = prefix + ' ' + (replaced ? tail : right).split(boundary)[0];
+    const dates = [...clause.matchAll(REF_RE)];
+    const datedHere = dates.length && dates.every(r => /^this game$/i.test(r[0]));
+    // A contrast with an explicit replacement also identifies the turn.
+    // A bare "could have played" without a date is still ambiguous.
+    const pair = replaced && !dates.length && (!m.ref || /\bbut\b/i.test(left));
+    if (m.t.numbered && !m.conflict && (pair || datedHere &&
+        (replaced || /\b(?:could have played|should have played|missed|was available)\b/i.test(clause)))) {
       m.alternative = true;
+      m.actor = /\b(I|you)\s+(?:could|should|missed|would)\b/i.exec(prefix)?.[1];
       m.ref = null;
       if (replaced) {
+        m.replaces = next.t.raw;
         next.replacement = true;
+        next.proposal = m.start;
         next.ref = null;
       }
       continue;
@@ -87,22 +95,22 @@ function variations(text, moves) {
       m.legalHere = true;
       m.ref = null;
     }
-    if (prev?.legalHere && /^\s*(?:,\s*)?(?:or|and)\s*$/i.test(left) && !(m.ref?.start >= m.end)) {
-      m.legalHere = true;
-      m.actor = prev.actor;
-      m.replyTo = prev.replyTo;
-      m.ref = null;
-    }
-    const reply = /^\s*(?:now|here)?\s*,?\s*(?:and\s+)?(?:then\s+)?(I|you) can (?:play|reply with)\s*$/i.exec(right);
-    const namedReply = /^\s+is (?:also )?legal (?:now|here) and\s*$/i.test(right) &&
+    if (!next || next.ref?.start >= next.end) continue;
+    const list = /^\s*(?:,|,?\s*(?:or|and))\s*$/i.test(right);
+    const play = /^\s*(?:now|here)?\s*,?\s*(?:(?<join>and|or)\s+)?(?:independently\s+)?(?<then>then\s+)?(?<actor>I|you) can (?:also )?(?<verb>play|reply with)\s*$/i.exec(right)?.groups;
+    const named = /^\s+is (?:also )?legal (?:now|here) and\s*$/i.test(right) &&
       /^\s+is (my|your) reply\b/i.exec(tail);
-    if (next && (reply || namedReply) && (m.legalHere || /\bafter\s*$/i.test(left)) && !(next.ref?.start >= next.end)) {
-      m.legalHere = next.legalHere = true;
-      m.ref = next.ref = null;
-      next.actor = (reply || namedReply)[1];
-      next.replyTo = m.start;
-      m.hasReply = true;
-    }
+    const after = /\bafter\s*$/i.test(left);
+    if (!(m.legalHere || after && play) || !(list || play || named)) continue;
+
+    m.legalHere = next.legalHere = true;
+    m.ref = next.ref = null;
+    next.actor = named?.[1] || play?.actor || m.actor;
+    const sameActor = m.actor && /^y/i.test(m.actor) === /^y/i.test(next.actor);
+    const answer = named || play && (after || m.conditional || play.then || /reply/i.test(play.verb) ||
+      (!sameActor && !/^or$/i.test(play.join)));
+    next.replyTo = answer ? m.start : m.replyTo;
+    if (answer) m.hasReply = true;
   }
 }
 

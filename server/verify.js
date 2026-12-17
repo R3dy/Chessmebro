@@ -70,7 +70,7 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { readResults, previous = '', review = false, reviewTurn, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { readResults, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -99,7 +99,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const unsupported = [];
   const more = verifyClaims(text, { scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
   const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
-  const continuations = new Map();
+  const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {
     const san = norm(t.token);
@@ -162,12 +162,22 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const inHist = history.some((h) => h.num === num && h.color === color && h.san === san);
       // An explicitly current proposal is scoped to the named turn.
       // Its replacement, if any, is the move that must appear in the score.
-      if (live?.alternative || live?.replacement) {
+      if (live?.replacement) {
+        const ok = replacements.has(live.proposal);
+        checked.push({ ...span, token: t.raw, ok, via: ok ? 'history' : null });
+        if (!ok) bad.push(t.raw);
+        continue;
+      }
+      if (live?.alternative) {
         const turn = history.find(h => h.num === num && h.color === color);
-        const alt = live.alternative && turn && alternativeMove(text, t, { history, engine });
-        const ok = live.replacement ? inHist : !!alt;
-        checked.push({ ...span, token: t.raw, ok, via: !ok ? null : alt ? 'alternative at that move (legal there, not losing)' : 'history',
-          ...(alt && { origin: turn.fenBefore, insteadOf: turn.label }) });
+        const linked = !reviewLinks?.length || reviewLinks.some(r => r.ply === turn?.ply);
+        const actor = !live.actor || (voss && /^you$/i.test(live.actor) === (color !== voss));
+        const matches = !live.replaces || norm(live.replaces.replace(/\s/g, '')) === norm(turn?.label);
+        const ok = !!(turn?.fenBefore && turn.san !== san && linked && actor && matches &&
+          alternativeMove(text, t, { history, engine, source: turn.fenBefore }));
+        if (ok && live.replaces) replacements.add(tokenStart);
+        checked.push({ ...span, token: t.raw, ok, via: ok ? 'alternative at that move (legal there, not losing)' : null,
+          ...(ok && { origin: turn.fenBefore, insteadOf: turn.label }) });
         if (!ok) bad.push(t.raw);
         continue;
       }

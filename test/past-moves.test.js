@@ -374,3 +374,71 @@ test('mixed alternatives and replies keep their positions across speech, writing
     }
   }
 });
+
+test('coordinated choices share a mover and a parent, including repeated SAN and comma lists', () => {
+  const old = game(a, 4).rec, recent = game(b, 5, 'b').rec;
+  for (const [live, past, prefix, proposals] of [
+    [recent, [old], 'Last game you played Ba6', [
+      'I can play Qd2 and I can play Qd3', 'I can play Qd2, Qd3 or Ba6',
+      'I can play Qh8, Qd3 or Ba6', 'I can play Qd2, Qh8, or Ba6', 'I can play Qd2, Qd3 and Qh8',
+    ]],
+    [game(c, 6).rec, [old, recent], 'Two games ago I played exf3', [
+      'now I can play exf3 and I can play Qb4', 'I can play exf3, Qb4 or Qh8',
+    ]],
+  ]) for (const proposal of proposals) for (const text of orders(prefix, proposal)) {
+    const v = verifyText(text, context(live, past));
+    assert.equal(v.ok, !proposal.includes('Qh8'), text);
+    assert.equal(v.checked.filter(x => x.record).length, 1);
+    const options = v.checked.filter(x => !x.record);
+    assert.equal(options.length, proposal.includes(',') ? 3 : 2);
+    for (const x of options) {
+      assert.equal(text.slice(...x.span), x.token);
+      assert.equal(x.ok, x.token !== 'Qh8');
+      if (x.ok) assert.equal(x.origin, live.moves.at(-1).fenAfter);
+    }
+  }
+  const ctx = context(game(c, 6).rec, [old, recent]);
+  for (const reply of ['you can play gxf3 or Qxf3', 'I can play gxf3', 'you can play hxf3']) {
+    const v = verifyText('Two games ago I played exf3, but if I play exf3 now, ' + reply + '.', ctx);
+    assert.equal(v.ok, reply.includes('Qxf3'), reply);
+    assert.equal(v.checked[0].record.ply, 12);
+    if (v.ok) for (const x of v.checked.slice(2)) assert.equal(x.origin, game(c + ' exf3', 6).fen);
+  }
+});
+
+test('dated quiet moves and captures bind the replacement, seat, board and mapped review to one turn', () => {
+  const past = [game(a, 4).rec, game(b, 5, 'b').rec];
+  for (const seat of ['w', 'b']) {
+    const live = game(c.split(' ').slice(0, 11).join(' '), 6, seat).rec;
+    const ctx = context(live, past);
+    const who = seat === 'w' ? 'you' : 'I';
+    for (const [actor, choice, ok] of [
+      [who, '5.a3 instead of 5.Nf3', true], [who, '5. exf6 rather than 5. Nf3', true],
+      [who, '5.a3 instead of 6.c4', false], [who, '5. exf6 rather than 6. c4', false],
+      [who, '5.a3 instead of 5...fxe5', false], [who, '5.exf6 instead of 5.Nc3', false],
+      [seat === 'w' ? 'I' : 'you', '5.a3 instead of 5.Nf3', false],
+      [seat === 'w' ? 'I' : 'you', '5.exf6 instead of 5.Nf3', false],
+    ]) {
+      const proposal = actor + ' could have played ' + choice;
+      for (const dated of [proposal, 'this game ' + proposal, proposal + ' this game']) {
+        for (const text of orders('Two games ago you played 6.d4', dated)) {
+          const v = verifyText(text, ctx);
+          assert.equal(v.ok, ok, text);
+          if (!ok) continue;
+          const alt = v.checked.find(x => x.insteadOf);
+          assert.equal(alt.origin, live.moves[8].fenBefore);
+          assert.equal(alt.insteadOf, '5.Nf3');
+          for (const x of v.checked) assert.equal(text.slice(...x.span), x.token);
+        }
+      }
+    }
+    const text = 'Two games ago you played 6.d4, but this game ' + who + ' could have played 5.a3 instead of 5.Nf3.';
+    const review = { strengths: [9, 11].map(ply => ({ text, refs: [{ ply }] })),
+      keyMoments: [9, 11].map(ply => ({ ply, comment: text })) };
+    checkReview(review, ctx);
+    assert.deepEqual(review.strengths.map(x => x.text), [text, '']);
+    assert.deepEqual(review.keyMoments.map(x => x.comment), [text, '']);
+    ctx.history[8].fenBefore = ctx.history[10].fenBefore;
+    assert.equal(verifyText(text, ctx).ok, false);
+  }
+});

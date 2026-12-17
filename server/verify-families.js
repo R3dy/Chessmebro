@@ -376,7 +376,7 @@ function tacticChecks(text, { fens = [], history = [], past, engine }) {
 // 8.Nxd6+ was winning", "instead of 14.Qe2", "you should have played 9.Nd5"): legal in the position before that move
 // of this game (or of an earlier game on record) and not losing there.
 const ALT_FRAME = /\b(?:when|instead|rather\s+than|should(?:'ve|\s+have)|could(?:'ve|\s+have)|would(?:'ve|\s+have)|was\s+(?:winning|better|best|there|available|on|the\s+move|stronger|crushing)|missed|had|alternative|better\s+was|best\s+was|was\s+sitting|the\s+engine\s+wanted|engine's)\b/i;
-export function alternativeMove(text, tok, { history = [], past = null, engine = null } = {}) {
+export function alternativeMove(text, tok, { source, history = [], past = null, engine = null } = {}) {
   const mm = tok.raw.match(/^(\d+)\.(\.\.)?/);
   if (!mm) return null;
   const cl = clauseAt(text, Math.max(0, tok.index - 1));
@@ -384,7 +384,11 @@ export function alternativeMove(text, tok, { history = [], past = null, engine =
   const num = Number(mm[1]), color = mm[2] ? 'b' : 'w';
   const where = [];
   const i = history.findIndex((h) => h.num === num && h.color === color);
-  if (i >= 0) where.push(replay(history)[i]);
+  if (i >= 0) {
+    const fen = replay(history)[i];
+    if (source && source !== fen) return false;
+    where.push(fen);
+  }
   for (const g of namedGames(past?.callbacks, cl.text, text) || past?.callbacks?.games || []) for (const mv of g.moves.values()) if (mv.fenBefore && parseInt(mv.label, 10) === num && /\.\.\./.test(mv.label) === (color === 'b')) where.push(mv.fenBefore);
   return where.some((f) => notLosing(f, tok.token, engine) === true);
 }

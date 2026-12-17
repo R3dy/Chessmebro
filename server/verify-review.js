@@ -32,7 +32,7 @@ export function checkReview(review, ctx) {
       const resolved = moveReferences(current, history, voss);
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject }).ok) continue;
+        if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: ply == null ? item.refs : [{ ply }] }).ok) continue;
       } else if (consequenceChecks(current, { history, voss, subject, previous: kept.at(-1),
         engine: ctx.engine, links: item.refs, written: true, positions, resolved }).some(c => !c.ok)) {
         continue;
