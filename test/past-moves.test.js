@@ -1208,3 +1208,70 @@ test('unresolved sources and missing positions cannot establish a route or its d
     assert.ok(v.unchecked.some(x => x.kind === 'move legality'), text);
   }
 });
+
+test('each destination predicate keeps its source and the same verified reply position', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const prefix = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3'
+      : white + ' can play Qd2';
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const good = reply ? 'f1' : 'c4', wrong = reply ? 'c1' : 'g5';
+    const yes = 'is available to the bishop at ' + good;
+    const no = 'is available to the bishop currently at ' + wrong;
+    const denial = 'is not available to the bishop from ' + wrong;
+    const turn = ' at move ' + board.chess.moveNumber();
+    const blackPawn = 'is a legal pawn move for Black';
+    for (const [phrase, expected] of [
+      [yes + turn, [[yes + turn, true]]],
+      [no + turn, [[no + turn, false]]],
+      [yes + ' and ' + no, [[yes, true], [no, false]]],
+      [no + ' and ' + yes, [[no, false], [yes, true]]],
+      [yes + ' and ' + denial, [[yes, true], [denial, true]]],
+      [yes + ' but ' + denial.slice(3), [[yes, true], [denial.slice(3), true]]],
+      [yes + ' and d3 ' + no, [[yes, true], [no, false]]],
+      [yes + ' and d3 is empty and ' + no, [[yes, true], [no, false]]],
+      [yes + ' and a3 ' + blackPawn, [[yes, true], [blackPawn, false]]],
+      [yes + ' and a3 is empty and ' + blackPawn, [[yes, true], [blackPawn, false]]],
+      [yes + ' but not for the bishop on ' + wrong, [[yes, true], ['not for the bishop on ' + wrong, true]]],
+    ]) for (const text of orders(past, prefix + ' and d3 is empty and ' + phrase)) {
+      const v = verifyText(text, ctx);
+      const claims = v.checked.filter(x => x.destinationPiece);
+      assert.equal(v.checked.length, (reply ? 3 : 2) + expected.length, text);
+      assert.deepEqual(claims.map(x => [x.annotation.token, x.ok]), expected, text);
+      assert.deepEqual(v.bad, expected.filter(x => !x[1]).map(([p]) => p === blackPawn ? 'a3' : 'd3'), text);
+      for (const x of claims) {
+        assert.equal(x.checkedFrom, board.fen);
+        assert.equal(x.after, reply ? '7...exf3' : undefined);
+        assert.equal(text.slice(...x.annotation.span), x.annotation.token);
+        const at = text.lastIndexOf(x.token, x.annotation.span[0]);
+        assert.deepEqual(x.span, [at, at + 2]);
+        if (x.destinationPiece === 'bishop') assert.deepEqual(x.routes,
+          x.source === good ? [{ san: 'Bd3', from: good }] : []);
+      }
+    }
+
+    for (const [left, right] of [[good, wrong], [wrong, good]]) for (const sq of ['d3', 'a3']) {
+      for (const denied of [false, true]) for (const explicit of [false, true]) {
+        const predicate = (denied ? 'is not' : 'is') + ' a legal destination for the bishop on ' +
+          left + ' or ' + (explicit ? 'the bishop at ' : '') + right;
+        for (const text of orders(past, prefix + ' and ' + sq + ' is empty and ' + predicate)) {
+          const v = verifyText(text, ctx);
+          assert.equal(v.checked.length, (reply ? 3 : 2) + Number(explicit), text);
+          assert.equal(v.ok, !explicit || (sq === 'd3') !== denied, text);
+          if (!explicit) {
+            assert.ok(v.unchecked.some(x => x.kind === 'move legality'), text);
+            continue;
+          }
+          const x = v.checked.find(x => x.destinationPiece);
+          assert.equal(x.checkedFrom, board.fen);
+          assert.equal(x.annotation.token, predicate);
+          assert.deepEqual(x.routes, sq === 'd3' ? [{ san: 'Bd3', from: good }] : []);
+        }
+      }
+    }
+  }
+});

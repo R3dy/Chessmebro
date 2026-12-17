@@ -196,6 +196,7 @@ function describesSquare(verb, phrase, following, comparison, move) {
 // A description can share its subject with another predicate. Require
 // the next conjunct itself to start with a predicate. A new subject
 // ("the alternative is legal") must supply its own evidence.
+const sharedAdjective = /^(?:(?:also|still|not|\w+ly)\s+)*(?:legal|illegal|playable|permitted|allowed|forbidden|available|unavailable)\b/i;
 const conjunct = /^[^,;—–.!?]*?(?:,\s*)?\b(?:and|but|yet|or)\s+/i;
 export function squarePredicate(tail) {
   const first = predicateClause(tail);
@@ -205,14 +206,41 @@ export function squarePredicate(tail) {
   const start = join[0].length;
   const rest = tail.slice(start);
   // A coordinated adjective can share the copula as well.
-  const copula = /^(?:(?:also|still|not|\w+ly)\s+)*(?:legal|illegal|playable|permitted|allowed|forbidden)\b/i.test(rest) ? 'is ' : '';
+  const copula = sharedAdjective.test(rest) ? 'is ' : '';
   const next = predicateClause(copula + rest);
   if (!next?.length || next.preference && !next.recommendation) return first;
   return { ...next, comparative: first.comparative, offset: start, length: start + next.length - copula.length };
 }
 
+// The destination may be stated once for several independent predicates.
+// A new subject instead goes through the ordinary move scanner, inheriting
+// the same choice position. Offsets stay relative to the original square.
+function coordinated(tail, first) {
+  const claims = [first];
+  while (claims.at(-1).destinationPiece) {
+    const end = claims.at(-1).length;
+    const join = /^\s*,?\s*(?:and|but|yet)\s+/i.exec(tail.slice(end));
+    if (!join) break;
+    const offset = end + join[0].length;
+    const rest = tail.slice(offset);
+    // "but not for the bishop ..." shares the preceding relation.
+    const fragment = /^(not )?(for|to)\s+/i.exec(rest);
+    let implied = sharedAdjective.test(rest) ? 'is ' : '';
+    if (fragment) {
+      const relation = fragment[2].toLowerCase() === 'for' ? 'a legal destination ' : 'available ';
+      implied = 'is ' + (fragment[1] || '') + relation;
+    }
+    const skip = fragment?.[1]?.length || 0;
+    const next = predicateClause(implied + rest.slice(skip));
+    if (!next?.length || next.preference || fragment && !next.destinationPiece) break;
+    claims.push({ ...next, offset, length: offset + next.length - implied.length + skip });
+  }
+  return claims;
+}
+
 function predicateClause(tail) {
-  const clause = tail.split(boundary, 1)[0].split(/\bor\b|[.!?]/i, 1)[0];
+  const unit = tail.split(boundary, 1)[0].split(/[.!?]/, 1)[0];
+  const clause = unit.split(/\bor\b/i, 1)[0];
   // Modal passives have the same complement as "is playable". Keep
   // their actor, polarity and date through any intervening adverbs.
   const modal = /^\s*(?:(?:also|still|now|\w+ly)\s+)*(?:can(?:not|['’]t)?|could(?:n['’]t)?|might|would|will)\s+(?:(?:not|never|also|still|\w+ly)\s+)*be\s+/i.exec(clause);
@@ -243,7 +271,7 @@ function predicateClause(tail) {
     ?? /\b(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)\s+(?:destination|move|square)\b/i.exec(phrase);
   const pieceMove = destination || /\bavailable to\b/i.test(qualified) || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
   const destinationPiece = pieceMove ? mover?.[2].toLowerCase() : undefined;
-  if (destination && !destinationPiece) return { description: true };
+  if ((destination || /\bavailable to\b/i.test(qualified)) && !destinationPiece) return { description: true };
   const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
   // exclusivity rather than membership in the set of legal moves.
@@ -261,27 +289,36 @@ function predicateClause(tail) {
   // has only one destination. Leave that stronger claim ungraded.
   if (exclusive && destinationPiece) return { description: true };
   const denied = negative !== /^(?:illegal|impossible|unavailable|forbidden)$/i.test(claim[0]);
-  const qualifiers = [...qualified.matchAll(/\b(?:for|by)\s+(you|me|White|Black)\b/gi)];
-  const turns = [...qualified.matchAll(/\b(?:on|at) move (\d+)\b/gi)];
-  // A piece's origin qualifies the destination, even when followed by
-  // a turn or owner. Never reduce an unresolved source to "any bishop".
-  const sources = destinationPiece ? [...qualified.matchAll(/\b(?:on|from)\s+([a-h][1-8])\b/gi)] : [];
-  const source = sources[0]?.[1].toLowerCase();
-  const alternative = /^\s*or\s+(?:[a-h][1-8]|bishop|knight|rook|queen|king|pawn)\b/i.test(tail.slice(clause.length));
-  const unresolved = destinationPiece && (sources.some(m => m[1].toLowerCase() !== source) ||
-    /\b(?:on|from)\s+(?![a-h][1-8]\b|move \d+\b|this (?:board|turn)\b)/i.test(qualified) ||
-    alternative && (source || qualified.trimEnd().endsWith(mover[0])));
-  const dates = [...qualified.matchAll(REF_RE)];
+  // Only fully named alternatives form one disjunction. A bare second
+  // square might be another destination, so don't grade just the first.
+  const options = unit.split(/\s+or\s+/i);
+  const alternatives = destinationPiece && options.length > 1;
+  const explicit = alternatives && options.slice(1).every(part => {
+    const m = /^(?:(?:for|to) )?(?:(?:the|a|another) )?(bishop|knight|rook|queen|king|pawn) (?:on|from|at) [a-h][1-8]\b/i.exec(part);
+    return m && m[1].toLowerCase() === destinationPiece;
+  });
+  const scope = explicit ? unit : qualified;
+  const qualifiers = [...scope.matchAll(/\b(?:for|by)\s+(you|me|White|Black)\b/gi)];
+  const turns = [...scope.matchAll(/\b(?:on|at|in) move (\d+)\b/gi)];
+  const sources = destinationPiece ? [...scope.matchAll(/\b(?:on|from|at)\s+([a-h][1-8])\b/gi)] : [];
+  const origins = sources.map(m => m[1].toLowerCase());
+  const unresolved = destinationPiece && (
+    /\b[a-h][1-8]\b/i.test(scope) && !origins.length ||
+    /\b(?:on|from|at)\s+(?![a-h][1-8]\b|move \d+\b|this (?:board|turn)\b)/i.test(scope) ||
+    (alternatives ? !explicit || options.some(part =>
+      (part.match(/\b(?:on|from|at)\s+[a-h][1-8]\b/gi) || []).length !== 1)
+      : new Set(origins).size > 1));
+  const dates = [...scope.matchAll(REF_RE)];
   const dated = dates.some(m => !/^this game$/i.test(m[0]));
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
-  const length = clause.slice(0, Math.max(verb[0].length + phrase.length,
+  const length = scope.slice(0, Math.max(verb[0].length + phrase.length,
     ...[...qualifiers, ...turns, ...sources, ...dates, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
   const actors = qualifiers.map(m => m[1]);
   if (destinationPiece && mover[1]) actors.push(mover[1]);
   else if (!actors.length && recommendation && possessive) actors.push(possessive[1]);
-  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, source, unresolved,
+  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, origins, unresolved,
     turns: turns.map(m => Number(m[1])), dated };
 }
 
@@ -299,15 +336,17 @@ export function pastMoves(text, tokens, facts, history) {
   let choosing = false, cursor = 0, described = false;
   for (const t of tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
+    if (t.bareSquare && start < cursor) continue; // an origin inside the previous predicate
     const gap = text.slice(cursor, start);
     const condition = conditionalVerb.test(gap);
     const introduced = proposalVerb.test(gap) || condition;
     const tail = text.slice(end);
     const predicate = (t.bareSquare || moves.at(-1)?.condition) && squarePredicate(tail);
     const option = !t.bareSquare || t.numbered || !predicate?.description;
-    // A new or repeated square owns its own predicate. Bridge the
-    // description only when the next conjunct starts with that square.
-    const listed = described && !!predicate?.length && conjunct.exec(gap)?.[0] === gap;
+    // A new square can follow either an unchecked description or a
+    // checked route. Only the latter has advanced past its qualifier.
+    const listed = !!predicate?.length && (described && conjunct.exec(gap)?.[0] === gap ||
+      moves.at(-1)?.predicates && /^\s*,?\s*(?:and|but|yet)\s+$/i.test(gap));
     described = choosing && choiceJoin.test(gap) && !option;
     choosing = introduced || listed || choosing && choiceJoin.test(gap) && option;
     // A numbered score entry can have a predicate of its own ("was
@@ -316,10 +355,13 @@ export function pastMoves(text, tokens, facts, history) {
       /^\s*(?:now|here)?\s*,\s*(?:then\s+)?(?:(my|your)\s+)?$/i.exec(gap);
     const direct = predicate?.length && (response ||
       /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
-    if (t.numbered || !t.bareSquare || choosing || direct) {
-      moves.push({ t, start, end, condition, response, listed, predicate: (choosing || direct) && predicate });
-    }
     cursor = end;
+    if (t.numbered || !t.bareSquare || choosing || direct) {
+      const claim = (choosing || direct) && predicate;
+      const predicates = claim?.destinationPiece && coordinated(tail, claim);
+      if (predicates) cursor += predicates.at(-1).length;
+      moves.push({ t, start, end, condition, response, listed, predicate: claim, predicates });
+    }
   }
   if (!historical && !moves.some(m => m.predicate?.length)) return { scoped, present };
   // A date after a list applies to the joined moves as well. Stop at

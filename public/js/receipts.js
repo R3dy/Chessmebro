@@ -178,7 +178,7 @@ function evidence(c, ctx, S, R) {
       if (c.why) return 'It is ' + side + '’s turn on move ' + esc(source.split(' ')[5]) + ' ' + esc(where) + '.';
       const routes = c.routes.map(m => esc(m.san) + (c.source ? '' : ' from ' + esc(m.from))).join(', ');
       return side + (c.legal ? ' can' : ' cannot') + ' move a ' + esc(c.destinationPiece) +
-        (c.source ? ' from ' + esc(c.source) : '') + ' to ' + esc(c.token) + ' ' + esc(where) + (routes ? ' (' + routes + ')' : '') + '.';
+        (c.source ? ' from ' + esc(c.source) : c.origins && !c.legal ? ' from ' + c.origins.map(esc).join(' or ') : '') + ' to ' + esc(c.token) + ' ' + esc(where) + (routes ? ' (' + routes + ')' : '') + '.';
     }
     if (c.legalCount != null) {
       return side + ' has ' + c.legalCount + (c.legalCount === 1 ? ' legal move ' : ' legal moves ') +

@@ -776,9 +776,9 @@ function sameSquareChecks(text, facts) {
 // "pawn move on move 9" also resembles an earlier-game comparison.
 function liveTurn(present, match) {
   if (!present) return false;
-  for (const { legalHere, end, predicate } of present.values()) {
-    if (legalHere && predicate?.turns?.length && end + (predicate.offset || 0) <= match.index &&
-        match.index + match[0].length <= end + predicate.length) return true;
+  for (const { legalHere, end, predicate, predicates } of present.values()) {
+    if (legalHere && (predicates || [predicate]).some(p => p?.turns?.length &&
+        end + (p.offset || 0) <= match.index && match.index + match[0].length <= end + p.length)) return true;
   }
   return false;
 }
