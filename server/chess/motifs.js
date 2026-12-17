@@ -208,7 +208,7 @@ export function describeLine(fen, sans, maxPlies = 8) {
 }
 
 // Extract SAN-like tokens from free text for verification.
-export const SAN_RE = /\b(?:\d+\.(?:\.\.)?\s?)?((?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8]|[a-h][1-8])(?:=[QRBN])?[+#]?|O-O(?:-O)?[+#]?)(?![a-zA-Z0-9])/g;
+export const SAN_RE = /\b(?:\d+\.(?:\.\.)?\s*)?((?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8]|[a-h][1-8])(?:=[QRBN])?[+#]?|O-O(?:-O)?[+#]?)(?![a-zA-Z0-9])/g;
 export function extractSanTokens(text) {
   const out = [];
   for (const m of text.matchAll(SAN_RE)) {

@@ -10,7 +10,7 @@ import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
-import { familyChecks, alternativeMove } from './verify-families.js';
+import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
 import { NW, OW, numOf } from './numwords.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
@@ -70,7 +70,7 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { readResults, replay, previous = '', review = false, reviewTurn, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { readResults, replay, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -90,6 +90,11 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
+  // A named free capture has one board, actor and date for both the
+  // move receipt and the material check. Other move tokens stay independent.
+  const offers = new Map();
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
+    offers, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
@@ -106,10 +111,24 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
       if (!ok) bad.push(t.raw);
       continue;
     }
+    const offer = offers.get(t.index);
+    if (offer) {
+      const end = t.index + t.token.length;
+      const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
+      checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
+        ...(offer.origin ? { origin: offer.origin } : {}),
+        ...(offer.move ? { via: offer.recorded ? 'history' : 'legal' } : { via: null, why: offer.why }) });
+      if (!offer.move) bad.push(t.raw);
+      continue;
+    }
     if (t.numbered) {
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
       const inHist = history.some((h) => h.num === num && h.color === color && h.san === san);
+      // A proposed reply can be legal on the named turn even when a
+      // different move was played. Keep actual history as separate evidence.
+      const start = t.index + t.token.length - t.raw.length;
+      if (!inHist && more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
       const inPast = !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
@@ -157,7 +176,6 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   checked.push(...rel.checked); bad.push(...rel.bad);
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
   for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
