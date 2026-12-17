@@ -174,7 +174,13 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  checked.push(...more.checked); bad.push(...more.bad);
+  // The receipt illustrates the first eligible move. Prefer the option
+  // with the verified rank position over another SAN in the same sentence
+  // (for example, "d4, not Nh4"). Keep each check's original text span.
+  const ranked = more.checked.find(c => c.kind === 'consequence' && c.origin);
+  if (ranked) checked.unshift(ranked);
+  for (const check of more.checked) if (check !== ranked) checked.push(check);
+  bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",

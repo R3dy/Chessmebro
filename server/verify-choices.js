@@ -78,7 +78,7 @@ function rankClaim(m, text, { refs, history, subject, linked, links, engine, vos
   if (current) {
     // A current proposal is on the resulting board. Its link points to
     // the event that produced that board, not a later recorded move.
-    const parent = linked ?? history.at(-1);
+    const parent = linked ?? (links?.length === 1 ? history.find(h => h.ply === links[0].ply) : history.at(-1));
     if (!parent?.fenAfter || !allowed(parent)) return put(m, null, false, 'no current position at this link');
     const board = positions.board(parent.fenAfter);
     turn = { ply: parent.ply + 1, color: board.turn(), num: board.moveNumber(),

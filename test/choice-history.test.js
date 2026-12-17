@@ -325,3 +325,17 @@ test('repeated SAN ranks on the cited turn, independently of a later action', ()
   checkReview(w, ctx);
   assert.deepEqual(w.keyMoments.map(x => x.comment), [s, '']);
 });
+
+test('the illustrated option precedes a contrasting piece move and respects a live review link', () => {
+  const ctx = game('e4 e5 Nf3 Nc6', 'b'), turn = ctx.history[2];
+  ctx.engine = { positions: [{ fen: turn.fenBefore, top: ['d4'] }] };
+  const text = "2.d4, not Nf3, was the engine's top choice.";
+  const live = "You can play Nc3 and d4 is the engine's top choice here.";
+  for (const [sentence, options] of [[text, {}], [live, { review: true, reviewTurn: ctx.history[1], reviewLinks: [{ ply: 2 }] }]]) {
+    const v = verifyText(sentence, { ...ctx, ...options });
+    assert.ok(v.ok, JSON.stringify(v.checked));
+    assert.equal(v.checked[0].origin, turn.fenBefore);
+    assert.equal(v.checked[0].token, sentence === text ? '2.d4' : 'd4');
+  }
+  assert.equal(verifyText(live, { ...ctx, review: true, reviewLinks: [{ ply: 4 }] }).ok, false);
+});
