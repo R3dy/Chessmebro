@@ -373,26 +373,32 @@ for (const format of ['full', 'compact']) {
   test(format + ' starts a shared passive subject after a separate loss or escape', async (t) => {
     const knight = 'your knight on f7', pawn = 'your pawn on e4', queen = 'your queen on e8';
     const loss = 'you lost ' + knight, escape = 'your bishop on a6 was never taken';
-    const leads = [['', ''], [loss, ', and '], [loss, ', but '], [escape, ', and '], [escape, ', but ']];
+    const leads = [['', ''], [loss, ', but '], [escape, ', but ']];
+    for (const separator of [' and ', ', and ']) {
+      leads.push([loss, separator], [escape, separator], ['your bishop on a6 escaped', separator, 'escaped'],
+        ['your bishop on a6 was en prise', separator]);
+    }
     const yes = [], no = [], expected = new Map();
-    for (const [lead, separator] of leads) for (const verb of ['got', 'were']) {
+    for (const [lead, separator, receipt = lead] of leads) for (const verb of ['got', 'were']) {
       for (const [x, y] of [[pawn, queen], [queen, pawn], [knight, queen], [queen, knight]]) {
         const last = y + ' ' + verb + ' taken by my king';
         const text = 'Last game ' + lead + separator + x + ' and ' + last + '.';
         const checks = [[x, x !== pawn], [last, y !== pawn]];
-        if (lead) checks.unshift([lead, true]);
+        if (lead) checks.unshift([receipt, true]);
         expected.set(text, checks);
         (checks.every(([, ok]) => ok) ? yes : no).push(text);
       }
     }
     yes.push(
       'Last game you lost your knight on f7, your pawn on e4, and your queen on e8.',
+      'Last game you lost your knight on f7 and your pawn on e4, and your queen on e8 got taken by my king.',
       'Last game your knight on f7, your pawn on e4, and your queen on e8 got taken.',
       'Last game you lost your knight on f7 and your pawn on e4, and your queen on e8 was taken by my king.',
       'Last game you lost your knight on f7 and your pawn on e4, and your bishop on a6 and your queen on f3 never got taken.',
     );
     no.push(
       'Last game you lost your knight on f7, your bishop on a6, and your queen on e8.',
+      'Last game you lost your knight on f7 and your bishop on a6, and your queen on f3 never got taken.',
       'Last game you lost your knight on f7, your queen on e8, and your bishop on a6.',
       'Last game your bishop on a6, your pawn on e4, and your queen on e8 got taken.',
       'Last game you lost your knight on f7 and your bishop on a6, and your queen on f3 was never taken.',
@@ -401,6 +407,7 @@ for (const format of ['full', 'compact']) {
       for (const [text, checks] of expected) {
         const assigned = yes.includes(text) ? shown[yes.indexOf(text)] : withheld[no.indexOf(text)];
         const outcomes = assigned.filter((c) => c.kind === 'earlier position');
+        // A matching placement alone cannot satisfy the capture claim.
         assert.deepEqual(outcomes.map((c) => [text.slice(...c.span), c.ok]), checks, text);
         assert.deepEqual(outcomes.map((c) => c.token), checks.map(([token]) => token), text);
       }

@@ -1404,7 +1404,12 @@ function coordinatedLosses(parts, facts) {
   for (let i = 0; i < parts.length;) {
     if (RESULT.test(parts[i].body)) { i++; continue; }
     const start = i;
-    const previous = joined[start] ? start - 1 : -1;
+    // Only a transitive verb can take another object. A passive can be
+    // repeated explicitly ("so was the rook"), but an escape or a
+    // completed passive cannot govern a new subject.
+    const echo = /^so (?:was|were)\b/i.test(parts[start].body);
+    const prior = joined[start] && predicates[start - 1];
+    const previous = prior && (echo || !PASSIVE_LOSS.test(prior)) ? start - 1 : -1;
     let boundary = -1;
     do {
       if (/,\s*and\b/i.test(parts[i].separator)) boundary = i;
@@ -1412,13 +1417,16 @@ function coordinatedLosses(parts, facts) {
     } while (joined[i] && !RESULT.test(parts[i].body));
     const passive = joined[i] && PASSIVE_LOSS.exec(parts[i].body);
     let subject = i;
-    if (passive && !/^so (?:was|were)\b/i.test(parts[start].body)) {
+    if (passive && !echo) {
       const plural = /\bwere(?:n['’]t)?\b/i.test(passive[0]);
+      // "Got" has no number marking. A comma before the final subject
+      // can separate it from an active list ("lost A and B, and C got
+      // taken"). Otherwise "B and C got taken" shares the capture.
       const got = /\bgot\b/i.test(passive[0]);
       if (plural || got) {
         if (previous < 0) subject = start;
         else if (boundary >= start) subject = boundary;
-        else if (plural) subject = start;
+        else if (plural || !parts[i].separator.includes(',')) subject = start;
       }
     }
     for (let j = start; j < i; j++) heads[j] = j < subject ? previous : i;
