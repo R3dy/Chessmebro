@@ -52,6 +52,39 @@ function citedEvent(text, start, end, citations, history) {
   return { local, dates, event, dated, begin };
 }
 
+// Split the time reference before resolving the loss. A destination
+// after a named piece describes its move, while bare "after g2" is SAN.
+function lossIntro(text, clause, limit, refs) {
+  const after = /^\s*after\s+/i.exec(text.slice(clause, limit));
+  if (!after) return;
+  const begin = clause + after[0].length;
+  const lead = text.slice(begin, limit);
+  const prose = /^(my|your|the|white's|black's) (king|queen|rook|bishop|knight|pawn) (?:went|moved|came|walked|stepped|ran|returned|landed|arrived) (?:back )?(?:to|on|at) ([a-h][1-8])\b/i.exec(lead);
+  const date = /^(?:ply|move) \d+\b/i.exec(lead);
+  const ref = refs.find(r => r.cited && r.start >= begin && r.end <= limit);
+  const phrase = prose || date;
+  let stop = phrase ? begin + phrase[0].length : ref?.end;
+  if (!stop) return;
+  stop += /^(?: (?:at|on) (?:ply|move) \d+)*/i.exec(text.slice(stop, limit))[0].length;
+  const separator = /^,?\s*/.exec(text.slice(stop, limit))[0];
+  return { begin, stop, start: stop + separator.length, prose, ref, comma: separator.startsWith(',') };
+}
+
+function introEvent(text, intro, history, voss, before) {
+  const { begin, stop, prose, ref } = intro;
+  const prior = citedEvent(text, begin, stop, !prose && ref ? [ref] : [], history);
+  if (prose) {
+    const owner = /^the$/i.test(prose[1]) ? null : actorColor(prose[1], voss);
+    // A piece may revisit the same square. Bind the last qualifying
+    // arrival before the narrated action, never a later visit.
+    const event = history.findLast(x => (!before || x.ply < before.ply) && prior.dated(x) &&
+      (!owner || x.color === owner) && to(x) === prose[3] && moved(x) === type(prose[2]));
+    return { ...prior, begin, event };
+  }
+  if (!prior.local.length && prior.dates.length) prior.event = history.findLast(prior.dated);
+  return prior;
+}
+
 function ordinalCaptures(text, history, h, voss, add, refs) {
   let end = 0, previous;
   const ordinals = new RegExp("\\b(my|your) (" + OW + ") (rook|bishop|knight|pawn|queen)(?: on ([a-h][1-8]))?\\b", 'gi');
@@ -61,38 +94,48 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     // In "I then took", then modifies the verb, not the clause boundary.
     const join = [...gap.matchAll(/[;—]|\b(?:and|but|while|whereas|(?<!\b(?:I|you|white|black) )then)\b/gi)].at(-1);
     const clause = end + (join ? join.index + join[0].length : 0);
-    // "After Kg2, Rxe1 took ..." names two events. In "after Rxe1
-    // you lost ..." the citation still belongs to the loss.
-    const intro = /^\s*after\s+[^,;]+,\s*/i.exec(text.slice(clause, m.index));
-    const start = clause + (intro?.[0].length || 0);
+    const result = /^(?:'s worth of [\w -]+)? (?:is |was |has |had |already |just |now |been )*(?:gone|lost|taken|captured|fell|falls|down)\b/i.exec(text.slice(m.index + m[0].length));
+    const completed = /\b(?:had (?:already )?|already )lost $/i.test(text.slice(clause, m.index));
+    const temporal = lossIntro(text, clause, m.index, refs);
+    // "After Qxa8 you lost ..." can cite the capture directly. Keep
+    // that one citation unless the statement describes a resulting board
+    // or gives a separate action its own subject or move.
+    const intro = temporal && (result || completed || temporal.comma || temporal.prose || !temporal.ref?.move?.captured ||
+      citations.some(r => r.start >= temporal.start && r.end <= m.index)) ? temporal : null;
+    const start = intro?.start ?? clause;
     const lead = text.slice(start, m.index);
     if (hypothetical(lead)) continue;
-    const verb = /\b(?:(I|you|white|black) (?:just |then |also )?)?(took|ate|bagged|won|grabbed|captured|lost|removed|takes?|loses?|snapped up|picked off|picked up) (?:even |just )?$/i.exec(lead);
-    const gone = /^(?:'s worth of [\w -]+)? (?:is |was |has |just |now |been )*(?:gone|lost|taken|captured|fell|falls|down)\b/i.test(text.slice(m.index + m[0].length));
+    const verb = /\b(?:(I|you|white|black) (?:just |then |also |had (?:already )?|already )?)?(took|ate|bagged|won|grabbed|captured|lost|removed|takes?|loses?|snapped up|picked off|picked up) (?:even |just )?$/i.exec(lead);
     const continued = previous && /^(and|then)$/i.test(join?.[0]) &&
       /^\s*,?\s*(?:and\s+)?$/i.test(gap.slice(0, join.index)) &&
       !/^ (?:is|was|has|can|still)\b/i.test(text.slice(m.index + m[0].length));
-    if (!verb && !gone && !(continued && (!lead.trim() || /^\s*(?:after|at|on|with) /i.test(lead)))) continue;
+    if (!verb && !result && !(continued && (!lead.trim() || /^\s*(?:after|at|on|with) /i.test(lead)))) continue;
 
     end = ordinalEnd(text, m.index + m[0].length, citations);
     const capture = citedEvent(text, start, end, citations, history);
     const victim = side(m[1], voss), piece = type(m[3]), square = m[4];
-    const taken = history.filter(x => x.color === other(victim) && x.captured === piece);
     const ordinal = numOf(m[2]);
+    const sharedTime = previous?.state && /^\s*,?\s*and\s*$/i.test(gap);
+    const state = (!!intro || sharedTime) && (completed || (!!result && !verb));
+    const explicit = capture.local.length > 0 || capture.dates.some(d => /^ply$/i.test(d[1]));
+    const taken = history.filter(x => x.color === other(victim) && x.captured === piece);
     let event = capture.event;
-    if (!capture.local.length && !capture.dates.some(d => /^ply$/i.test(d[1]))) {
+    if (intro && !explicit && !state) event = taken[ordinal - 1];
+    const prior = intro && introEvent(text, intro, history, voss, state ? null : event);
+    const bound = sharedTime ? previous.bound : prior?.event;
+    if (state) {
+      // Resolve the ordinal within the cited prefix, including the cited
+      // move itself. A later capture must never supply this evidence.
+      event = bound && taken.filter(x => x.ply <= bound.ply)[ordinal - 1];
+    } else if (!intro && !explicit) {
       const onSquare = square && history.filter(x => to(x) === square && x.captured === piece && capture.dated(x));
       event = onSquare?.length === 1 ? onSquare[0] : h ?? taken.at(-1);
     }
-    if (intro) {
-      const stop = clause + intro[0].indexOf(',');
-      const prior = citedEvent(text, clause, stop, refs.filter(r => r.cited), history);
-      if (prior.begin < stop) {
-        const move = prior.event;
-        const valid = move && prior.dated(move) && (!event || move.ply < event.ply);
-        add(text.slice(prior.begin, stop), move, { ...evidence(valid, valid ? 'recorded ' + move.label
-          : 'the introductory move or date does not precede the capture'), span: [prior.begin, stop] });
-      }
+    if (prior) {
+      const sameLoss = !explicit && /^los/i.test(verb?.[2]) && bound === event;
+      const valid = bound && prior.dated(bound) && (state || sameLoss || !event || bound.ply < event.ply);
+      add(text.slice(prior.begin, intro.stop), bound, { ...evidence(valid, valid ? 'recorded ' + bound.label
+        : 'the introductory move or date does not match the sequence'), span: [prior.begin, intro.stop] });
     }
 
     // In "you lost X and Y" the inherited subject is still the victim.
@@ -100,12 +143,13 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     const loss = verb ? /^los/i.test(verb[2]) : continued && previous.loss;
     const inherit = continued && (!verb || !capture.local.some(r => r.end <= m.index));
     const actor = verb?.[1] ? actorColor(verb[1], voss) : inherit ? previous.actor : null;
-    previous = { actor, loss };
+    previous = { actor, loss, state, bound };
     const ok = event && taken[ordinal - 1] === event && (!square || to(event) === square) &&
       (!actor || actor === (loss ? victim : event.color)) &&
       capture.dated(event);
     const begin = Math.min(capture.begin, verb ? start + verb.index : m.index);
-    add(m[0], event, { ...evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
+    if (state && result) end += result[0].length;
+    add(m[0], event ?? (state ? bound : undefined), { ...evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
       : 'capture order, date, square or players do not match the recorded move'), span: [begin, end] });
   }
 }

@@ -1041,10 +1041,10 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
     const label = ply => game.moves[ply - 1].label;
     game.humanMoves = game.moves.filter(m => m.color === game.humanColor).map(m =>
       ({ ...m, bestSan: m.ply === 31 ? flip('Ba2') : m.san, cpLoss: 0, tags: [] }));
-    function check(link, claim, receipts, spans, stream = false) {
+    function check(link, claim, receipts, spans, stream = false, history = game) {
       const text = 'Nice game. ' + claim + '. Good luck.';
       const keep = receipts.every(([, ok]) => ok);
-      cases.push({ game, prior, link, text, receipts, spans, stream, reloadCompact: true,
+      cases.push({ game: history, prior, link, text, receipts, spans, stream, reloadCompact: true,
         expected: keep ? text : 'Nice game. Good luck.', indices: receipts.map(() => keep ? [1, undefined] : [undefined, 0]) });
     }
     const capture = label(68) + flip(' took your first rook on e1');
@@ -1059,6 +1059,28 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
     }
     const wrong = capture + ' with ' + label(66);
     check(68, 'After ' + label(67) + ', ' + wrong, [[67, true], [undefined, false]], [label(67), wrong]);
+    // Kg2 was also played at 59 and 63. Only the final visit at 67
+    // immediately precedes the first rook loss. Test the reflected game too.
+    const arrival = flip('your king moved to g2');
+    const state = flip('your first rook on e1 was gone');
+    const longer = record(flip(line + ' Rd4 Ne3+ fxe3 Re2+ Kh1 Qxf3+ Kg1 Qg2#'), start, game.aiColor, 2);
+    for (const ply of [67, 68, 69]) {
+      const at = longer.moves[ply - 1].label;
+      const prefix = { ...longer, moves: longer.moves.slice(0, ply) };
+      for (const history of [prefix, longer]) {
+        for (const comma of ['', ',']) {
+          check(ply, 'After ' + at + comma + ' ' + state, [[ply, true], [Math.min(ply, 68), ply >= 68]],
+            [at, state], history === longer && comma && ply <= 68, history);
+        }
+      }
+    }
+    check(68, 'After ' + arrival + ', ' + capture, [[67, true], [68, true]], [arrival, capture], true);
+    check(68, 'After ' + label(68) + ', ' + capture, [[68, false], [68, true]], [label(68), capture]);
+    const earlier = arrival + ' at ply 63';
+    check(68, 'After ' + earlier + ', ' + capture, [[63, true], [68, true]], [earlier, capture]);
+    const past = flip('you had already lost your first rook on e1');
+    check(67, 'After ' + label(67) + ', ' + past, [[67, true], [67, false]], [label(67), past]);
+
     const short = [23, 25, 27, 29].map(p => [p, true]);
     for (const end of [29, 33]) {
       const range = label(23) + ' through ' + label(end);
@@ -1092,7 +1114,7 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
   for (const { game, text, expected, receipts, indices, link, stream } of cases) {
     if (!stream) continue;
     input = text;
-    const kind = link === 68 ? 'move' : 'review', ply = game.moves.length;
+    const kind = link >= 67 ? 'move' : 'review', ply = kind === 'move' ? 68 : game.moves.length;
     const verifyCtx = lineContext(game, { kind, ply }, { others: [prior] });
     for (size of [1, 7, text.length]) {
       const events = [];
@@ -1104,4 +1126,51 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
       assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
     }
   }
+});
+
+test('a cited board includes earlier and same-turn losses, and a named destination is distinct from pawn SAN', async t => {
+  const cases = [], prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  function check(game, intro, claim, receipts, comma = ',') {
+    const text = 'Nice game. After ' + intro + comma + ' ' + claim + '. Good luck.';
+    const keep = receipts.every(([, ok]) => ok);
+    cases.push({ game, prior, link: game.moves.length, text, receipts, reloadCompact: true, spans: [intro, claim],
+      expected: keep ? text : 'Nice game. Good luck.', indices: receipts.map(() => keep ? [1, undefined] : [undefined, 0]) });
+  }
+  for (const white of [true, false]) {
+    const flip = s => white ? s : s.replace(/[1-8]/g, d => 9 - d);
+    const color = white ? 'w' : 'b';
+    const game = record(flip('Qxe8+ Kg7 Qxa8 Kh7 Qa3 Kg7'), white ? 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1'
+      : '6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', color, 2);
+    const [a, k, b] = game.moves;
+    const first = flip('your first rook on e8 was gone'), second = flip('your second rook on a8 was gone');
+    for (const move of [a, k, b]) {
+      for (const g of [game, { ...game, moves: game.moves.slice(0, move.ply) }]) {
+        for (const comma of ['', ',']) {
+          check(g, move.label, first, [[move.ply, true], [1, true]], comma);
+          check(g, move.label, second, [[move.ply, true], [move.ply, move === b]], comma);
+        }
+      }
+    }
+    const joined = 'Nice game. After ' + k.label + ', ' + first + ' and ' + second + '. Good luck.';
+    cases.push({ game, prior, link: k.ply, text: joined, expected: 'Nice game. Good luck.', reloadCompact: true,
+      receipts: [[2, true], [1, true], [2, false]], spans: [k.label, first, second], indices: Array(3).fill([undefined, 0]) });
+    const action = b.label + flip(' took your second rook on a8');
+    const king = flip('your king went to g7');
+    for (const comma of ['', ',']) {
+      check(game, king, action, [[2, true], [3, true]], comma);
+      check(game, k.label, action, [[2, true], [3, true]], comma);
+    }
+    for (const bad of [king.replace('your', 'my'), king.replace('king', 'bishop'), flip('your king went to h7'), flip('g7')]) {
+      check(game, bad, action, [[undefined, false], [3, true]]);
+    }
+    const pawn = record(flip('h6 Qxa8+'), white ? 'r4k2/7p/8/8/8/8/8/Q5K1 b - - 0 1'
+      : 'q5k1/8/8/8/8/8/7P/R4K2 w - - 0 1', color, 2);
+    const take = pawn.moves[1].label + flip(' took your first rook on a8');
+    for (const intro of ['h6', 'your pawn moved to h6', 'your king moved to h6', 'g6']) {
+      const ok = intro === 'h6' || intro.includes('pawn');
+      check(pawn, flip(intro), take, [[ok ? 1 : undefined, ok], [2, true]]);
+    }
+  }
+  await reviewCases(t, cases);
 });
