@@ -419,15 +419,14 @@ function finalizeBubble(el, text, verification) {
   const R = S.receipts.get(el.dataset.rid);
   if (R) { R.live = false; R.verification = verification || null; }
   if (verification) {
-    const checks = (verification.checks || []).filter((c) => c.ok && c.removedIndex == null);
-    const removed = verification.removed || [];
+    const { checked, withheldSentences } = tally([{ verification }]);
     const chip = document.createElement('button');
     chip.type = 'button';
-    chip.className = `ver${removed.length ? ' warn' : ''}`;
+    chip.className = `ver${withheldSentences ? ' warn' : ''}`;
     chip.dataset.i = '0';
-    if (removed.length) chip.textContent = `⚠ ${removed.length} withheld`;
+    if (withheldSentences) chip.textContent = `⚠ ${withheldSentences} withheld`;
     // scoped on purpose: the chip says how much was checked, never that the line is verified
-    else if (checks.length) { chip.textContent = `${checks.length} checked · rest not`; chip.classList.add('part'); }
+    else if (checked) { chip.textContent = `${checked} checked · rest not`; chip.classList.add('part'); }
     if (chip.textContent) meta.appendChild(chip);
   }
   renderWithheld();
