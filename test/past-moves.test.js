@@ -715,6 +715,8 @@ test('a numbered move evaluated in retrospect stays on its recorded turn', () =>
 });
 
 test('an exclusivity assertion counts choices, while preference and rank require separate evidence', () => {
+  const played = context(game('e4 e5 c3', 1).rec, []);
+  assert.equal(verifyText('c3 is a tidy little move.', played).ok, true);
   const forced = { fens: ['1r6/8/8/8/8/k3P3/8/K7 w - - 0 1'] };
   const only = verifyText('e4 is the only legal move here.', forced);
   assert.equal(only.ok, true);

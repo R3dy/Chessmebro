@@ -211,8 +211,8 @@ export function pastMoves(text, tokens, facts, history) {
     // the engine's top choice") without proposing a move on this turn.
     const response = predicate?.length && moves.at(-1)?.condition &&
       /^\s*(?:now|here)?\s*,\s*(?:then\s+)?(?:(my|your)\s+)?$/i.exec(gap);
-    const direct = predicate?.length && (response || !t.numbered && /^\s*is\b/i.test(tail) &&
-      /^\s*(?:(?:my|your)\s+)?$/i.test(gap) || /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
+    const direct = predicate?.length && (response ||
+      /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
     if (t.numbered || !t.bareSquare || choosing || direct) {
       moves.push({ t, start, end, condition, response, predicate: (choosing || direct) && predicate });
     }
