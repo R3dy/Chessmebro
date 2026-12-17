@@ -1371,17 +1371,18 @@ const refsIn = (s, facts) => [...s.matchAll(REF_RE)].map((m) => resolveRef(m[0],
 function outcomeParts(text, facts) {
   if (!RESULT.test(text) || !refsIn(text, facts).some((w) => !w.current)) return [{ body: text, start: 0 }];
   const parts = [];
-  let start = 0;
+  let start = 0, separator = '';
   for (const m of text.matchAll(/(?:[,;]\s*(?:(?:but|and|while|unlike|whereas)\s+)?|\s+(?:but|and|while|unlike|whereas)\s+)/gi)) {
     const left = text.slice(start, m.index);
     const right = text.slice(m.index + m[0].length);
     const nextVictim = VICTIM.exec(right);
     if (!VICTIM.test(left) || !nextVictim) continue;
     if (nextVictim.index !== 0 && !/^(?:(?:this|last|prior|previous) game|today|tonight|so (?:was|were)|I|you|\w+ games ago|after \d+\.)\b/i.test(right)) continue;
-    parts.push({ body: left, start });
+    parts.push({ body: left, start, separator });
+    separator = m[0];
     start = m.index + m[0].length;
   }
-  parts.push({ body: text.slice(start), start });
+  parts.push({ body: text.slice(start), start, separator });
   return parts;
 }
 
@@ -1392,16 +1393,26 @@ function coordinatedLosses(parts, facts) {
   const groups = new Map();
   const predicates = parts.map(({ body }) => ACTIVE_LOSS.exec(body)?.[0] || PASSIVE_LOSS.exec(body)?.[0]
     || /\b(?:I|you|(?:my|your) (?:knight|rook|bishop|queen|pawn|king)) (?:took|captured)\b/i.exec(body)?.[0]);
+  // Only a list separator can connect a victim to the next predicate.
+  // A contrast, semicolon or change of game closes the preceding list.
+  const joined = parts.map(({ separator, body }) =>
+    !/;|\b(?:but|while|unlike|whereas)\b/i.test(separator) && !refsIn(body, facts).length);
   for (const [i, part] of parts.entries()) {
     let head = i;
     if (!RESULT.test(part.body)) {
+      while (head && joined[head] && !RESULT.test(parts[head].body)) head--;
       let next = i + 1;
-      while (next < parts.length && !RESULT.test(parts[next].body) && !refsIn(parts[next].body, facts).length) next++;
-      if (next < parts.length && PASSIVE_LOSS.test(parts[next].body) && !refsIn(parts[next].body, facts).length
-        && !/^so (?:was|were)\b/i.test(part.body)) head = next;
-      else {
-        while (head && !RESULT.test(parts[head].body) && !refsIn(parts[head].body, facts).length) head--;
+      while (joined[next] && !RESULT.test(parts[next].body)) {
+        // "lost A and B, and C and D were taken" starts a second list.
+        // Within a single passive list the same comma can be serial.
+        if (predicates[head] && /,\s*and\b/i.test(parts[next].separator)) break;
+        next++;
       }
+      // A singular passive has its own subject. "Got taken" has no
+      // number marking, so share it only with an otherwise unbound list.
+      const passive = joined[next] && PASSIVE_LOSS.exec(parts[next].body);
+      if (passive && !/^so (?:was|were)\b/i.test(part.body)
+        && (/\bwere(?:n['’]t)?\b/i.test(passive[0]) || (!predicates[head] && /\bgot\b/i.test(passive[0])))) head = next;
     }
     if (!predicates[head]) continue;
     if (!groups.has(head)) groups.set(head, []);
