@@ -298,7 +298,7 @@ async function reviewCases(t, cases) {
       const checks = entry.verification.checks.filter(c => c.kind === 'consequence');
       assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
       if (indices) assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
-      for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
+      else for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
       const sentences = splitSentences(entry.text);
       assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), sentences, text);
       const groups = assignChecks(sentences, entry.verification);
@@ -856,4 +856,99 @@ test('each cited defence gets its own board even when the first and last succeed
   const checks = surfaces(game, bad, false, { retrospective: true });
   assert.deepEqual(checks.filter(c => !c.ok).map(c => c.ply), [41]);
   surfaces(game, good, true, { retrospective: true });
+});
+
+test('arrival and capture dates have separate receipts and cannot substitute for each other', async t => {
+  const cases = [];
+  for (const [fen, line, color, destination, pawn] of [
+    ['6k1/8/8/6p1/8/8/5Q2/6K1 w - - 0 1', 'Qf4 gxf4', 'b', 'f4', 'g5'],
+    ['6k1/5q2/8/8/6P1/8/8/6K1 b - - 0 1', 'Qf5 gxf5', 'w', 'f5', 'g4'],
+  ]) {
+    const game = record(line, fen, color), link = 2;
+    const claim = 'At ply 1 your queen went to ' + destination + ' where my ' + pawn + '-pawn took it.';
+    const wrap = s => 'Nice game. ' + s + ' Good luck.';
+    const expected = 'Nice game. Good luck.';
+    cases.push({ game, link, text: wrap(claim), expected: wrap(claim), receipts: [[1, true], [2, true]] });
+    for (const ply of [2, 9]) {
+      cases.push({ game, link, text: wrap(claim.replace('ply 1', 'ply ' + ply)), expected, receipts: [[undefined, false]] });
+    }
+    cases.push({ game, link, text: wrap(claim.replace(pawn, 'e' + pawn[1])), expected,
+      receipts: [[1, true], [2, false]], indices: [[undefined, 0], [undefined, 0]] });
+    cases.push({ game, link, text: wrap(claim.replace('it.', 'it at ply 3.')), expected,
+      receipts: [[1, true], [2, false], [2, true]], indices: [[undefined, 0], [undefined, 0], [undefined, 0]] });
+  }
+  await reviewCases(t, cases);
+});
+
+test('joined ordinal captures keep local turns, actors and victims', async t => {
+  const cases = [];
+  for (const [fen, line, color] of [
+    ['r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1', 'Qxe8+ Kg7 Qxa8', 'w'],
+    ['6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', 'Qxe1+ Kg2 Qxa1', 'b'],
+  ]) {
+    const game = record(line, fen, color), link = 3;
+    const [one, , two] = game.moves;
+    const first = one.label + ' took your first rook on ' + one.uci.slice(2);
+    const second = two.label + ' took your second rook on ' + two.uci.slice(2);
+    for (const join of [' and ', '. ']) {
+      const text = 'Nice game. ' + first + join + second + '. Good luck.';
+      const receipts = [[1, true], [3, true]];
+      cases.push({ game, link, text, expected: text, receipts });
+      cases.push({ game, link, text: text.replace('first', 'second'), receipts: [[1, false], [3, true]],
+        expected: join === ' and ' ? 'Nice game. Good luck.' : 'Nice game. ' + second + '. Good luck.',
+        indices: [[undefined, 0], join === ' and ' ? [undefined, 0] : [1, undefined]] });
+    }
+    const plain = first.replace(one.label, 'I') + ' and then ' + second.split(' took ')[1] + '.';
+    cases.push({ game, link, text: plain, expected: plain, receipts: [[1, true], [3, true]] });
+    const spoken = second.replace(two.label, 'I') + '.';
+    cases.push({ game, link, text: spoken, expected: spoken, receipts: [[3, true]] });
+    for (const bad of [spoken.replace('I', 'You'), spoken.replace('your', 'my')]) {
+      cases.push({ game, link, text: bad, expected: '', receipts: [[3, false]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('development ends at the described pawn sequence even after another capture on the same square', async t => {
+  const cases = [];
+  const line = 'e4 Nf6 Nc3 g6 e5 Bg7 exf6 d6 fxg7 Rg8 d4 Nc6 Be3 Nb8 Qd2 Nc6 h4 Nb4 a3 Nc6 Nge2 a5 O-O-O Nb4 d5 Rxg7 Bh6 Kf8 h5 Bf5 Nd4 b6 Nxf5 gxf5 Qg5 Ke8 Qxg7';
+  for (const color of ['w', 'b']) {
+    const mirror = text => color === 'w' ? text : text.replace(/[1-8]/g, digit => 9 - digit);
+    const start = new Chess().fen().replace(' w ', ' ' + color + ' ');
+    const first = mirror('My e-pawn ate a knight on f6 and then a bishop on g7.');
+    const next = "One pawn, two pieces, and I didn't even have to develop to do it.";
+    for (const early of [true, false]) {
+      const moves = mirror(line).split(' ');
+      if (!early) [moves[2], moves[18]] = [moves[18], moves[2]];
+      for (const link of [36, 37]) {
+        const game = record(moves.slice(0, link).join(' '), start, color);
+        const text = first + ' ' + next;
+        cases.push({ game, link, text, expected: early ? first : text, receipts: [[9, !early]] });
+        if (link === 37) {
+          const rejected = 'At ply 99 your queen went to f4 where my g5-pawn took it.';
+          cases.push({ game, link, text: first + ' ' + rejected + ' ' + next, expected: early ? first : text,
+            receipts: [[undefined, false], [9, !early]] });
+        }
+        const ctx = lineContext(game, { kind: 'review', ply: link });
+        for (const previous of [first.replace('e-pawn', 'd-pawn'), first.replace('knight', 'rook'),
+          first.replace('bishop', 'rook'), first.replace('My', 'Your'), first.replace('pawn', 'queen')]) {
+          assert.equal(verifyText(next, { ...ctx, previous }).ok, false, previous);
+        }
+      }
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('range receipts require the cited player as well as every exact pick', async t => {
+  const cases = [];
+  for (const color of ['w', 'b']) {
+    const game = record('d4 d5 Bf4 Bf5 Nc3 Nc6', undefined, color);
+    game.humanMoves = game.moves.filter(m => m.color !== color).map(m => ({ ...m, bestSan: m.san, cpLoss: 0, tags: [] }));
+    const [first, , last] = game.humanMoves, link = last.ply;
+    const text = 'From ' + first.label + ' through ' + last.label + ' you found the top pick every time.';
+    cases.push({ game, link, text, expected: text, receipts: game.humanMoves.map(m => [m.ply, true]) });
+    cases.push({ game, link, text: text.replace('you found', 'I found'), expected: '', receipts: [[first.ply, false]] });
+  }
+  await reviewCases(t, cases);
 });

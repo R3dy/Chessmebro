@@ -1,6 +1,6 @@
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
-import { historyChecks, boardClaims } from './verify-history.js';
+import { actorColor, historyChecks, boardClaims } from './verify-history.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
 import { analyzeMove, extractSanTokens } from './chess/motifs.js';
@@ -38,16 +38,34 @@ function allowsFork(h, reply) {
     .some(m => m.captured && /[+#]/.test(m.san) && analyzeMove(reply.after, m.san)?.tags.includes('fork'));
 }
 
-function stopped(h, san, who, effect) {
+// Confine the cache to one sentence or one written review. Shared boards
+// are read-only. Any simulation that calls move() still owns its board.
+export function boardEvidence() {
+  const boards = new Map(), replies = new Map();
+  function board(fen) {
+    if (!boards.has(fen)) boards.set(fen, new Chess(fen));
+    return boards.get(fen);
+  }
+  function legal(fen, piece) {
+    const key = fen + ':' + piece;
+    if (!replies.has(key)) replies.set(key, board(fen).moves({ verbose: true, piece }));
+    return replies.get(key);
+  }
+  return { board, legal };
+}
+
+function threatOutcome(positions, h, san, who, effect) {
   if (!h?.fenBefore || !h.fenAfter || !san) return result(false, 'missing move or threat evidence');
-  const before = moveAt(nullMoveFen(h.fenBefore), san);
+  const fen = nullMoveFen(h.fenBefore);
+  const piece = /^O-O/.test(san) ? 'k' : /^[KQRBN]/.test(san) ? san[0].toLowerCase() : 'p';
+  const before = fen && positions.legal(fen, piece).find(m => norm(m.san) === norm(san));
   const mate = /#/.test(san) || effect === 'mate';
   const check = mate || /\+/.test(san) || effect === 'check';
   const works = m => mate ? /#/.test(m.san) : !check || /[+#]/.test(m.san);
   if (!before || (who && who !== before.color) || !works(before)) return result(false, 'no such threat before the move');
   // Disambiguation and the check suffix can both change. Follow the
   // original piece even when SAN now needs a file or rank qualifier.
-  const reply = new Chess(h.fenAfter).moves({ verbose: true }).find(m =>
+  const reply = positions.legal(h.fenAfter, piece).find(m =>
     m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
     (m.from === before.from || norm(m.san) === norm(san)));
   if (!reply) return result(true, 'reply no longer legal');
@@ -109,13 +127,6 @@ const MODAL = /\b(?:if|suppose|imagine|considered|considering|could|would|might|
 const PLAYED = /\b(?:played|chose)\s*(?:,?\s*(?:at|on) ply \d+\s*,?\s*)?$/i;
 const PLY = /\bply\s+(\d+)\b/gi;
 
-function actorColor(actor, voss) {
-  if (/^white$/i.test(actor)) return 'w';
-  if (/^black$/i.test(actor)) return 'b';
-  if (!actor || !voss) return null;
-  return /^you$/i.test(actor) ? other(voss) : voss;
-}
-
 function resolveMove(t, history, claim) {
   const numbered = t.numbered && /^(\d+)\.(\.\.)?/.exec(t.raw);
   const atNumber = numbered && history.find(h => h.num === +numbered[1] && h.color === (numbered[2] ? 'b' : 'w'));
@@ -136,7 +147,7 @@ function resolveMove(t, history, claim) {
 
 // The same resolved citations drive the opening board, proposals inside
 // the sentence and the turn inherited by the next retained sentence.
-function moveReferences(text, history, voss) {
+export function moveReferences(text, history, voss) {
   let cursor = 0, alternative = false, variation = false, actor;
   const refs = [];
   for (const t of extractSanTokens(text)) {
@@ -216,8 +227,7 @@ export function reviewSubject(text, history, fallback, voss, resolved = moveRefe
   return first ? history.find(m => m.ply === +first[1]) : linked;
 }
 
-export function retainedTurn(text, history, fallback, voss) {
-  const resolved = moveReferences(text, history, voss);
+export function retainedTurn(text, history, fallback, voss, resolved = moveReferences(text, history, voss)) {
   let turn = reviewSubject(text, history, fallback, voss, resolved);
   for (const { ply, move } of resolved.refs) {
     if (ply != null) turn = history.find(m => m.ply === ply) ?? turn;
@@ -229,11 +239,12 @@ export function retainedTurn(text, history, fallback, voss) {
 
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
-export function consequenceChecks(text, { history = [], fens = [], voss, subject, engine, previous, links, written = false }) {
+export function consequenceChecks(text, { history = [], fens = [], voss, subject, engine, previous, links, written = false,
+  positions = boardEvidence(), resolved = moveReferences(text, history, voss) }) {
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const at = ply => history.find(h => h.ply === ply);
-  const resolved = moveReferences(text, history, voss);
+  const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect);
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
@@ -324,10 +335,10 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add });
-  if (h?.fenAfter) boardClaims(text, h, voss, add);
+  if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
-    positionChecks(text, h, voss, add, history);
+    positionChecks(text, h, voss, add, history, positions.board);
     balanceChecks(text, h, voss, add);
   }
   return checks;
@@ -351,14 +362,14 @@ function balanceChecks(text, h, voss, add) {
   }
 }
 
-function positionChecks(text, h, voss, add, history) {
+function positionChecks(text, h, voss, add, history, boardAt) {
   const to = h.uci?.slice(2, 4);
   if (!to || !/\b(?:knight|bishop|rook|queen|king|pawn|defender|guard|protector|doubly|triply|swap|trade|exchange)\b/i.test(text)) return;
-  const board = new Chess(h.fenAfter);
+  const board = boardAt(h.fenAfter);
   const from = h.uci.slice(0, 2);
   for (const m of text.matchAll(/\b(?:last|only) (?:guard|defender|protector) (?:of|on|for) ([a-h][1-8]) (?:is |was |now )*(?:gone|lost|removed)\b/gi)) {
     const color = board.get(m[1])?.color || board.turn();
-    const before = new Chess(h.fenBefore).attackers(m[1], color);
+    const before = boardAt(h.fenBefore).attackers(m[1], color);
     const after = board.attackers(m[1], color);
     add(m[0], h, result(before.length === 1 && !after.length, after.length ? 'still defended by ' + after.join(', ') : before.length === 1 ? 'last defender removed' : 'no sole defender before the move'));
   }
@@ -368,7 +379,7 @@ function positionChecks(text, h, voss, add, history) {
   }
   for (const m of text.matchAll(/\b(?:the|my|your) (queen|bishop|knight|rook|king|pawn) finally (?:props up|defends|covers|guards|protects) ([a-h][1-8])\b/gi)) {
     const added = board.get(to)?.type === types[m[1].toLowerCase()] && board.attackers(m[2], h.color).includes(to)
-      && !new Chess(h.fenBefore).attackers(m[2], h.color).includes(from);
+      && !boardAt(h.fenBefore).attackers(m[2], h.color).includes(from);
     add(m[0], h, result(added, added ? 'new defence by the moved piece' : 'no new defence by the moved piece'));
   }
   const piece = (sq, name, who) => {
@@ -379,7 +390,7 @@ function positionChecks(text, h, voss, add, history) {
     const sq = m[3], p = board.get(sq);
     const fen = p && board.turn() !== p.color ? nullMoveFen(h.fenAfter) : h.fenAfter;
     if (!fen) continue;
-    const escape = new Chess(fen).moves({ square: sq, verbose: true }).find(m => !losesMaterial(m));
+    const escape = boardAt(fen).moves({ square: sq, verbose: true }).find(m => !losesMaterial(m));
     add(m[0], h, result(piece(sq, m[2], owner(m[1], voss)) && !escape, escape ? escape.san + ' is available' : 'no safe legal exit'));
   }
   // A single safe non-capturing retreat disproves a forced exchange.
@@ -398,9 +409,9 @@ function positionChecks(text, h, voss, add, history) {
     let holds = piece(sq, m[3], color) && history.includes(h);
     for (let i = history.indexOf(h); holds && i >= 0; i--) {
       const step = history[i];
-      holds = step.fenAfter && new Chess(step.fenAfter).attackers(m[4], board.get(sq).color).includes(sq);
+      holds = step.fenAfter && boardAt(step.fenAfter).attackers(m[4], board.get(sq).color).includes(sq);
       if (step.uci?.slice(2, 4) === sq) break;
-      if (i === 0 && holds) holds = step.fenBefore && new Chess(step.fenBefore).attackers(m[4], board.get(sq).color).includes(sq);
+      if (i === 0 && holds) holds = step.fenBefore && boardAt(step.fenBefore).attackers(m[4], board.get(sq).color).includes(sq);
     }
     add(m[0], h, result(!!holds, holds ? 'continuous attack since arrival' : 'attack not continuous'));
   }
@@ -420,7 +431,7 @@ function positionChecks(text, h, voss, add, history) {
     if (negated(text.slice(0, m.index))) continue;
     const exchange = board.moves({ verbose: true }).some(r => r.to === to && r.captured &&
       (m[3] ? r.from === m[3] && piece(r.from, m[2], m[1] === 'the' ? null : owner(m[1], voss)) : r.piece === r.captured) &&
-      new Chess(r.after).moves({ verbose: true }).some(back => back.to === to && back.captured));
+      boardAt(r.after).moves({ verbose: true }).some(back => back.to === to && back.captured));
     add(m[0], h, result(exchange, exchange ? 'legal capture and recapture on ' + to : 'no legal exchange on ' + to));
   }
 }

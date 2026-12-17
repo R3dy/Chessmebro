@@ -14,33 +14,80 @@ const evidence = (ok, detail) => ok ? { ok: true, via: detail } : { ok: false, v
 const moved = m => m?.fenBefore && from(m) && new Chess(m.fenBefore).get(from(m))?.type;
 const hypothetical = lead => /\b(?:if|could|would|might|never|not|don't|didn't)\b[^,;.!?]{0,35}$/i.test(lead);
 
-function captures(text, history, h, voss, add) {
+export function actorColor(actor, voss) {
+  if (!actor) return null;
+  if (/^white/i.test(actor)) return 'w';
+  if (/^black/i.test(actor)) return 'b';
+  if (!voss) return null;
+  return /^you/i.test(actor) ? other(voss) : voss;
+}
+
+function captures(text, history, h, voss, add, refs) {
+  let cursor = 0, previousActor;
   for (const m of text.matchAll(new RegExp("\\b(my|your) (" + OW + ") (rook|bishop|knight|pawn|queen)(?: on ([a-h][1-8]))?\\b", 'gi'))) {
     const lead = text.slice(0, m.index), tail = text.slice(m.index + m[0].length);
-    if (hypothetical(lead) || !(/\b(?:took|ate|bagged|won|grabbed|captured|lost|removed|takes|loses|snapped up|picked off|picked up) (?:even |just )?$/i.test(lead)
+    const local = lead.slice(cursor);
+    const continued = cursor && /^\s*,?\s*(?:and|then|and then)\s+$/i.test(local);
+    if (hypothetical(local) || !(continued || /\b(?:took|ate|bagged|won|grabbed|captured|lost|removed|takes|loses|snapped up|picked off|picked up) (?:even |just )?$/i.test(lead)
       || /^(?:'s worth of [\w -]+)? (?:is |was |has |just |now |been )*(?:gone|lost|taken|captured|fell|falls|down)\b/i.test(tail))) continue;
-    const color = side(m[1], voss), piece = type(m[3]);
-    const taken = history.filter(x => x.color !== color && x.captured === piece && (!h || x.ply <= h.ply));
-    const event = h ?? (m[4] ? taken.find(x => to(x) === m[4]) : taken.at(-1));
-    const ok = event && taken[numOf(m[2]) - 1] === event && (!m[4] || to(event) === m[4]);
-    add(m[0], event, evidence(ok, taken.length + ' matching captures through the cited turn'));
+    // Each predicate owns its citation. A later capture in the same
+    // sentence must never supply the board for this one.
+    const citation = refs.findLast(r => r.cited && r.start >= cursor && r.end <= m.index &&
+      (r.t.numbered || !r.t.bareSquare && /x/.test(r.t.token)));
+    cursor = m.index + m[0].length;
+    const victim = side(m[1], voss), piece = type(m[3]);
+    const named = /\b(I|you|white|black) (?:just |then |also )?\w+(?: up| off)? (?:even |just )?$/i.exec(local);
+    const actor = continued ? previousActor : actorColor(named?.[1], voss);
+    previousActor = actor;
+    const loss = /\b(?:lost|loses?) $/i.test(local);
+    const taken = history.filter(x => x.color === other(victim) && x.captured === piece);
+    const square = m[4], date = /\bply (\d+),? /i.exec(local);
+    const candidates = square && history.filter(x => x.captured === piece && to(x) === square);
+    let event = h ?? taken.at(-1);
+    if (citation) {
+      const matches = !citation.t.numbered && history.filter(x => x.san === norm(citation.t.token));
+      event = citation.move ?? (matches?.length === 1 ? matches[0] : null);
+    } else if (date) event = history.find(x => x.ply === +date[1]);
+    else if (candidates?.length === 1) event = candidates[0];
+    const actorOK = !actor || actor === (loss ? victim : event?.color);
+    const ok = event && actorOK && taken[numOf(m[2]) - 1] === event &&
+      (!square || to(event) === square) && (!date || event.ply === +date[1]);
+    add(m[0], event, evidence(ok, ok ? event.label + ' is capture ' + numOf(m[2]) + ' of that type'
+      : 'capture order, square or players do not match the recorded move'));
   }
 
   // "Your queen came to e4 where my d5-pawn took it". Bind both
   // halves to adjacent plies. An unrelated queen loss cannot qualify.
-  for (const m of text.matchAll(/\b(my|your|the) (queen|rook|bishop|knight|pawn) (?:walked|came|went|landed|moved|stepped|arrived|sat|was|stood|put|ran)?\s*(?:to|on|at) ([a-h][1-8]),? (?:where|and|then|so) (my|your|the) (?:([a-h][1-8])[- ])?(pawn|knight|bishop|rook|queen|king)(?: (?:on|from) ([a-h][1-8]))? (?:just |then |simply )?(?:ate|took|captured|snapped up|swallowed|gobbled up|grabbed) it\b/gi)) {
+  for (const m of text.matchAll(/\b(my|your|the) (queen|rook|bishop|knight|pawn) (?:walked|came|went|landed|moved|stepped|arrived|sat|was|stood|put|ran)?\s*(?:to|on|at) ([a-h][1-8])(?: (?:on|at) (ply \d+))?,? (?:where|and|then|so) (my|your|the) (?:([a-h][1-8])[- ])?(pawn|knight|bishop|rook|queen|king)(?: (?:on|from) ([a-h][1-8]))? (?:just |then |simply )?(?:ate|took|captured|snapped up|swallowed|gobbled up|grabbed) it\b/gi)) {
     if (hypothetical(text.slice(0, m.index))) continue;
-    const date = /\bmove (\d+),? (?:when |after )?$/i.exec(text.slice(0, m.index));
-    const victim = side(m[1], voss) || (side(m[4], voss) && other(side(m[4], voss)));
-    const candidates = history.filter(x => (!date || x.num === +date[1]) && (!victim || x.color === victim) &&
-      to(x) === m[3] && moved(x) === type(m[2]));
+    const lead = text.slice(0, m.index);
+    const date = /\b(move|ply) (\d+),? (?:when |after )?$/i.exec(lead);
+    const [, owner, victimName, square, trailing, player, origin, piece, squareFrom] = m;
+    const actor = side(player, voss), victim = side(owner, voss) || (actor && other(actor));
+    const ply = /^ply$/i.test(date?.[1]) ? +date[2] : null;
+    const number = /^move$/i.test(date?.[1]) ? +date[2] : null;
+    const candidates = history.filter(x => (number == null || x.num === number) &&
+      (ply == null || x.ply === ply) && (!trailing || x.ply === +trailing.split(' ')[1]) &&
+      (!victim || x.color === victim) && to(x) === square && moved(x) === type(victimName));
     const arrival = candidates.includes(h) ? h : candidates.length === 1 ? candidates[0] : null;
+    // A date describes the arrival, never the reply. Give it independent
+    // evidence even when the next move has the wrong origin or actor.
+    if (ply != null || trailing) {
+      const token = ply != null ? date[0].trim() : trailing;
+      add(token, arrival, evidence(arrival, arrival?.label || 'no such arrival at the stated ply'));
+      if (!arrival) continue;
+    }
     const reply = arrival && history[history.indexOf(arrival) + 1];
-    const source = m[5] || m[7], actor = side(m[4], voss);
-    const ok = reply && (!actor || reply.color === actor) && (!source || from(reply) === source) &&
-      to(reply) === m[3] && moved(reply) === type(m[6]) && reply.captured === type(m[2]);
+    const source = origin || squareFrom;
+    const replyDate = /^ (?:on|at) ply (\d+)\b/i.exec(text.slice(m.index + m[0].length));
+    if (replyDate) add(replyDate[0].trim(), reply, evidence(reply?.ply === +replyDate[1],
+      reply?.ply === +replyDate[1] ? reply.label : 'the immediate reply has a different ply'));
+    const ok = reply && reply.ply === arrival.ply + 1 && reply.color !== arrival.color &&
+      (!actor || reply.color === actor) && (!source || from(reply) === source) &&
+      to(reply) === square && moved(reply) === type(piece) && reply.captured === type(victimName);
+    const pronoun = m.index + m[0].lastIndexOf(piece);
     add(m[0], reply, { ...evidence(ok, ok ? reply.label : 'no matching capture on the next turn'),
-      captureSpan: [m.index, m.index + m[0].length] });
+      captureSpan: [pronoun, m.index + m[0].length] });
   }
 }
 
@@ -50,6 +97,35 @@ function develops(move) {
   const rank = move.color === 'w' ? '1' : '8';
   return from(move)?.[1] === rank && (/[bg]/.test(move.uci[0]) && move.san.startsWith('N') ||
     /[cf]/.test(move.uci[0]) && move.san.startsWith('B'));
+}
+
+// Identify the capturing piece by following its recorded moves. Different
+// pieces can take on the same square, even in a single exchange sequence.
+function describedCapture(account, history, color, voss, count) {
+  const victims = [...account.matchAll(/\b(knight|bishop|rook|queen|pawn) on ([a-h][1-8])\b/gi)];
+  const wins = history.filter(x => x.color === color && x.captured);
+  if (!victims.length) return wins.filter(x => x.captured !== 'p')[count - 1];
+  const lead = account.slice(0, victims[0].index);
+  const subject = /\b(?:(my|your|the) (?:([a-h][1-8]?)[- ])?(pawn|bishop|rook|queen|knight|king)|(I|you|white|black)) (?:just |simply )?(?:ate|took|captured|grabbed|won|picked up) (?:an? |the |your |my )?$/i.exec(lead);
+  const actor = subject && (side(subject[1], voss) || actorColor(subject[4], voss));
+  if (actor && actor !== color) return null;
+  const source = subject?.[2], piece = subject?.[3];
+  const origin = move => {
+    let square = from(move);
+    for (let i = history.indexOf(move) - 1; i >= 0; i--) {
+      const x = history[i];
+      if (x.color === color && to(x) === square) square = from(x);
+    }
+    return square;
+  };
+  let matches = [];
+  for (const [i, [, name, square]] of victims.entries()) {
+    matches = wins.filter(x => x.captured === type(name) && to(x) === square &&
+      (!piece || moved(x) === type(piece)) &&
+      (i ? matches.some(prior => prior.ply < x.ply && (!piece || origin(prior) === origin(x)))
+        : !source || (source.length === 1 ? origin(x)?.[0] : from(x)) === source));
+  }
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function development(text, previous, history, h, voss, add) {
@@ -62,14 +138,17 @@ function development(text, previous, history, h, voss, add) {
   const none = /\b(I|you) (?:didn't (?:even )?(?:have to )?develop|hadn't (?:even )?developed|never developed|had yet to develop)\b/i.exec(text);
   if (!none || /^ (?:my|your|the|a|either|both)\b/i.test(text.slice(none.index + none[0].length))) return;
   const color = /^I$/i.test(none[1]) ? voss : other(voss);
-  // For a recollection of winning material, stop at the capture, not
-  // the end of the game. Prefer an explicit destination in the account.
-  const account = (previous || '') + ' ' + text.slice(0, none.index);
-  const square = [...account.matchAll(/\b(?:knight|bishop|rook|queen|pawn) on ([a-h][1-8])\b/gi)].at(-1)?.[1];
-  const wins = history.filter(x => x.color === color && x.captured && (!square || to(x) === square));
-  const count = /\b(one|two|three|four|\d+) pieces?\b/i.exec(text);
-  const material = square ? wins.at(-1) : wins.filter(x => x.captured !== 'p')[count ? numOf(count[1]) - 1 : 0];
-  const end = /\bto do (?:it|that)\b/i.test(text) ? material : h || history.at(-1);
+  let end = h || history.at(-1);
+  if (/\bto do (?:it|that)\b/i.test(text)) {
+    const lead = text.slice(0, none.index);
+    const account = /\b(?:ate|took|captured|grabbed|won|picked up)\b/i.test(lead) ? lead : previous || '';
+    const count = /\b(one|two|three|four|\d+) pieces?\b/i.exec(lead);
+    end = describedCapture(account, history, color, voss, count ? numOf(count[1]) : 1);
+    if (!end) {
+      if (/\bon [a-h][1-8]\b/i.test(account)) add(none[0], null, evidence(false, 'no matching capture sequence by that player'));
+      return;
+    }
+  }
   if (!end) return;
   const early = history.find(x => x.color === color && x.ply <= end.ply && develops(x));
   add(none[0], end, evidence(!early, early ? 'already developed at ' + early.label : 'no prior minor piece development'));
@@ -105,7 +184,7 @@ function turningPoint(text, history, engine, voss, add) {
 
 export function historyChecks(text, { history, h, voss, engine, previous, links, refs, stopped, add }) {
   if (!history.length || !voss) return;
-  captures(text, history, h, voss, add);
+  captures(text, history, h, voss, add, refs);
   development(text, previous, history, h, voss, add);
   turningPoint(text, history, engine, voss, add);
   const numbered = refs.filter(r => r.cited && r.t.numbered);
@@ -124,13 +203,20 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
     /^\s*(?:to|through|until|[-–])\s*$/i.test(text.slice(numbered[i - 1].end, ref.start)));
   if (best && all && range > 0 && !hypothetical(text.slice(0, best.index))) {
     const a = numbered[range - 1].move, b = numbered[range].move;
-    const moves = a && b && a.color === b.color && a.ply <= b.ply
-      ? history.filter(x => x.color === a.color && x.ply >= a.ply && x.ply <= b.ply) : [];
-    if (!moves.length || moves.length !== b.num - a.num + 1) add(best[0], a, evidence(false, 'incomplete move range'));
-    for (const move of moves) {
-      // Later entries in top include near ties. Only the first is the engine pick.
-      const pick = engine?.positions?.find(p => p.fen === move.fenBefore)?.top?.[0];
-      add(best[0], move, evidence(pick && norm(pick) === move.san, move.label + ' vs recorded choice ' + (pick || 'unknown')));
+    const named = /\b(I|you|white|black) (?:always |consistently )?(?:found|played|picked|chose|made|hit|selected|went for)\b/i.exec(text)
+      || /\b(my|your|white's|black's) (?:early )?(?:defen[cs]e|moves?|play|choices?|picks?)\b/i.exec(text);
+    const actor = actorColor(named?.[1], voss);
+    if (actor && a && actor !== a.color) {
+      add(named[0], a, evidence(false, 'the cited moves belong to the other player'));
+    } else {
+      const moves = a && b && a.color === b.color && a.ply <= b.ply
+        ? history.filter(x => x.color === a.color && x.ply >= a.ply && x.ply <= b.ply) : [];
+      if (!moves.length || moves.length !== b.num - a.num + 1) add(best[0], a, evidence(false, 'incomplete move range'));
+      for (const move of moves) {
+        // Later entries in top include near ties. Only the first is the engine pick.
+        const pick = engine?.positions?.find(p => p.fen === move.fenBefore)?.top?.[0];
+        add(best[0], move, evidence(pick && norm(pick) === move.san, move.label + ' vs recorded choice ' + (pick || 'unknown')));
+      }
     }
   }
 
@@ -145,10 +231,10 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
   }
 }
 
-export function boardClaims(text, h, voss, add) {
+export function boardClaims(text, h, voss, add, boardAt) {
   if (!voss || !/\b(?:pawn|knight|bishop|rook|queen|king)\b/i.test(text)) return;
   if (!/\b(?:stuck|stranded|trapped|rooted|boxed|marooned|penned|off|eyeing|eyes|watching|watches|attacks?|attacking|staring|targeting|aimed|pinned|bodyguards?|defenders?|protectors?|attackers?|times)\b/i.test(text)) return;
-  const board = new Chess(h.fenAfter);
+  const board = boardAt(h.fenAfter);
   const is = (sq, name, owner) => {
     const p = board.get(sq);
     return p?.type === type(name) && (!owner || p.color === owner);
@@ -158,7 +244,7 @@ export function boardClaims(text, h, voss, add) {
     const sq = m[2], color = board.get(sq)?.color;
     const fen = board.turn() === color ? h.fenAfter : nullMoveFen(h.fenAfter);
     if (!fen) continue;
-    const position = new Chess(fen);
+    const position = boardAt(fen);
     const exits = position.moves({ square: sq });
     add(m[0], h, evidence(is(sq, 'king', side(m[1], voss)) && !exits.length,
       exits.length ? 'legal exits include ' + exits.join(', ') : 'king mobility at ' + sq));
