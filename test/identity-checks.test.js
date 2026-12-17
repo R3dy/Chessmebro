@@ -270,3 +270,100 @@ for (const mirror of [false, true]) {
       lead + ctx.history[3].label + ', but later I played ' + ctx.history[3].label + '.');
   });
 }
+
+for (const side of ['w', 'b']) {
+  const white = side === 'w' ? 'I' : 'you', black = side === 'b' ? 'I' : 'you';
+  const mine = side === 'w' ? 'my' : 'your', theirs = side === 'b' ? 'my' : 'your';
+  test('departure stays on its own clause, speaker ' + side, () => {
+    const ctx = context('e4 c5 d4 Nc6 d5', side);
+    for (const sentence of [
+      white + ' played 1.e4, and now ' + mine + ' pawn just left d4.',
+      white + ' played e4, but ' + mine + ' pawn just left d4.',
+      mine + ' pawn just left d4, after ' + white + ' played 1.e4.',
+    ]) {
+      pair(ctx, sentence, sentence.replace('d4', 'e2'));
+      assert.equal(verifyText(sentence, ctx).checked.find(c => c.token.includes('left')).ply, 5);
+    }
+    pair(ctx, 'After 1.e4 ' + mine + ' pawn left e2.', 'After e4 ' + mine + ' pawn left d4.');
+    const later = context('e4 c5 d4 Nc6 d5 e5 d6', side);
+    const start = white + ' played 1.e4, and now ' + mine + ' pawn just left ';
+    const item = { ply: 5, comment: start + 'e2. ' + start + 'd4.' };
+    checkReview({ keyMoments: [item] }, later);
+    assert.equal(item.comment, start + 'd4.');
+    for (const h of ctx.history) delete h.fenAfter;
+    pair(ctx, start + 'd4.', start + 'e2.');
+  });
+
+  test('two successive recaptures on the same square, speaker ' + side, () => {
+    const ctx = context('Qxb6 Qxb6 axb6', side, '3q2k1/8/1r6/P7/8/1Q6/8/7K w - - 0 13');
+    for (const lead of ['After 13...Qxb6 ', 'After Qxb6 ', '14.axb6, ', 'axb6, ', '']) {
+      const sentence = lead + white + ' recaptured on b6.';
+      pair(ctx, sentence, lead + black + ' recaptured on b6.');
+      const c = verifyText(sentence, ctx).checked.find(c => c.token.includes('recaptured'));
+      assert.equal(c.ply, 3);
+      assert.equal(sentence.slice(...c.span), c.token);
+    }
+    pair(ctx, '13...Qxb6, ' + black + ' recaptured on b6.', '13...Qxb6, ' + white + ' recaptured on b6.');
+    const recapture = white + ' recaptured ' + theirs + ' queen on b6 with ' + mine + ' pawn after 13...Qxb6.';
+    pair(ctx, recapture, recapture.replace('queen', 'rook'));
+    pair(ctx, recapture, recapture.replace('pawn', 'queen'));
+    for (const h of ctx.history) {
+      delete h.fenBefore;
+      delete h.fenAfter;
+      delete h.captured;
+    }
+    pair(ctx, recapture, recapture.replace('b6 with', 'b5 with'));
+  });
+
+  test('capture and recapture bind independently for ' + side, () => {
+    const game = context('e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6', side);
+    const back = black + ' recaptured on c6';
+    const take = 'took one of ' + theirs + ' knights';
+    for (const sentence of [
+      '4.Bxc6 ' + take + ', and ' + back + '.',
+      white + ' ' + take + ' with Bxc6, and ' + back + '.',
+      white + ' ' + take + ', and ' + back + '.',
+      back + ' after ' + white + ' ' + take + '.',
+      back + ' after 4.Bxc6 ' + take + '.',
+    ]) {
+      pair(game, sentence, sentence.replace('knights', 'bishops'));
+      pair(game, sentence, sentence.replace(back, white + ' recaptured on c6'));
+    }
+    const prior = context('e4 d5 exd5 Qxd5 d4 Nf6', side);
+    const event = black + ' recaptured on d5';
+    for (const sentence of ['After exd5 ' + event + '.', 'After 2.exd5 ' + event + '.', event + ' after 2.exd5.',
+      '2...Qxd5, ' + event + '.', event + ' with Qxd5.', 'On move two ' + event + '.']) {
+      pair(prior, sentence, sentence.replace(event, white + ' recaptured on d5'));
+    }
+  });
+
+  test('conditional recapture details and promotion auxiliaries for ' + side, () => {
+    const game = context('e4 e5 Nf3 Nc6 Bb5 a6', side);
+    const take = white + ' take one of ' + theirs + ' knights';
+    const lead = 'If ' + take + ', ' + black + ' can recapture ';
+    for (const [yes, no] of [['with ' + theirs + ' pawn', 'with ' + theirs + ' queen'],
+      ['on c6', 'on g5'], ['with bxc6', 'with Qxc6'], ['with dxc6', 'with bxc6+'],
+      ['with a pawn on c6', 'with a pawn on b6'], ['on c6 with a pawn', 'on c6 with a king']]) {
+      pair(game, lead + yes + '.', lead + no + '.');
+    }
+    pair(game, black + ' can take back on c6 if ' + take + '.', black + ' can take back on g5 if ' + take + '.');
+    const promo = context('b8=Q Rxd1 Kh3', side, '8/1P5k/8/8/8/8/6K1/r2Q4 w - - 0 18');
+    for (const aux of [' have', "'ve", '’ve', ' have already', ' already']) {
+      const tail = aux + ' queened on b8 on move 18.';
+      pair(promo, white + tail, black + tail);
+    }
+  });
+}
+
+test('a reply ply qualifies the proposal and cannot replace its anchor', () => {
+  const game = context('e4 e5 Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 a3');
+  for (const [lead, good, bad, san, ply] of [
+    ['After 2.Nf3 my reply is ', '2...Nf6', '4...Nf6', 'Nf6', 4],
+    ['After 1...e5 your reply is ', '2.Nf3', '4.Nf3', 'Nf3', 3],
+  ]) {
+    for (const move of [good, san]) {
+      pair(game, lead + move + ' on ply ' + ply + '.', lead + move + ' on ply ' + (ply + 4) + '.');
+    }
+    pair(game, lead + good + ', but later ' + bad + ' was played.', lead + bad + ' at ply ' + (ply + 4) + '.');
+  }
+});

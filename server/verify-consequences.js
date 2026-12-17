@@ -161,10 +161,10 @@ export function threatToken(text, t) {
 
 // In a move bubble the speaker can narrate the move just made. A future
 // reply (or a reaction to the other side's move) still needs the next turn.
-function replyEvidence(h, t, proposal, voss) {
+function replyEvidence(h, t, proposal, voss, anchored = false) {
   const actor = proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
   const color = /^the$/i.test(actor) ? null : owner(actor, voss);
-  const actual = h.color === voss && PRESENT_REPLY.test(proposal[0]);
+  const actual = !anchored && h.color === voss && PRESENT_REPLY.test(proposal[0]);
   const move = moveAt(actual ? h.fenBefore : h.fenAfter, t.token);
   if (!move || (color && color !== move.color)) return result(false, 'unavailable to the stated side');
   if (t.numbered) {
@@ -233,7 +233,12 @@ export function moveReferences(text, history, voss) {
     if (contrast) variation = false;
     if (/\b(?:if|suppose|imagine)\b/i.test(clause)) variation = true;
     const hypothetical = variation || /\b(?:would|could|should|after)\b/i.test(clause);
-    const actual = proposal && voss && PRESENT_REPLY.test(lead) && !hypothetical;
+    // "After X my reply is Y on ply N" dates the reply. N must
+    // agree with the next ply, never replace X as the starting board.
+    const prior = refs.at(-1);
+    const anchored = proposal && prior && /\bafter (?:\w+ played )?$/i.test(prior.lead) &&
+      /^[\s,]*$/.test(gap.slice(0, -proposal[0].length));
+    const actual = proposal && !anchored && voss && PRESENT_REPLY.test(lead) && !hypothetical;
     const predicate = PLAYED.test(clause);
     const modal = MODAL.test(clause);
     const newActor = [...clause.matchAll(/\b(you|I|white|black)\b/gi)].at(-1)?.[1];
@@ -252,6 +257,11 @@ export function moveReferences(text, history, voss) {
     if (suffix && !alternative && (!proposal || actual)) ply ??= +suffix[1];
     const cited = !alternative && (!proposal || actual) && !threatToken(text, t);
     const ref = { t, start, lead, tail, end, proposal, actual, hypothetical, cited, ply };
+    if (anchored) {
+      ref.anchored = true;
+      if (!prior.t.numbered && !prior.move) Object.assign(prior, resolveMove(prior.t, history));
+    }
+    if (anchored && suffix) ref.replyPly = +suffix[1];
     const datedReply = actual && ply != null;
     if (cited && (t.numbered || played || datedReply)) {
       if (suffix) dates.push(suffix);
@@ -343,7 +353,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const move = resolved.refs.findLast(ref => ref.end <= pronoun.index && ref.move)?.move ?? h;
     if (move) add(pronoun[0], move, forcedReply(move, move.san));
   }
-  for (const { t, start, lead, tail, end, proposal, hypothetical, ply, move, invalid, position } of resolved.refs) {
+  for (const { t, start, lead, tail, end, proposal, hypothetical, ply, anchored, replyPly, move, invalid, position } of resolved.refs) {
     if (ply != null) h = at(ply);
     if (invalid) {
       add(t.raw, position, { ...result(false, 'the stated player, move and date do not match the game record'), span: [start, end] });
@@ -351,7 +361,9 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     }
     if (proposal && !hypothetical) {
       let evidence;
-      if (h?.fenAfter) evidence = replyEvidence(h, t, proposal, voss);
+      if (replyPly != null && (h?.ply == null || h.ply + 1 !== replyPly)) {
+        evidence = result(false, 'reply ply does not follow the cited move');
+      } else if (h?.fenAfter) evidence = replyEvidence(h, t, proposal, voss, anchored);
       else if (written && voss && PRESENT_REPLY.test(proposal[0]) &&
         history.some(m => m.color === voss) && !history.some(m => m.color === voss && m.san === norm(t.token))) {
         evidence = result(false, 'no such reply played by the speaker');
@@ -431,8 +443,9 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
-  movementChecks(text, history, h ?? history.at(-1), voss, resolved.refs, add);
-  identityChecks(text, history, h, voss, add, positions.board, resolved.refs);
+  const current = (written && subject) || history.at(-1);
+  movementChecks(text, history, current, voss, resolved.refs, add);
+  identityChecks(text, history, h, voss, add, positions.board, resolved.refs, current);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
     positionChecks(text, h, voss, add, history, positions.board);

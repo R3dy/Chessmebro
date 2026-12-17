@@ -30,6 +30,47 @@ export function piecePath(history, sq, color) {
 
 const types = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
 
+// Resolve a citation inside the event's clause. A later historical
+// mention cannot move an earlier "just left" away from the linked turn.
+// Bare SAN may repeat, so prefer the local turn and reject ambiguity.
+export function eventTurn(text, m, history, current, refs, kind = 'departure') {
+  const capture = kind !== 'departure';
+  const end = m.index + m[0].length;
+  const before = refs.findLast(r => r.end <= m.index && r.cited);
+  const after = refs.find(r => r.start >= end && r.cited);
+  const gap = before && text.slice(before.end, m.index);
+  const tail = after && text.slice(end, after.start);
+  function resolve(ref, next) {
+    const offset = Number(next);
+    let move = ref.move;
+    if (!move && !ref.t.numbered) {
+      const candidates = history.filter(h => h.san === ref.t.token.replace(/[+#]/g, ''));
+      const local = history[history.indexOf(current) - offset];
+      move = candidates.includes(local) ? local : candidates.length === 1 ? candidates[0] : undefined;
+    }
+    if (!move || (/[+#]$/.test(ref.t.token) && !move.label.endsWith(ref.t.token.at(-1)))) return;
+    return history[history.indexOf(move) + offset];
+  }
+
+  // "After exd5 I recaptured" dates the reply, while "Qxd5, I
+  // recaptured" cites the move itself. A named SAN subject ("Bxc6
+  // took ...") also describes the capture itself.
+  let turn = current, bound = false;
+  if (before && /^[\s,:–—-]*$/.test(gap)) {
+    turn = resolve(before, capture && kind !== 'subject' && /\bafter (?:\w+ played )?$/i.test(before.lead));
+    bound = true;
+  } else if (capture && before && /^(?: took one of (?:my|your) \w+)?\s*,?\s*(?:and|then|and then|so)\s+$/i.test(gap)) {
+    turn = resolve(before, true);
+    bound = true;
+  }
+  if (capture && after && /^,?\s+(?:with|after(?: (?:I|you|white|black) played)?) $/i.test(tail)) {
+    const cited = resolve(after, /after/i.test(tail));
+    if (bound && cited !== turn) return;
+    return cited;
+  }
+  return turn;
+}
+
 // A promotion can complete a story about the pawn's earlier departure.
 // It cannot change the date of "just left" or a separate clause.
 export function movementChecks(text, history, turn, voss, refs, add) {
@@ -40,7 +81,7 @@ export function movementChecks(text, history, turn, voss, refs, add) {
     const tail = text.slice(m.index + m[0].length);
     if (piece === 'p' && !m[3] && /^,? (?:and |then )?(?:was a queen|queened|promoted to a queen) on [a-h][18]\b/i.test(tail)) continue;
     const color = /^your$/i.test(m[1]) ? other(voss) : voss;
-    const anchor = refs.findLast(r => r.end <= m.index && r.move)?.move ?? turn;
+    const anchor = eventTurn(text, m, history, turn, refs);
     const h = history.slice(0, history.indexOf(anchor) + 1).slice(-2).findLast(s => s.color === color);
     const ok = motion(h, piece)?.from === m[4].toLowerCase();
     add(m[0], h ?? anchor, { ok, span: [m.index, m.index + m[0].length],
@@ -51,13 +92,15 @@ export function movementChecks(text, history, turn, voss, refs, add) {
     const ref = refs.findLast(r => r.end <= m.index);
     if (!ref) continue;
     const gap = text.slice(ref.end, m.index);
-    const action = /^[ ,]*(?:and )?(?:moving|moved|moves) (?:that|the|my|your|this) (pawn|knight|bishop|rook|queen|king) $/i.exec(gap);
+    const action = /^[ ,]*(?:and )?(?:(I|you) )?(?:developing|moving|move|moved|moves) (that|the|my|your|this) (pawn|knight|bishop|rook|queen|king) $/i.exec(gap);
     if (/^for/i.test(m[0]) && !action && !/^[ ,]*$/.test(gap)) continue;
     const san = ref.t.token.replace(/[+#]/g, '');
     const h = ref.move ?? history.findLast(s => s.ply <= turn.ply && s.san === san);
     if (!h?.uci) continue;
     const path = piecePath(history.slice(0, history.indexOf(h) + 1), h.uci.slice(2, 4), h.color);
-    const ok = path.length === 1 && (!action || moverType(h) === types[action[1].toLowerCase()]);
+    const sides = action && [action[1], action[2]].filter(word => /^(my|your|I|you)$/i.test(word));
+    const ok = path.length === 1 && (!action || (moverType(h) === types[action[3].toLowerCase()] &&
+      sides.every(word => !voss || h.color === (/^you/i.test(word) ? other(voss) : voss))));
     const end = m.index + m[0].length;
     add(text.slice(ref.start, end), h, { ok, span: [ref.start, end],
       ...(ok ? { via: 'first move of this piece' } : { why: 'piece or first move disagrees with the game record' }) });
