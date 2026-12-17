@@ -1097,6 +1097,34 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
     check(67, 'After ' + label(67) + ', ' + passive, [[67, true], [undefined, false]], [label(67), passive],
       false, { ...longer, moves: longer.moves.slice(0, 67) });
 
+    // Moving the time clause cannot turn the king move into a capture.
+    // Check both word orders on the same complete record.
+    for (const ply of [67, 68, 69]) {
+      const at = longer.moves[ply - 1].label;
+      const timing = [[ply, ply < 68], [68, true]];
+      for (const phrase of [passive, flip('your first rook on e1 was captured'), flip('I took your first rook on e1'), capture]) {
+        check(ply, phrase + ' after ' + at, timing, [at, phrase], phrase === passive, longer);
+      }
+      for (const phrase of [state, past + ' to ' + label(68)]) {
+        const lossPly = phrase === state && ply < 68 ? ply : 68;
+        check(ply, phrase + ' after ' + at, [[ply, true], [lossPly, ply >= 68]], [at, phrase], false, longer);
+      }
+    }
+    for (const time of [arrival, earlier]) {
+      check(68, passive + ' after ' + time, [[time === arrival ? 67 : 63, true], [68, true]], [time, passive], true);
+    }
+    const lateVisit = arrival + ' at ply 69';
+    check(69, passive + ' after ' + lateVisit, [[undefined, false], [68, true]], [lateVisit, passive], false, longer);
+    const after = label(67) + ' at ply 67';
+    const timed = passive + ' at ply 68';
+    check(68, timed + ' after ' + after, [[67, true], [68, true]], [after, timed], true);
+    const wrongTime = label(67) + ' at ply 68';
+    check(68, timed + ' after ' + wrongTime, [[67, false], [68, true]], [wrongTime, timed]);
+    const wrongCapture = passive + ' at ply 67';
+    check(68, wrongCapture + ' after ' + after, [[67, true], [68, false]], [after, wrongCapture]);
+    check(67, passive + ' after ' + label(67), [[67, true], [undefined, false]], [label(67), passive],
+      false, { ...longer, moves: longer.moves.slice(0, 67) });
+
     const short = [23, 25, 27, 29].map(p => [p, true]);
     for (const end of [29, 33]) {
       const range = label(23) + ' through ' + label(end);
@@ -1206,16 +1234,27 @@ test('an ordinal loss checks the entire cited predicate before applying action o
     const ctx = lineContext(game, { kind: 'review', ply: 6 });
     const [first, quiet, second, later] = game.moves;
     const victim = flip('your second rook on a8');
-    function check(at, comma, phrase, receipts) {
-      const text = 'After ' + at.label + comma + ' ' + phrase + '.';
-      for (const written of [true, false]) {
-        const checks = consequenceChecks(text, { ...ctx, written });
-        assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
-        assert.deepEqual(checks.map(c => text.slice(...locate(text, c))), [at.label, phrase], text);
+    function check(at, comma, phrase, receipts, paired = true, relation = 'after') {
+      const texts = [relation + ' ' + at.label + comma + ' ' + phrase + '.'];
+      if (paired) texts.push(phrase + comma + ' ' + relation + ' ' + at.label + '.');
+      for (const text of texts) {
+        for (const written of [true, false]) {
+          const checks = consequenceChecks(text, { ...ctx, written });
+          assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
+          assert.deepEqual(checks.map(c => text.slice(...locate(text, c))), [at.label, phrase], text);
+        }
       }
     }
     for (const comma of ['', ',']) {
-      for (const at of [quiet, second, later]) {
+      for (const at of [first, quiet, second, later]) {
+        for (const phrase of ['I took ' + victim, victim + ' was captured', victim + ' was taken', victim + ' fell']) {
+          check(at, comma, phrase, [[at.ply, at.ply < second.ply], [second.ply, true]]);
+        }
+        check(at, comma, victim + ' was taken by ' + second.label,
+          [[at.ply, second.ply < at.ply], [second.ply, true]], true, 'before');
+        for (const phrase of [victim + ' was gone', 'you had already lost ' + victim]) {
+          check(at, comma, phrase, [[at.ply, true], [Math.min(at.ply, second.ply), at.ply >= second.ply]]);
+        }
         for (const cited of [first, quiet, second]) {
           const san = cited.label;
           const action = [[at.ply, at.ply < cited.ply], [cited.ply, cited === second]];
@@ -1225,9 +1264,11 @@ test('an ordinal loss checks the entire cited predicate before applying action o
           }
           const completed = [[at.ply, true], [cited.ply, cited === second && cited.ply <= at.ply]];
           for (const phrase of [san + ' had already taken ' + victim, 'you had already lost ' + victim + ' to ' + san,
-            victim + ' had already been captured by ' + san, victim + ' was gone after ' + san]) {
+            victim + ' had already been captured by ' + san]) {
             check(at, comma, phrase, completed);
           }
+          // Here two separate after clauses already name the board and the cause.
+          check(at, comma, victim + ' was gone after ' + san, completed, false);
         }
       }
       const loss = 'you had already lost ' + victim + ' to ' + second.label;
