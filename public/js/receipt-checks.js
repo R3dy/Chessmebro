@@ -10,7 +10,7 @@ export function splitSentences(text) {
   let last = 0, m;
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
-    if (/\b\d+\.{1,3}$/.test(text.slice(last, end)) && !/\bply\s+\d+\.$/i.test(text.slice(last, end))) continue;
+    if (/\b\d+\.{1,3}$/.test(text.slice(last, end)) && !/\b(?:ply|move)\s+\d+\.$/i.test(text.slice(last, end))) continue;
     out.push(text.slice(last, end).trim());
     last = end + m[2].length;
   }

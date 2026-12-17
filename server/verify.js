@@ -265,9 +265,9 @@ function uncheckedClaims(text, checked, extra = []) {
 }
 
 // Split into sentences without breaking "12...Rd8" or "1.e4".
-// A move number can precede spaced SAN. A ply number ends a sentence.
+// A move number can precede spaced SAN. An explicit date can end a sentence.
 function moveNumber(piece) {
-  return /\b\d+\.{1,3}$/.test(piece) && !/\bply\s+\d+\.$/i.test(piece);
+  return /\b\d+\.{1,3}$/.test(piece) && !/\b(?:ply|move)\s+\d+\.$/i.test(piece);
 }
 
 export function splitSentences(text) {

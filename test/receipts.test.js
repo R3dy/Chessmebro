@@ -10,6 +10,7 @@ test('the browser splits sentences exactly like the server', () => {
   for (const t of [
     'After 12...Rd8 I am fine. You played 1.e4! Why not Nf3? Fine…',
     'Nxe4, and that pawn comes home with me. If your knight helps itself to e5, I\'ve got d5 ready.',
+    'It happened on move 2. Good luck.',
     'One sentence without a stop',
     'You chose 2. c3 at ply 3. I can reply with Nc6.',
     '"Quoted." Then more.',

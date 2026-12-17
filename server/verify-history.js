@@ -22,66 +22,113 @@ export function actorColor(actor, voss) {
   return /^you/i.test(actor) ? other(voss) : voss;
 }
 
-function captures(text, history, h, voss, add, refs) {
-  let cursor = 0, previousActor;
-  for (const m of text.matchAll(new RegExp("\\b(my|your) (" + OW + ") (rook|bishop|knight|pawn|queen)(?: on ([a-h][1-8]))?\\b", 'gi'))) {
-    const lead = text.slice(0, m.index), tail = text.slice(m.index + m[0].length);
-    const local = lead.slice(cursor);
-    const continued = cursor && /^\s*,?\s*(?:and|then|and then)\s+$/i.test(local);
-    if (hypothetical(local) || !(continued || /\b(?:took|ate|bagged|won|grabbed|captured|lost|removed|takes|loses|snapped up|picked off|picked up) (?:even |just )?$/i.test(lead)
-      || /^(?:'s worth of [\w -]+)? (?:is |was |has |just |now |been )*(?:gone|lost|taken|captured|fell|falls|down)\b/i.test(tail))) continue;
-    // Each predicate owns its citation. A later capture in the same
-    // sentence must never supply the board for this one.
-    const citation = refs.findLast(r => r.cited && r.start >= cursor && r.end <= m.index &&
-      (r.t.numbered || !r.t.bareSquare && /x/.test(r.t.token)));
-    cursor = m.index + m[0].length;
-    const victim = side(m[1], voss), piece = type(m[3]);
-    const named = /\b(I|you|white|black) (?:just |then |also )?\w+(?: up| off)? (?:even |just )?$/i.exec(local);
-    const actor = continued ? previousActor : actorColor(named?.[1], voss);
-    previousActor = actor;
-    const loss = /\b(?:lost|loses?) $/i.test(local);
-    const taken = history.filter(x => x.color === other(victim) && x.captured === piece);
-    const square = m[4], date = /\bply (\d+),? /i.exec(local);
-    const candidates = square && history.filter(x => x.captured === piece && to(x) === square);
-    let event = h ?? taken.at(-1);
-    if (citation) {
-      const matches = !citation.t.numbered && history.filter(x => x.san === norm(citation.t.token));
-      event = citation.move ?? (matches?.length === 1 ? matches[0] : null);
-    } else if (date) event = history.find(x => x.ply === +date[1]);
-    else if (candidates?.length === 1) event = candidates[0];
-    const actorOK = !actor || actor === (loss ? victim : event?.color);
-    const ok = event && actorOK && taken[numOf(m[2]) - 1] === event &&
-      (!square || to(event) === square) && (!date || event.ply === +date[1]);
-    add(m[0], event, evidence(ok, ok ? event.label + ' is capture ' + numOf(m[2]) + ' of that type'
-      : 'capture order, square or players do not match the recorded move'));
+// Only consume annotations attached to this noun. A date or a SAN after
+// the conjunction belongs to the following predicate.
+function ordinalEnd(text, end, refs) {
+  while (end < text.length) {
+    const tail = text.slice(end);
+    const date = /^,?\s+(?:at|on) (?:ply|move) \d+\b/i.exec(tail);
+    if (date) { end += date[0].length; continue; }
+    const prep = /^,?\s+(?:to|with|after|by)\s+/i.exec(tail);
+    const ref = prep && refs.find(r => r.start === end + prep[0].length);
+    if (!ref) break;
+    end = ref.end;
   }
+  return end;
+}
+
+function ordinalCaptures(text, history, h, voss, add, refs) {
+  let end = 0, previous;
+  const ordinals = new RegExp("\\b(my|your) (" + OW + ") (rook|bishop|knight|pawn|queen)(?: on ([a-h][1-8]))?\\b", 'gi');
+  const citations = refs.filter(r => r.cited && (r.t.numbered || !r.t.bareSquare && /x/.test(r.t.token)));
+  for (const m of text.matchAll(ordinals)) {
+    const gap = text.slice(end, m.index);
+    const join = [...gap.matchAll(/[;—]|\b(?:and|then|but|while|whereas)\b/gi)].at(-1);
+    const start = end + (join ? join.index + join[0].length : 0);
+    const lead = text.slice(start, m.index);
+    if (hypothetical(lead)) continue;
+    const verb = /\b(?:(I|you|white|black) (?:just |then |also )?)?(took|ate|bagged|won|grabbed|captured|lost|removed|takes?|loses?|snapped up|picked off|picked up) (?:even |just )?$/i.exec(lead);
+    const gone = /^(?:'s worth of [\w -]+)? (?:is |was |has |just |now |been )*(?:gone|lost|taken|captured|fell|falls|down)\b/i.test(text.slice(m.index + m[0].length));
+    const continued = previous && /^(and|then)$/i.test(join?.[0]) &&
+      /^\s*,?\s*(?:and\s+)?$/i.test(gap.slice(0, join.index)) &&
+      !/^ (?:is|was|has|can|still)\b/i.test(text.slice(m.index + m[0].length));
+    if (!verb && !gone && !(continued && (!lead.trim() || /^\s*(?:after|at|on|with) /i.test(lead)))) continue;
+
+    end = ordinalEnd(text, m.index + m[0].length, citations);
+    const local = citations.filter(r => r.start >= start && r.end <= end);
+    const dates = [...text.slice(start, end).matchAll(/\b(ply|move) (\d+)\b/gi)];
+    const victim = side(m[1], voss), piece = type(m[3]), square = m[4];
+    const taken = history.filter(x => x.color === other(victim) && x.captured === piece);
+    const ordinal = numOf(m[2]);
+
+    // A SAN resolves a specific event. Its dates and any other citations
+    // must agree, even when the SAN alone would have been sufficient.
+    const ply = dates.find(d => /^ply$/i.test(d[1]));
+    const matches = local.length ? history.filter(x => local.every(({ t, move }) =>
+      (t.numbered ? move === x : norm(t.token) === x.san) &&
+      (!/[+#]$/.test(t.token) || x.label.endsWith(t.token.at(-1))))) : [];
+    let event;
+    if (local.length) event = matches.length === 1 ? matches[0] : matches.find(x => x.ply === +ply?.[2]);
+    else if (ply) event = history.find(x => x.ply === +ply[2]);
+    else if (square) {
+      const onSquare = history.filter(x => to(x) === square && x.captured === piece);
+      event = onSquare.length === 1 ? onSquare[0] : h;
+    } else event = h ?? taken.at(-1);
+
+    // In "you lost X and Y" the inherited subject is still the victim.
+    // A new verb or named actor can change that role.
+    const loss = verb ? /^los/i.test(verb[2]) : continued && previous.loss;
+    const inherit = continued && (!verb || !local.some(r => r.end <= m.index));
+    const actor = verb?.[1] ? actorColor(verb[1], voss) : inherit ? previous.actor : null;
+    previous = { actor, loss };
+    const ok = event && taken[ordinal - 1] === event && (!square || to(event) === square) &&
+      (!actor || actor === (loss ? victim : event.color)) &&
+      dates.every(d => (/^ply$/i.test(d[1]) ? event.ply : event.num) === +d[2]);
+    const begin = Math.min(m.index, ...local.map(r => r.start), ...dates.map(d => start + d.index),
+      verb ? start + verb.index : m.index);
+    add(m[0], event, { ...evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
+      : 'capture order, date, square or players do not match the recorded move'), span: [begin, end] });
+  }
+}
+
+function captures(text, history, h, voss, add, refs) {
+  ordinalCaptures(text, history, h, voss, add, refs);
 
   // "Your queen came to e4 where my d5-pawn took it". Bind both
   // halves to adjacent plies. An unrelated queen loss cannot qualify.
-  for (const m of text.matchAll(/\b(my|your|the) (queen|rook|bishop|knight|pawn) (?:walked|came|went|landed|moved|stepped|arrived|sat|was|stood|put|ran)?\s*(?:to|on|at) ([a-h][1-8])(?: (?:on|at) (ply \d+))?,? (?:where|and|then|so) (my|your|the) (?:([a-h][1-8])[- ])?(pawn|knight|bishop|rook|queen|king)(?: (?:on|from) ([a-h][1-8]))? (?:just |then |simply )?(?:ate|took|captured|snapped up|swallowed|gobbled up|grabbed) it\b/gi)) {
+  for (const m of text.matchAll(/\b(my|your|the) (queen|rook|bishop|knight|pawn) (?:walked|came|went|landed|moved|stepped|arrived|sat|was|stood|put|ran)?\s*(?:to|on|at) ([a-h][1-8])(?: (?:on|at) ((?:ply|move) \d+))?,? (?:where|and|then|so) (my|your|the) (?:([a-h][1-8])[- ])?(pawn|knight|bishop|rook|queen|king)(?: (?:on|from) ([a-h][1-8]))? (?:just |then |simply )?(?:ate|took|captured|snapped up|swallowed|gobbled up|grabbed) it\b/gi)) {
     if (hypothetical(text.slice(0, m.index))) continue;
     const lead = text.slice(0, m.index);
     const date = /\b(move|ply) (\d+),? (?:when |after )?$/i.exec(lead);
     const [, owner, victimName, square, trailing, player, origin, piece, squareFrom] = m;
     const actor = side(player, voss), victim = side(owner, voss) || (actor && other(actor));
-    const ply = /^ply$/i.test(date?.[1]) ? +date[2] : null;
-    const number = /^move$/i.test(date?.[1]) ? +date[2] : null;
-    const candidates = history.filter(x => (number == null || x.num === number) &&
-      (ply == null || x.ply === ply) && (!trailing || x.ply === +trailing.split(' ')[1]) &&
+    const dates = [];
+    if (date) dates.push({ unit: date[1], value: +date[2], start: date.index });
+    if (trailing) {
+      const [unit, value] = trailing.split(' ');
+      dates.push({ unit, value: +value, start: m.index + m[0].indexOf(trailing) });
+    }
+    const dated = (x, d) => (/^ply$/i.test(d.unit) ? x.ply : x.num) === d.value;
+    const candidates = history.filter(x => dates.every(d => dated(x, d)) &&
       (!victim || x.color === victim) && to(x) === square && moved(x) === type(victimName));
     const arrival = candidates.includes(h) ? h : candidates.length === 1 ? candidates[0] : null;
-    // A date describes the arrival, never the reply. Give it independent
-    // evidence even when the next move has the wrong origin or actor.
-    if (ply != null || trailing) {
-      const token = ply != null ? date[0].trim() : trailing;
-      add(token, arrival, evidence(arrival, arrival?.label || 'no such arrival at the stated ply'));
-      if (!arrival) continue;
+    // Keep the arrival's date apart from the immediate reply. A Black
+    // arrival and the White reply have different full-move numbers.
+    for (const d of dates) {
+      const token = text.slice(d.start).match(/^(?:move|ply) \d+/i)[0];
+      add(token, arrival, { ...evidence(arrival, arrival?.label || 'no such arrival at the stated date'),
+        span: [d.start, d.start + token.length] });
     }
+    if (dates.length && !arrival) continue;
     const reply = arrival && history[history.indexOf(arrival) + 1];
     const source = origin || squareFrom;
-    const replyDate = /^ (?:on|at) ply (\d+)\b/i.exec(text.slice(m.index + m[0].length));
-    if (replyDate) add(replyDate[0].trim(), reply, evidence(reply?.ply === +replyDate[1],
-      reply?.ply === +replyDate[1] ? reply.label : 'the immediate reply has a different ply'));
+    const end = m.index + m[0].length;
+    const replyDate = /^ (?:on|at) (ply|move) (\d+)\b/i.exec(text.slice(end));
+    if (replyDate) {
+      const matches = reply && dated(reply, { unit: replyDate[1], value: +replyDate[2] });
+      add(replyDate[0].trim(), reply, { ...evidence(matches, matches ? reply.label : 'the immediate reply has a different date'),
+        span: [end + 1, end + replyDate[0].length] });
+    }
     const ok = reply && reply.ply === arrival.ply + 1 && reply.color !== arrival.color &&
       (!actor || reply.color === actor) && (!source || from(reply) === source) &&
       to(reply) === square && moved(reply) === type(piece) && reply.captured === type(victimName);
@@ -197,26 +244,39 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
     add(t.raw, move, evidence(valid, valid ? 'recorded ' + move.label : 'no such recorded finish or capture'));
   }
 
-  const best = /\b(?:top|best|first|number one) (?:engine )?(?:choice|pick|move|reply)\b/i.exec(text);
-  const all = /\b(?:every (?:single )?(?:time|move|turn)|each (?:time|move|turn)|every one|without exception|all (?:the way|of them)|always)\b/i.test(text);
-  const range = numbered.findIndex((ref, i) => i > 0 &&
-    /^\s*(?:to|through|until|[-–])\s*$/i.test(text.slice(numbered[i - 1].end, ref.start)));
-  if (best && all && range > 0 && !hypothetical(text.slice(0, best.index))) {
-    const a = numbered[range - 1].move, b = numbered[range].move;
-    const named = /\b(I|you|white|black) (?:always |consistently )?(?:found|played|picked|chose|made|hit|selected|went for)\b/i.exec(text)
-      || /\b(my|your|white's|black's) (?:early )?(?:defen[cs]e|moves?|play|choices?|picks?)\b/i.exec(text);
+  // A neighboring "I played ..." isn't the actor of "you found the
+  // top pick". Limit the subject, quantifier and verdict to this clause.
+  for (let i = 1; i < numbered.length; i++) {
+    const first = numbered[i - 1], last = numbered[i];
+    if (!/^\s*(?:to|through|until|[-–])\s*$/i.test(text.slice(first.end, last.start))) continue;
+    const boundary = /[;—]|\b(?:and|but|while|whereas|yet)\b/i;
+    const start = first.start - text.slice(0, first.start).split(boundary).at(-1).length;
+    const clause = text.slice(start, last.end) + text.slice(last.end).split(boundary)[0];
+    const best = /\b(?:top|best|first|number one) (?:engine )?(?:choice|pick|move|reply)\b/i.exec(clause);
+    const all = /\b(?:every (?:single )?(?:time|move|turn)|each (?:time|move|turn)|every one|without exception|all (?:the way|of them)|always)\b/i.test(clause);
+    if (!best || !all || hypothetical(clause.slice(0, best.index))) continue;
+    const a = first.move, b = last.move;
+    const lead = clause.slice(0, best.index);
+    const named = [...lead.matchAll(/\b(I|you|white|black) (?:always |consistently )?(?:found|played|picked|chose|made|hit|selected|went for)\b/gi)].at(-1)
+      || /\b(my|your|white's|black's) (?:early )?(?:defen[cs]e|moves?|play|choices?|picks?)\b/i.exec(lead);
     const actor = actorColor(named?.[1], voss);
     if (actor && a && actor !== a.color) {
-      add(named[0], a, evidence(false, 'the cited moves belong to the other player'));
-    } else {
-      const moves = a && b && a.color === b.color && a.ply <= b.ply
-        ? history.filter(x => x.color === a.color && x.ply >= a.ply && x.ply <= b.ply) : [];
-      if (!moves.length || moves.length !== b.num - a.num + 1) add(best[0], a, evidence(false, 'incomplete move range'));
-      for (const move of moves) {
-        // Later entries in top include near ties. Only the first is the engine pick.
-        const pick = engine?.positions?.find(p => p.fen === move.fenBefore)?.top?.[0];
-        add(best[0], move, evidence(pick && norm(pick) === move.san, move.label + ' vs recorded choice ' + (pick || 'unknown')));
-      }
+      add(named[0], a, { ...evidence(false, 'the cited moves belong to the other player'),
+        span: [start + named.index, start + named.index + named[0].length] });
+      continue;
+    }
+    const moves = a && b && a.color === b.color && a.ply <= b.ply
+      ? history.filter(x => x.color === a.color && x.ply >= a.ply && x.ply <= b.ply) : [];
+    const span = [start + best.index, start + best.index + best[0].length];
+    if (!moves.length || moves.length !== b.num - a.num + 1) {
+      add(best[0], a, { ...evidence(false, 'incomplete move range'), span });
+      continue;
+    }
+    for (const move of moves) {
+      // Later entries in top include near ties. Only the first is the engine pick.
+      const pick = engine?.positions?.find(p => p.fen === move.fenBefore)?.top?.[0];
+      add(best[0], move, { ...evidence(pick && norm(pick) === move.san,
+        move.label + ' vs recorded choice ' + (pick || 'unknown')), span });
     }
   }
 
