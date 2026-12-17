@@ -14,7 +14,8 @@ const { runWithContext } = await import('../server/runtime.js');
 const { lineContext, reverifyRecord } = await import('../server/saved-lines.js');
 const { verifyText } = await import('../server/verify.js');
 const { consequenceChecks } = await import('../server/verify-consequences.js');
-const { assignChecks, locate, splitSentences } = await import('../public/js/receipt-checks.js');
+const { compact } = await import('../public/js/store.js');
+const { assignChecks, locate, locateRanges, claimKind, tally, splitSentences } = await import('../public/js/receipt-checks.js');
 
 function record(score, startFen = new Chess().fen(), aiColor = 'b', num = 1) {
   const board = new Chess(startFen);
@@ -278,7 +279,7 @@ test('unique SAN and explicit links resolve without falling back to the final po
 async function reviewCases(t, cases) {
   let data;
   t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
-  for (const { game, link, text, expected, receipts, prior, indices } of cases) {
+  for (const { game, link, text, expected, receipts, prior, indices, spans, reloadCompact } of cases) {
     const games = new Map(prior ? [[prior.id, prior]] : []);
     await runWithContext({ games, saved: new Set() }, async () => {
       const events = [];
@@ -297,7 +298,7 @@ async function reviewCases(t, cases) {
       const checks = entry.verification.checks.filter(c => c.kind === 'consequence');
       assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
       if (indices) assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
-      for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
+      else for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
       const sentences = splitSentences(entry.text);
       assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), sentences, text);
       const groups = assignChecks(sentences, entry.verification);
@@ -305,12 +306,30 @@ async function reviewCases(t, cases) {
         const i = c.shownIndex ?? c.removedIndex;
         const shown = c.shownIndex != null;
         assert.ok((shown ? groups.shown : groups.withheld)[i].includes(c), text);
-        assert.ok(locate(shown ? sentences[i] : entry.verification.removed[i].sentence, c), text);
+        const sentence = shown ? sentences[i] : entry.verification.removed[i].sentence;
+        const span = locate(sentence, c);
+        assert.ok(span, text);
+        if (spans) assert.equal(sentence.slice(...span), spans[checks.indexOf(c)], text);
+      }
+      if (checks.some(c => c.annotation)) {
+        const sentence = (entry.verification.removed[0]?.sentence || sentences[1]);
+        const ranges = checks.flatMap(c => locateRanges(sentence, c).map(r => sentence.slice(...r)));
+        assert.deepEqual(ranges, spans);
+        const failures = checks.filter(c => !c.ok).map(c => c.token);
+        assert.deepEqual(entry.verification.removed[0]?.bad || [], failures);
+        assert.deepEqual(tally(new Map([[1, entry]])), { checked: failures.length ? 0 : 4,
+          withheldSentences: failures.length ? 1 : 0, withheldClaims: failures.length });
       }
       const snapshot = structuredClone([saved.review, saved.transcript]);
+      assert.equal(reverifyRecord(saved, { others: prior ? [prior] : [] }), 0);
       saved.verifiedWith = 'stale';
       reverifyRecord(saved, { others: prior ? [prior] : [] });
       assert.deepEqual([saved.review, saved.transcript], snapshot, text);
+      if (reloadCompact) {
+        saved.verifiedWith = 'stale';
+        reverifyRecord(saved, { others: [compact(prior)] });
+        assert.deepEqual([saved.review, saved.transcript], snapshot, text);
+      }
     });
   }
 }
@@ -680,4 +699,658 @@ test('mixed review preserves the original order, evidence and indices of spoken 
     assert.deepEqual(saved.transcript.at(-1).verification, evidence);
     check(saved.transcript.at(-1).verification);
   });
+});
+
+test('capture ordinals follow the victim color and end at the named capture', async t => {
+  const cases = [];
+  for (const [fen, line, color, squares] of [
+    ['r3k2r/8/8/8/8/8/8/Q3K3 w - - 0 1', 'Qxa8+ Kd7 Qxh8', 'w', ['a8', 'h8']],
+    ['q3k3/8/8/8/8/8/8/R3K2R b - - 0 1', 'Qxa1+ Kd2 Qxh1', 'b', ['a1', 'h1']],
+  ]) {
+    const game = record(line, fen, color);
+    for (const link of [1, 3]) {
+      const label = game.moves[link - 1].label, square = squares[(link - 1) / 2];
+      const sentence = ordinal => label + ', and I picked off your ' + ordinal + ' rook on ' + square + '.';
+      const good = sentence(link === 1 ? 'first' : 'second'), bad = sentence(link === 1 ? 'second' : 'first');
+      cases.push({ game, link, text: bad + ' ' + good, expected: good, receipts: [[link, false], [link, true]] });
+    }
+    const one = record(line.split(' ')[0], fen, color);
+    surfaces(one, "That's your second rook's worth of furniture gone.", false);
+    assert.ok(verifyText('Your second rook looks lonely.', lineContext(one, { kind: 'move', ply: 1 })).ok);
+  }
+  await reviewCases(t, cases);
+});
+
+test('capture promotions require an actual threat that disappeared, including underpromotions', async t => {
+  const cases = [];
+  for (const [fen, color, win, miss, threat] of [
+    ['r3k3/1P6/8/8/8/8/8/4K3 b - - 0 1', 'w', 'Ra7', 'Kd7', 'bxa8'],
+    ['4k3/8/8/8/8/8/6p1/4K2R w - - 0 1', 'b', 'Rh2', 'Kd2', 'gxh1'],
+  ]) {
+    for (const san of [win, miss]) {
+      const game = record(san, fen, color);
+      const text = game.moves[0].label + ' sidestepped ' + threat + ' promoting with capture.';
+      cases.push({ game, link: 1, text, expected: san === win ? text : '', receipts: [[1, san === win]] });
+      surfaces(game, san + ' prevented ' + threat + '=N.', san === win);
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('capture pronouns require the stated mover, origin, victim and date', async t => {
+  const cases = [];
+  for (const [fen, line, color, dest, pawn, wrong] of [
+    ['4k3/8/8/2p5/8/8/3Q4/4K3 w - - 0 1', 'Qd4 cxd4', 'b', 'd4', 'c5', 'e5'],
+    ['4k3/3q4/8/8/4P3/8/8/4K3 b - - 0 1', 'Qd5 exd5', 'w', 'd5', 'e4', 'c4'],
+  ]) {
+    const game = record(line, fen, color);
+    const good = 'Your queen landed on ' + dest + ' where my ' + pawn + '-pawn simply ate it.';
+    for (const bad of [good.replace(pawn, wrong), good.replace('queen', 'rook'), good.replace('my', 'your'),
+      good.replace('pawn', 'bishop'), 'On move 9, when ' + good.toLowerCase()]) {
+      cases.push({ game, link: 1, text: bad + ' ' + good, expected: good, receipts: [[bad.includes('rook') || bad.startsWith('On') ? undefined : 2, false], [2, true]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('king mobility, rays and departure squares use the resulting position', () => {
+  for (const [fen, san, color, square] of [
+    ['7k/8/5K2/8/8/8/8/R7 w - - 0 1', 'Ra7', 'w', 'h8'],
+    ['r7/8/8/8/8/5k2/8/7K b - - 0 1', 'Ra2', 'b', 'h1'],
+  ]) {
+    const text = 'Your king is stranded on ' + square + '.';
+    surfaces(record(san, fen, color), text, false);
+    surfaces(record(san, fen.replace('5K2', '5KQ1').replace('5k2', '5kq1'), color), text, true);
+  }
+  for (const [fen, color, blocker, clear, source] of [
+    ['4k3/q7/8/8/8/8/N7/R3K3 w - - 0 1', 'w', 'Kd1', 'Nc3', 'a1'],
+    ['r3k3/n7/8/8/8/8/Q7/4K3 b - - 0 1', 'b', 'Kd8', 'Nc6', 'a8'],
+  ]) {
+    for (const san of [blocker, clear]) {
+      const game = record(san, fen, color);
+      surfaces(game, 'My ' + source + ' rook keeps eyeing your queen.', san === clear);
+      surfaces(game, 'My knight off ' + (color === 'w' ? 'a2' : 'a7') + '.', san === clear);
+    }
+  }
+});
+
+test('earlier minor development survives a capture and later moves do not backdate development', () => {
+  for (const [line, color] of [['e4 Nc6 Bb5 a6 Bxc6 dxc6 Nf3 Nf6', 'b'], ['Nc3 e5 Nd5 Nf6 Nxf6+ Qxf6 Nf3', 'w']]) {
+    const game = record(line, undefined, color);
+    const first = game.moves.find(m => m.color === color && /^N/.test(m.san));
+    const ctx = lineContext(game, { kind: 'move', ply: first.ply });
+    assert.equal(verifyText('At last, a developing move.', ctx).ok, true);
+    assert.equal(verifyText('Finally a developing move.', lineContext(game, { kind: 'move', ply: game.moves.length })).ok, false);
+  }
+  for (const [line, good] of [['e4 d5 exd5 Qxd5 Nc3', true], ['Nc3 d5 e4 c6 exd5', false]]) {
+    const game = record(line, undefined, 'w');
+    const ctx = lineContext(game, { kind: 'review', ply: game.moves.length });
+    assert.equal(verifyText("I didn't even have to develop to do it.", { ...ctx, previous: 'I took your pawn on d5.' }).ok, good);
+  }
+});
+
+test('the decisive turn and exact engine ranges use the cited plies for either color', () => {
+  for (const color of ['w', 'b']) {
+    const game = record('e4 e5 Nf3 Nc6 Bb5 a6', undefined, color);
+    const human = game.moves.filter(m => m.color !== color);
+    const first = human[0], last = human.at(-1);
+    const claim = 'From ' + first.label + ' through ' + last.label + " you found the engine's first choice every time.";
+    for (const exact of [true, false]) {
+      game.humanMoves = human.map((m, i) => ({ ...m, bestSan: exact || i !== 1 ? m.san : 'd4', cpLoss: 2, isBest: false }));
+      surfaces(game, claim, exact, { retrospective: true });
+    }
+    const knight = game.moves.find(m => m.color === color && m.san.startsWith('N'));
+    for (const decisive of [true, false]) {
+      game.evals = game.moves.map(m => ({ ply: m.ply, cpWhite: (color === 'w' ? 1 : -1) * (m.ply >= knight.ply + (decisive ? 0 : 1) ? 600 : -500) }));
+      surfaces(game, 'Once my knight jumped to ' + knight.san.slice(1) + ', the game was over.', decisive, { retrospective: true });
+      surfaces(game, 'It was all over after ' + knight.label + '.', decisive, { retrospective: true });
+    }
+  }
+});
+
+test('a parry label and a top grade cannot substitute for removing the named threat', async t => {
+  const cases = [];
+  for (const [fen, color, san, threat, ok] of [
+    ['r1b5/pp2kp1p/4p1p1/8/2P1B2P/2q3P1/P3r3/1R4bK w - - 0 22', 'b', 'Rxg1', 'Rh2+', true],
+    ['r2qk3/2p1ppQp/1p1p3B/p2P1p1P/1n6/P1N5/1PP2PP1/2KR1B1R b - - 0 19', 'w', 'Kd7', 'Bb5+', false],
+    ['r1b5/pp2kp1p/4pqp1/2b5/2P1B2P/2P3P1/P2r1PK1/R4R2 w - - 1 18', 'b', 'Kh1', 'Rxf2+', true],
+    ['r1b5/pp2kp1p/4pqp1/2b5/2P1B2P/2P3P1/P2r1PK1/R4R2 w - - 1 18', 'b', 'Kh1', 'Rxf2', false],
+  ]) {
+    const game = record(san, fen, color), move = game.moves[0];
+    game.humanMoves = [{ ...move, bestSan: san, isBest: true, tags: [{ tag: 'parried_threat' }], aiThreatBefore: { san: threat } }];
+    for (const text of [move.label + ' sidestepped my ' + threat + ' idea.', 'You found the precise defense to my threat with ' + move.label + '.']) {
+      cases.push({ game, link: 1, text, expected: ok ? text : '', receipts: [[1, ok]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('counts, pins and played recaptures and mates stay on their own turns', () => {
+  const b = 'e4 c5 Nf3 Nc6 d4 g6 c3 Bg7 Be2 d6 d5 Nf6 dxc6 e5 Qc2 O-O Bg5 d5 cxb7 Bxb7 Nbd2 Qe7 exd5 Bxd5 Nc4 Qc7 O-O Bb7 Nfd2 Kh8 Bxf6 Bxf6 Rad1 Bg5 Bf3 Bf4 Kh1 Be3 Bxb7 Rae8 Bc6 Bxd2 Bxe8 Bxc3 Ba4 Bxb2 Qxb2';
+  const c = 'd4 e6 c4 d5 Nc3 Nf6 Nf3 c5 Bg5 cxd4 e3 dxc3 Qb3 Be7 h4 Qa5 O-O-O Nbd7 Kc2 Nc5 Bxf6 Nxb3 Bxe7 Nd4+ Rxd4 Kxe7 Ng1 cxb2 Kxb2 Rd8 cxd5 e5 Bd3 exd4 Ne2 Qd2+ Bc2 Qxe2 a4 Bf5 e4 Bxe4 Rc1 Rac8 d6+ Kxd6 f4 Rxc2+ Ka1 Rxc1#';
+  for (const [score, ply, good, word, wrong] of [
+    [b, 34, 'Bishop poking my d2 knight, which has three bodyguards already.', 'three', 'four'],
+    [c, 31, 'That pawn on d5 is hit three times, by my queen, my e6 pawn and my rook, and only your rook on d4 holds it.', 'three', 'four'],
+    [c, 47, 'Saving f2 is tidy, but that pinned bishop on c2 is still crumbling.', 'bishop', 'knight'],
+    [b, 12, '6...Nf6 ignored that d5 pawn staring at c6.', 'd5', 'h5'],
+    [b, 46, '23...Bxb2 put the bishop on b2 where my queen simply took it with 24.Qxb2.', 'Qxb2', 'Qxa2'],
+    [c, 50, 'You lost to checkmate at 25...Rxc1#.', 'Rxc1', 'Qxc1'],
+  ]) {
+    const game = record(score, undefined, score === b ? 'w' : 'b');
+    const bad = good.replace(word, wrong);
+    const entry = { kind: 'reaction', ply, speaker: 'ai', text: good + ' ' + bad, verification: {} };
+    if (ply < 46 || ply === 47) game.transcript.push(entry);
+    game.review = { keyMoments: [{ ply, comment: good + ' ' + bad }] };
+    reverifyRecord(game);
+    assert.equal(game.review.keyMoments[0].comment, good);
+    if (game.transcript.length) assert.equal(entry.text, good);
+  }
+});
+
+test('compact prior games cannot supply a missing rook capture on reload', () => {
+  const fen = 'r3k2r/8/8/8/8/8/8/Q3K3 w - - 0 1';
+  const prior = record('Qxa8+ Kd7 Qxh8', fen, 'w');
+  prior.humanMoves = [prior.moves[1]];
+  const current = record('Qxa8+', fen, 'w', 2);
+  const good = 'I took your first rook on a8.', bad = 'I took your second rook on a8.';
+  current.transcript.push({ kind: 'move', speaker: 'ai', ply: 1, text: bad + ' ' + good, verification: {} });
+  current.review = { spoken: bad + ' ' + good, keyMoments: [{ ply: 1, comment: bad + ' ' + good }] };
+  reverifyRecord(current, { others: [prior] });
+  assert.equal(current.transcript[0].text, good);
+  assert.equal(current.review.spoken, good);
+  assert.equal(current.review.keyMoments[0].comment, good);
+  const snapshot = structuredClone(current);
+  current.verifiedWith = 'old';
+  reverifyRecord(current, { others: [compact(prior)] });
+  assert.deepEqual(current, snapshot);
+});
+
+test('each cited defence gets its own board even when the first and last succeed', () => {
+  const game = record('c4 c5 Nc3 Nc6 g3 e6 Bg2 g6 Nf3 d5 d4 cxd4 O-O dxc3 bxc3 Nf6 Nd4 Bc5 Bh6 Nxd4 Bg7 Nxe2+ Qxe2 Rg8 Qe4 dxe4 Bxf6 Qxf6 Bxe4 Ke7 Kg2 Rd8 h4 Rd2 Kh1 Rxf2 Rg1 Qxc3 Rad1 Re2 Rb1 Bxg1 Rxg1');
+  game.aiThreats = ['Rxg7', 'Rxf1+', 'Qe3', 'Rh2+'].map((san, i) => ({ san, ply: [26, 36, 40, 42][i] }));
+  const good = '14.Bxf6, 19.Rg1 and 22.Rxg1 all correctly answered direct threats of mine.';
+  const bad = good.replace(' and', ', 21.Rb1 and');
+  const checks = surfaces(game, bad, false, { retrospective: true });
+  assert.deepEqual(checks.filter(c => !c.ok).map(c => c.ply), [41]);
+  surfaces(game, good, true, { retrospective: true });
+});
+
+test('arrival and capture dates have separate receipts and cannot substitute for each other', async t => {
+  const cases = [];
+  for (const [fen, line, color, destination, pawn] of [
+    ['6k1/8/8/6p1/8/8/5Q2/6K1 w - - 0 1', 'Qf4 gxf4', 'b', 'f4', 'g5'],
+    ['6k1/5q2/8/8/6P1/8/8/6K1 b - - 0 1', 'Qf5 gxf5', 'w', 'f5', 'g4'],
+  ]) {
+    const game = record(line, fen, color), link = 2;
+    const claim = 'At ply 1 your queen went to ' + destination + ' where my ' + pawn + '-pawn took it.';
+    const wrap = s => 'Nice game. ' + s + ' Good luck.';
+    const expected = 'Nice game. Good luck.';
+    cases.push({ game, link, text: wrap(claim), expected: wrap(claim), receipts: [[1, true], [2, true]] });
+    for (const ply of [2, 9]) {
+      cases.push({ game, link, text: wrap(claim.replace('ply 1', 'ply ' + ply)), expected, receipts: [[undefined, false]] });
+    }
+    cases.push({ game, link, text: wrap(claim.replace(pawn, 'e' + pawn[1])), expected,
+      receipts: [[1, true], [2, false]], indices: [[undefined, 0], [undefined, 0]] });
+    cases.push({ game, link, text: wrap(claim.replace('it.', 'it at ply 3.')), expected,
+      receipts: [[1, true], [2, false], [2, true]], indices: [[undefined, 0], [undefined, 0], [undefined, 0]] });
+  }
+  await reviewCases(t, cases);
+});
+
+test('joined ordinal captures keep local turns, actors and victims', async t => {
+  const cases = [];
+  for (const [fen, line, color] of [
+    ['r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1', 'Qxe8+ Kg7 Qxa8', 'w'],
+    ['6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', 'Qxe1+ Kg2 Qxa1', 'b'],
+  ]) {
+    const game = record(line, fen, color), link = 3;
+    const [one, , two] = game.moves;
+    const first = one.label + ' took your first rook on ' + one.uci.slice(2);
+    const second = two.label + ' took your second rook on ' + two.uci.slice(2);
+    for (const join of [' and ', '. ']) {
+      const text = 'Nice game. ' + first + join + second + '. Good luck.';
+      const receipts = [[1, true], [3, true]];
+      cases.push({ game, link, text, expected: text, receipts });
+      cases.push({ game, link, text: text.replace('first', 'second'), receipts: [[1, false], [3, true]],
+        expected: join === ' and ' ? 'Nice game. Good luck.' : 'Nice game. ' + second + '. Good luck.',
+        indices: [[undefined, 0], join === ' and ' ? [undefined, 0] : [1, undefined]] });
+    }
+    const plain = first.replace(one.label, 'I') + ' and then ' + second.split(' took ')[1] + '.';
+    cases.push({ game, link, text: plain, expected: plain, receipts: [[1, true], [3, true]] });
+    const spoken = second.replace(two.label, 'I') + '.';
+    cases.push({ game, link, text: spoken, expected: spoken, receipts: [[3, true]] });
+    for (const bad of [spoken.replace('I', 'You'), spoken.replace('your', 'my')]) {
+      cases.push({ game, link, text: bad, expected: '', receipts: [[3, false]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('development ends at the described pawn sequence even after another capture on the same square', async t => {
+  const cases = [];
+  const line = 'e4 Nf6 Nc3 g6 e5 Bg7 exf6 d6 fxg7 Rg8 d4 Nc6 Be3 Nb8 Qd2 Nc6 h4 Nb4 a3 Nc6 Nge2 a5 O-O-O Nb4 d5 Rxg7 Bh6 Kf8 h5 Bf5 Nd4 b6 Nxf5 gxf5 Qg5 Ke8 Qxg7';
+  for (const color of ['w', 'b']) {
+    const mirror = text => color === 'w' ? text : text.replace(/[1-8]/g, digit => 9 - digit);
+    const start = new Chess().fen().replace(' w ', ' ' + color + ' ');
+    const first = mirror('My e-pawn ate a knight on f6 and then a bishop on g7.');
+    const next = "One pawn, two pieces, and I didn't even have to develop to do it.";
+    for (const early of [true, false]) {
+      const moves = mirror(line).split(' ');
+      if (!early) [moves[2], moves[18]] = [moves[18], moves[2]];
+      for (const link of [36, 37]) {
+        const game = record(moves.slice(0, link).join(' '), start, color);
+        const text = first + ' ' + next;
+        cases.push({ game, link, text, expected: early ? first : text, receipts: [[9, !early]] });
+        if (link === 37) {
+          const rejected = 'At ply 99 your queen went to f4 where my g5-pawn took it.';
+          cases.push({ game, link, text: first + ' ' + rejected + ' ' + next, expected: early ? first : text,
+            receipts: [[undefined, false], [9, !early]] });
+        }
+        const ctx = lineContext(game, { kind: 'review', ply: link });
+        for (const previous of [first.replace('e-pawn', 'd-pawn'), first.replace('knight', 'rook'),
+          first.replace('bishop', 'rook'), first.replace('My', 'Your'), first.replace('pawn', 'queen')]) {
+          assert.equal(verifyText(next, { ...ctx, previous }).ok, false, previous);
+        }
+      }
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('range receipts require the cited player as well as every exact pick', async t => {
+  const cases = [];
+  for (const color of ['w', 'b']) {
+    const game = record('d4 d5 Bf4 Bf5 Nc3 Nc6', undefined, color);
+    game.humanMoves = game.moves.filter(m => m.color !== color).map(m => ({ ...m, bestSan: m.san, cpLoss: 0, tags: [] }));
+    const [first, , last] = game.humanMoves, link = last.ply;
+    const text = 'From ' + first.label + ' through ' + last.label + ' you found the top pick every time.';
+    cases.push({ game, link, text, expected: text, receipts: game.humanMoves.map(m => [m.ply, true]) });
+    cases.push({ game, link, text: text.replace('you found', 'I found'), expected: '', receipts: [[first.ply, false]] });
+  }
+  await reviewCases(t, cases);
+});
+
+test('local receipts for dated losses, range predicates and immediate reply dates', async t => {
+  const prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  const cases = [];
+  const held = [undefined, 0];
+  function check(game, claim, receipts, spans, retained = '', indices) {
+    const kept = receipts.every(([, ok]) => ok);
+    const surround = s => ['Nice game.', s, 'Good luck.'].filter(Boolean).join(' ');
+    cases.push({ game, prior, reloadCompact: true, link: game.moves.length, text: surround(claim),
+      expected: surround(kept ? claim : retained), receipts, spans, indices: kept ? undefined : indices ?? receipts.map(() => held) });
+  }
+  for (const white of [true, false]) {
+    const color = white ? 'w' : 'b';
+    const flip = s => white ? s : s.replace(/[1-8]/g, n => 9 - n);
+    const game = record(flip('Qxe8+ Kg7 Qxa8'), white ? 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1'
+      : '6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', color, 2);
+    const a = game.moves[0].label, b = game.moves[2].label;
+    const x = flip('your first rook on e8'), y = flip('your second rook on a8');
+    const both = [[1, true], [3, true]];
+    for (const join of [' and ', '. ']) {
+      for (const leading of [true, false]) {
+        const dated = (san, noun, ply) => leading ? 'At ply ' + ply + ', ' + san + ' took ' + noun
+          : san + ' took ' + noun + ' at ply ' + ply;
+        for (const date of [1, 3]) {
+          const first = dated(a, x, date), second = dated(b, y, 3);
+          check(game, first + join + second + '.', [[1, date === 1], [3, true]],
+            [first, second].map(s => s.replace(/^At /, '')), join === '. ' ? second + '.' : '',
+            [held, join === '. ' ? [1, undefined] : held]);
+        }
+      }
+      for (const [verb, prep, wrong] of [['You lost ', ' to ', 'I lost '], ['I took ', ' with ', 'You took ']]) {
+        const first = verb + x + prep + a;
+        for (const actor of [verb, wrong, ...(join === ' and ' ? [''] : [])]) {
+          const second = actor + y + prep + b;
+          check(game, first + join + second + '.', [[1, true], [3, actor !== wrong]], [first, second],
+            join === '. ' ? first + '.' : '', [join === '. ' ? [1, undefined] : held, held]);
+        }
+        const swapped = [verb + x + prep + b, verb + y + prep + a];
+        check(game, swapped.join(join) + '.', [[3, false], [1, false]], swapped, '', [held, join === '. ' ? [undefined, 1] : held]);
+      }
+    }
+    const change = ['You lost ' + x, 'I took ' + y];
+    check(game, change.join(' and ') + '.', both, change);
+    for (const actor of ['I', 'you']) {
+      const parts = [change[0], actor + ' then took ' + y];
+      check(game, parts.join(' and ') + '.', [[1, true], [3, actor === 'I']], parts);
+    }
+    const conflict = 'At ply 1, you lost ' + x + ' to ' + a + ' at ply 3';
+    check(game, conflict + '.', [[1, false]], [conflict.slice(3)]);
+    const range = record('d4 d5 Bf4 Bf5 Nc3 Nc6', undefined, color, 2);
+    range.humanMoves = range.moves.filter(m => m.color !== color).map(m => ({ ...m, bestSan: m.san, cpLoss: 0, tags: [] }));
+    const [from, , to] = range.humanMoves;
+    const prefix = 'from ' + from.label + ' through ' + to.label;
+    check(range, 'I played ' + range.moves.find(m => m.color === color).label + ', but ' + prefix +
+      ' you found the top pick every time.', range.humanMoves.map(m => [m.ply, true]), Array(3).fill('top pick'));
+    check(range, 'You played ' + from.label + ', and ' + prefix + ' I found the top pick every time.',
+      [[from.ply, false]], ['I found']);
+    const pawn = record(flip('Qf4 gxf4'), white ? '6k1/8/8/6p1/8/8/5Q2/6K1 w - - 0 1'
+      : '6k1/5q2/8/8/6P1/8/8/6K1 b - - 0 1', white ? 'b' : 'w', 2);
+    const claim = flip('your queen went to f4 where my g5-pawn took it');
+    for (const move of [1, 2]) {
+      check(pawn, 'On move 1, ' + claim + ' on move ' + move + '.', [[1, true], [2, move === (white ? 1 : 2)], [2, true]],
+        ['move 1', 'on move ' + move, claim]);
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('temporal rook captures and coordinated engine picks keep their own evidence across review and streaming', async t => {
+  const prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  const cases = [];
+  const line = 'e4 c5 Nf3 d6 Bc4 Nc6 d3 e6 Nc3 Be7 h3 Nf6 O-O O-O Re1 a6 a4 h6 Rb1 Rb8 b4 cxb4 Ne2 d5 exd5 Na5 Bf4 Bd6 dxe6 fxe6 Qd2 Ne4 Qe3 Bxf4 Nxf4 Nd6 Bb3 Re8 Nxe6 Bxe6 Bxe6+ Kh7 Rxb4 Qf6 Rg4 Nc6 d4 Nb4 d5 Nxd5 Qd3+ g6 Qxd5 Rbd8 g3 b6 Rf4 Nf5 Kg2 Rxd5 Kh2 Rxe6 Kg2 Rd7 Kh2 Rde7 Kg2 Rxe1';
+  for (const mirror of [false, true]) {
+    const flip = s => mirror ? s.replace(/[1-8]/g, d => 9 - d) : s;
+    const start = new Chess().fen().replace(' w ', mirror ? ' b ' : ' w ');
+    const game = record(flip(line), start, mirror ? 'w' : 'b', 2);
+    const label = ply => game.moves[ply - 1].label;
+    game.humanMoves = game.moves.filter(m => m.color === game.humanColor).map(m =>
+      ({ ...m, bestSan: m.ply === 31 ? flip('Ba2') : m.san, cpLoss: 0, tags: [] }));
+    function check(link, claim, receipts, spans, stream = false, history = game) {
+      const text = 'Nice game. ' + claim + '. Good luck.';
+      const keep = receipts.every(([, ok]) => ok);
+      cases.push({ game: history, prior, link, text, receipts, spans, stream, reloadCompact: true,
+        expected: keep ? text : 'Nice game. Good luck.', indices: receipts.map(() => keep ? [1, undefined] : [undefined, 0]) });
+    }
+    const capture = label(68) + flip(' took your first rook on e1');
+    for (const [intro, action, before, after] of [
+      [label(67), capture, true, true],
+      [label(67), capture.replace('first', 'second'), true, false],
+      [label(67) + ' at ply 66', capture, false, true],
+      [label(67), capture + ' at ply 67', true, false],
+      [label(67), 'ply 68, ' + capture + ' at ply 68', true, true],
+    ]) {
+      check(68, 'After ' + intro + ', ' + action, [[67, before], [68, after]], [intro, action], intro === label(67) && !action.includes('ply'));
+    }
+    const wrong = capture + ' with ' + label(66);
+    check(68, 'After ' + label(67) + ', ' + wrong, [[67, true], [undefined, false]], [label(67), wrong]);
+    // Kg2 was also played at 59 and 63. Only the final visit at 67
+    // immediately precedes the first rook loss. Test the reflected game too.
+    const arrival = flip('your king moved to g2');
+    const state = flip('your first rook on e1 was gone');
+    const longer = record(flip(line + ' Rd4 Ne3+ fxe3 Re2+ Kh1 Qxf3+ Kg1 Qg2#'), start, game.aiColor, 2);
+    for (const ply of [67, 68, 69]) {
+      const at = longer.moves[ply - 1].label;
+      const prefix = { ...longer, moves: longer.moves.slice(0, ply) };
+      for (const history of [prefix, longer]) {
+        for (const comma of ['', ',']) {
+          check(ply, 'After ' + at + comma + ' ' + state, [[ply, true], [Math.min(ply, 68), ply >= 68]],
+            [at, state], history === longer && comma && ply <= 68, history);
+        }
+      }
+    }
+    check(68, 'After ' + arrival + ', ' + capture, [[67, true], [68, true]], [arrival, capture], true);
+    check(68, 'After ' + label(68) + ', ' + capture, [[68, false], [68, true]], [label(68), capture]);
+    const earlier = arrival + ' at ply 63';
+    check(68, 'After ' + earlier + ', ' + capture, [[63, true], [68, true]], [earlier, capture]);
+    const past = flip('you had already lost your first rook on e1');
+    check(67, 'After ' + label(67) + ', ' + past, [[67, true], [67, false]], [label(67), past]);
+
+    const passive = flip('your first rook on e1 fell to ') + label(68);
+    for (const ply of [67, 68, 69]) {
+      const at = longer.moves[ply - 1].label;
+      check(ply, 'After ' + at + ', ' + passive, [[ply, ply < 68], [68, true]], [at, passive], true, longer);
+      const loss = past + ' to ' + label(68);
+      check(ply, 'After ' + at + ' ' + loss, [[ply, true], [68, ply >= 68]], [at, loss], true, longer);
+    }
+    const at69 = longer.moves[68].label;
+    for (const ply of [66, 67, 69]) {
+      const loss = past + ' to ' + longer.moves[ply - 1].label;
+      check(69, 'After ' + at69 + ', ' + loss, [[69, true], [ply, false]], [at69, loss], true, longer);
+    }
+    check(68, 'After ' + arrival + ', ' + passive, [[67, true], [68, true]], [arrival, passive], true);
+    check(67, 'After ' + label(67) + ', ' + passive, [[67, true], [undefined, false]], [label(67), passive],
+      false, { ...longer, moves: longer.moves.slice(0, 67) });
+
+    // Moving the time clause cannot turn the king move into a capture.
+    // Check both word orders on the same complete record.
+    for (const ply of [67, 68, 69]) {
+      const at = longer.moves[ply - 1].label;
+      const timing = [[ply, ply < 68], [68, true]];
+      for (const phrase of [passive, flip('your first rook on e1 was captured'), flip('I took your first rook on e1'), capture]) {
+        check(ply, phrase + ' after ' + at, timing, [at, phrase], phrase === passive, longer);
+      }
+      for (const phrase of [state, past + ' to ' + label(68)]) {
+        const lossPly = phrase === state && ply < 68 ? ply : 68;
+        check(ply, phrase + ' after ' + at, [[ply, true], [lossPly, ply >= 68]], [at, phrase], false, longer);
+      }
+    }
+    for (const time of [arrival, earlier]) {
+      check(68, passive + ' after ' + time, [[time === arrival ? 67 : 63, true], [68, true]], [time, passive], true);
+    }
+    const lateVisit = arrival + ' at ply 69';
+    check(69, passive + ' after ' + lateVisit, [[undefined, false], [68, true]], [lateVisit, passive], false, longer);
+    const after = label(67) + ' at ply 67';
+    const timed = passive + ' at ply 68';
+    check(68, timed + ' after ' + after, [[67, true], [68, true]], [after, timed], true);
+    const wrongTime = label(67) + ' at ply 68';
+    check(68, timed + ' after ' + wrongTime, [[67, false], [68, true]], [wrongTime, timed]);
+    const wrongCapture = passive + ' at ply 67';
+    check(68, wrongCapture + ' after ' + after, [[67, true], [68, false]], [after, wrongCapture]);
+    check(67, passive + ' after ' + label(67), [[67, true], [undefined, false]], [label(67), passive],
+      false, { ...longer, moves: longer.moves.slice(0, 67) });
+
+    const short = [23, 25, 27, 29].map(p => [p, true]);
+    for (const end of [29, 33]) {
+      const range = label(23) + ' through ' + label(end);
+      const receipts = end === 29 ? short : [...short, [31, false], [33, true]];
+      for (const [claim, stream] of [
+        ['From ' + range + ', you found the top pick each and every time', true],
+        ['You found the top pick every time from ' + range, false],
+      ]) check(23, claim, receipts, receipts.map(() => 'top pick'), stream);
+    }
+    const range = 'from ' + label(23) + ' through ' + label(29);
+    const picks = ' the top pick each and every time ' + range;
+    check(23, 'I played ' + label(22) + ', then found' + picks, [[23, false]], ['then found']);
+    check(23, 'I played ' + label(22) + ' and you, ' + range + ', found the top pick every time',
+      short, short.map(() => 'top pick'));
+    check(23, 'You played ' + label(23) + ' and I, ' + range + ', found the top pick every time',
+      [[23, false]], ['found']);
+    for (const [subject, ply, verb, ok] of [
+      ['I', 22, 'found', false], ['I', 22, 'you found', true],
+      ['You', 23, 'found', true], ['You', 23, 'I found', false],
+    ]) {
+      const prefix = subject + ' played ' + label(ply) + ', and ';
+      check(23, prefix + verb + picks, ok ? short : [[23, false]], ok ? short.map(() => 'top pick') : [verb], verb === 'found');
+    }
+  }
+  await reviewCases(t, cases);
+  let input, size;
+  t.mock.method(deps, 'llmStream', async (_, options, { onText }) => {
+    for (let i = 0; i < input.length; i += size) onText(input.slice(i, i + size));
+    return { meta: {} };
+  });
+  for (const { game, text, expected, receipts, indices, link, stream, spans } of cases) {
+    if (!stream) continue;
+    input = text;
+    const kind = link >= 67 && link <= 68 ? 'move' : 'review', ply = kind === 'move' ? 68 : game.moves.length;
+    const verifyCtx = lineContext(game, { kind, ply }, { others: [prior] });
+    for (size of [1, 7, text.length]) {
+      const events = [];
+      const { entry } = await new Game(structuredClone(game)).speak({ kind, ply, verifyCtx, emit: e => events.push(e) });
+      assert.equal(entry.text, expected, text);
+      assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), splitSentences(expected));
+      const checks = entry.verification.checks.filter(c => c.kind === 'consequence');
+      assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
+      assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
+      const shown = splitSentences(expected), groups = assignChecks(shown, entry.verification);
+      for (const [i, c] of checks.entries()) {
+        const kept = c.shownIndex != null;
+        const sentence = kept ? shown[c.shownIndex] : entry.verification.removed[c.removedIndex].sentence;
+        assert.ok((kept ? groups.shown[c.shownIndex] : groups.withheld[c.removedIndex]).includes(c), text);
+        assert.equal(sentence.slice(...locate(sentence, c)), spans[i], text);
+      }
+    }
+  }
+});
+
+test('a cited board includes earlier and same-turn losses, and a named destination is distinct from pawn SAN', async t => {
+  const cases = [], prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  function check(game, intro, claim, receipts, comma = ',') {
+    const text = 'Nice game. After ' + intro + comma + ' ' + claim + '. Good luck.';
+    const keep = receipts.every(([, ok]) => ok);
+    cases.push({ game, prior, link: game.moves.length, text, receipts, reloadCompact: true, spans: [intro, claim],
+      expected: keep ? text : 'Nice game. Good luck.', indices: receipts.map(() => keep ? [1, undefined] : [undefined, 0]) });
+  }
+  for (const white of [true, false]) {
+    const flip = s => white ? s : s.replace(/[1-8]/g, d => 9 - d);
+    const color = white ? 'w' : 'b';
+    const game = record(flip('Qxe8+ Kg7 Qxa8 Kh7 Qa3 Kg7'), white ? 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1'
+      : '6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', color, 2);
+    const [a, k, b] = game.moves;
+    const first = flip('your first rook on e8 was gone'), second = flip('your second rook on a8 was gone');
+    for (const move of [a, k, b]) {
+      for (const g of [game, { ...game, moves: game.moves.slice(0, move.ply) }]) {
+        for (const comma of ['', ',']) {
+          check(g, move.label, first, [[move.ply, true], [1, true]], comma);
+          check(g, move.label, second, [[move.ply, true], [move.ply, move === b]], comma);
+        }
+      }
+    }
+    const joined = 'Nice game. After ' + k.label + ', ' + first + ' and ' + second + '. Good luck.';
+    cases.push({ game, prior, link: k.ply, text: joined, expected: 'Nice game. Good luck.', reloadCompact: true,
+      receipts: [[2, true], [1, true], [2, false]], spans: [k.label, first, second], indices: Array(3).fill([undefined, 0]) });
+    const action = b.label + flip(' took your second rook on a8');
+    const king = flip('your king went to g7');
+    for (const comma of ['', ',']) {
+      check(game, king, action, [[2, true], [3, true]], comma);
+      check(game, k.label, action, [[2, true], [3, true]], comma);
+    }
+    for (const bad of [king.replace('your', 'my'), king.replace('king', 'bishop'), flip('your king went to h7'), flip('g7')]) {
+      check(game, bad, action, [[undefined, false], [3, true]]);
+    }
+    const pawn = record(flip('h6 Qxa8+'), white ? 'r4k2/7p/8/8/8/8/8/Q5K1 b - - 0 1'
+      : 'q5k1/8/8/8/8/8/7P/R4K2 w - - 0 1', color, 2);
+    const take = pawn.moves[1].label + flip(' took your first rook on a8');
+    for (const intro of ['h6', 'your pawn moved to h6', 'your king moved to h6', 'g6']) {
+      const ok = intro === 'h6' || intro.includes('pawn');
+      check(pawn, flip(intro), take, [[ok ? 1 : undefined, ok], [2, true]]);
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('an ordinal loss checks the entire cited predicate before applying action or completed-state timing', () => {
+  for (const white of [true, false]) {
+    const flip = s => white ? s : s.replace(/[1-8]/g, d => 9 - d);
+    const game = record(flip('Qxe8+ Kg7 Qxa8 Kh7 Qa3 Kg7'), white ? 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1'
+      : '6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', white ? 'w' : 'b');
+    const ctx = lineContext(game, { kind: 'review', ply: 6 });
+    const [first, quiet, second, later] = game.moves;
+    const victim = flip('your second rook on a8');
+    function check(at, comma, phrase, receipts, paired = true, relation = 'after') {
+      const texts = [relation + ' ' + at.label + comma + ' ' + phrase + '.'];
+      if (paired) texts.push(phrase + comma + ' ' + relation + ' ' + at.label + '.');
+      for (const text of texts) {
+        for (const written of [true, false]) {
+          const checks = consequenceChecks(text, { ...ctx, written });
+          assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
+          assert.deepEqual(checks.map(c => text.slice(...locate(text, c))), [at.label, phrase], text);
+        }
+      }
+    }
+    for (const comma of ['', ',']) {
+      for (const at of [first, quiet, second, later]) {
+        for (const phrase of ['I took ' + victim, victim + ' was captured', victim + ' was taken', victim + ' fell']) {
+          check(at, comma, phrase, [[at.ply, at.ply < second.ply], [second.ply, true]]);
+        }
+        check(at, comma, victim + ' was taken by ' + second.label,
+          [[at.ply, second.ply < at.ply], [second.ply, true]], true, 'before');
+        for (const phrase of [victim + ' was gone', 'you had already lost ' + victim]) {
+          check(at, comma, phrase, [[at.ply, true], [Math.min(at.ply, second.ply), at.ply >= second.ply]]);
+        }
+        for (const cited of [first, quiet, second]) {
+          const san = cited.label;
+          const action = [[at.ply, at.ply < cited.ply], [cited.ply, cited === second]];
+          for (const phrase of [san + ' took ' + victim, 'you lost ' + victim + ' to ' + san,
+            ...['fell to', 'was taken by', 'was captured by'].map(v => victim + ' ' + v + ' ' + san)]) {
+            check(at, comma, phrase, action);
+          }
+          const completed = [[at.ply, true], [cited.ply, cited === second && cited.ply <= at.ply]];
+          for (const phrase of [san + ' had already taken ' + victim, 'you had already lost ' + victim + ' to ' + san,
+            victim + ' had already been captured by ' + san]) {
+            check(at, comma, phrase, completed);
+          }
+          // Here two separate after clauses already name the board and the cause.
+          check(at, comma, victim + ' was gone after ' + san, completed, false);
+        }
+      }
+      const loss = 'you had already lost ' + victim + ' to ' + second.label;
+      for (const bad of [loss.replace('second', 'first'), loss.replace('your', 'my'), loss.replace(flip('a8'), flip('e8')),
+        loss + ' at ply 2', loss + ' on move 1']) {
+        check(later, comma, bad, [[4, true], [3, false]]);
+      }
+      check(later, comma, loss + ' at ply 3', [[4, true], [3, true]]);
+      check(later, comma, loss.replace(second.label, second.san), [[4, true], [3, true]]);
+      check(later, comma, loss.replace(second.label, later.san), [[4, true], [4, false]]);
+      check(later, comma, loss + '+', [[4, true], [undefined, false]]);
+      check(quiet, comma, victim + ' was captured by ' + first.label, [[2, false], [1, false]]);
+      check(quiet, comma, victim + ' was captured by ' + second.label + ' with ' + first.label,
+        [[2, true], [undefined, false]]);
+      check(later, comma, loss + ' with ' + first.label, [[4, true], [undefined, false]]);
+      check(quiet, comma, victim + ' fell to ' + second.label + ' at ply 1', [[2, true], [3, false]]);
+      check(quiet, comma, victim + ' fell to ' + second.label + ' at ply 3', [[2, true], [3, true]]);
+    }
+  }
+});
+
+test('interrupted capture annotations and coordinated loss cutoffs stay attached to each victim', async t => {
+  const cases = [], prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  for (const white of [true, false]) {
+    const flip = s => white ? s : s.replace(/[1-8]/g, d => 9 - d);
+    const game = record(flip('Qxe8+ Kg7 Qxa8 Kh7 Qa3 Kg7'), white ? 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1'
+      : '6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', white ? 'w' : 'b', 2);
+    const ctx = lineContext(game, { kind: 'review', ply: 6 });
+    const [first, king, second, later] = game.moves;
+    const a = flip('your first rook on e8 was gone'), victim = flip('your second rook on a8'), b = victim + ' was gone';
+    function check(phrase, receipts, spans, mapped = false) {
+      const sentence = phrase + '.';
+      for (const written of [true, false]) {
+        const checks = consequenceChecks(sentence, { ...ctx, written });
+        assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, phrase);
+        assert.deepEqual(checks.flatMap(c => locateRanges(sentence, c).map(r => sentence.slice(...r))), spans, phrase);
+        if (spans.length > checks.length) assert.equal(claimKind(checks.at(-1)), 'material');
+      }
+      if (!mapped) return;
+      const text = 'Nice game. ' + sentence + ' Good luck.', keep = receipts.every(([, ok]) => ok);
+      cases.push({ game, prior, link: 3, text, receipts, spans, reloadCompact: true,
+        expected: keep ? text : 'Nice game. Good luck.', indices: receipts.map(() => keep ? [1, undefined] : [undefined, 0]) });
+    }
+    for (const at of [king, second, later]) {
+      for (const before of [true, false]) {
+        const intro = (before ? 'Before ' : 'After ') + at.label + ', ';
+        const ok = before ? at.ply > 3 : at.ply >= 3;
+        const loss = [ok ? 3 : at.ply, ok], time = [at.ply, true];
+        check(intro + b, [time, loss], [at.label, b]);
+        check(intro + a + ' and ' + b, [time, [1, true], loss], [at.label, a, b], true);
+        check(intro + b + ' and ' + a, [time, loss, [1, true]], [at.label, b, a]);
+        const lost = 'you had already lost ' + victim;
+        check(intro + a + ' and ' + lost, [time, [1, true], loss], [at.label, a, lost]);
+        check(intro + a + ' and after ' + second.label + ', ' + b,
+          [time, [1, true], [3, true], [3, true]], [at.label, a, second.label, b]);
+        check(intro + a + ' and ' + b + ' before ' + second.label,
+          [time, [1, true], [3, true], [3, false]], [at.label, a, second.label, b]);
+      }
+    }
+    const when = king.label + ' at ply 2';
+    for (const [claim, prep] of [['I took ' + victim, 'with'], [victim + ' was captured', 'by'], [victim + ' fell', 'to']]) {
+      for (const move of [first, king, second, later]) {
+        const suffix = prep + ' ' + move.label + ' at ply ' + move.ply;
+        const time = [2, move.ply > 2], take = [move.ply, move === second];
+        check(claim + ' after ' + when + ', ' + suffix, [time, take], [when, claim, suffix], true);
+        check(claim + ' ' + suffix + ' after ' + when, [time, take], [when, claim + ' ' + suffix]);
+      }
+      for (const bad of [claim.replace('second', 'first'), claim.replace('your', 'my'), claim.replace(flip('a8'), flip('e8')), claim]) {
+        const suffix = prep + ' ' + second.label + (bad === claim ? ' at ply 2' : '');
+        check(bad + ' after ' + when + ' ' + suffix, [[2, true], [3, false]], [when, bad, suffix]);
+      }
+    }
+  }
+  await reviewCases(t, cases);
 });

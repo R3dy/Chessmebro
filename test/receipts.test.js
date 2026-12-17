@@ -10,6 +10,7 @@ test('the browser splits sentences exactly like the server', () => {
   for (const t of [
     'After 12...Rd8 I am fine. You played 1.e4! Why not Nf3? Fine…',
     'Nxe4, and that pawn comes home with me. If your knight helps itself to e5, I\'ve got d5 ready.',
+    'It happened on move 2. Good luck.',
     'One sentence without a stop',
     'You chose 2. c3 at ply 3. I can reply with Nc6.',
     '"Quoted." Then more.',
@@ -133,4 +134,33 @@ test('each checked occurrence masks only its own words, with or without offsets'
   assert.deepEqual(uncheckedClaims(sentence, [interval, check]), [token + ' for good reason']);
   assert.deepEqual(uncheckedClaims(sentence, [last, last]), [interval.token, 'for good reason']);
   assert.deepEqual(uncheckedClaims(sentence, [check, last]), ['Three moves later', 'for good reason']);
+});
+
+test('old interrupted captures keep both ranges without merging repeated verdicts or other failures', async () => {
+  const { locateRanges, notChecked, repairCaptureReceipts } = await import('../public/js/receipt-checks.js');
+  const sentence = 'I took your first rook on e1 after 34.Kg2 with 34...Rxe1.';
+  const time = { kind: 'consequence', token: '34.Kg2', ok: true, span: [35, 41], shownIndex: 0, ply: 67 };
+  const head = { ...time, token: 'your first rook on e1', span: [0, 28], ply: 68, via: '34...Rxe1 is capture 1 of that type' };
+  const suffix = { ...head, token: 'with 34...Rxe1', span: [42, 56] };
+  const old = { checks: [time, head, suffix, { ...head }], removed: [] };
+  const { shown } = assignChecks([sentence], old);
+  assert.equal(shown[0].length, 3);
+  assert.deepEqual(locateRanges(sentence, shown[0][1]), [[0, 28], [42, 56]]);
+  assert.equal(claimKind(shown[0][1]), 'material');
+  assert.deepEqual(shown[0][2], head);
+  assert.equal(tally(new Map([[1, { verification: old }]])).checked, 3);
+  assert.ok(!notChecked(sentence, shown[0], []).some(u => u.text.includes('with')));
+  assert.equal(old.checks.length, 4);
+  const unrelated = { checks: [time, head, { ...suffix, shownIndex: 1 }] };
+  assert.equal(repairCaptureReceipts(unrelated), unrelated);
+  const failed = [time, head, suffix, head].map((c, i) => ({ ...c, shownIndex: undefined, removedIndex: 0,
+    ...(i ? { ok: false, via: null, why: 'capture order, date, square or players do not match the recorded move' } : {}) }));
+  const bad = [head.token, suffix.token, head.token];
+  const withheld = { checks: failed, removed: [{ sentence, bad }] };
+  const fixed = repairCaptureReceipts(withheld);
+  assert.deepEqual(fixed.removed[0].bad, [head.token, head.token]);
+  assert.equal(fixed.checks.length, 3);
+  assert.equal(repairCaptureReceipts(fixed), fixed);
+  assert.equal(bad.length, 3);
+  assert.equal(tally(new Map([[1, { verification: withheld }]])).withheldClaims, 2);
 });
