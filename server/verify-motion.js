@@ -90,7 +90,10 @@ export function eventTurn(text, m, history, current, refs, kind = 'position', ow
     // "You played X after I recaptured" puts the recapture before X.
     const reversed = /^,? (?:immediately )?(after|before) $/i.exec(gap);
     const sequence = /^(?: (?:did take|took|captured|ate|won|grabbed) one of (?:my|your) \w+)?\s*,?\s*(?:and|then|and then|so)\s+$/i;
-    if (reversed || sequence.test(gap)) {
+    // A capture and its recapture are successive by definition.
+    // A conjunction alone does not date an independent departure.
+    const follows = capture ? sequence.test(gap) : /^\s*,?\s*(?:and )?then\s+$/i.test(gap);
+    if (reversed || follows) {
       turn = resolve(before, reversed && /^after$/i.test(reversed[1]) ? 'before' : 'then');
       bound = true;
     }

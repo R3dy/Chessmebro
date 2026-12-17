@@ -523,3 +523,31 @@ for (const side of ['w', 'b']) {
     pair(ctx, chain, chain.replace(white + ' recaptured on b6', white + ' recaptured on c6'));
   });
 }
+
+for (const side of ['w', 'b']) {
+  test('a historical aside does not date an independent departure for ' + side, () => {
+    const [white, black, pawn] = side === 'w' ? ['I', 'you', 'my pawn'] : ['you', 'I', 'your pawn'];
+    const ctx = context('e4 c5 d4 Nc6 d5', side);
+    const later = context('e4 c5 d4 Nc6 d5 e5 d6', side);
+    const current = pawn + ' just left d4 for d5', prior = pawn + ' just left d2 for d4';
+    const earlier = 'Earlier ' + black + ' played 1...c5';
+    for (const lead of [earlier, white + ' played 1.e4']) {
+      for (const join of [' and ', ', and ', ', and now ', ', but ', ', so ']) {
+        const good = lead + join + current + '.', bad = lead + join + prior + '.';
+        pair(ctx, good, bad);
+        const c = verifyText(good, ctx).checked.find(x => x.token.includes('left'));
+        assert.equal(c.ply, 5);
+        assert.equal(good.slice(...c.span), c.token);
+        const review = { keyMoments: [{ ply: 5, comment: bad + ' ' + good }] };
+        checkReview(review, later);
+        assert.equal(review.keyMoments[0].comment, good);
+      }
+      pair(ctx, current + ', and ' + lead + '.', prior + ', and ' + lead + '.');
+    }
+    pair(ctx, earlier + ', and ' + prior + ' on ply 3.', earlier + ', and ' + prior + ' on ply 5.');
+    pair(ctx, earlier + ', and then ' + prior + '.', earlier + ', and then ' + current + '.');
+    pair(ctx, earlier + ', and ' + current + '.', earlier + ', and ' + pawn + ' just left d4 for d6.');
+    for (const h of ctx.history) { delete h.fenBefore; delete h.fenAfter; delete h.captured; }
+    pair(ctx, earlier + ', and ' + current + '.', earlier + ', and ' + prior + '.');
+  });
+}
