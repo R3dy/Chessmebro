@@ -42,7 +42,7 @@ export function checkReview(review, ctx) {
       // Only proposed captures have a specific move to replay here.
       // A general material claim cannot be checked on the final board.
       if (/x[a-h][1-8]/.test(current) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, proposalsOnly: true,
+        history, voss, subject: linked ?? subject, links: ply == null ? item.refs : [{ ply }], proposalsOnly: true,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);

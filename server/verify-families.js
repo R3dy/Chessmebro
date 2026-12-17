@@ -134,8 +134,7 @@ function captureClause(text, t, claim) {
 // replaces the recorded move, a currently available move follows it.
 function resolveCapture(t, clause, ctx, recipient) {
   const { history = [], subject, fens = [], voss } = ctx;
-  const turn = subject ?? history.at(-1);
-  const i = history.indexOf(turn);
+
   const sanDate = /^(\d+)\.(\.\.)?/.exec(t.raw);
   const dates = [...clause.matchAll(OFFER_DATE)];
   const actors = [recipient, ...Array.from(clause.matchAll(
@@ -146,33 +145,54 @@ function resolveCapture(t, clause, ctx, recipient) {
 
   const past = /\b(?:missed|had|was|were|won|(?:could|should|would)(?:'ve| have))\b/i.test(clause);
   const present = /\b(?:now|can|is|have|has|wins|available)\b/i.test(clause);
-  const choices = past ? [false] : present ? [true] : [true, false];
-  for (const after of choices) {
+  // A field link fixes its turn. A previously mentioned move is only
+  // a fallback for an undated alternative, never a veto on a new date.
+  const dated = sanDate || dates.some(([, prep]) => !/^by$/i.test(prep));
+  const anchor = subject ?? history.at(-1);
+  function mismatch(num, color, ply) {
+    if (actors.some(actor => actor && actor !== color)) return 'wrong player for the proposed capture';
+    if (sanDate && (+sanDate[1] !== num || (sanDate[2] ? 'b' : 'w') !== color))
+      return 'the SAN date does not match the proposed turn';
+    for (const [, preposition, unit, value] of dates) {
+      const actual = /^move$/i.test(unit) ? num : ply;
+      if (/^by$/i.test(preposition) ? actual > numOf(value) : actual !== numOf(value))
+        return 'the capture does not match the stated ' + unit + ' ' + value;
+    }
+  }
+  const candidates = [];
+  if (!past) candidates.push({ turn: anchor, after: true });
+  if (past || !present) {
+    const turns = dated ? history.filter(h => !mismatch(h.num, h.color, h.ply)) : [anchor];
+    for (const turn of turns) candidates.push({ turn, after: false });
+  }
+  let found;
+  for (const { turn, after } of candidates) {
+    if (ctx.links?.length && !ctx.links.some(ref => ref.ply === turn?.ply)) continue;
+    const i = history.indexOf(turn);
     const index = i + Number(after);
     let fen = after ? turn?.fenAfter ?? history[i + 1]?.fenBefore : turn?.fenBefore ?? history[i - 1]?.fenAfter;
-    if (!fen && !subject) fen = after ? fens.at(-1) : fens[0];
-    if (!fen && i >= 0) fen = replay(history, history[0].fenBefore)[index];
-    if (!fen) continue;
+    if (!fen && !subject && turn === history.at(-1))
+      fen = after ? fens.at(-1) : fens.length > 1 ? fens[0] : undefined;
     let board, move, num;
     try {
+      if (!fen && i >= 0) fen = replay(history, history[0].fenBefore ?? START)[index];
+      if (!fen) continue;
       board = new Chess(fen);
       num = board.moveNumber();
+      if (turn && (board.turn() !== (after ? other(turn.color) : turn.color) ||
+          num !== turn.num + Number(after && turn.color === 'b'))) continue;
       move = board.move(t.token);
     } catch { continue; }
     if (!move.captured || norm(move.san) !== norm(t.token) ||
         (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1)))) continue;
     const ply = turn?.ply != null ? turn.ply + Number(after) : 2 * num - Number(move.color === 'w');
-    if (actors.some(actor => actor && actor !== move.color)) return { why: 'wrong player for the proposed capture' };
-    if (sanDate && (+sanDate[1] !== num || (sanDate[2] ? 'b' : 'w') !== move.color))
-      return { why: 'the SAN date does not match the proposed turn' };
-    for (const [, preposition, unit, value] of dates) {
-      const actual = /^move$/i.test(unit) ? num : ply;
-      if (/^by$/i.test(preposition) ? actual > numOf(value) : actual !== numOf(value))
-        return { why: 'the capture does not match the stated ' + unit + ' ' + value };
-    }
-    return { board, move };
+    const why = mismatch(num, move.color, ply);
+    if (why) return { why };
+    if (found) return { why: 'ambiguous turn for the proposed capture' };
+    found = { board, move, origin: dated ? move.before : undefined };
+    if (!dated || after) break;
   }
-  return { why: 'no such capture on this turn' };
+  return found ?? { why: 'no such capture on this turn' };
 }
 
 // Measure only the gain from this capture through immediate recaptures.
@@ -289,7 +309,7 @@ export function freeChecks(text, ctx) {
     if (offers.has(t.index) || !t.token.includes('x')) continue;
     const start = t.index + t.token.length - t.raw.length;
     const end = start + t.raw.length;
-    if (!/\b(?:can play|could have played)\s+$/i.test(current.slice(0, start)) &&
+    if (!/\b(?:can play|(?:could|should)(?:'ve| have) played)\s+$/i.test(current.slice(0, start).replace(OFFER_DATE, '')) &&
         !/^\s+(?:is|was) (?:available|sitting (?:right )?there)\b/i.test(current.slice(end))) continue;
     const clause = captureClause(current, t);
     if (EARLIER_GAME.test(clause)) continue;
@@ -461,7 +481,7 @@ function notLosing(fen, san, engine) {
 function tacticChecks(text, { fens = [], history = [], past, engine, offers }) {
   const out = [];
   if (!fens.length && !history.length) return out;
-  const hfens = history.length ? replay(history) : [];
+  let hfens;
   for (const t of extractSanTokens(text)) {
     if (t.bareSquare) continue;
     const at = text.indexOf(t.raw, Math.max(0, t.index - t.raw.length));
@@ -480,7 +500,7 @@ function tacticChecks(text, { fens = [], history = [], past, engine, offers }) {
       const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(mm[1]), color = mm[2] ? 'b' : 'w';
       const i = history.findIndex((h) => h.num === num && h.color === color);
-      if (i >= 0) where.push(history[i].fenBefore ?? hfens[i]);
+      if (i >= 0) where.push(history[i].fenBefore ?? (hfens ??= replay(history))[i]);
       for (const g of past?.callbacks?.games || []) for (const mv of g.moves.values()) if (mv.fenBefore && parseInt(mv.label, 10) === num && /\.\.\./.test(mv.label) === (color === 'b')) where.push(mv.fenBefore);
     } else {
       for (const f of fens) { where.push(f); const p = f.split(' '); p[1] = other(p[1]); p[3] = '-'; where.push(p.join(' ')); }

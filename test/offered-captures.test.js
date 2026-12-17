@@ -119,3 +119,56 @@ test('an earlier game cannot supply or suppress the gain from a current alternat
     }
   }
 });
+
+// The same pawn capture stays legal over two turns. Only the intervening
+// knight move changes whether the pawn can be recaptured.
+for (const [side, san, dots, start, shift, moves, reversed] of [
+  ['w', 'exf6', '.', '4k3/5p2/7n/4P3/8/8/8/2B1K1N1 b - - 0 6',
+    '4k1n1/5p2/8/4P3/8/8/8/2B1K1N1 b - - 0 6', 'f6 Nf3 Ng8 Bb2', 'f6 Nf3 Nh6 Bb2'],
+  ['b', 'exf3', '...', '2b1k1n1/8/8/8/4p3/7N/5P2/4K3 w - - 0 7',
+    '2b1k1n1/8/8/8/4p3/8/5P2/4K1N1 w - - 0 7', 'f3 Nf6 Ng1 Bb7', 'f3 Nf6 Nh3 Bb7'],
+]) {
+  test('dated alternatives replay each occurrence of ' + san + ' on its own board', () => {
+    for (const voss of ['w', 'b']) for (const early of [true, false]) {
+      const ctx = position(early ? start : shift, early ? moves : reversed, voss);
+      const [who, wrong] = side === voss ? ['I', 'You'] : ['You', 'I'];
+      const a = '7' + dots + san, b = '8' + dots + san;
+      const legal = label => who + ' could have played ' + label + '.';
+      const gain = label => who + ' missed a free pawn with ' + label + '.';
+      for (const [line, ply, ok] of [
+        [legal(a), 2, true], [legal(a.replace(dots, dots + ' ')), 2, true], [legal(b), 4, true], [gain(a), 2, early], [gain(b), 4, !early],
+        [gain(san), 4, !early], [legal('9' + dots + san), null, false],
+        [wrong + ' could have played ' + a + '.', null, false],
+        ['On move seven ' + legal(san), 2, true], ['On move eight ' + legal(a), null, false],
+        [legal(a).slice(0, -1) + ' on ply 4.', null, false],
+        [legal(a).slice(0, -1) + ' on ply 2.', 2, true],
+        [legal(san).slice(0, -1) + ' at ply 2.', 2, true],
+        ['By move eight ' + gain(a), 2, early], ['By move six ' + legal(a), null, false],
+        [a + ' was available, but ' + gain(b), 2, !early],
+      ]) {
+        const r = verifyText(line, ctx);
+        assert.equal(r.ok, ok, line + JSON.stringify(r.checked));
+        const move = r.checked.find(c => c.token.includes(san) && !c.kind);
+        if (ply && line !== gain(san)) assert.equal(move.origin, ctx.history[ply - 1].fenBefore, line);
+        if (!ply) assert.equal(move?.ok, false, line);
+        for (const c of r.checked) assert.ok(locateRanges(line, c).length, c.token);
+        const review = { summary: line };
+        checkReview(review, ctx);
+        assert.equal(review.summary, ok ? line : '', line);
+      }
+      const text = [legal(a), gain(a), legal(b), gain(b)].join(' ');
+      const review = { summary: text, keyMoments: [2, 4].map(ply => ({ ply, comment: text })),
+        strengths: [{ refs: [{ ply: 2 }, { ply: 4 }], text }] };
+      checkReview(review, ctx);
+      const first = early ? legal(a) + ' ' + gain(a) : legal(a);
+      const second = early ? legal(b) : legal(b) + ' ' + gain(b);
+      assert.equal(review.summary, first + ' ' + second);
+      assert.equal(review.strengths[0].text, review.summary);
+      assert.deepEqual(review.keyMoments.map(m => m.comment), [first, second]);
+      const sparse = ctx.history.map((h, i) => i ? { ...h, fenBefore: null, fenAfter: null } : { ...h, fenAfter: null });
+      assert.equal(verifyText(gain(a), { ...ctx, history: sparse }).ok, early);
+      assert.equal(verifyText(legal(a), { ...ctx, history: ctx.history.slice(2) }).ok, false);
+      assert.equal(verifyText(legal(b), { ...ctx, history: ctx.history.slice(0, 3) }).ok, false);
+    }
+  });
+}

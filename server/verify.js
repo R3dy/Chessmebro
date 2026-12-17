@@ -114,6 +114,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (offer) {
       const end = t.index + t.token.length;
       checked.push({ token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
+        ...(offer.origin ? { origin: offer.origin } : {}),
         ...(offer.move ? { via: 'legal' } : { via: null, why: offer.why }) });
       if (!offer.move) bad.push(t.raw);
       continue;
