@@ -2143,6 +2143,35 @@ for (const side of ['w', 'b']) {
         assert.equal(text.slice(...proofs[0].span), count);
         assert.equal(proofs[0].ok, text === defended);
       }
+      // The same participle can describe a person or an action on
+      // a target. A manner or a nested location supplies no agent.
+      for (const action of ['vacated a square in the center by mistake',
+        'occupied one square in the center by accident',
+        'controlled a square behind the pawn by my king',
+        'attacked a square on the diagonal by mistake',
+        'protected one square next to the pawn by my king',
+        'attacked the square by moving the knight']) {
+        for (const marker of ['', ' that']) {
+          const human = 'I saw' + marker + ' you ' + action;
+          const speaker = 'You saw' + marker + ' I ' + action;
+          paired(ctx, [response(human + ' and'), response(speaker + ' but you'),
+            human + ' and ' + count + ' yourself.'],
+            [response(speaker + ' and'), response(human + ' and never'),
+              human + ' but I ' + count + ' myself.']);
+        }
+      }
+      for (const verb of ['attacked', 'protected']) {
+        for (const where of ['behind the pawn', 'near the pawn', 'next to the pawn']) {
+          const state = 'You saw me ' + verb + ' one square ' + where + ' by your rook';
+          paired(ctx, [response(state + ' and')], [response(state + ' but I')]);
+        }
+      }
+      const mistake = 'I saw you vacated a square in the center by mistake and ' + count + ' yourself.';
+      await surfaces(t, rec, others, 'review', [[mistake, mistake]]);
+      const receipts = scrubText(mistake, ctx).checks;
+      assert.equal(receipts.length, 1);
+      assert.equal(mistake.slice(...receipts[0].span), count);
+      assert.equal(receipts[0].ok, true);
       const targets = ['vacated a square in the center', 'vacated one central square',
         'picked a move', 'prepared a quiet move', 'discovered one move',
         'controlled a square with the pawn by mine', 'occupied a square near the pawn by the king',

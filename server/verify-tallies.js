@@ -190,22 +190,37 @@ function directObjectEnd(verb, tail) {
   return boardAction.test(verb) ? end : -1;
 }
 
-// A distance may qualify the observed state even when the verb can
-// also take a square as its target. Look for an agent on either side
-// of the offset. Exclude means and distances introduced by “by”.
+// A by-phrase needs a plausible actor. Manner (“by mistake”) and
+// means (“by moving the rook”) cannot turn a target into a distance.
 function agentIndex(words) {
-  return words.findIndex((word, i) => word === 'by' && !measure(words, i + 1)
-    && !/^[a-z]{2,}ing$/.test(words[i + 1]));
+  return words.findIndex((word, i) => {
+    if (word !== 'by') return false;
+    let j = i + 1;
+    if (recipient.test(words[j])) return true;
+    if (words[j] === 'both') j++;
+    if (determiner.test(words[j]) || quantity.test(words[j])) j++;
+    while (j < words.length && modifier.test(words[j])) j++;
+    return /^(?:pawns?|knights?|bishops?|rooks?|queens?|kings?|pieces?|players?|opponents?)$/.test(words[j]);
+  });
 }
 
 function measuredState(words, agent, objectCase) {
   if (!measure(words, 0) || !/^(?:squares?|files?|ranks?|steps?)$/.test(words[1])) return false;
   const offset = words.slice(2, agent < 0 ? undefined : agent);
-  // “With the pawn by mine” and “near the pawn by my king” embed
-  // the second preposition inside the modifier of a real target.
-  if (/^(?:with|near|beside|alongside)$/.test(offset[0]) && nounEnd(offset, 1) > 0) return false;
   if (agent < 0 && (!objectCase || words.includes('by'))) return false;
-  return particle.test(offset[0]) || locationPhrase(offset);
+  if (particle.test(offset[0]) && !determiner.test(offset[1])) return true;
+  if (!locationPhrase(offset)) return false;
+
+  // “Me” cannot act as the embedded subject. For “you”, distinguish
+  // a relative distance (“in front of the pawn”) from a target's
+  // location or instrument (“behind the pawn”, “with the pawn”).
+  // In the latter a second location can modify the first noun.
+  if (objectCase) return true;
+  if (offset[0] === 'with') return false;
+  const anchor = offset.findIndex((word, i) => determiner.test(word) && nounEnd(offset, i) > 0);
+  const relation = offset.slice(0, anchor < 0 ? offset.length : anchor);
+  return relation.includes('of') || relation.includes('from')
+    || words[agent + 1] === 'both' || words.at(-1) === 'alone';
 }
 
 function complementRole(governor, pronoun, phrase) {
