@@ -1081,6 +1081,22 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
     const past = flip('you had already lost your first rook on e1');
     check(67, 'After ' + label(67) + ', ' + past, [[67, true], [67, false]], [label(67), past]);
 
+    const passive = flip('your first rook on e1 fell to ') + label(68);
+    for (const ply of [67, 68, 69]) {
+      const at = longer.moves[ply - 1].label;
+      check(ply, 'After ' + at + ', ' + passive, [[ply, ply < 68], [68, true]], [at, passive], true, longer);
+      const loss = past + ' to ' + label(68);
+      check(ply, 'After ' + at + ' ' + loss, [[ply, true], [68, ply >= 68]], [at, loss], true, longer);
+    }
+    const at69 = longer.moves[68].label;
+    for (const ply of [66, 67, 69]) {
+      const loss = past + ' to ' + longer.moves[ply - 1].label;
+      check(69, 'After ' + at69 + ', ' + loss, [[69, true], [ply, false]], [at69, loss], true, longer);
+    }
+    check(68, 'After ' + arrival + ', ' + passive, [[67, true], [68, true]], [arrival, passive], true);
+    check(67, 'After ' + label(67) + ', ' + passive, [[67, true], [undefined, false]], [label(67), passive],
+      false, { ...longer, moves: longer.moves.slice(0, 67) });
+
     const short = [23, 25, 27, 29].map(p => [p, true]);
     for (const end of [29, 33]) {
       const range = label(23) + ' through ' + label(end);
@@ -1111,10 +1127,10 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
     for (let i = 0; i < input.length; i += size) onText(input.slice(i, i + size));
     return { meta: {} };
   });
-  for (const { game, text, expected, receipts, indices, link, stream } of cases) {
+  for (const { game, text, expected, receipts, indices, link, stream, spans } of cases) {
     if (!stream) continue;
     input = text;
-    const kind = link >= 67 ? 'move' : 'review', ply = kind === 'move' ? 68 : game.moves.length;
+    const kind = link >= 67 && link <= 68 ? 'move' : 'review', ply = kind === 'move' ? 68 : game.moves.length;
     const verifyCtx = lineContext(game, { kind, ply }, { others: [prior] });
     for (size of [1, 7, text.length]) {
       const events = [];
@@ -1124,6 +1140,13 @@ test('temporal rook captures and coordinated engine picks keep their own evidenc
       const checks = entry.verification.checks.filter(c => c.kind === 'consequence');
       assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
       assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
+      const shown = splitSentences(expected), groups = assignChecks(shown, entry.verification);
+      for (const [i, c] of checks.entries()) {
+        const kept = c.shownIndex != null;
+        const sentence = kept ? shown[c.shownIndex] : entry.verification.removed[c.removedIndex].sentence;
+        assert.ok((kept ? groups.shown[c.shownIndex] : groups.withheld[c.removedIndex]).includes(c), text);
+        assert.equal(sentence.slice(...locate(sentence, c)), spans[i], text);
+      }
     }
   }
 });
@@ -1173,4 +1196,55 @@ test('a cited board includes earlier and same-turn losses, and a named destinati
     }
   }
   await reviewCases(t, cases);
+});
+
+test('an ordinal loss checks the entire cited predicate before applying action or completed-state timing', () => {
+  for (const white of [true, false]) {
+    const flip = s => white ? s : s.replace(/[1-8]/g, d => 9 - d);
+    const game = record(flip('Qxe8+ Kg7 Qxa8 Kh7 Qa3 Kg7'), white ? 'r3rk2/8/8/8/8/8/4Q3/6K1 w - - 0 1'
+      : '6k1/4q3/8/8/8/8/8/R3RK2 b - - 0 1', white ? 'w' : 'b');
+    const ctx = lineContext(game, { kind: 'review', ply: 6 });
+    const [first, quiet, second, later] = game.moves;
+    const victim = flip('your second rook on a8');
+    function check(at, comma, phrase, receipts) {
+      const text = 'After ' + at.label + comma + ' ' + phrase + '.';
+      for (const written of [true, false]) {
+        const checks = consequenceChecks(text, { ...ctx, written });
+        assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
+        assert.deepEqual(checks.map(c => text.slice(...locate(text, c))), [at.label, phrase], text);
+      }
+    }
+    for (const comma of ['', ',']) {
+      for (const at of [quiet, second, later]) {
+        for (const cited of [first, quiet, second]) {
+          const san = cited.label;
+          const action = [[at.ply, at.ply < cited.ply], [cited.ply, cited === second]];
+          for (const phrase of [san + ' took ' + victim, 'you lost ' + victim + ' to ' + san,
+            ...['fell to', 'was taken by', 'was captured by'].map(v => victim + ' ' + v + ' ' + san)]) {
+            check(at, comma, phrase, action);
+          }
+          const completed = [[at.ply, true], [cited.ply, cited === second && cited.ply <= at.ply]];
+          for (const phrase of [san + ' had already taken ' + victim, 'you had already lost ' + victim + ' to ' + san,
+            victim + ' had already been captured by ' + san, victim + ' was gone after ' + san]) {
+            check(at, comma, phrase, completed);
+          }
+        }
+      }
+      const loss = 'you had already lost ' + victim + ' to ' + second.label;
+      for (const bad of [loss.replace('second', 'first'), loss.replace('your', 'my'), loss.replace(flip('a8'), flip('e8')),
+        loss + ' at ply 2', loss + ' on move 1']) {
+        check(later, comma, bad, [[4, true], [3, false]]);
+      }
+      check(later, comma, loss + ' at ply 3', [[4, true], [3, true]]);
+      check(later, comma, loss.replace(second.label, second.san), [[4, true], [3, true]]);
+      check(later, comma, loss.replace(second.label, later.san), [[4, true], [4, false]]);
+      check(later, comma, loss + '+', [[4, true], [undefined, false]]);
+      check(quiet, comma, victim + ' was captured by ' + first.label, [[2, false], [1, false]]);
+      check(quiet, comma, victim + ' was captured by ' + second.label + ' with ' + first.label,
+        [[2, true], [undefined, false]]);
+      check(later, comma, loss + ' with ' + first.label, [[4, true], [undefined, false]]);
+      check(quiet, comma, victim + ' fell to ' + second.label + ' at ply 1', [[2, true], [3, false]]);
+      check(quiet, comma, victim + ' fell to ' + second.label + ' at ply 3', [[2, true], [3, true]]);
+    }
+  }
 });

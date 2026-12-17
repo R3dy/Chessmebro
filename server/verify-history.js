@@ -22,19 +22,24 @@ export function actorColor(actor, voss) {
   return /^you/i.test(actor) ? other(voss) : voss;
 }
 
-// Only consume annotations attached to this noun. A date or a SAN after
-// the conjunction belongs to the following predicate.
-function ordinalEnd(text, end, refs) {
+// Parse through the verb and its annotations before deciding whether
+// the loss is a subsequent action or a state of the cited board.
+function lossPredicate(text, nounEnd, refs) {
+  const result = /^(?:'s worth of [\w -]+)? (?:is |was |has |had |already |just |now |been )*(?:gone|lost|taken|captured|fell|fallen|falls|down)\b/i.exec(text.slice(nounEnd));
+  let end = nounEnd + (result?.[0].length ?? 0);
+  const trailing = [];
   while (end < text.length) {
     const tail = text.slice(end);
     const date = /^,?\s+(?:at|on) (?:ply|move) \d+\b/i.exec(tail);
     if (date) { end += date[0].length; continue; }
     const prep = /^,?\s+(?:to|with|after|by)\s+/i.exec(tail);
-    const ref = prep && refs.find(r => r.start === end + prep[0].length);
+    const ref = prep && refs.find(r => r.cited && r.start === end + prep[0].length);
     if (!ref) break;
+    trailing.push(ref);
     end = ref.end;
   }
-  return end;
+  const completed = result && /\b(?:gone|down|already|had|has)\b/i.test(result[0]);
+  return { result, completed, end, trailing };
 }
 
 // Resolve citations within one event. Dates qualify that event even
@@ -86,51 +91,55 @@ function introEvent(text, intro, history, voss, before) {
 }
 
 function ordinalCaptures(text, history, h, voss, add, refs) {
+  const checked = new Set();
   let end = 0, previous;
   const ordinals = new RegExp("\\b(my|your) (" + OW + ") (rook|bishop|knight|pawn|queen)(?: on ([a-h][1-8]))?\\b", 'gi');
-  const citations = refs.filter(r => r.cited && (r.t.numbered || !r.t.bareSquare && /x/.test(r.t.token)));
   for (const m of text.matchAll(ordinals)) {
     const gap = text.slice(end, m.index);
     // In "I then took", then modifies the verb, not the clause boundary.
     const join = [...gap.matchAll(/[;—]|\b(?:and|but|while|whereas|(?<!\b(?:I|you|white|black) )then)\b/gi)].at(-1);
     const clause = end + (join ? join.index + join[0].length : 0);
-    const result = /^(?:'s worth of [\w -]+)? (?:is |was |has |had |already |just |now |been )*(?:gone|lost|taken|captured|fell|falls|down)\b/i.exec(text.slice(m.index + m[0].length));
-    const completed = /\b(?:had (?:already )?|already )lost $/i.test(text.slice(clause, m.index));
+    const predicate = lossPredicate(text, m.index + m[0].length, refs);
+    const citations = refs.filter(r => r.cited && r.start >= clause && r.end <= m.index &&
+      (r.t.numbered || !r.t.bareSquare || /^\s+(?:had |already |took |captured )/i.test(text.slice(r.end, m.index))));
+    citations.push(...predicate.trailing);
+    const completed = predicate.completed || /\b(?:had (?:already )?|already )(?:lost|taken|took|captured) $/i.test(text.slice(clause, m.index));
     const temporal = lossIntro(text, clause, m.index, refs);
     // "After Qxa8 you lost ..." can cite the capture directly. Keep
     // that one citation unless the statement describes a resulting board
     // or gives a separate action its own subject or move.
-    const intro = temporal && (result || completed || temporal.comma || temporal.prose || !temporal.ref?.move?.captured ||
-      citations.some(r => r.start >= temporal.start && r.end <= m.index)) ? temporal : null;
+    const intro = temporal && (predicate.result || completed || temporal.comma || temporal.prose || !temporal.ref?.move?.captured ||
+      citations.some(r => r.start >= temporal.start)) ? temporal : null;
     const start = intro?.start ?? clause;
     const lead = text.slice(start, m.index);
     if (hypothetical(lead)) continue;
-    const verb = /\b(?:(I|you|white|black) (?:just |then |also |had (?:already )?|already )?)?(took|ate|bagged|won|grabbed|captured|lost|removed|takes?|loses?|snapped up|picked off|picked up) (?:even |just )?$/i.exec(lead);
+    const verb = /\b(?:(I|you|white|black) )?(?:just |then |also |had (?:already )?|already )?(took|taken|ate|bagged|won|grabbed|captured|lost|removed|takes?|loses?|snapped up|picked off|picked up) (?:even |just )?$/i.exec(lead);
     const continued = previous && /^(and|then)$/i.test(join?.[0]) &&
       /^\s*,?\s*(?:and\s+)?$/i.test(gap.slice(0, join.index)) &&
       !/^ (?:is|was|has|can|still)\b/i.test(text.slice(m.index + m[0].length));
-    if (!verb && !result && !(continued && (!lead.trim() || /^\s*(?:after|at|on|with) /i.test(lead)))) continue;
+    if (!verb && !predicate.result && !(continued && (!lead.trim() || /^\s*(?:after|at|on|with) /i.test(lead)))) continue;
 
-    end = ordinalEnd(text, m.index + m[0].length, citations);
+    end = predicate.end;
     const capture = citedEvent(text, start, end, citations, history);
+    for (const ref of predicate.trailing) checked.add(ref);
     const victim = side(m[1], voss), piece = type(m[3]), square = m[4];
     const ordinal = numOf(m[2]);
     const sharedTime = previous?.state && /^\s*,?\s*and\s*$/i.test(gap);
-    const state = (!!intro || sharedTime) && (completed || (!!result && !verb));
+    const state = (!!intro || sharedTime) && completed;
     const explicit = capture.local.length > 0 || capture.dates.some(d => /^ply$/i.test(d[1]));
     const taken = history.filter(x => x.color === other(victim) && x.captured === piece);
-    let event = capture.event;
-    if (intro && !explicit && !state) event = taken[ordinal - 1];
-    const prior = intro && introEvent(text, intro, history, voss, state ? null : event);
-    const bound = sharedTime ? previous.bound : prior?.event;
-    if (state) {
-      // Resolve the ordinal within the cited prefix, including the cited
-      // move itself. A later capture must never supply this evidence.
-      event = bound && taken.filter(x => x.ply <= bound.ply)[ordinal - 1];
-    } else if (!intro && !explicit) {
+    // An explicit citation is binding, even when the ordinal alone
+    // would identify a real capture. Never substitute that capture for
+    // a quiet move, a different victim or an unresolved citation.
+    const expected = taken[ordinal - 1];
+    let event = explicit ? capture.event : expected;
+    if (!explicit && !intro && !state) {
       const onSquare = square && history.filter(x => to(x) === square && x.captured === piece && capture.dated(x));
       event = onSquare?.length === 1 ? onSquare[0] : h ?? taken.at(-1);
     }
+    const prior = intro && introEvent(text, intro, history, voss, state ? null : event);
+    const bound = sharedTime ? previous.bound : prior?.event;
+    const inTime = !state || (event && bound && event.ply <= bound.ply);
     if (prior) {
       const sameLoss = !explicit && /^los/i.test(verb?.[2]) && bound === event;
       const valid = bound && prior.dated(bound) && (state || sameLoss || !event || bound.ply < event.ply);
@@ -144,19 +153,18 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     const inherit = continued && (!verb || !capture.local.some(r => r.end <= m.index));
     const actor = verb?.[1] ? actorColor(verb[1], voss) : inherit ? previous.actor : null;
     previous = { actor, loss, state, bound };
-    const ok = event && taken[ordinal - 1] === event && (!square || to(event) === square) &&
+    const ok = event && event === expected && inTime &&
+      (!square || to(event) === square) &&
       (!actor || actor === (loss ? victim : event.color)) &&
       capture.dated(event);
     const begin = Math.min(capture.begin, verb ? start + verb.index : m.index);
-    if (state && result) end += result[0].length;
-    add(m[0], event ?? (state ? bound : undefined), { ...evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
+    add(m[0], !explicit && !inTime ? bound : event, { ...evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
       : 'capture order, date, square or players do not match the recorded move'), span: [begin, end] });
   }
+  return checked;
 }
 
-function captures(text, history, h, voss, add, refs) {
-  ordinalCaptures(text, history, h, voss, add, refs);
-
+function captures(text, history, h, voss, add) {
   // "Your queen came to e4 where my d5-pawn took it". Bind both
   // halves to adjacent plies. An unrelated queen loss cannot qualify.
   for (const m of text.matchAll(/\b(my|your|the) (queen|rook|bishop|knight|pawn) (?:walked|came|went|landed|moved|stepped|arrived|sat|was|stood|put|ran)?\s*(?:to|on|at) ([a-h][1-8])(?: (?:on|at) ((?:ply|move) \d+))?,? (?:where|and|then|so) (my|your|the) (?:([a-h][1-8])[- ])?(pawn|knight|bishop|rook|queen|king)(?: (?:on|from) ([a-h][1-8]))? (?:just |then |simply )?(?:ate|took|captured|snapped up|swallowed|gobbled up|grabbed) it\b/gi)) {
@@ -329,11 +337,15 @@ function pickClaim(text, first, last) {
 
 export function historyChecks(text, { history, h, voss, engine, previous, links, refs, stopped, add }) {
   if (!history.length || !voss) return;
-  captures(text, history, h, voss, add, refs);
+  const checkedCaptures = ordinalCaptures(text, history, h, voss, add, refs);
+  captures(text, history, h, voss, add);
   development(text, previous, history, h, voss, add);
   turningPoint(text, history, engine, voss, add);
   const numbered = refs.filter(r => r.cited && r.t.numbered);
-  for (const { t, lead, move } of numbered) {
+  for (const ref of numbered) {
+    // A named victim already has a stronger check than "some capture".
+    if (checkedCaptures.has(ref)) continue;
+    const { t, lead, move } = ref;
     const mate = /\b(?:checkmate|mated|mate)(?: (?:at|on|with|by))? $/i.test(lead);
     const capture = /\b(?:took|captured|recaptured|ate|took back)(?: it| back)? (?:with|on|by) $/i.test(lead);
     if ((!mate && !capture) || hypothetical(lead)) continue;
