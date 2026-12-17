@@ -1829,6 +1829,15 @@ for (const side of ['w', 'b']) {
       const queen = side === 'w' ? 'Qe2' : 'Qe7';
       const now = 'On move ten you played ' + queen + ', and now, ' + line;
       const suffix = line.slice(0, -1) + ' at move ten.';
+      const present = 'second game running, your king is still uncastled';
+      const action = ', on move ten you played ' + queen + ' instead.';
+      const trailing = present + ' at move ten.';
+      await surfaces(t, current, others, 'reaction', [
+        ['Now, ' + present + action, ''], [present + action, ''],
+        [line.slice(0, -1) + action, ''], [trailing, trailing],
+        ['At move ten, ' + present + '.', 'At move ten, ' + present + '.'],
+        [present + ' at move eleven.', ''],
+      ]);
       await surfaces(t, current, others, 'reaction', [[line, ''], ['Move eleven, ' + line, ''], [dated, dated],
         [suffix, suffix], [now, ''], ['Move ten came and went, and now, ' + line, '']]);
       paired(lineContext(current, { kind: 'review', ply: current.moves.length }, { others }), [dated, suffix],
@@ -1874,6 +1883,22 @@ for (const side of ['w', 'b']) {
       await surfaces(t, rec, others, 'review', [[majority, majority], ['I very easily parried one serious threat.', '']]);
       const ctx = lineContext(rec, { kind: 'review', ply: 2 }, { others });
       const human = "You've now parried one serious threat.";
+      const shared = "You've spotted and parried one serious threat.";
+      const passive = 'One serious threat was parried for me by you.';
+      await surfaces(t, rec, others, 'review', [
+        [shared, shared], ["I've spotted and parried one serious threat.", ''],
+        [passive, passive], ['One serious threat was parried for you by me.', ''],
+      ]);
+      paired(ctx, ['You saw my idea and easily parried one serious threat.',
+        'I saw your idea and you easily parried one serious threat.',
+        'You saw me and then parried one serious threat.',
+        'You parried one serious threat for me.', 'One serious threat was parried by you for me.'],
+        ['I saw your idea and easily parried one serious threat.',
+          'You saw my idea and I easily parried one serious threat.',
+          'I saw you and then parried one serious threat.',
+          'I parried one serious threat for you.', 'One serious threat was parried by me for you.',
+          'One serious threat was parried by you and me.', 'One serious threat was parried by someone.',
+          'One serious threat was parried for you.', 'You and I parried one serious threat.']);
       await surfaces(t, rec, others, 'review', [[human, human], ["I've now parried one serious threat.", ''],
         ["I've already parried one serious threat.", '']]);
       paired(ctx, ["You've already parried one serious threat.", "One serious threat you've now parried."],
