@@ -462,16 +462,36 @@ function results(facts, history, review, replay = evidence(facts, history)) {
     if (record && !current) return unknown;
   }
   let list;
-  return { current, get list() { return list ??= Object.freeze(allResults(facts, current, replay)); } };
+  return {
+    current,
+    get last() { return lastResult(facts, replay); },
+    get list() { return list ??= Object.freeze(allResults(facts, current, replay)); },
+  };
+}
+
+function priorResult(g, replay) {
+  if (!g.rec.aiColor || g.humanColor !== g.rec.humanColor) return null;
+  const moves = replay.game(g);
+  return moves?.length ? recordedResult(moves, g.humanColor, g.ago, g.rec) : null;
+}
+
+// The most recent surviving game need not be the immediate predecessor.
+// Require its own number, including the original number before collision
+// repair. Only a contiguous history can establish adjacency without it.
+function lastResult(facts, replay) {
+  const [g] = facts.games;
+  const target = facts.current.num - 1;
+  if (!g || g.ago !== 1 || g.num !== target || target < 1) return null;
+  if (g.rec.num == null ? !completeHistory(facts) : g.rec.num !== target) return null;
+  if (facts.games.some(other => other !== g && (other.id === g.id || other.num === target || other.rec.num === target))) return null;
+  return priorResult(g, replay);
 }
 
 function allResults(facts, current, replay) {
   if (!completeHistory(facts)) return [];
   const list = current ? [current] : [];
   for (const g of facts.games) {
-    const moves = replay.game(g);
-    if (!moves?.length || !g.rec.aiColor) return [];
-    const result = recordedResult(moves, g.humanColor, g.ago, g.rec);
+    const result = priorResult(g, replay);
     if (!result) return [];
     list.push(result);
   }
@@ -638,7 +658,7 @@ export function resultChecks(text, facts, history, review, readResults) {
     const result = (owned || claim.verb || claim.predicate || 'drew').toLowerCase();
     const winner = /(?:draw|drew)$/.test(result) ? null : /(?:loss|lost)$/.test(result) ? !human : human;
     const valid = !result.startsWith('beat ') || result === (human ? 'beat me' : 'beat you');
-    const game = ago ? snapshot.list.find(x => x.ago === ago) : snapshot.current;
+    const game = ago === 0 ? snapshot.current : ago === 1 ? snapshot.last : snapshot.list.find(x => x.ago === ago);
     // A modifier may separate the predicate from a stated method.
     // Check that method without giving the intervening words credit.
     const after = text.slice(m.index + m[0].length);

@@ -1920,3 +1920,22 @@ test('one review shares verified scores and defenses without carrying evidence t
   prior.moves.at(-1).ply = 9;
   assert.equal(scrubText(majority, ctx).text, '');
 });
+
+for (const color of ['w', 'b']) test('immediate result survives a pruned history without certifying the series ' + color, async t => {
+  const rec = { ...game(6, color === 'w' ? 'b' : 'w', 'e4 e5'), result: color === 'w' ? '1-0' : '0-1' };
+  const fourth = game(4, 'w', 'e4 e5');
+  const fifth = { ...game(5, color, 'f3 e5 g4 Qh4#'), termination: 'checkmate' };
+  const win = color === 'w' ? 'I beat you' : 'you beat me';
+  const lose = color === 'w' ? 'you beat me' : 'I beat you';
+  const plain = 'Last game ' + win + ' by checkmate.';
+  const modified = plain.replace('beat', 'easily beat');
+  for (const pack of [g => structuredClone(g), compact]) {
+    const others = [fourth, fifth].map(pack);
+    await surfaces(t, rec, others, 'intro', [[plain, plain], [modified, modified],
+      [plain.replace(win, lose), ''], [modified.replace('checkmate', 'resignation'), ''], ['Two games, two wins for me.', '']]);
+    for (const bad of [[fourth], [fourth, fifth, { ...fifth, id: 'duplicate' }],
+      [fourth, { ...fifth, result: '1-0' }], [fourth, { ...fifth, status: 'active' }]]) {
+      paired(lineContext(rec, { kind: 'intro', ply: 0 }, { others: bad.map(pack) }), [], [plain, modified]);
+    }
+  }
+});
