@@ -544,4 +544,31 @@ for (const [human, score, capture, reply, pawn, illegal, develop, sameTurn, next
       [`${start} and you simply play ${reply}, ${loss}`, `${start} and I simply play ${reply}, ${loss}`, [capture + ' ' + reply]],
     ]);
   });
+
+  test(capture + ' scopes reply markers and owners to the compared move', async () => {
+    const g = Game.create({ humanColor: human });
+    play(g, score + ' ' + develop);
+    const gain = 'I would be up two points', loss = 'you would be up seven points';
+    const compare = move => `If I play ${capture} now, ${gain}, whereas after ${move}, `;
+    const color = human === 'w' ? 'White' : 'Black';
+    const answers = [`${reply} by ${color}`, `you reply with ${reply}`, `your reply of ${reply}`, `${reply} in reply`,
+      `${reply} as your reply`, `${reply} as ${color}’s reply`, `${nextTurn}${reply}`, `${nextTurn}${reply} in reply`];
+    await checkAnswerPairs(g, [
+      [compare('your reply of ' + pawn) + gain, compare('your reply of ' + illegal) + gain, [capture, capture + ' ' + pawn]],
+      ...answers.map(move => [compare(move) + loss, compare(move) + gain, [capture, capture + ' ' + reply]]),
+      ...[reply, sameTurn + reply].map(move => [compare(move) + gain, compare(move) + loss, [capture, reply]]),
+    ]);
+    const line = compare(`${reply} as your reply and I take back with ${reply}`);
+    await checkAnswerPairs(g, [[line + 'you would be up four points', line + loss, [capture, `${capture} ${reply} ${reply}`]]]);
+    const conflicts = [`${sameTurn}${reply} as your reply`, `${nextTurn}${reply} as my reply`,
+      `I play ${reply} as your reply`, `you reply with ${reply} as my reply`];
+    const lines = conflicts.flatMap(move => [compare(move) + gain, compare(move) + loss]);
+    const { end, assigned } = await verifyLive(g, 'answer', lines.join('. ') + '.', false, 'What would happen?');
+    assert.equal(end.text, '');
+    assert.equal(end.verification.removed.length, lines.length);
+    for (const checks of assigned.withheld) {
+      assert.deepEqual(checks.filter(c => c.variation).map(c => c.variation.moves), [[capture]]);
+      assert.ok(checks.some(c => !c.ok && c.token.endsWith(reply)));
+    }
+  });
 }

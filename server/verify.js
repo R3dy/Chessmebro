@@ -522,6 +522,11 @@ const MOVE_DATE = new RegExp(`\\bmove\\s+(${NW})|\\b(${OW})\\s+move\\b`, 'gi');
 // different owner ("you replied to my capture with ...").
 const MOVE_ACTION = /\b(?:play(?:s|ed)?|mov(?:e|es|ed)|push(?:es|ed)?|go|goes|went|cho(?:ose|oses|se)|opt(?:s|ed)?\s+for|repl(?:y|ies|ied)|answer(?:s|ed)?|respond(?:s|ed)?|counter(?:s|ed)?|(?:re)?captur(?:e|es|ed)|take|takes|took)\b/gi;
 const MOVE_ACTOR = /\b(?:I|we|you|white|black)\b(?!['’]s)|\b(?:my|our|your|white['’]s|black['’]s)\s+(?:pawn|knight|bishop|rook|queen|king)\b/gi;
+function actorColor(text, voss) {
+  const actor = text && subjects(text)[0]?.who;
+  return actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w') : actor;
+}
+
 function moveAction(gap, voss) {
   const verb = [...gap.matchAll(MOVE_ACTION)].findLast(m =>
     !/\b(?:a|the|my|our|your|their|his|her|white['’]s|black['’]s)\s+$/i.test(gap.slice(0, m.index)));
@@ -532,10 +537,26 @@ function moveAction(gap, voss) {
   const candidates = [...local.matchAll(MOVE_ACTOR)].filter(m =>
     !/\b(?:of|to|at|for|on|with|despite|against|from|over|under|by)\s+$/i.test(local.slice(0, m.index)));
   const subject = candidates.findLast(m => !/\s/.test(m[0])) || candidates.at(-1);
-  const actor = subject && subjects(subject[0])[0]?.who;
-  const side = actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w')
-    : actor || ownerOf(gap, gap.length, voss);
+  const side = actorColor(subject?.[0], voss) || ownerOf(gap, gap.length, voss);
   return { side, verb, tail: verb && gap.slice(verb.index + verb[0].length) };
+}
+
+// Attach reply language to this occurrence only. In particular the owner
+// in "as your reply" is distinct from the subject of the following balance.
+const REPLY_NOUN = String.raw`(?:(my|our|your|white['’]s|black['’]s|the|a)\s+)?(?:reply|response|recapture|answer)\b`;
+const BEFORE_REPLY = new RegExp(String.raw`\b${REPLY_NOUN}(?:\s+(?:of|with|is))?\s*$`, 'i');
+const AFTER_REPLY = new RegExp(String.raw`^\s+(?:as|in)\s+${REPLY_NOUN}`, 'i');
+
+function replyCues(gap, suffix, side, voss) {
+  const before = BEFORE_REPLY.exec(gap), after = AFTER_REPLY.exec(suffix);
+  const by = /^\s+by\s+(me|you|white|black)\b/i.exec(suffix.slice(after?.[0].length || 0));
+  const owners = new Set([side, actorColor(before?.[1], voss), actorColor(after?.[1], voss),
+    actorColor(by?.[1], voss)].filter(Boolean));
+  return {
+    reply: !!(before || after || /\b(?:recaptur\w*|repl(?:y|ies|ied)|(?:take|took) back)\b/i.test(gap)),
+    side: owners.values().next().value,
+    conflict: owners.size > 1,
+  };
 }
 
 function variationMoves(condition, voss) {
@@ -551,10 +572,11 @@ function variationMoves(condition, voss) {
       const adjacent = prev && /^[\s,]*(?:and\s+)?(?:then\s+)?$/i.test(gap);
       const introduced = /\b(?:after|if|once|when|followed by)\s+$/i.test(gap)
         || (verb && /^(?:\s+|\s+[^,;]*?\bwith\s+)$/i.test(tail));
-      if (!adjacent && !introduced) continue;
+      if (!adjacent && !introduced && !BEFORE_REPLY.test(gap)) continue;
     }
     const label = /^(\d+)\.(\.\.)?/.exec(token.raw);
-    moves.push({ ...token, side, turn: label && { number: +label[1], color: label[2] ? 'b' : 'w' } });
+    const cues = replyCues(gap, condition.slice(token.index + token.token.length), side, voss);
+    moves.push({ ...token, ...cues, turn: label && { number: +label[1], color: label[2] ? 'b' : 'w' } });
   }
   return moves;
 }
@@ -564,7 +586,7 @@ function variationMoves(condition, voss) {
 function continuesLine(previous, token, clause, lead, dates) {
   if (!previous?.fen || !/^after\b/i.test(lead)) return false;
   const [, color, , , , number] = previous.fen.split(' ');
-  if (/\b(?:recaptur\w*|repl(?:y|ies|ied)|(?:take|took) back)\b/i.test(lead)) return true;
+  if (token.reply) return true;
   if (token.turn) return token.turn.color === color && token.turn.number === +number;
   if (dates.some(n => n !== +number)) return false;
   if (token.side) return token.side === color;
@@ -613,7 +635,7 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     const side = tokens[0].side;
     // An actual last move already produced the current board.
     const last = /^(\d+)\.(\.\.)?(.+)$/.exec(answer.last || '');
-    if (last && !now && !past && /^after\b/i.test(lead) && tokens.length === 1
+    if (last && !tokens[0].conflict && !now && !past && /^after\b/i.test(lead) && tokens.length === 1
         && (!side || side === (last[2] ? 'b' : 'w')) && dates.every(n => n === +last[1])
         && norm(tokens[0].raw.replace(/\s/g, '')) === norm(tokens[0].numbered ? answer.last : last[3])) {
       branch.recorded = answer.current;
@@ -631,7 +653,7 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
       if (dates.some(n => n !== board.moveNumber())) continue;
       const steps = [];
       for (const t of tokens) {
-        if (t.side && board.turn() !== t.side) break;
+        if (t.conflict || (t.side && board.turn() !== t.side)) break;
         if (t.turn && (t.turn.number !== board.moveNumber() || t.turn.color !== board.turn())) break;
         const before = board.fen();
         const index = start + t.index;
