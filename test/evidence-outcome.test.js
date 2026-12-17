@@ -51,3 +51,10 @@ test('the review prompt labels the evaluation trajectory by move, gives FACTS an
   assert.match(src, /## FACTS \(computed from the final position\)', this\.facts\(\)/);
   assert.match(src, /"en prise" means it could have been taken, not that it was/);
 });
+
+test('a capped loss cannot make a newly allowed forced mate an engine tie', () => {
+  const a = { fenBefore: '8/4r2k/pp3qpp/5n2/P4R2/5NPP/2P2PK1/4r3 w - - 0 35',
+    san: 'Rd4', bestSan: 'h4', isBest: false, refined: true, cpLoss: 0, bestCpHuman: -1549, playedCpHuman: -9960 };
+  assert.deepEqual(enginePosFromHuman(a).top, ['h4']);
+  assert.deepEqual(enginePosFromHuman({ ...a, bestCpHuman: -9960 }).top, ['h4', 'Rd4']);
+});

@@ -14,6 +14,7 @@ const { runWithContext } = await import('../server/runtime.js');
 const { lineContext, reverifyRecord } = await import('../server/saved-lines.js');
 const { verifyText } = await import('../server/verify.js');
 const { consequenceChecks } = await import('../server/verify-consequences.js');
+const { compact } = await import('../public/js/store.js');
 const { assignChecks, locate, splitSentences } = await import('../public/js/receipt-checks.js');
 
 function record(score, startFen = new Chess().fen(), aiColor = 'b', num = 1) {
@@ -308,6 +309,7 @@ async function reviewCases(t, cases) {
         assert.ok(locate(shown ? sentences[i] : entry.verification.removed[i].sentence, c), text);
       }
       const snapshot = structuredClone([saved.review, saved.transcript]);
+      assert.equal(reverifyRecord(saved, { others: prior ? [prior] : [] }), 0);
       saved.verifiedWith = 'stale';
       reverifyRecord(saved, { others: prior ? [prior] : [] });
       assert.deepEqual([saved.review, saved.transcript], snapshot, text);
@@ -680,4 +682,168 @@ test('mixed review preserves the original order, evidence and indices of spoken 
     assert.deepEqual(saved.transcript.at(-1).verification, evidence);
     check(saved.transcript.at(-1).verification);
   });
+});
+
+test('capture ordinals follow the victim color and end at the named capture', async t => {
+  const cases = [];
+  for (const [fen, line, color, squares] of [
+    ['r3k2r/8/8/8/8/8/8/Q3K3 w - - 0 1', 'Qxa8+ Kd7 Qxh8', 'w', ['a8', 'h8']],
+    ['q3k3/8/8/8/8/8/8/R3K2R b - - 0 1', 'Qxa1+ Kd2 Qxh1', 'b', ['a1', 'h1']],
+  ]) {
+    const game = record(line, fen, color);
+    for (const link of [1, 3]) {
+      const label = game.moves[link - 1].label, square = squares[(link - 1) / 2];
+      const sentence = ordinal => label + ', and I picked off your ' + ordinal + ' rook on ' + square + '.';
+      const good = sentence(link === 1 ? 'first' : 'second'), bad = sentence(link === 1 ? 'second' : 'first');
+      cases.push({ game, link, text: bad + ' ' + good, expected: good, receipts: [[link, false], [link, true]] });
+    }
+    const one = record(line.split(' ')[0], fen, color);
+    surfaces(one, "That's your second rook's worth of furniture gone.", false);
+    assert.ok(verifyText('Your second rook looks lonely.', lineContext(one, { kind: 'move', ply: 1 })).ok);
+  }
+  await reviewCases(t, cases);
+});
+
+test('capture promotions require an actual threat that disappeared, including underpromotions', async t => {
+  const cases = [];
+  for (const [fen, color, win, miss, threat] of [
+    ['r3k3/1P6/8/8/8/8/8/4K3 b - - 0 1', 'w', 'Ra7', 'Kd7', 'bxa8'],
+    ['4k3/8/8/8/8/8/6p1/4K2R w - - 0 1', 'b', 'Rh2', 'Kd2', 'gxh1'],
+  ]) {
+    for (const san of [win, miss]) {
+      const game = record(san, fen, color);
+      const text = game.moves[0].label + ' sidestepped ' + threat + ' promoting with capture.';
+      cases.push({ game, link: 1, text, expected: san === win ? text : '', receipts: [[1, san === win]] });
+      surfaces(game, san + ' prevented ' + threat + '=N.', san === win);
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('capture pronouns require the stated mover, origin, victim and date', async t => {
+  const cases = [];
+  for (const [fen, line, color, dest, pawn, wrong] of [
+    ['4k3/8/8/2p5/8/8/3Q4/4K3 w - - 0 1', 'Qd4 cxd4', 'b', 'd4', 'c5', 'e5'],
+    ['4k3/3q4/8/8/4P3/8/8/4K3 b - - 0 1', 'Qd5 exd5', 'w', 'd5', 'e4', 'c4'],
+  ]) {
+    const game = record(line, fen, color);
+    const good = 'Your queen landed on ' + dest + ' where my ' + pawn + '-pawn simply ate it.';
+    for (const bad of [good.replace(pawn, wrong), good.replace('queen', 'rook'), good.replace('my', 'your'),
+      good.replace('pawn', 'bishop'), 'On move 9, when ' + good.toLowerCase()]) {
+      cases.push({ game, link: 1, text: bad + ' ' + good, expected: good, receipts: [[bad.includes('rook') || bad.startsWith('On') ? undefined : 2, false], [2, true]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('king mobility, rays and departure squares use the resulting position', () => {
+  for (const [fen, san, color, square] of [
+    ['7k/8/5K2/8/8/8/8/R7 w - - 0 1', 'Ra7', 'w', 'h8'],
+    ['r7/8/8/8/8/5k2/8/7K b - - 0 1', 'Ra2', 'b', 'h1'],
+  ]) {
+    const text = 'Your king is stranded on ' + square + '.';
+    surfaces(record(san, fen, color), text, false);
+    surfaces(record(san, fen.replace('5K2', '5KQ1').replace('5k2', '5kq1'), color), text, true);
+  }
+  for (const [fen, color, blocker, clear, source] of [
+    ['4k3/q7/8/8/8/8/N7/R3K3 w - - 0 1', 'w', 'Kd1', 'Nc3', 'a1'],
+    ['r3k3/n7/8/8/8/8/Q7/4K3 b - - 0 1', 'b', 'Kd8', 'Nc6', 'a8'],
+  ]) {
+    for (const san of [blocker, clear]) {
+      const game = record(san, fen, color);
+      surfaces(game, 'My ' + source + ' rook keeps eyeing your queen.', san === clear);
+      surfaces(game, 'My knight off ' + (color === 'w' ? 'a2' : 'a7') + '.', san === clear);
+    }
+  }
+});
+
+test('earlier minor development survives a capture and later moves do not backdate development', () => {
+  for (const [line, color] of [['e4 Nc6 Bb5 a6 Bxc6 dxc6 Nf3 Nf6', 'b'], ['Nc3 e5 Nd5 Nf6 Nxf6+ Qxf6 Nf3', 'w']]) {
+    const game = record(line, undefined, color);
+    const first = game.moves.find(m => m.color === color && /^N/.test(m.san));
+    const ctx = lineContext(game, { kind: 'move', ply: first.ply });
+    assert.equal(verifyText('At last, a developing move.', ctx).ok, true);
+    assert.equal(verifyText('Finally a developing move.', lineContext(game, { kind: 'move', ply: game.moves.length })).ok, false);
+  }
+  for (const [line, good] of [['e4 d5 exd5 Qxd5 Nc3', true], ['Nc3 d5 e4 c6 exd5', false]]) {
+    const game = record(line, undefined, 'w');
+    const ctx = lineContext(game, { kind: 'review', ply: game.moves.length });
+    assert.equal(verifyText("I didn't even have to develop to do it.", { ...ctx, previous: 'I took your pawn on d5.' }).ok, good);
+  }
+});
+
+test('the decisive turn and exact engine ranges use the cited plies for either color', () => {
+  for (const color of ['w', 'b']) {
+    const game = record('e4 e5 Nf3 Nc6 Bb5 a6', undefined, color);
+    const human = game.moves.filter(m => m.color !== color);
+    const first = human[0], last = human.at(-1);
+    const claim = 'From ' + first.label + ' through ' + last.label + " you found the engine's first choice every time.";
+    for (const exact of [true, false]) {
+      game.humanMoves = human.map((m, i) => ({ ...m, bestSan: exact || i !== 1 ? m.san : 'd4', cpLoss: 2, isBest: false }));
+      surfaces(game, claim, exact, { retrospective: true });
+    }
+    const knight = game.moves.find(m => m.color === color && m.san.startsWith('N'));
+    for (const decisive of [true, false]) {
+      game.evals = game.moves.map(m => ({ ply: m.ply, cpWhite: (color === 'w' ? 1 : -1) * (m.ply >= knight.ply + (decisive ? 0 : 1) ? 600 : -500) }));
+      surfaces(game, 'Once my knight jumped to ' + knight.san.slice(1) + ', the game was over.', decisive, { retrospective: true });
+      surfaces(game, 'It was all over after ' + knight.label + '.', decisive, { retrospective: true });
+    }
+  }
+});
+
+test('a parry label and a top grade cannot substitute for removing the named threat', async t => {
+  const cases = [];
+  for (const [fen, color, san, threat, ok] of [
+    ['r1b5/pp2kp1p/4p1p1/8/2P1B2P/2q3P1/P3r3/1R4bK w - - 0 22', 'b', 'Rxg1', 'Rh2+', true],
+    ['r2qk3/2p1ppQp/1p1p3B/p2P1p1P/1n6/P1N5/1PP2PP1/2KR1B1R b - - 0 19', 'w', 'Kd7', 'Bb5+', false],
+    ['r1b5/pp2kp1p/4pqp1/2b5/2P1B2P/2P3P1/P2r1PK1/R4R2 w - - 1 18', 'b', 'Kh1', 'Rxf2+', true],
+    ['r1b5/pp2kp1p/4pqp1/2b5/2P1B2P/2P3P1/P2r1PK1/R4R2 w - - 1 18', 'b', 'Kh1', 'Rxf2', false],
+  ]) {
+    const game = record(san, fen, color), move = game.moves[0];
+    game.humanMoves = [{ ...move, bestSan: san, isBest: true, tags: [{ tag: 'parried_threat' }], aiThreatBefore: { san: threat } }];
+    for (const text of [move.label + ' sidestepped my ' + threat + ' idea.', 'You found the precise defense to my threat with ' + move.label + '.']) {
+      cases.push({ game, link: 1, text, expected: ok ? text : '', receipts: [[1, ok]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('counts, pins and played recaptures and mates stay on their own turns', () => {
+  const b = 'e4 c5 Nf3 Nc6 d4 g6 c3 Bg7 Be2 d6 d5 Nf6 dxc6 e5 Qc2 O-O Bg5 d5 cxb7 Bxb7 Nbd2 Qe7 exd5 Bxd5 Nc4 Qc7 O-O Bb7 Nfd2 Kh8 Bxf6 Bxf6 Rad1 Bg5 Bf3 Bf4 Kh1 Be3 Bxb7 Rae8 Bc6 Bxd2 Bxe8 Bxc3 Ba4 Bxb2 Qxb2';
+  const c = 'd4 e6 c4 d5 Nc3 Nf6 Nf3 c5 Bg5 cxd4 e3 dxc3 Qb3 Be7 h4 Qa5 O-O-O Nbd7 Kc2 Nc5 Bxf6 Nxb3 Bxe7 Nd4+ Rxd4 Kxe7 Ng1 cxb2 Kxb2 Rd8 cxd5 e5 Bd3 exd4 Ne2 Qd2+ Bc2 Qxe2 a4 Bf5 e4 Bxe4 Rc1 Rac8 d6+ Kxd6 f4 Rxc2+ Ka1 Rxc1#';
+  for (const [score, ply, good, word, wrong] of [
+    [b, 34, 'Bishop poking my d2 knight, which has three bodyguards already.', 'three', 'four'],
+    [c, 31, 'That pawn on d5 is hit three times, by my queen, my e6 pawn and my rook, and only your rook on d4 holds it.', 'three', 'four'],
+    [c, 47, 'Saving f2 is tidy, but that pinned bishop on c2 is still crumbling.', 'bishop', 'knight'],
+    [b, 12, '6...Nf6 ignored that d5 pawn staring at c6.', 'd5', 'h5'],
+    [b, 46, '23...Bxb2 put the bishop on b2 where my queen simply took it with 24.Qxb2.', 'Qxb2', 'Qxa2'],
+    [c, 50, 'You lost to checkmate at 25...Rxc1#.', 'Rxc1', 'Qxc1'],
+  ]) {
+    const game = record(score, undefined, score === b ? 'w' : 'b');
+    const bad = good.replace(word, wrong);
+    const entry = { kind: 'reaction', ply, speaker: 'ai', text: good + ' ' + bad, verification: {} };
+    if (ply < 46 || ply === 47) game.transcript.push(entry);
+    game.review = { keyMoments: [{ ply, comment: good + ' ' + bad }] };
+    reverifyRecord(game);
+    assert.equal(game.review.keyMoments[0].comment, good);
+    if (game.transcript.length) assert.equal(entry.text, good);
+  }
+});
+
+test('compact prior games cannot supply a missing rook capture on reload', () => {
+  const fen = 'r3k2r/8/8/8/8/8/8/Q3K3 w - - 0 1';
+  const prior = record('Qxa8+ Kd7 Qxh8', fen, 'w');
+  prior.humanMoves = [prior.moves[1]];
+  const current = record('Qxa8+', fen, 'w', 2);
+  const good = 'I took your first rook on a8.', bad = 'I took your second rook on a8.';
+  current.transcript.push({ kind: 'move', speaker: 'ai', ply: 1, text: bad + ' ' + good, verification: {} });
+  current.review = { spoken: bad + ' ' + good, keyMoments: [{ ply: 1, comment: bad + ' ' + good }] };
+  reverifyRecord(current, { others: [prior] });
+  assert.equal(current.transcript[0].text, good);
+  assert.equal(current.review.spoken, good);
+  assert.equal(current.review.keyMoments[0].comment, good);
+  const snapshot = structuredClone(current);
+  current.verifiedWith = 'old';
+  reverifyRecord(current, { others: [compact(prior)] });
+  assert.deepEqual(current, snapshot);
 });

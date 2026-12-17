@@ -92,7 +92,7 @@ export function verifyText(text0, { previous = '', review = false, reviewTurn, f
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject: baseline });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);

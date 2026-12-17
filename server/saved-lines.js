@@ -115,9 +115,9 @@ export function reverifyLine(e, ctx) {
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const text = spoken.join(' ').trim();
-  // A review can have a withheld sentence between two surviving ones.
+  // A spoken line can have a withheld sentence between two surviving ones.
   // Preserve that interleaving if the fresh visible evidence is identical.
-  const unchanged = ctx.review && text === e.text && keptChecks.length &&
+  const unchanged = text === e.text && keptChecks.length &&
     old.checks.length === checks.length + keptChecks.length &&
     JSON.stringify(checks) === JSON.stringify(old.checks.filter(c => c.shownIndex != null));
   const verification = { checks: unchanged ? old.checks : [...checks, ...keptChecks], removed, unchecked };

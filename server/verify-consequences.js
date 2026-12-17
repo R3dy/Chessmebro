@@ -1,5 +1,6 @@
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
+import { historyChecks, boardClaims } from './verify-history.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
 import { analyzeMove, extractSanTokens } from './chess/motifs.js';
@@ -64,7 +65,8 @@ function forcedReply(h, san) {
   return result(only, only ? 'only legal reply' : moves.length + ' legal replies before the cited move');
 }
 
-const STOP = /\b(?:stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|parr(?:y|ies|ied|ying)|handl(?:e|es|ed)|deal(?:s|ing)? with|dealt with|answer(?:s|ed)?|defus(?:e|es|ed)|neutrali[sz](?:e|es|ed)|shut(?:s|ting)? down|rul(?:e|ed|es) out|took away|cut off|warded off|headed off)\s+(?:(my|your|our|the|that|his)\s+)?(?:(?:direct )?(?:threat|idea)(?: of)?\s+)?$/i;
+const STOP = /\b(?:sidestep(?:s|ped|ping)?|dodg(?:e|es|ed|ing)|avoid(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|parr(?:y|ies|ied|ying)|handl(?:e|es|ed)|deal(?:s|ing)? with|dealt with|answer(?:s|ed)?|defus(?:e|es|ed)|neutrali[sz](?:e|es|ed)|shut(?:s|ting)? down|rul(?:e|ed|es) out|took away|cut off|warded off|headed off)\s+(?:(my|your|our|the|that|his)\s+)?(?:(?:direct )?(?:threat|idea)(?: of)?\s+)?$/i;
+const MADE_ILLEGAL = /\b(?:made|makes|making|rendered|renders) $/i;
 const DEAD = /^\s*(?:(push|advance|check|threat|idea)\s+)?(?:(?:is|was|has been|just|now)\s+)*(dies|died|dead|gone|off the table|no longer (?:possible|legal|available|works)|doesn't work anymore)\b/i;
 const FORCED = /^\s+(?:is|was|looks|became)\s+(?:(?:the|your|my|our|absolutely|completely)\s+)*(?:forced|only (?:legal )?(?:move|reply|response|option|choice))\b(?! (?:that|which|to)\b)/i;
 const PROPOSAL = /\b(?:(my|your|the) (?:answer|reply|response) is|(I|you) (?:can |will )?(?:answer|reply|respond)(?: with)?)\s+$/i;
@@ -77,7 +79,7 @@ export function threatToken(text, t) {
   const lead = text.slice(0, t.index + t.token.length - t.raw.length);
   const tail = text.slice(t.index + t.token.length);
   if (PROPOSAL.test(lead) || /\bnext stop $/i.test(lead)) return false;
-  return STOP.test(lead) || DEAD.test(tail) ||
+  return (MADE_ILLEGAL.test(lead) && /^ (?:illegal|impossible)\b/i.test(tail)) || STOP.test(lead) || DEAD.test(tail) ||
     /\b(?:dodg\w*|avoid\w*|sidestep\w*|swerv\w*|threat(?:en\w*|s)?(?: of)?)\s+(?:(?:my|your|our|the)\s+)?$/i.test(lead);
 }
 
@@ -201,6 +203,7 @@ export function reviewSubject(text, history, fallback, voss, resolved = moveRefe
     if (ply != null) return history.find(m => m.ply === ply);
     if (proposal && !actual) return linked;
     if (!cited) continue;
+    if (t.bareSquare && !t.numbered && /^ (?:bishop|knight|pawn|queen|rook|king)\b/i.test(tail)) continue;
     if (t.numbered || move) return move;
     if (actual && linked) return linked;
     if (!actual && !FORCED.test(tail) && !MUST.test(lead) &&
@@ -226,7 +229,7 @@ export function retainedTurn(text, history, fallback, voss) {
 
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
-export function consequenceChecks(text, { history = [], fens = [], voss, subject, written = false }) {
+export function consequenceChecks(text, { history = [], fens = [], voss, subject, engine, previous, links, written = false }) {
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const at = ply => history.find(h => h.ply === ply);
@@ -269,7 +272,8 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
       }
       if (evidence) add(t.raw, h, { ...evidence, span: [start, end] });
     }
-    const stop = proposal ? null : STOP.exec(lead);
+    const illegal = /^ (?:illegal|impossible)\b/i.test(tail) && MADE_ILLEGAL.exec(lead);
+    const stop = proposal ? null : illegal || STOP.exec(lead);
     const dead = DEAD.exec(tail);
     if (stop && /next $/i.test(lead.slice(0, stop.index))) continue;
     if (dead && t.bareSquare && !dead[1] && !/[+#]/.test(t.token)) continue;
@@ -278,10 +282,17 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
       const prefix = stop || /\b(my|your|our)\s+$/i.exec(lead);
       if (negated(lead.slice(0, prefix?.index ?? lead.length))) continue;
       const suffix = dead || /^\s+(?:from (?:giving|delivering) )?(check|mate|push|advance)\b/i.exec(tail);
-      const effect = (stop && /push|advance/i.test(suffix?.[1] || '')) || /possible|legal|available/i.test(dead?.[2] || '') ? 'illegal'
+      const effect = illegal || (stop && /push|advance/i.test(suffix?.[1] || '')) || /possible|legal|available/i.test(dead?.[2] || '') ? 'illegal'
         : /check|mate/i.test(suffix?.[1] || '') ? suffix[1].toLowerCase() : null;
       const who = /^(my|your|our)$/i.test(prefix?.[1]) ? owner(prefix[1], voss) : null;
-      add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
+      // A capture-promotion without a named piece denotes all legal promotions.
+      if (/^[a-h]x[a-h][18]$/.test(t.token) && /^\s*(?:,\s*)?(?:and )?(?:promot(?:e|es|ing|ion)|queening)\b/i.test(tail)) {
+        const choices = /^(?:\s*,?\s*(?:and )?queening)/i.test(tail) ? 'Q' : 'QRBN';
+        const outcomes = [...choices].map(piece => stopped(h, t.token + '=' + piece, who, 'illegal'));
+        add(t.raw, h, { ...(outcomes.find(r => !r.ok) || outcomes[0]), span: [start, end] });
+      } else {
+        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
+      }
       continue;
     }
     if (move) {
@@ -312,6 +323,8 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
+  historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add });
+  if (h?.fenAfter) boardClaims(text, h, voss, add);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
     positionChecks(text, h, voss, add, history);

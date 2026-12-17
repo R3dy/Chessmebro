@@ -27,7 +27,7 @@ export function checkReview(review, ctx) {
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, reviewTurn: subject }).ok) return false;
-      } else if (consequenceChecks(current, { history, voss, subject, written: true }).some(c => !c.ok)) {
+      } else if (consequenceChecks(current, { history, voss, subject, engine: ctx.engine, links: item.refs, written: true }).some(c => !c.ok)) {
         return false;
       }
       subject = retainedTurn(current, history, subject, voss);
