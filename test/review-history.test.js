@@ -2061,6 +2061,24 @@ for (const side of ['w', 'b']) {
         'I noticed you held out of play but you'].map(response),
         ['I noticed you held out of play and', 'Someone noticed you held out of play and',
           'You noticed I held the file twice and'].map(response));
+      for (const state of ['pushed to the brink', 'attacked from all sides', 'pushed back into the corner',
+        'pushed to the brink by the rook']) {
+        paired(ctx, ['You saw me ' + state + ' and', 'I noticed you ' + state + ' but you'].map(response),
+          ['I saw you ' + state + ' and', 'I never saw you ' + state + ' and',
+            'You never saw me ' + state + ' and', 'You spotted me ' + state + ' but I'].map(response));
+      }
+      paired(ctx, ['I saw you pushed my pawn back and', 'I saw that you pushed my pawn back and',
+        'You saw him pushed against the wall and'].map(response),
+        ['You saw me pushed your pawn back and', 'You saw that I pushed your pawn back and',
+          'Someone saw you pushed to the brink and'].map(response));
+      const observedState = response('You saw me pushed to the brink and');
+      const observer = response('I saw you pushed to the brink and');
+      await surfaces(t, rec, others, 'review', [[observedState, observedState], [observer, '']]);
+      for (const line of [observedState, observer]) {
+        const receipt = scrubText(line, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(line.slice(...receipt.span), count);
+        assert.equal(receipt.ok, line === observedState);
+      }
       const advanced = response('I saw you advanced your pawn one square and');
       const reversed = response('You saw I advanced my pawn one square and');
       await surfaces(t, rec, others, 'review', [[advanced, advanced], [reversed, '']]);

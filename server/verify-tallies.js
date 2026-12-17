@@ -151,7 +151,7 @@ function locationPhrase(tail) {
 // Only a predicate that can stand without an object supplies an
 // embedded action in “played well” or “advanced in the center”.
 // A location alone is also compatible with a state (“pinned there”).
-const intransitive = /^(?:played|moved|advanced|retreated|responded|replied|reacted|counterattacked|attacked|defended|castled|resigned|escaped|fought|waited|developed|recovered|pushed|stepped|marched|maneuvered|manoeuvred)$/;
+const intransitive = /^(?:played|advanced|retreated|responded|replied|reacted|counterattacked|defended|castled|resigned|escaped|fought|waited|developed|recovered|stepped|marched)$/;
 const adverb = /^(?:well|hard|fast|once|twice|thrice|often|forward|forwards|backward|backwards|ahead|back|away|straight|further|farther|very|quite|too|so)$/;
 const quantity = /^(?:a|one|two|three|four|five|six|seven|eight|several|many|multiple|\d+)$/;
 function measure(words, i) {
@@ -167,7 +167,7 @@ function actionModifiers(words, i) {
   return true;
 }
 
-function complementRole(governor, phrase) {
+function complementRole(governor, pronoun, phrase) {
   if (!causative.test(governor) && !observation.test(governor)) return;
   const [verb, ...tail] = predicateWords(phrase);
   if (/\bboth\b/i.test(phrase)) return;
@@ -178,23 +178,29 @@ function complementRole(governor, phrase) {
     && tail.length > 1 && (preposition.test(tail[0]) || particle.test(tail[0]));
   if (!located && !/^(?:\w+ed|stuck|cut|caught|beaten|frozen|bound|busy|helpless|alone)$/.test(verb)) return;
 
+  // Of the possible recipient pronouns only “you” also has subject
+  // case. An apparent finite predicate after “me” cannot establish
+  // either a new subject or a complete object of the observer.
+  const action = /^you$/i.test(pronoun) && observation.test(governor) ? 'action' : 'unknown';
   // Resolve a direct object before processing optional adjuncts.
   // A particle may also separate the verb from its object.
   if (recipient.test(tail[0]) || determiner.test(tail[0])) {
     const end = recipient.test(tail[0]) ? 1 : nounEnd(tail);
-    return end > 0 && actionModifiers(tail, end) ? 'action' : 'unknown';
+    return end > 0 && actionModifiers(tail, end) ? action : 'unknown';
   }
   if (particle.test(tail[0])) {
     const end = nounEnd(tail, 1);
     if (end > 0 && /^(?:pawn|knight|bishop|rook|queen|king|piece)s?$/.test(tail[end - 1])) {
-      return actionModifiers(tail, end) ? 'action' : 'unknown';
+      return actionModifiers(tail, end) ? action : 'unknown';
     }
   }
   // An explicit passive agent belongs to the state, even after a
   // modifier (“well defended by the rook”).
   const by = tail.indexOf('by');
-  if (observation.test(governor) && intransitive.test(verb) && (by < 0 || measure(tail, by + 1))
-    && actionModifiers(tail, 0)) return 'action';
+  // A direction alone cannot disambiguate a transitive participle
+  // (“pushed to the edge”). Require independent evidence of action.
+  if (observation.test(governor) && (by < 0 || measure(tail, by + 1))
+    && (intransitive.test(verb) || measure(tail, 0)) && actionModifiers(tail, 0)) return action;
 
   while (trailingAdverb.test(tail.at(-1))) tail.pop();
   if (!tail.length) return 'state';
@@ -216,7 +222,7 @@ function coordinatedVerb(phrase) {
   }
   if (!finiteVerb(verb)) return false;
   if (recipient.test(rest[0])) {
-    const role = complementRole(verb, rest.slice(1).join(' '));
+    const role = complementRole(verb, rest[0], rest.slice(1).join(' '));
     if (role) return role === 'state';
   }
   // An embedded pronoun would already have won subject selection.
@@ -247,7 +253,7 @@ function subjectBoundary(lead, relative, subject, phrase) {
   // An unparsed complement of a causative is not evidence that its
   // object acted. The outer predicate still has to verify the phrase.
   if (causative.test(governor)) return false;
-  const role = complementRole(governor, phrase);
+  const role = complementRole(governor, subject, phrase);
   if (role) return role === 'action';
   const [verb] = predicateWords(phrase);
   return finiteVerb(verb) || introducesSubject(lead);
