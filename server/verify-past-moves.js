@@ -149,13 +149,16 @@ function citation(game, move) {
 
 // A joined pawn option stays a move through modifiers and purpose clauses.
 // Stop inheriting the proposal only for a predicate about the square itself.
-function describesSquare(tail) {
-  const predicate = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|remains?|looks?|seems?|stays?|becomes?|would be|will be)\s+/i.exec(tail);
+export function describesSquare(tail) {
+  const clause = tail.split(boundary, 1)[0].split(/\bor\b|[.!?]/i, 1)[0];
+  // A finite predicate gives the square its own assertion. Do not decide
+  // this from a list of square properties or from the legality of a push.
+  const predicate = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|has|had|holds|contains|remains|looks|seems|stays|becomes|(?:can|could|might|would|will) be)\s+/i.exec(clause);
   if (!predicate) return false;
-  const complement = tail.slice(predicate[0].length).replace(/^(?:(?:not|now|still|already|also|an?|the|my|your|white's|black's|\w+ly)\s+)+/i, '');
-  // Naming the occupant ("e3 is your pawn") differs from naming a pawn push.
-  if (/^(?:pawn|knight|bishop|rook|queen|king|piece)\b(?!\s+(?:push|move|advance|capture)\b)/i.test(complement)) return true;
-  return /^(?:empty|occupied|vacant|open|undefended|defended|attacked|controlled|protected|target|(?:(?:dark|light|strong|weak|key) )?square|under attack)\b/i.test(complement);
+  // "is your pawn" identifies the occupant. "is a pawn push" and
+  // "looks legal" still assert something about the proposed move.
+  const complement = clause.slice(predicate[0].length);
+  return !/\b(?:legal|illegal|playable|possible|available|allowed|moves?|push|break|advance|capture|option|choice|alternative|reply|response|played)\b/i.test(complement);
 }
 
 export function pastMoves(text, tokens, facts, history) {

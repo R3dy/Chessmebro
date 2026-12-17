@@ -2,6 +2,7 @@
 // player's move from an earlier score. Use public score prefixes only.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -336,7 +337,12 @@ test('mixed alternatives and replies keep their positions across speech, writing
       ['Last game you played Ba6', 'if I play Qd2 now, you can play Bd7', true],
       ['Two games ago I played exf3', 'I can play exf3 or Qh8', false],
       ['Two games ago I played exf3', 'if I play exf3 now, you can play gxf3', true],
+      ['Two games ago I played exf3', 'if I play exf3 now, you can play hxf3', false],
       [past, 'you could have played 5.exf6 instead of 5.Nf3 this game', true],
+      [past, 'you missed a free pawn with 5.exf6 this game', false],
+      [past, 'this game you missed a free pawn with 5.exf6', false],
+      [past, 'you could have played 5.exf6 for a free pawn this game', false],
+      [past, 'you could have played 5.exf6 instead of 6.c4 this game', false],
       [past, 'this game you could have played 5.exf6', true],
       [past, 'you could have played 5.exf6 two games ago', false],
       [past, 'this game you could have played 6.exf6', false],
@@ -353,6 +359,22 @@ test('mixed alternatives and replies keep their positions across speech, writing
       const end = events.find(e => e.type === 'speech_end');
       assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), ok ? [text] : [], text);
       assert.equal(end.text, ok ? text : '', text);
+      if (ok && proposal.endsWith('play gxf3')) {
+        const [recorded, live] = ['record', 'origin'].map(k =>
+          end.verification.checks.find(x => x.token === 'exf3' && x[k]));
+        assert.equal(recorded.record.ply, 12);
+        assert.equal(live.origin, g.rec.moves[12].fenAfter);
+        const board = new Chess(live.origin);
+        board.move('exf3');
+        const reply = end.verification.checks.find(x => x.token === 'gxf3');
+        assert.equal(reply.origin, board.fen());
+        assert.equal(reply.after, '7...exf3');
+      }
+      if (proposal.includes('free pawn')) {
+        const { checked } = verifyText(text, context(g.rec, others));
+        assert.deepEqual(checked.filter(x => !x.ok).map(x => x.token), ['free pawn']);
+        assert.equal(checked.find(x => x.token === '5.exf6').origin, g.rec.moves[8].fenBefore);
+      }
       if (ok && prefix === past) {
         const alt = end.verification.checks.find(x => x.token === '5.exf6');
         assert.equal(alt.origin, g.rec.moves[8].fenBefore);
@@ -492,7 +514,7 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
       }
       const choice = score === b ? 'a3' : 'a6', numberPrefix = score === b ? '9. ' : '7... ';
       for (const tail of ['immediately', 'right now', 'to gain space', 'looks legal here',
-        'before the queen retreats', 'without committing the knight', 'if I want', 'is a pawn push']) {
+        'before the queen retreats', 'without committing the knight', 'if I want', 'is a pawn push', 'is a pawn break', 'looks like a legal move']) {
         for (const [token, ok] of [[choice, true], ['e3', false], [numberPrefix + 'e3', false]]) {
           check(actor + ' can play ' + first + ' or ' + token + ' ' + tail, [[first, true], [token, ok]]);
         }
@@ -504,6 +526,15 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
       const parent = after.rec.moves.at(-1).label;
       const legal = number === 5 ? 'e6' : 'a3', label = number === 5 ? '9...' : '8.';
       const sibling = score === b ? 'Bd7' : 'gxf3';
+      for (const tail of ['is unoccupied', 'has no pawn on it', 'has your pawn on it', 'is a weakness', 'is still a weakness']) {
+        for (const join of ['and', 'or']) {
+          for (const square of [choice, 'e3']) {
+            check(actor + ' can play ' + first + ' ' + join + ' ' + square + ' ' + tail, [[first, true]]);
+          }
+          check('if ' + actor + ' play ' + first + ' now, ' + other + ' can reply with ' + sibling + ' ' + join + ' e3 ' + tail,
+            [[first, true], [sibling, true, after.fen, parent]]);
+        }
+      }
       for (const tail of ['immediately', 'to gain space', 'looks legal here']) {
         for (const [token, ok] of [[legal, true], ['e3', false], [label + ' e3', false]]) {
           check('if ' + actor + ' play ' + first + ' now, ' + other + ' can reply with ' + sibling + ' or ' + token + ' ' + tail,
@@ -523,6 +554,24 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
         check('if ' + actor + ' play ' + start + ' now, ' + other + ' can play Bd7',
           [[start, true], ['Bd7', true, game(b + ' a3', 5, seat).fen, '9.a3']]);
       }
+    }
+  }
+});
+
+test('disjunctions in the offer checker respect the mixed move scope', () => {
+  const ctx = context(game(c, 6).rec, [game(a, 4).rec, game(b, 5, 'b').rec]);
+  for (const [move, tails] of [
+    [true, ['e3', 'e3 immediately', 'e3 to gain space', 'e3 looks legal', 'e3 is a pawn push']],
+    [false, ['e3 is a target', 'a3 is empty', 'e3 is unoccupied', 'e3 has your pawn on it', 'e3 is still a weakness']],
+  ]) for (const tail of tails) {
+    for (const text of orders('Two games ago I played exf3', 'I can play exf3 or ' + tail)) {
+      const v = verifyText(text, ctx);
+      const expected = move ? [12, 'legal', 'no such move on this turn'] : [12, 'legal'];
+      if (text.startsWith('I can')) expected.push(expected.shift());
+      assert.deepEqual(v.checked.map(x => x.record?.ply || x.via || x.why), expected, text);
+      const review = { summary: text };
+      checkReview(review, ctx);
+      assert.equal(review.summary, move ? '' : text);
     }
   }
 });

@@ -818,9 +818,23 @@ const OVER_RES = [
   new RegExp(`\\b(${OW})\\s+(?:[\\w-]+\\s+){0,2}?(?:drift|shuffle|blunder|gift|mistake|slip|freebie|donation|hang|giveaway|oversight|piece|pawn|knight|bishop|rook|queen)s?\\b|\\b(${OW})\\s+(?:[\\w-]+\\s+){0,3}?moves?\\s+(?:across|in|over|between|against)\\b`, 'gi'),
   new RegExp(`\\b(${NW}|${OW})\\s+(?:(?:hung|hanging|dropped|loose|gifted|blundered|stray|free)\\s+)?(?:pieces|pawns|knights|bishops|rooks|queens|blunders|gifts|hangs|mistakes)\\s+(?:(?:you(?:'ve|\\s+have)?|now|already|so\\s+far|left|hung|dropped|across|in|over|between)\\b)`, 'gi'),
 ];
+// Allow the duration of an exercise only under its own imperative.
+// A subsequent historical clause still has to pass the count cap.
+function drillDuration(text, match) {
+  if (!/ games$/i.test(match[0])) return false;
+  const imperative = /^(?:please )?(?:do|try|practice|practise|repeat|pause|ask|say|check|name|review|look|stop|write|count|play)\b/i;
+  const lead = text.slice(0, match.index).split(/[,;:—]|\b(?:but|because|since|although|whereas|when|while|that|and then)\b/i).at(-1).trim();
+  if (/^(?:in|for|over) (?:your |the )?next$/i.test(lead)) {
+    return imperative.test(text.slice(match.index + match[0].length).replace(/^[ ,]+/, ''));
+  }
+  return imperative.test(lead) && !/\b(?:I|we|you|won|lost|drew|played|was|were|had)\b/i.test(lead) &&
+    /\b(?:for|(?:in|over|for) (?:the |your )?next)$/i.test(lead);
+}
+
 function overFiveChecks(text) {
   const out = [];
   for (const re of OVER_RES) for (const m of text.matchAll(re)) {
+    if (drillDuration(text, m)) continue;
     const ns = [m[1], m[2], m[3]].filter(Boolean).map(numOf).filter((n) => n != null);
     if (!ns.some((n) => n > COUNT_CAP)) continue;
     if (/\b(?:move|moves|ply|game|round)\s+$/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;

@@ -11,7 +11,7 @@ import { verifyClaims, currentClauses } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { pastMoves } from './verify-past-moves.js';
-import { familyChecks, alternativeMove } from './verify-families.js';
+import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
 import { NW, OW, numOf } from './numwords.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
@@ -90,6 +90,11 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
+  // A named free capture has one board, actor and date for both the
+  // move receipt and the material check. Other move tokens stay independent.
+  const offers = new Map();
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
+    offers, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
@@ -137,6 +142,17 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       if (!ok) bad.push(t.raw);
       continue;
     }
+    const offer = offers.get(t.index);
+    if (offer && live?.replyTo == null && !live?.alternative && !live?.replacement) {
+      const end = t.index + t.token.length;
+      const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
+      checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
+        ...(offer.origin || live?.legalHere && offer.move ? { origin: offer.origin ?? offer.move.before } : {}),
+        ...(offer.move ? { via: offer.recorded ? 'history' : 'legal' } : { via: null, why: offer.why }) });
+      if (!offer.move) bad.push(t.raw);
+      else if (live?.hasReply) continuations.set(tokenStart, { fen: offer.move.after, label: offer.move.san });
+      continue;
+    }
     if (live?.legalHere) {
       const parent = continuations.get(live.replyTo);
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
@@ -174,7 +190,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         const actor = !live.actor || (voss && /^you$/i.test(live.actor) === (color !== voss));
         const named = live.replaces?.replace(/\s/g, '');
         const matches = !named || named === turn?.label || named === norm(turn?.label);
-        const ok = !!(turn?.fenBefore && turn.san !== san && linked && actor && matches &&
+        const ok = !!(turn?.fenBefore && (!offer || offer.move?.before === turn.fenBefore) && turn.san !== san && linked && actor && matches &&
           alternativeMove(text, t, { history, engine, source: turn.fenBefore }));
         if (ok && live.replaces) replacements.add(tokenStart);
         checked.push({ ...span, token: t.raw, ok, via: ok ? 'alternative at that move (legal there, not losing)' : null,
@@ -182,6 +198,10 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         if (!ok) bad.push(t.raw);
         continue;
       }
+      // A proposed reply can be legal on the named turn even when a
+      // different move was played. Keep actual history as separate evidence.
+      const start = t.index + t.token.length - t.raw.length;
+      if (!inHist && more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
       const inPast = !live && !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
@@ -229,7 +249,6 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   checked.push(...rel.checked); bad.push(...rel.bad);
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
   for (const c of fam) {
     const move = c.span && present.get(c.span[0]);
     // The dated alternative already checks material on the named turn.
