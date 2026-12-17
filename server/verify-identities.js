@@ -220,14 +220,21 @@ function captureSequences(text, turn, record, voss, check) {
       p.h.ply >= e.h.ply && p.to === m[5] && p.h.uci[4] === type(m[4])));
     check(m, turn, ok, ok ? 'same pawn captured and promoted' : 'no matching promotion by the capturing pawn');
   }
-  for (const m of text.matchAll(/\b(?:both (?:of )?(my|your) (rooks|knights|bishops) (?:collected|taken|won) by (?:the|one|a single) (horse|knight|bishop|rook|queen|pawn)|(my|your) (?:[\w-]+ )?(knight|bishop|rook|queen|pawn) (?:retires |retired )?with (two|both|one) (rooks?|bishops?|knights?) (?:banked|taken|collected))\b/gi)) {
+  for (const m of text.matchAll(/\b(?:both (?:of )?(my|your) (rooks|knights|bishops) (?:just )?(?:collected|taken|won) by (?:the|one|a single) (horse|knight|bishop|rook|queen|pawn)|(my|your) (?:[\w-]+ )?(knight|bishop|rook|queen|pawn) (?:retires |retired )?with (two|both|one) (rooks?|bishops?|knights?) (?:banked|taken|collected))\b/gi)) {
     const side = m[1] ? other(owner(m[1], voss)) : owner(m[4], voss);
     const events = captures(m[3] || m[5], side);
     const target = type((m[2] || m[7]).replace(/s$/i, ''));
     const last = record(turn)?.events.find(e => e.h === turn);
     const retires = /retire/i.test(m[0]);
-    const actor = retires ? last?.victim : last?.piece;
-    const count = events.filter(e => e.piece === actor && e.victim.type === target).length;
+    // A recap need not follow either capture. Explicit current acts and
+    // retirements still identify the mover and the victim respectively.
+    const recap = m[1] && !/\bjust\b/i.test(m[0]) && !/\b(?:just|now|that['’]s)\s*$/i.test(text.slice(0, m.index));
+    const totals = new Map();
+    for (const e of events) {
+      if (e.victim.type === target) totals.set(e.piece, (totals.get(e.piece) ?? 0) + 1);
+    }
+    const count = recap ? Math.max(0, ...totals.values()) :
+      totals.get(retires ? last?.victim : last?.piece) ?? 0;
     check(m, turn, count === (/one/i.test(m[6]) ? 1 : 2), count + ' captured by this piece');
   }
 }

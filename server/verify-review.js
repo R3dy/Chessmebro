@@ -28,13 +28,18 @@ export function checkReview(review, ctx) {
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
+    let antecedents = [];
     for (const raw of sentences) {
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
-      const labels = links?.map(l => history.find(h => h.ply === l.ply)?.label);
-      const named = labels?.length === 2 && labels.every(Boolean)
-        ? raw.replace(/^Both(?= were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$)/i, labels.join(' and '))
-        : raw;
+      let named = raw;
+      if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
+        const labels = links?.map(l => history.find(h => h.ply === l.ply)?.label);
+        if (labels?.length !== 2 || !labels.every(Boolean) || labels[0] === labels[1]) continue;
+        if (antecedents.length && (antecedents.length !== 2 ||
+            !labels.every(label => antecedents.some(r => !r.invalid && r.move?.label === label)))) continue;
+        named = raw.replace(/^Both/i, labels.join(' and '));
+      }
       // A recorded first place can support praise for finding a move,
       // even when the engine did not evaluate every alternative.
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
@@ -44,6 +49,7 @@ export function checkReview(review, ctx) {
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
+      antecedents = resolved.refs.filter(r => r.t.numbered);
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;

@@ -319,16 +319,26 @@ export function choiceChecks(text, context) {
         const group = /\b(?:were (?:both |all )?|each was )(?:the )?$/i.test(lead);
         if (!group && /choices$/i.test(m[0])) continue;
         if (group) {
-          const named = refs.filter(r => r.t.numbered && r.end <= m.index);
+          // Walk just the coordinated subject, not earlier dated context.
+          const prior = refs.filter(r => r.t.numbered && r.end <= m.index);
+          const named = prior.slice(-1);
+          for (let i = prior.length - 2; i >= 0; i--) {
+            const r = prior[i], gap = text.slice(r.end, named[0].start);
+            if (!/^\s*(?:,\s*(?:and\s+)?|and\s+)(?:(?:my|your) )?$/i.test(gap) ||
+                /\b(?:after|before|since|following)\s+$/i.test(r.lead)) break;
+            named.unshift(r);
+          }
           const distinct = new Set(named.map(r => r.move?.ply));
-          if (named.length < 2 || distinct.size !== named.length || /\blast\b/i.test(m[0])) {
+          if (named.length < 2 || /\bwere both\b/i.test(lead.slice(named.at(-1).end)) && named.length !== 2 ||
+              distinct.size !== named.length || /\blast\b/i.test(m[0])) {
             put(m, null, false, 'no distinct dated subjects for this comparison');
             continue;
           }
           const ok = named.every(r => {
             const h = r.move;
             const top = h && context.engine?.positions?.find(p => p.fen === h.fenBefore)?.top?.[0];
-            return top && !r.invalid && norm(top) === h.san && norm(r.t.token) === h.san && hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
+            const actor = /\b(my|your) $/i.exec(r.lead)?.[1];
+            return top && (!actor || voss && side(actor, voss) === h.color) && !r.invalid && norm(top) === h.san && norm(r.t.token) === h.san && hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
               (!links?.length || links.some(l => l.ply === h.ply));
           });
           // One phrase, one receipt. Do not imply that all the choices

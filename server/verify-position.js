@@ -32,13 +32,15 @@ export function positionFacts(text, h, voss, positions, add) {
     check(m, (!/^(my|your)/i.test(m[0]) || color(m[0]) === board().turn()) &&
       moves.length && moves.every(x => x.piece === 'k'), 'all legal replies move the king');
   }
-  for (const m of text.matchAll(/\b(I|you) can (?:block|meet) (my|your|the) check with ([KQBNR]?[a-h][1-8][+#]?)/gi)) {
-    const side = color(m[1]);
-    check(m, board().turn() === side && (m[2] === 'the' || color(m[2]) !== side) && board().isCheck() &&
-      board().moves({ verbose: true }).some(x => x.piece !== 'k' && !x.captured && (x.san === m[3] || x.san.replace(/[+#]$/, '') === m[3])), 'legal interposition');
+  for (const m of text.matchAll(/\b(I|you) can (block|meet) (my|your|the) check with ((?:[KQBNR][a-h1-8]?|[a-h])?x?[a-h][1-8](?:=[QRBN])?[+#]?)(?!\w)/gi)) {
+    const side = color(m[1]), block = /^block$/i.test(m[2]);
+    const ok = board().turn() === side && (/^the$/i.test(m[3]) || color(m[3]) !== side) &&
+      board().isCheck() && board().moves({ verbose: true }).some(x =>
+        (!block || x.piece !== 'k' && !x.captured) && (x.san === m[4] || x.san.replace(/[+#]$/, '') === m[4]));
+    check(m, ok, block ? 'legal interposition' : 'legal reply to check');
   }
   for (const m of text.matchAll(/\b([a-h])-file(?: is|'s) (open|closed|half-open|semi-open)\b/gi)) {
-    const pawns = board().board().flat().filter(p => p?.type === 'p' && p.square[0] === m[1]);
+    const pawns = board().board().flat().filter(p => p?.type === 'p' && p.square[0] === m[1].toLowerCase());
     const sides = new Set(pawns.map(p => p.color)).size;
     check(m, sides === ({ open: 0, closed: 2 }[m[2].toLowerCase()] ?? 1), sides + ' sides with pawns on the file');
   }
@@ -52,12 +54,22 @@ export function positionFacts(text, h, voss, positions, add) {
     check(m, backed && board().attackers(m[4], side).some(s => (!from || s === from) && has(s, m[2], side) &&
       board().attackers(m[5], side).includes(s)), 'both lines from the same piece');
   }
-  for (const m of text.matchAll(/\b(my|your) (queen|rook|bishop|knight|pawn) and (?:(my|your) )?(?:([a-h][1-8]) )?(queen|rook|bishop|knight|pawn) both (?:attack|hit|guard|defend) (?:([a-h][1-8])|(?:your|my|that|the) (bishop|knight|pawn|rook|queen))\b/gi)) {
-    const side = color(m[1]), second = color(m[3] || m[1]);
-    const square = m[6] || h.uci?.slice(2, 4);
-    const owner = /\b(my|your) \w+$/i.exec(m[0]);
-    check(m, square && (!owner || color(owner[1]) === h.color) && (!m[7] || has(square, m[7], h.color)) && attacks(m[2], side, square) &&
-      attacks(m[5], second, square, m[4]), 'both attackers of ' + square, true);
+  for (const m of text.matchAll(/\b(my|your) (?:([a-h][1-8]) )?(queen|rook|bishop|knight|pawn) and (?:(my|your) )?(?:([a-h][1-8]) )?(queen|rook|bishop|knight|pawn) both (attack|hit|guard|defend) (?:([a-h][1-8])|(your|my|that|the) (?:([a-h][1-8]) )?(bishop|knight|pawn|rook|queen))\b/gi)) {
+    const [, who, from, first, partner, otherFrom, second, verb, sq, whose, named, target] = m;
+    const square = (sq || named || h.uci?.slice(2, 4))?.toLowerCase();
+    const occupant = square && board().get(square);
+    const defense = /^(guard|defend)$/i.test(verb);
+    const targetSide = /^(your|my)$/i.test(whose) ? color(whose) : occupant?.color;
+    // A pair needs two different witnesses even if the nouns coincide.
+    function sources(actor, name, origin) {
+      const side = color(actor);
+      if (!square || occupant && (occupant.color === side) !== defense) return [];
+      return board().attackers(square, side).filter(s =>
+        (!origin || s === origin.toLowerCase()) && has(s, name, side));
+    }
+    const a = sources(who, first, from), b = sources(partner || who, second, otherFrom);
+    const ok = (!target || is(occupant, target, targetSide)) && a.some(x => b.some(y => x !== y));
+    check(m, ok, (defense ? 'both defenders of ' : 'both attackers of ') + square, true);
   }
   for (const m of text.matchAll(/\b(I|you)(?:'ve| have)? got (both|one|two) (bishops?|knights?|rooks?|queens?) and (I|you)(?:'ve| have)? got (one|two|both)\b/gi)) {
     const count = actor => board().board().flat().filter(p => is(p, m[3].replace(/s$/i, ''), color(actor))).length;

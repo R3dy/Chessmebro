@@ -156,3 +156,73 @@ test('a list of recommendations has a separate pre-move board per pair', () => {
   ctx.engine.positions.shift();
   assert.equal(clean(line), '');
 });
+
+for (const voice of ['w', 'b']) {
+  const me = voice === 'w' ? 'I' : 'You';
+  const white = voice === 'w' ? 'my' : 'your';
+  const black = voice === 'b' ? 'my' : 'your';
+  test('meeting check includes a king flight or capture, blocking does not, ' + voice, () => {
+    const ctx = game('Rd1+', voice, 'k2r4/8/8/8/8/7B/8/6K1 b - - 0 1');
+    const meet = san => me + ' can meet the check with ' + san + '.';
+    const block = san => me + ' can block the check with ' + san + '.';
+    pair(ctx, meet('Kg2'), block('Kg2'));
+    pair(ctx, meet('Kh2'), meet('Kf1'));
+    pair(ctx, block('Bf1'), meet('Bf1+'));
+    const capture = game('Rd1+', voice, '1k1r4/8/8/8/8/8/8/R5K1 b - - 0 1');
+    pair(capture, meet('Rxd1'), block('Rxd1'));
+  });
+
+  test('a recap persists but a new act or retirement needs the right actor, ' + voice, () => {
+    const start = '4k3/8/8/1r6/8/r7/8/1N2K1N1 w - - 0 1';
+    const recap = 'Both of ' + black + ' rooks collected by the knight.';
+    const last = recap.replace('collected', 'just collected');
+    const retirement = white + ' knight retires with two rooks banked.';
+    const later = game('Nxa3 Kd7 Nxb5 Ke6', voice, start);
+    pair(later, recap, last);
+    pair(later, recap, retirement);
+    const captured = game('Nxa3 Kd7 Nxb5 Bxb5', voice, start.replace('/8/8/1r6', '/8/b7/1r6'));
+    pair(captured, retirement, retirement.replace('two rooks', 'one rook'));
+    const split = game('Nxa3 Kd7 Nxh3 Ke6', voice, start.replace('1r6','8').replace('r7','r6r'));
+    pair(split, 'Different knights took ' + black + ' rooks on a3 and h3.', recap);
+  });
+
+  test('file case does not change occupancy, ' + voice, () => {
+    const ctx = game('Nc3 Nc6 d4 g6 Qd2', voice);
+    for (const f of ['D', 'd']) pair(ctx, f + '-file is closed.', f + '-file is open.');
+    pair(game('d4 e5 dxe5', voice), 'D-file is half-open.', 'D-file is closed.');
+  });
+
+  test('a coordinated attack needs distinct sources and the right target, ' + voice, () => {
+    const ctx = game('h6', voice, '4k3/6p1/8/5n1P/8/8/8/4K3 w - - 0 1');
+    const both = black + ' knight and g7 pawn both ';
+    pair(ctx, both + 'attack ' + white + ' pawn.', both + 'defend ' + white + ' pawn.');
+    pair(ctx, both + 'attack h6.', both + 'attack ' + black + ' pawn.');
+    pair(ctx, both + 'attack h6.', black + ' knight and f5 knight both attack h6.');
+    const own = game('h6', voice, '4k3/6pp/8/5n2/8/8/8/4K3 b - - 0 1');
+    pair(own, both + 'defend ' + black + ' pawn.', both + 'attack h6.');
+    const two = game('h6', voice, '4k3/5n2/8/5n1P/8/8/8/4K3 w - - 0 1');
+    pair(two, black + ' knight and f5 knight both attack h6.', black + ' f5 knight and f5 knight both attack h6.');
+  });
+}
+
+test('rank subjects exclude dated context and links cannot replace conflicting antecedents', () => {
+  const ctx = game('d4 d5 Nf3 e6 g3', 'b');
+  ctx.engine = { positions: [2,4].map(i => ({ fen: ctx.history[i].fenBefore, top: [ctx.history[i].san] })) };
+  function cleaned(text, plies = [3,5]) {
+    const review = { strengths: [{ refs: plies.map(ply => ({ ply })), text }] };
+    checkReview(review, ctx);
+    return review.strengths[0].text;
+  }
+  for (const prefix of ['After 1.d4, ', 'After 1...d5, ', '']) {
+    const line = prefix + '2.Nf3 and 3.g3 were both top choices.';
+    assert.equal(cleaned(line), line);
+    assert.equal(cleaned(line, [1,2,3,5]), line);
+    assert.equal(cleaned(line, [1,5]), '');
+  }
+  const context = '1.d4 and 1...d5 were played.';
+  const rank = ' were the engine’s top choice.';
+  assert.equal(cleaned(context + ' Both' + rank), context);
+  assert.equal(cleaned('Both' + rank), '2.Nf3 and 3.g3' + rank);
+  ctx.engine.positions.pop();
+  assert.equal(cleaned('After 1.d4, 2.Nf3 and 3.g3 were both top choices.'), '');
+});
