@@ -171,19 +171,23 @@ function actionModifiers(words, i) {
 }
 
 const motionVerb = /^(?:moved|traveled|travelled|shifted)$/;
-// A unit in a measured location is not itself evidence that the person
-// acted. Require a verb that can take this kind of chess object. In
-// particular, “in” can start either “in the center” or “in front of”.
-const boardAction = /^(?:occupied|controlled|guarded|protected|covered|attacked|targeted|secured|claimed|opened|closed|cleared|ruled)$/;
-const moveAction = /^(?:considered|selected|planned|calculated|examined|analyzed|analysed|studied|evaluated|weighed|identified)$/;
-function measuredObject(verb, tail) {
-  const unit = tail[1];
-  if (/^moves?$/.test(unit)) return moveAction.test(verb);
-  if (!/^(?:squares?|files?|ranks?)$/.test(unit)) return false;
-  // “Blocked a file” has an object. With a following location the
-  // participle may describe the observed person instead.
-  if (verb === 'blocked') return tail.length === 2;
-  return boardAction.test(verb);
+// Resolve the first noun phrase against its verb before attaching
+// adjuncts. A square can be a target or a distance, a move can be a
+// choice or a time interval. A unit alone establishes neither action.
+const boardAction = /^(?:occupied|vacated|controlled|guarded|protected|covered|attacked|targeted|secured|claimed|opened|closed|cleared|ruled|defended|abandoned|contested|dominated|surrendered)$/;
+const moveAction = /^(?:considered|selected|planned|calculated|examined|analyzed|analysed|studied|evaluated|weighed|identified|picked|prepared|discovered|played|rejected|proposed|anticipated|suggested)$/;
+function directObjectEnd(verb, tail) {
+  if (recipient.test(tail[0])) return 1;
+  const end = nounEnd(tail);
+  if (end < 0 || !measure(tail, 0)) return end;
+
+  const noun = tail[end - 1];
+  if (/^moves?$/.test(noun)) return moveAction.test(verb) ? end : -1;
+  if (!/^(?:squares?|files?|ranks?)$/.test(noun)) return -1;
+  // “Blocked a file” has an object, but “blocked a file away”
+  // can describe the observed person.
+  if (verb === 'blocked' && tail.length === end) return end;
+  return boardAction.test(verb) ? end : -1;
 }
 
 function complementRole(governor, pronoun, phrase) {
@@ -201,18 +205,12 @@ function complementRole(governor, pronoun, phrase) {
   // case. An apparent finite predicate after “me” cannot establish
   // either a new subject or a complete object of the observer.
   const action = /^you$/i.test(pronoun) && observation.test(governor) ? 'action' : 'unknown';
-  // Resolve a direct object before processing optional adjuncts.
-  // A particle may also separate the verb from its object.
-  const measured = measure(tail, 0);
-  // A passive agent may precede or follow a location. Inspect the
-  // entire complement before committing to a measured object or motion.
-  const agent = tail.some((word, i) => word === 'by' && !measure(tail, i + 1)
-    && !/^[a-z]{2,}ing$/.test(tail[i + 1]));
-  const object = !measured || (!agent && measuredObject(verb, tail));
-  if (object && (recipient.test(tail[0]) || determiner.test(tail[0]) || quantity.test(tail[0]))) {
-    const end = recipient.test(tail[0]) ? 1 : nounEnd(tail);
-    return end > 0 && actionModifiers(tail, end) ? action : 'unknown';
-  }
+  // Once a direct object is established, “by” may locate it or an
+  // instrument inside its modifier (“with the pawn by mine”). Validate
+  // the entire remainder before accepting the embedded action.
+  const objectEnd = directObjectEnd(verb, tail);
+  if (objectEnd > 0) return actionModifiers(tail, objectEnd) ? action : 'unknown';
+
   if (particle.test(tail[0])) {
     const end = nounEnd(tail, 1);
     if (end > 0 && /^(?:pawn|knight|bishop|rook|queen|king|piece)s?$/.test(tail[end - 1])) {
@@ -222,6 +220,11 @@ function complementRole(governor, pronoun, phrase) {
   // Distance describes motion in “moved one square”, but can also
   // qualify a location (“trapped one square from safety”). The unit
   // alone cannot establish an embedded subject.
+  // Without a direct object a passive agent can precede or follow
+  // the offset (“moved one square to the left by the rook”).
+  const measured = measure(tail, 0);
+  const agent = tail.some((word, i) => word === 'by' && !measure(tail, i + 1)
+    && !/^[a-z]{2,}ing$/.test(tail[i + 1]));
   const motion = measured && motionVerb.test(verb);
   if (observation.test(governor) && !agent
     && (intransitive.test(verb) || motion) && actionModifiers(tail, 0)) return action;

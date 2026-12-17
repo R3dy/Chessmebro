@@ -2114,6 +2114,29 @@ for (const side of ['w', 'b']) {
           ['controlled a square in front of the pawn', 'immobilized your rook']
             .map(action => response('You saw' + marker + ' I ' + action + ' and')));
       }
+      const targets = ['vacated a square in the center', 'vacated one central square',
+        'picked a move', 'prepared a quiet move', 'discovered one move',
+        'controlled a square with the pawn by mine', 'occupied a square near the pawn by the king',
+        'controlled one square by advancing the pawn'];
+      for (const marker of ['', ' that']) {
+        const saw = 'I saw' + marker + ' you ';
+        const inverse = 'You noticed' + marker + ' I ';
+        paired(ctx, targets.map(action => response(saw + action + ' and')),
+          targets.map(action => response(inverse + action + ' and')));
+        paired(ctx, [response(inverse + 'picked a move but you'),
+          response('I never saw' + marker + ' you vacated a square and')],
+          [response(saw + 'never vacated a square and'),
+            response(saw + 'controlled a square with the pawn by mine but I'),
+            saw + 'picked a move and parried two serious threats.']);
+      }
+      for (const action of [targets[0], targets[5]]) {
+        const text = response('I saw you ' + action + ' and');
+        await surfaces(t, rec, others, 'review', [[text, text]]);
+        const proof = scrubText(text, ctx).checks.filter(c => c.kind === 'count');
+        assert.equal(proof.length, 1);
+        assert.equal(text.slice(...proof[0].span), count);
+        assert.equal(proof[0].ok, true);
+      }
       const seen = response('You saw me immobilized one square in front of your pawn by your rook and');
       const seeing = response('I saw you immobilized one square in front of my pawn by my rook and');
       await surfaces(t, rec, others, 'review', [[seen, seen], [seeing, '']]);
