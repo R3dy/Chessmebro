@@ -1275,3 +1275,51 @@ test('each destination predicate keeps its source and the same verified reply po
     }
   }
 });
+
+test('shortened destination predicates agree with their fully repeated equivalents', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const prefix = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3'
+      : white + ' can play Qd2';
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const good = reply ? 'f1' : 'c4', wrong = reply ? 'c1' : 'g5';
+    const illegal = 'is an illegal destination for', available = 'is available to', unavailable = 'is not available to';
+    for (const [square, first, left, join, short, full, right, expected] of [
+      ['d3', illegal, wrong, 'and', 'for', illegal, good, [true, false]],
+      ['d3', illegal, good, 'and', 'also for', illegal, wrong, [false, true]],
+      ['a3', illegal, wrong, 'and', 'for', illegal, good, [true, true]],
+      ['d3', unavailable, wrong, 'and', 'to', unavailable, good, [true, false]],
+      ['a3', unavailable, good, 'and', 'also to', unavailable, wrong, [true, true]],
+      ['d3', available, good, 'but', 'not to', unavailable, wrong, [true, true]],
+      ['d3', illegal, wrong, 'but', 'not for', 'is a legal destination for', good, [true, true]],
+      ['d3', unavailable, wrong, 'but', 'available to', available, good, [true, true]],
+      ['d3', available, good, 'right now and', 'also to', available, wrong, [true, false]],
+      ['d3', available, good, 'and', '', available, wrong, [true, false]],
+    ]) for (const relation of [short, full]) {
+      const p = first + ' the bishop at ' + left;
+      const q = (relation ? relation + ' ' : '') + 'the bishop on ' + right;
+      for (const text of orders(past, [prefix, 'and', square, p, join, q].join(' '))) {
+        const v = verifyText(text, ctx);
+        const routes = v.checked.filter(x => x.destinationPiece);
+        assert.equal(v.checked.length, reply ? 5 : 4, text);
+        assert.deepEqual(v.bad, expected.filter(ok => !ok).map(() => square), text);
+        assert.deepEqual(routes.map(x => x.ok), expected, text);
+        assert.deepEqual(routes.map(x => x.source), [left, right]);
+        assert.deepEqual(routes.map(x => x.annotation.token), [p, q]);
+        assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
+        assert.equal(v.checked.find(x => x.token === (reply ? 'gxf3' : 'Qd2')).origin, board.fen);
+        for (const x of routes) {
+          assert.equal(x.checkedFrom, board.fen);
+          assert.equal(x.after, reply ? '7...exf3' : undefined);
+          assert.equal(text.slice(...x.annotation.span), x.annotation.token);
+          assert.equal(text.slice(...x.span), square);
+          assert.deepEqual(x.routes, square === 'd3' && x.source === good ? [{ san: 'Bd3', from: good }] : []);
+        }
+      }
+    }
+  }
+});

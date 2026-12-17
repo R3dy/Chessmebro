@@ -218,21 +218,30 @@ export function squarePredicate(tail) {
 function coordinated(tail, first) {
   const claims = [first];
   while (claims.at(-1).destinationPiece) {
-    const end = claims.at(-1).length;
-    const join = /^\s*,?\s*(?:and|but|yet)\s+/i.exec(tail.slice(end));
+    const previous = claims.at(-1);
+    const end = previous.length;
+    const join = /^\s*(?:(?:right )?now|here|on this turn)?\s*,?\s*(?:and|but|yet)\s+/i.exec(tail.slice(end));
     if (!join) break;
     const offset = end + join[0].length;
     const rest = tail.slice(offset);
-    // "but not for the bishop ..." shares the preceding relation.
-    const fragment = /^(not )?(for|to)\s+/i.exec(rest);
-    let implied = sharedAdjective.test(rest) ? 'is ' : '';
-    if (fragment) {
-      const relation = fragment[2].toLowerCase() === 'for' ? 'a legal destination ' : 'available ';
-      implied = 'is ' + (fragment[1] || '') + relation;
-    }
-    const skip = fragment?.[1]?.length || 0;
+    // Borrow the relation, never the preceding piece or its qualifiers.
+    // A repeated verb/adjective starts a new predicate and resets polarity.
+    const lead = /^(?:(?:also|still|even|not|never|likewise|equally)\s+)*/i.exec(rest)[0];
+    const object = rest.slice(lead.length);
+    const prep = /^(?:for|to)\s+/i.exec(object);
+    // Without a preposition require a complete named source, not the
+    // start of a new assertion such as "the bishop on g5 is pinned".
+    const fragment = prep || /^(?:the |my |your )?(?:bishop|knight|rook|queen|king|pawn) (?:on|at|from) [a-h][1-8]\s*(?:$|[,;.!?]|and\b|but\b|yet\b)/i.test(object);
+    if (fragment && !previous.relation) break;
+    const implied = fragment ? previous.relation : sharedAdjective.test(rest) ? 'is ' : '';
+    const skip = fragment ? lead.length + (prep?.[0].length || 0) : 0;
     const next = predicateClause(implied + rest.slice(skip));
     if (!next?.length || next.preference || fragment && !next.destinationPiece) break;
+    if (fragment) {
+      // Explicit "not" negates the adjective ("not illegal"), whereas
+      // an unmarked object shares the whole preceding assertion.
+      next.denied = /\b(?:not|never)\b/i.test(lead) ? !next.negativeAdjective : previous.denied;
+    }
     claims.push({ ...next, offset, length: offset + next.length - implied.length + skip });
   }
   return claims;
@@ -288,7 +297,8 @@ function predicateClause(tail) {
   // The number of moves on the board cannot establish that a piece
   // has only one destination. Leave that stronger claim ungraded.
   if (exclusive && destinationPiece) return { description: true };
-  const denied = negative !== /^(?:illegal|impossible|unavailable|forbidden)$/i.test(claim[0]);
+  const negativeAdjective = /^(?:illegal|impossible|unavailable|forbidden)$/i.test(claim[0]);
+  const denied = negative !== negativeAdjective;
   // Only fully named alternatives form one disjunction. A bare second
   // square might be another destination, so don't grade just the first.
   const options = unit.split(/\s+or\s+/i);
@@ -318,7 +328,9 @@ function predicateClause(tail) {
   const actors = qualifiers.map(m => m[1]);
   if (destinationPiece && mover[1]) actors.push(mover[1]);
   else if (!actors.length && recommendation && possessive) actors.push(possessive[1]);
-  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, origins, unresolved,
+  const preposition = destinationPiece && /^(?:for|to)\s+/i.exec(mover[0]);
+  const relation = preposition ? qualified.slice(0, mover.index + preposition[0].length) : undefined;
+  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, relation, negativeAdjective, origins, unresolved,
     turns: turns.map(m => Number(m[1])), dated };
 }
 
