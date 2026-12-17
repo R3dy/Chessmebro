@@ -1,0 +1,323 @@
+// Engine rank belongs to one position. A score gap between sampled moves
+// is never a certificate about all legal alternatives.
+import { other } from './chess/board.js';
+
+const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
+const rank = /\b(?:engine|computer|stockfish)['’]s (?:first|top) (?:choice|move|pick)\b/gi;
+const norm = s => s?.replace(/[+#!?]/g, '');
+const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;
+
+// Keep a standalone supported clause. The resulting sentence still goes
+// through verification, including the exact engine position and fresh spans.
+export function narrowChoice(text) {
+  if (!/\bonly move that\b/i.test(text)) return text;
+  return text
+    .replace(/(engine['’]s (?:first|top) choice) and the only move that kept (?:my|your|the) (?:edge|advantage)(?=[.!]?$)/i, '$1')
+    .replace(/\bit was the only move that kept (?:you|me) in (?:this|it), and it (?=uncovered )/i, (_, i) => i ? 'it ' : 'It ')
+    .replace(/\b([KQRBN][a-h]?x?[a-h][1-8][+#]?) was the only move that held, (?=(?:your|my) )/i, '$1, ');
+}
+
+// Resolve the comparison within its clause. A comma may introduce a SAN,
+// an apposition, or the excluded option, so it is not a general boundary.
+const boundary = /;|\b(?:but|then|and|while|whereas|although|(?:even )?though|when|yet)\b/i;
+const negative = /\b(?:not|never|\w+n't)\b/i;
+const action = /\b(I|you|white|black) ((?:[\w']+ ){0,4}?)(played|play|found|find|missed|miss|chose|choose)\b/i;
+const exclusion = /^[\s,:()—–]*(?:instead of|rather than|not)[\s,:()—–]+(?:(?:your|my|white's|black's)\s+)?$/i;
+const rankDate = /\b(?:(?:at|on)\s+)?(ply|move)\s+(\d+)\b/gi;
+const relativeAction = new RegExp(String.raw`,?\s*\b(?:which|that) ${action.source}`, 'gi');
+
+// Recover a dependent "when you played X" on either side of the rank.
+// Only its own clause can date this action. A later independent statement
+// might be about a different move altogether.
+function whenPlayed(text, refs, start, stop, rankStart) {
+  const prefix = /\bwhen$/i.test(text.slice(0, start)) ? text.slice(start, rankStart).indexOf(',') : -1;
+  const front = prefix > 0;
+  if (!front && !/^when\b/i.test(text.slice(stop))) return;
+  const from = front ? start : stop + 'when'.length;
+  const clause = text.slice(from).split(boundary)[0].split(/,\s*(?=later\b|(?:I|you|white|black) )/i)[0];
+  const to = front ? start + prefix : from + clause.length;
+  const target = refs.find(r => r.start >= from && r.end <= to);
+  const match = target && action.exec(text.slice(from, target.start));
+  if (match) return { action: bindAction(match, target), to, front };
+}
+
+function bindAction([, actor, modifiers, verb], target) {
+  return { actor, modifiers, verb, target };
+}
+
+// Only an undated contrast shares the rank's turn. A dated play in a
+// neighboring clause has its own actor and turn, even for the same SAN.
+function adjacentActions(source, refs, start, stop) {
+  const before = /(?:;|\b(?:and|but|then|whereas|while|although|(?:even )?though|yet))$/i.exec(source.slice(0, start));
+  const after = /^(?:;|(?:and|but|then|whereas|while|although|(?:even )?though|yet)\b)/i.exec(source.slice(stop));
+  const clauses = [];
+  if (before) {
+    const prior = source.slice(0, before.index).split(boundary).at(-1);
+    clauses.push([before.index - prior.length, before.index, before[0]]);
+  }
+  if (after) {
+    const from = stop + after[0].length;
+    clauses.push([from, from + source.slice(from).split(boundary)[0].length, after[0]]);
+  }
+  const actions = [], plays = [];
+  for (const [from, to, connector] of clauses) {
+    const target = refs.find(r => r.start >= from && r.end <= to);
+    if (!target) continue;
+    const dates = [...source.slice(from, to).matchAll(rankDate)];
+    const words = part => part.replace(rankDate, ' ').replace(/[\s,():.!?]+/g, ' ').trim();
+    if (words(source.slice(target.end, to))) continue;
+    const lead = words(source.slice(from, target.start));
+    const match = action.exec(lead);
+    if (!match || match[0] !== lead) continue;
+    const event = bindAction(match, target);
+    if (dates.length || target.t.numbered) plays.push({ ...event, dates });
+    else if (!/^(?:;|and|but|then)$/i.test(connector)) actions.push(event);
+  }
+  return { actions, plays };
+}
+
+function datedTurn(h, dates, t) {
+  const date = t?.numbered && /^(\d+)\.(\.\.)?/.exec(t.raw);
+  return (!date || h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) &&
+    dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]);
+}
+
+// Check and mate may be omitted, but an explicit suffix must agree
+// with the legal move on the position being described.
+function hasLegalSan(moves, san) {
+  return moves.some(move => norm(move) === norm(san) && (!/[+#]$/.test(san) || move.endsWith(san.at(-1))));
+}
+
+function checkPlay({ actor, modifiers, verb, target, dates }, { history, positions, add }, color) {
+  if (target.invalid) return; // Already rejected by the move reference check.
+  const { t, start, end } = target;
+  const turn = history.find(h => h.color === color(actor) && datedTurn(h, dates, t));
+  const played = turn && turn.san === norm(t.token);
+  const missed = /^miss/i.test(verb);
+  const modal = /\b(?:could|should|would|might|can)\b/i.test(modifiers);
+  const possible = (missed || modal) && turn?.fenBefore &&
+    hasLegalSan(positions.board(turn.fenBefore).moves(), t.token);
+  const ok = !!turn?.san && (!played || !/[+#]$/.test(t.token) || turn.label.endsWith(t.token)) && (modal ? possible && !negative.test(modifiers) :
+    (!missed || possible) && played === (missed === negative.test(modifiers)));
+  const via = played ? 'history' : modal ? 'legal alternative at ' + turn?.label : 'recorded ' + turn?.label;
+  add(t.raw, turn, { ok: !!ok, span: [start, end], ...(ok ? { via } : { why: 'action does not match the stated turn' }) });
+}
+
+function rankParts(m, source, refs) {
+  const end = m.index + m[0].length;
+  // Parse syntax on an equal-width copy. Dates constrain the position,
+  // and relative verbs have their own polarity. Neither changes the
+  // comparison connector or the original character offsets.
+  const relatives = [];
+  const text = source.replace(relativeAction, (phrase, actor, modifiers, verb, index) => {
+    relatives.push({ index, actor, modifiers, verb });
+    return ' '.repeat(phrase.length);
+  });
+  const clauseStart = m.index - text.slice(0, m.index).split(boundary).at(-1).length;
+  const right = text.slice(end).split(boundary)[0];
+  const stop = end + right.length;
+  const when = whenPlayed(text, refs, clauseStart, stop, m.index);
+  const start = when?.front ? when.to + 1 : clauseStart;
+  const left = text.slice(start, m.index);
+  const prior = refs.filter(r => r.start >= start && r.end <= m.index);
+  const following = refs.filter(r => r.start >= end && r.end <= stop);
+  const before = prior.at(-1), after = following[0];
+  const syntax = (from, to) => text.slice(from, to).replace(rankDate, ' ');
+  const between = (a, b) => syntax(a.end, b.start);
+  const gap = after && syntax(end, after.start);
+
+  // "A was first instead of B" and "first was A instead of B" rank A.
+  // "Played A instead of B, the first choice" ranks B and asserts A.
+  let ref, contrast, replacement;
+  if (before && after && exclusion.test(gap)) {
+    ref = before;
+    contrast = after;
+  } else if (after && !/\b(?:which|who|played|playing|with|missed|after|before|because|if)\b/i.test(gap)) {
+    ref = after;
+    if (following[1] && exclusion.test(between(after, following[1]))) contrast = following[1];
+    const relation = before && syntax(before.end, m.index).replace(/the $/i, '');
+    if (before && (exclusion.test(relation) || /^,\s*missing $/i.test(relation))) replacement = before;
+  } else if (before) {
+    ref = before;
+    const previous = prior.at(-2);
+    if (previous && exclusion.test(between(previous, before))) {
+      if (action.test(text.slice(start, previous.start)) && /^\s*,\s*(?:which |the )/i.test(text.slice(before.end, m.index))) {
+        replacement = previous;
+      } else {
+        ref = previous;
+        contrast = before;
+      }
+    }
+  }
+
+  // "Missed the top choice by playing B" names what happened, not
+  // the top option. The same role can follow an explicit nomination.
+  const recorded = following.find(r => /\b(?:by playing|with)\s+$/i.test(r.lead));
+  // "Missed first by playing A instead of B" names B as the missed option.
+  if (recorded && !ref && following[1] && exclusion.test(between(recorded, following[1]))) {
+    ref = following[1];
+    contrast = recorded;
+  }
+  const actual = when?.action.target;
+  const forward = ref && ref.start >= end;
+  const lead = text.slice(start, ref && !forward ? ref.start : m.index);
+  const independent = !replacement && prior.some(r => r.end <= start + lead.length) && /,\s*(?:the )?$/i.test(lead);
+  const leading = independent ? null : action.exec(lead);
+  const predicate = forward ? gap : ref ? text.slice(contrast && contrast.end < m.index ? contrast.end : ref.end, m.index) : left;
+  const { actions, plays } = adjacentActions(source, refs, clauseStart, stop);
+  if (leading) actions.push(bindAction(leading, replacement ?? ref));
+  if (when) actions.push(when.action);
+  let ambiguous = false;
+  const scopeEnd = when && !when.front ? when.to : stop;
+  for (const { index, ...relative } of relatives) {
+    if (index < clauseStart || index >= scopeEnd) continue;
+    const target = [ref, contrast, replacement, recorded, actual].find(r => r && r.end <= index &&
+      /^\s*$/.test(syntax(r.end, index)));
+    if (target) actions.push({ ...relative, target });
+    else if (index >= end && /^\s*$/.test(syntax(end, index))) actions.push({ ...relative, target: ref });
+    else ambiguous = true;
+  }
+  const pronoun = /^\s*,?\s*(?:and|but) ((?:I|you|white|black) [^,;.!?]*?\bit\b)/i.exec(text.slice(stop));
+  const followup = pronoun && action.exec(pronoun[1]);
+  if (followup) {
+    if (contrast || replacement) ambiguous = true;
+    else actions.push(bindAction(followup, ref));
+  }
+  const wording = source.slice(clauseStart, scopeEnd);
+  const current = /\b(?:here|now|in this position)\b/i.test(wording) &&
+    !/\b(?:was|wasn't|played|missed|would have been)\b/i.test(wording);
+  const comparison = !ref && leading ? predicate.slice(leading.index + leading[0].length) : predicate;
+  const denied = negative.test(comparison);
+  return { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous };
+}
+
+function rankClaim(m, text, context, put) {
+  const { refs, history, subject, linked, links, engine, voss, positions, add } = context;
+  const { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous } = rankParts(m, text, refs);
+  const options = [...new Set([ref, contrast, replacement, recorded, actual, ...actions.map(a => a.target)].filter(Boolean))];
+  const dates = [...wording.matchAll(rankDate)];
+  const color = word => /^white/i.test(word) ? 'w' : /^black/i.test(word) ? 'b' : voss && side(word, voss);
+  for (const play of plays) checkPlay(play, context, color);
+  const matches = h => datedTurn(h, dates) &&
+    (!recorded || norm(recorded.t.token) === norm(h.san)) &&
+    actions.every(a => h.color === color(a.actor)) && options.every(r => {
+      const owner = /\b(my|your|white's|black's) $/i.exec(r.lead)?.[1];
+      return datedTurn(h, [], r.t) && (!owner || h.color === color(owner));
+    });
+  const allowed = h => (!links?.length || links.some(l => l.ply === h.ply)) && (!linked || linked.ply === h.ply);
+  let turn = linked ?? subject ?? (history.length === 1 ? history[0] : null);
+  if (current) {
+    // A current proposal is on the resulting board. Its link points to
+    // the event that produced that board, not a later recorded move.
+    const parent = linked ?? (links?.length === 1 ? history.find(h => h.ply === links[0].ply) : history.at(-1));
+    if (!parent?.fenAfter || !allowed(parent)) return put(m, null, false, 'no current position at this link');
+    const board = positions.board(parent.fenAfter);
+    turn = { ply: parent.ply + 1, color: board.turn(), num: board.moveNumber(),
+      fenBefore: parent.fenAfter, label: 'after ' + parent.label };
+  } else if (options.some(r => r.t.numbered) || dates.length) {
+    const turns = history.filter(h => allowed(h) && matches(h));
+    const exact = turns.length === 1 ? turns[0] : turns.find(h => h.ply === turn?.ply);
+    // A full move has two plies. Without a specific subject, let the
+    // legal options resolve the side only if they fit exactly one board.
+    // Do not select a position by looking for a favorable engine grade.
+    if (!exact && turns.length === 2 && options.length && turns.every(h => h.fenBefore)) {
+      const possible = turns.filter(h => {
+        const legal = positions.board(h.fenBefore).moves().map(norm);
+        return options.every(r => legal.includes(norm(r.t.token)));
+      });
+      turn = possible.length === 1 ? possible[0] : null;
+    } else turn = exact;
+  }
+  if (!turn?.fenBefore || !matches(turn) || (!current && !allowed(turn)) || options.some(r => r.invalid)) {
+    return put(m, null, false, 'rank has no matching mover, date and position');
+  }
+  const board = positions.board(turn.fenBefore);
+  const top = engine?.positions?.find(p => p?.fen === turn.fenBefore)?.top?.[0];
+  const named = ref?.t.token ?? (actions.length ? top : turn.san);
+  const legal = board.moves();
+  const available = san => hasLegalSan(legal, san);
+  if (!top || !named || board.turn() !== turn.color || board.moveNumber() !== turn.num || !available(top) ||
+      !available(named) || options.some(r => !available(r.t.token))) {
+    return put(m, turn, false, 'no legal option and recorded first choice at this turn');
+  }
+  const first = norm(named) === norm(top);
+  const played = norm(named) === norm(turn.san);
+  const actionOK = !ambiguous && actions.every(({ modifiers, verb, target }) => {
+    if (/\b(?:could|should|would|might|can)\b/i.test(modifiers)) return !negative.test(modifiers);
+    const happened = target ? norm(target.t.token) === norm(turn.san) : played;
+    const missed = /^miss/i.test(verb);
+    return !current && happened === (missed === negative.test(modifiers));
+  });
+  const ok = first !== denied && actionOK &&
+    (!contrast || norm(contrast.t.token) !== norm(top)) &&
+    (!replacement || norm(replacement.t.token) !== norm(named));
+  if (ref && (!played || contrast || replacement || plays.length)) {
+    add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
+  }
+  for (const r of [recorded, actual]) {
+    if (r && !r.t.numbered && norm(r.t.token) === norm(turn.san)) {
+      add(r.t.raw, turn, { ok: true, via: 'history', span: [r.start, r.end] });
+    }
+  }
+  put(m, turn, ok, turn.label + ', recorded first choice ' + top);
+}
+
+export function choiceChecks(text, context) {
+  const { refs, subject, linked, links, voss, positions, add } = context;
+  const put = (m, turn, ok, detail) => add(m[0], turn, { ok: !!ok, ...(ok ? { via: detail } : { why: detail }),
+    span: [m.index, m.index + m[0].length] });
+  for (const re of [exclusive, rank]) {
+    for (const m of text.matchAll(re)) {
+      const lead = text.slice(0, m.index);
+      // A grade total or an entire range has no single subject. Ranges
+      // are checked separately by historyChecks.
+      if (re === rank && /(?:\bmoves graded: \d+|\bmove\(s\) matched|\bfrom \d+\.[^,;]+ (?:through|to) \d+\.[^,;]+) (?:the )?$/i.test(lead)) continue;
+      if (/\b(?:look for|whether|what is|don't assume that's|(?:try to |need to |should )find) (?:the |your |my )?$/i.test(lead) ||
+          /^find (?:the |your )?$/i.test(lead) || /\?$/.test(text)) continue;
+      if (re === rank) {
+        rankClaim(m, text, context, put);
+        continue;
+      }
+      if (/\b(?:not|never|isn't|wasn't) (?:the |your |my )?$/i.test(lead)) continue;
+      const before = refs.findLast(r => r.end <= m.index && !/[,;]|\b(?:but|then)\b/i.test(lead.slice(r.end)));
+      const after = refs.find(r => r.start >= m.index && /^\s*(?:(?:is|was)\s+|[:—-]\s*)$/i.test(text.slice(m.index + m[0].length, r.start)));
+      const ref = after ?? before;
+      const turn = ref?.move ?? subject;
+      const clause = lead.split(/[,;]|\b(?:but|then)\b/i).at(-1) + text.slice(m.index).split(/[,;]|\b(?:but|then)\b/i)[0];
+      const dates = [...clause.matchAll(/\b(ply|move) (\d+)\b/gi)];
+      const actor = /\b(my|your) $/i.exec(lead)?.[1] ?? (ref && /\b(my|your|I played|you played) $/i.exec(ref.lead)?.[1]) ?? /^ (you|I) (?:had|found|played)\b/i.exec(text.slice(m.index + m[0].length))?.[1];
+      const date = ref?.t.numbered && /^(\d+)\.(\.\.)?/.exec(ref.t.raw);
+      const matches = turn?.fenBefore && (!date || turn.num === +date[1] && turn.color === (date[2] ? 'b' : 'w')) &&
+        !ref?.invalid && (!ref || norm(ref.t.token) === norm(turn.san)) &&
+        (!links?.length || links.some(l => l.ply === turn.ply)) && dates.every(d => (/ply/i.test(d[1]) ? turn.ply : turn.num) === +d[2]) && (!linked || turn.ply === linked.ply) && (!actor || voss && side(actor, voss) === turn.color);
+      const moves = matches && positions.board(turn.fenBefore).moves();
+      const sole = moves?.length === 1 && norm(moves[0]) === norm(turn.san);
+      const evaluation = /\b(?:good|winning|safe|saving|viable|decent|reasonable|playable|strong|sensible|way to)\b/i.test(m[0]) ||
+        /^ (?:that|which|to) (?:kept|keeps?|held|holds?|save[ds]?|wins?|won)\b/i.test(text.slice(m.index + m[0].length));
+      const ok = sole && (!evaluation || /#$/.test(moves[0]));
+      put(m, turn, ok, ok ? 'sole legal move' : 'alternatives or outcome not ruled out at this turn');
+    }
+  }
+
+  for (const m of text.matchAll(/\buncovered (my|your) ([a-h][1-8]) rook on (my|your) ([a-h][1-8]) (knight|bishop|pawn|queen|rook)\b/gi)) {
+    const h = subject, color = side(m[1], voss);
+    const b = h?.fenAfter && positions.board(h.fenAfter), prior = h?.fenBefore && positions.board(h.fenBefore);
+    const target = { knight: 'n', bishop: 'b', pawn: 'p', queen: 'q', rook: 'r' }[m[5].toLowerCase()];
+    const ok = prior && b && h.color === color && color !== side(m[3], voss) &&
+      [prior, b].every(board => board.get(m[2])?.type === 'r' && board.get(m[4])?.type === target && board.get(m[4]).color !== color) &&
+      b.attackers(m[4], color).includes(m[2]) && !prior.attackers(m[4], color).includes(m[2]);
+    put(m, h, ok, ok ? 'rook attack opened by ' + h.label : 'no such discovered attack');
+  }
+  for (const m of text.matchAll(/\b(?:(my|your|the) queen|she(?:'s the one who)?) (?:has to|must|is forced to) move\b/gi)) {
+    const h = subject;
+    if (!h?.fenAfter) { put(m, h, false, 'no position'); continue; }
+    const board = positions.board(h.fenAfter), color = board.turn();
+    const queens = board.findPiece({ type: 'q', color });
+    const replies = positions.legal(h.fenAfter);
+    const dates = [...text.matchAll(/\b(move|ply) (\d+)\b/gi)];
+    const ok = dates.every(d => +d[2] === (/ply/i.test(d[1]) ? h.ply + 1 : board.moveNumber())) &&
+      queens.length === 1 && (!m[1] || /^the$/i.test(m[1]) || side(m[1], voss) === color) &&
+      replies.length && replies.every(r => r.from === queens[0]);
+    put(m, h, ok, ok ? 'all legal replies move the queen' : 'no proof the queen must move');
+  }
+}

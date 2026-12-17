@@ -453,7 +453,7 @@ export function boardClaims(text, h, voss, add, boardAt) {
   }
   for (const m of text.matchAll(/\b(?:(my|your|the) )?(queen|rook|bishop|knight|pawn|king) (?:is |was |now |just |moved |stepped |got |came )*off ([a-h][1-8])\b(?!'s)/gi)) {
     if (!h.fenBefore || hypothetical(text.slice(0, m.index))) continue;
-    if (/\b(?:keep|kept|keeping|keeps|hold|held|holding|holds) $/i.test(text.slice(0, m.index))) continue;
+    if (/\b(?:keep|kept|keeping|keeps|hold|held|holding|holds|(?:I|you) chased) $/i.test(text.slice(0, m.index))) continue;
     const owner = side(m[1], voss);
     const ok = (!owner || owner === h.color) && from(h) === m[3] && moved(h) === type(m[2]);
     add(m[0], h, evidence(ok, 'departure recorded as ' + h.label));

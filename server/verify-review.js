@@ -37,7 +37,7 @@ export function checkReview(review, ctx) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;
       } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
-        engine: ctx.engine, links: item.refs, written: true, positions, resolved }).some(c => !c.ok)) {
+        engine: ctx.engine, links, written: true, positions, resolved }).some(c => !c.ok)) {
         continue;
       }
       // Proposals and explicit played moves have a specific board to replay.

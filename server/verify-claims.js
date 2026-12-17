@@ -1062,10 +1062,16 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { engine, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
-  if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
+  if (!fens.length) {
+    if (/\b(?:only|engine|computer|stockfish)\b/i.test(text)) {
+      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links });
+      return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
+    }
+    return { checked, bad };
+  }
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // A rhetorical question can presuppose a concrete free capture.
     if (!/\bhad a free\b/i.test(text)) return { checked, bad };
@@ -1075,7 +1081,14 @@ export function verifyClaims(sentence, { engine, previous = '', review = false, 
   }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, previous });
+  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous });
+  // Keep typographic apostrophes in receipt tokens. The normalised text
+  // has identical offsets, but the browser locates the original wording.
+  if (sentence.includes('’')) for (const c of consequences) {
+    if (!c.span || !c.token.includes("'")) continue;
+    const original = sentence.slice(...c.span);
+    if (original.replace(/’/g, "'") === c.token) c.token = original;
+  }
   const results = [
     ...pinChecks(text, voss, pos.current),
     ...historyChecks(text, voss, history, pos.after),

@@ -1,5 +1,6 @@
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
+import { narrowChoice } from './verify-choices.js';
 import { Chess } from 'chess.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { NW, OW, numOf, COUNT_CAP } from './numwords.js';
@@ -593,6 +594,7 @@ export function resultChecks(text, facts, history, review, readResults) {
 // Only rephrase a supported lead. Every remaining claim, including any
 // second count, still passes through the ordinary verifier with fresh spans.
 export function phraseStreak(text, { past, history = [], review, readResults }) {
+  text = narrowChoice(text);
   const lead = perfect.exec(text) || score.exec(text);
   if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;
   const [claim] = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));
