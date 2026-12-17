@@ -2,25 +2,34 @@ import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
 import { completeHistory, evidence } from './verify-comparisons.js';
 import { boardEvidence, threatOutcome } from './verify-consequences.js';
 
-export const castleRun = new RegExp(String.raw`\b(${OW}) (?:game (?:running|straight|in a row)|(?:straight|consecutive) game)[, :—]+(?:(my|your|the) )?(?:king )?(?:still )?(?:uncastled|without castling|not (?:yet )?castled)\b`, 'i');
+export const castleRun = new RegExp(String.raw`\b(${OW}) (?:game (?:running|straight|in a row)|(?:straight|consecutive) game)[, :—]+(?:(my|your|the) )?(?:king )?(?:is )?(?:still )?(?:uncastled|without castling|not (?:yet )?castled)\b`, 'i');
 const deadline = String.raw`(?:(?:you|I)(?:'ve| have)? |(?:your|my) king )?(?:hit|reached) move (?:ten|10) (?:with (?:your|my) king )?(?:still )?(?:uncastled|without castling)`;
 const fraction = new RegExp(String.raw`\b(${NW}) of (?:our |the )?(${NW}) games,? ${deadline}\b`, 'i');
 const together = new RegExp(String.raw`\b(${NW}) games(?: together)?,? (?:and )?in all (${NW}) ${deadline}\b`, 'i');
-const tailOwner = String.raw`(?:,? (?:for|by) (?<owner>me|you))?`;
+const explicitOwner = String.raw`(?:(?:for|by) (?:me|you)|on (?:my|your) side)`;
+const tailOwner = String.raw`(?:,? (?<owner>${explicitOwner}))?`;
+const modifiers = String.raw`(?:['’]ve| have| had)?(?:,? (?:now|already|too|also|just|still|even|very|really|once|again|[a-z]+ly))*`;
 const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)${tailOwner}\b`, 'i');
 const defense = /parried|stopped|answered|neutralized|defended against/;
 const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}${tailOwner}\b`, 'i');
-const passive = new RegExp(String.raw`\b${amount} (?:(?:were |was )?(?:${defense.source})|(?<subject>you|I) (?:\w+ly )*(?:${defense.source}))${tailOwner}\b`, 'i');
+const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})${tailOwner}\b`, 'i');
 export function mentionsTally(text) {
   return [castleRun, fraction, together, castles, active, passive].some(re => re.test(text));
 }
 
 // A possessive inside "my threats" names the attacker. Only the
 // subject of the response or an explicit owner can name the defender.
-const subject = /\b(I|you|my|your|for me|for you)(?:'ve| have| had)?(?: (?:also|just|still|even|very|really|once|again|[a-z]+ly))*,? $/i;
-function owner(text, m) {
-  const prefix = subject.exec(text.slice(0, m.index))?.[1];
+const subject = new RegExp(String.raw`\b(I|you|my|your|${explicitOwner})${modifiers}(?: last)?,? $`, 'i');
+function owner(text, m, re) {
+  const before = text.slice(0, m.index);
+  const prefix = subject.exec(before)?.[1];
+  // An unfamiliar modifier must not turn a first-person claim into a
+  // default human tally. Limit the fallback to this response clause.
+  if (!prefix && re === active) {
+    const clause = before.split(/[.!?;:]|\b(?:but|and|while)\b/i).at(-1);
+    if (/\bI\b/i.test(clause)) return null;
+  }
   const seats = [prefix, m.groups?.owner, m.groups?.subject].filter(Boolean)
     .map(word => /you/i.test(word) ? 'humanColor' : 'aiColor');
   return seats.every(s => s === seats[0]) ? seats[0] || 'humanColor' : null;
@@ -38,10 +47,12 @@ function uncastled(moves, color, turn = 10) {
 }
 
 export function castleDate(text, m) {
-  const before = text.slice(0, m.index).split(/[;.!?]|\bbut\b/i).at(-1);
+  const before = text.slice(0, m.index);
   const after = text.slice(m.index + m[0].length);
-  const date = /^ (?:at|by|on) move (\w+)/i.exec(after)
-    || [...before.matchAll(/\bmove (\w+)/gi)].at(-1);
+  // A date must modify this run. A move mentioned in another clause
+  // (for example, a queen move followed by “and now”) is not its date.
+  const date = /^,? (?:at|by|on) move (\w+)/i.exec(after)
+    || /(?:^|[;.!?:—,]) *(?:(?:at|by|on) )?move (\w+)[,:— ]+(?:and )?(?:for the )?$/i.exec(before);
   return date ? numOf(date[1]) : null;
 }
 
@@ -69,7 +80,7 @@ function runMatches(text, m, facts, replay) {
 
 function deadlineMatches(text, re, m, facts, history, replay) {
   if (!completeHistory(facts) || !facts.current.startFen) return false;
-  const actor = re === castles ? owner(text, m) : /\b(?:I|my)\b/i.test(m[0]) ? 'aiColor' : 'humanColor';
+  const actor = re === castles ? owner(text, m, re) : /\b(?:I|my)\b/i.test(m[0]) ? 'aiColor' : 'humanColor';
   if (!actor) return false;
   const total = numOf(re === fraction ? m[2] : m[1]);
   const n = numOf(re === fraction ? m[1] : m[2]) ?? 0;
@@ -164,7 +175,7 @@ export function tallyChecks(text, facts, history, replay = evidence(facts, histo
   let rows;
   for (const re of [active, passive]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
     // Only human turns carry defense grades.
-    const ok = owner(text, m) === 'humanColor' && ![m[1], m[2]].some(word => numOf(word) > COUNT_CAP)
+    const ok = owner(text, m, re) === 'humanColor' && ![m[1], m[2]].some(word => numOf(word) > COUNT_CAP)
       && supported(m, rows ??= defenseTotals(facts, history, replay));
     out.push(receipt(m, ok));
   }

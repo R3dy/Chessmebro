@@ -151,7 +151,7 @@ function comparison(text, previous, toks, games) {
 // A browser can retain game numbers after older records have fallen out
 // of storage. Never turn the remaining subset into a lifetime total.
 export function completeHistory(facts) {
-  return facts?.current?.num === facts?.games?.length + 1 && facts.games.every((g, i) =>
+  return !facts?.current?.ambiguousPrior && facts?.current?.num === facts?.games?.length + 1 && facts.games.every((g, i) =>
     g.num === facts.current.num - i - 1 && g.rec.status === 'over' && ['w', 'b'].includes(g.humanColor)
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
@@ -461,11 +461,18 @@ function results(facts, history, review, replay = evidence(facts, history)) {
     current = recordedResult(moves, humanColor, 0, record, startFen);
     if (record && !current) return unknown;
   }
+  // A rewritten aggregate and a last-game clause can refer to the same
+  // record. Share its verdict, including unknown, only within this pass.
+  const prior = new Map();
+  function readPrior(g) {
+    if (!prior.has(g)) prior.set(g, priorResult(g, replay));
+    return prior.get(g);
+  }
   let list;
   return {
     current,
-    get last() { return lastResult(facts, replay); },
-    get list() { return list ??= Object.freeze(allResults(facts, current, replay)); },
+    get last() { return lastResult(facts, readPrior); },
+    get list() { return list ??= Object.freeze(allResults(facts, current, readPrior)); },
   };
 }
 
@@ -478,20 +485,20 @@ function priorResult(g, replay) {
 // The most recent surviving game need not be the immediate predecessor.
 // Require its own number, including the original number before collision
 // repair. Only a contiguous history can establish adjacency without it.
-function lastResult(facts, replay) {
+function lastResult(facts, readPrior) {
   const [g] = facts.games;
   const target = facts.current.num - 1;
-  if (!g || g.ago !== 1 || g.num !== target || target < 1) return null;
+  if (!g || facts.current.ambiguousPrior || g.ago !== 1 || g.num !== target || target < 1) return null;
   if (g.rec.num == null ? !completeHistory(facts) : g.rec.num !== target) return null;
   if (facts.games.some(other => other !== g && (other.id === g.id || other.num === target || other.rec.num === target))) return null;
-  return priorResult(g, replay);
+  return readPrior(g);
 }
 
-function allResults(facts, current, replay) {
+function allResults(facts, current, readPrior) {
   if (!completeHistory(facts)) return [];
   const list = current ? [current] : [];
   for (const g of facts.games) {
-    const result = priorResult(g, replay);
+    const result = readPrior(g);
     if (!result) return [];
     list.push(result);
   }

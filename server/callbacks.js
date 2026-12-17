@@ -41,6 +41,9 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
   const all = [...earlier.filter((g) => g && g.id !== current?.id), ...(current ? [current] : [])];
   const nums = gameNumbers(all);
   const curNum = current ? nums.get(current.id) ?? (Math.max(0, ...nums.values()) + 1) : null;
+  // Collision repair can put a second claimant after the current game,
+  // outside the visible history. Explicit numbers take priority over dates.
+  const ambiguousPrior = curNum > 1 && all.filter(g => g.num === curNum - 1 && played(g)).length > 1;
   const before = earlier.filter((g) => g && g.id !== current?.id && played(g) && nums.has(g.id)
     && (curNum == null || nums.get(g.id) < curNum || (nums.get(g.id) === curNum && String(g.createdAt) < String(current.createdAt))))
     .sort((a, b) => nums.get(b.id) - nums.get(a.id) || String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -133,7 +136,7 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
   }
   uncastled.total = uncastled.instances.length + (uncastled.live ? 1 : 0);
   uncastled.games = uncastled.total;
-  return { games, uncastled, repeats, captures, current: current && { ...currentRecord(current, ply), num: curNum },
+  return { games, uncastled, repeats, captures, current: current && { ...currentRecord(current, ply), num: curNum, ambiguousPrior },
     habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
     liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
     tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
@@ -164,7 +167,8 @@ export function endPast(rec, readEarlier, ply = null) {
     get sans() { return played().sans; },
     get games() { return played().games; },
     callbacks: {
-      current: { ...currentRecord(rec, ply), get num() { return facts().current.num; } },
+      current: { ...currentRecord(rec, ply), get num() { return facts().current.num; },
+        get ambiguousPrior() { return facts().current.ambiguousPrior; } },
       liveTags: [], livePiece: null, liveSan: null, liveLabel: null, liveMoveNo: null, tentative: [],
       get games() { return facts().games; },
       get uncastled() { return facts().uncastled; },

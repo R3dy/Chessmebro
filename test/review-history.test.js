@@ -996,6 +996,10 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     assert.ok(checked.checks.some(c => !c.ok && c.removedIndex === 0 && c.token.includes('our last game')));
     value = '1-0';
     assert.equal(scrubText(yes, ctx).text, '');
+    assert.equal(reads, 2);
+    // An inconsistent result is still one verdict for this entire pass.
+    assert.equal(scrubText(no + ' ' + yes, ctx).text, '');
+    assert.equal(reads, 3);
     const fresh = lineContext(rec, { kind: 'review', ply: 4 }, { others: records(wins.slice(0, -1)) });
     assert.equal(scrubText(yes, fresh).text, expected);
     assert.equal(scrubText(yes, ctx).text, '');
@@ -1822,7 +1826,13 @@ for (const side of ['w', 'b']) {
       const others = [earlier];
       const atTen = lineContext(current, { kind: 'reaction', ply: side === 'w' ? 19 : 20 }, { others });
       paired(atTen, [line, dated], ['Move eleven, ' + line]);
-      await surfaces(t, current, others, 'reaction', [[line, ''], ['Move eleven, ' + line, ''], [dated, dated]]);
+      const queen = side === 'w' ? 'Qe2' : 'Qe7';
+      const now = 'On move ten you played ' + queen + ', and now, ' + line;
+      const suffix = line.slice(0, -1) + ' at move ten.';
+      await surfaces(t, current, others, 'reaction', [[line, ''], ['Move eleven, ' + line, ''], [dated, dated],
+        [suffix, suffix], [now, ''], ['Move ten came and went, and now, ' + line, '']]);
+      paired(lineContext(current, { kind: 'review', ply: current.moves.length }, { others }), [dated, suffix],
+        [now, 'You played ' + queen + ' on move ten, and ' + line, suffix.replace('ten', 'eleven')]);
     }
   });
 
@@ -1840,6 +1850,8 @@ for (const side of ['w', 'b']) {
       const two = 'Five games, two castles by move ten';
       paired(intro, [zero + '.', zero + ' for you.', two + ' for me.', 'For me, ' + two + '.'],
         [two + ' for you.', zero + ' for me.', 'For me, ' + zero + '.']);
+      paired(intro, [two + ' on my side.', 'On my side, ' + two + '.', zero + ' on your side.'],
+        [zero + ' on my side.', 'On my side, ' + zero + '.', two + ' on your side.', 'For me, ' + zero + ' for you.']);
     }
   });
 
@@ -1861,6 +1873,12 @@ for (const side of ['w', 'b']) {
       assert.deepEqual(others[0].humanMoves[0].tags, []);
       await surfaces(t, rec, others, 'review', [[majority, majority], ['I very easily parried one serious threat.', '']]);
       const ctx = lineContext(rec, { kind: 'review', ply: 2 }, { others });
+      const human = "You've now parried one serious threat.";
+      await surfaces(t, rec, others, 'review', [[human, human], ["I've now parried one serious threat.", ''],
+        ["I've already parried one serious threat.", '']]);
+      paired(ctx, ["You've already parried one serious threat.", "One serious threat you've now parried."],
+        ["One serious threat I've now parried.", 'One serious threat was easily parried by me.',
+          'I, too, parried one serious threat.', 'I somehow parried one serious threat.']);
       paired(ctx, ['You easily parried one serious threat.', 'One serious threat was parried by you.'],
         ['I easily parried one serious threat.', 'One serious threat was parried by me.', 'I have also parried most of the serious threats.']);
     }
@@ -1933,7 +1951,12 @@ for (const color of ['w', 'b']) test('immediate result survives a pruned history
     const others = [fourth, fifth].map(pack);
     await surfaces(t, rec, others, 'intro', [[plain, plain], [modified, modified],
       [plain.replace(win, lose), ''], [modified.replace('checkmate', 'resignation'), ''], ['Two games, two wins for me.', '']]);
+    // Imported numbers survive reordering and clocks that disagree.
+    const later = { ...fifth, createdAt: '2027-01-01' };
+    paired(lineContext(rec, { kind: 'intro', ply: 0 }, { others: [later, fourth].map(pack) }),
+      [plain, modified], ['Two games, two wins for me.']);
     for (const bad of [[fourth], [fourth, fifth, { ...fifth, id: 'duplicate' }],
+      [fourth, fifth, { ...later, id: 'laterDuplicate' }],
       [fourth, { ...fifth, result: '1-0' }], [fourth, { ...fifth, status: 'active' }]]) {
       paired(lineContext(rec, { kind: 'intro', ply: 0 }, { others: bad.map(pack) }), [], [plain, modified]);
     }
