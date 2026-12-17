@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { verifyText } from '../server/verify.js';
+import { scrubText, verifyText } from '../server/verify.js';
 
 const { cases } = JSON.parse(fs.readFileSync(new URL('./fixtures/honesty.json', import.meta.url), 'utf8'));
 const ctxOf = (c) => ({ ...c.ctx, past: c.ctx.past ? { labels: new Set(c.ctx.past.labels), sans: new Set(c.ctx.past.sans), games: c.ctx.past.games || [], text: c.ctx.past.text } : null });
@@ -1182,7 +1182,14 @@ const RUN9_83 = [
   ["n2", 7, "review", 44, "8.Bg5 handed me a bishop when 8.Nf6+ was the move.", false],
   ["n3", 7, "review", 44, "8.Nxd6+ was winning for you, and 8.Bg5 handed me a bishop instead.", true],];
 test(`#83: owner and subject misreads, a trailing "six games ago", numbered alternatives (${RUN9_83.length} lines)`, () => {
-  const wrong = run9(RUN9_83);
+  // The move, escape, capture and guard remain true. The old line also
+  // claimed uniqueness without a record of all alternatives (#114).
+  const [[, game, kind, ply, original], ...rest] = RUN9_83;
+  const ctx = cb9(game, kind, ply);
+  assert.deepEqual(verifyText(original, ctx).bad, ['only move']);
+  assert.equal(scrubText(original, ctx).text,
+    'Annoyingly precise: Nxe5, your knight escaped my king, grabbed a pawn and now guards g4.');
+  const wrong = run9(rest);
   assert.ok(!wrong.length, wrong.join('\n'));
 });
 

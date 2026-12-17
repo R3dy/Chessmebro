@@ -1,3 +1,4 @@
+import { continuityChecks } from './verify-continuity.js';
 // Preserve identity through captures, castling and promotion. Keep the
 // events even after the promoted piece has left the board.
 import { eventDate, eventTurn, moverType } from './verify-motion.js';
@@ -220,12 +221,13 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs, curre
     check(m, turn, ok, ok ? 'escaped attack with ' + turn.label : 'no such escape on the named turn');
   }
 
-  if (!/\b(?:back to|returned to|pawn|queened|promoted|queen on|did the same)\b/i.test(text)) return;
   const traces = new Map();
   function record(turn) {
     if (!traces.has(turn)) traces.set(turn, trace(history, turn.ply));
     return traces.get(turn);
   }
+  continuityChecks(text, history, current ?? h ?? history.at(-1), voss, boardAt, record, add);
+  if (!/\b(?:back to|returned to|pawn|queened|promoted|queen on|did the same)\b/i.test(text)) return;
   for (const m of text.matchAll(/\b(my|your) (king|queen|knight|rook|bishop)(?:'s| is| went| came| has)? (?:\w+ )?(?:back to|returned to) ([a-h][1-8])\b/gi)) {
     const turn = at(m), p = record(turn)?.live.get(m[3]);
     if (/\b(?:could|would|if|might)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;

@@ -1,5 +1,5 @@
 // Engine-verdict claims (issue #34): "Re1 check ... it's the best move on the board", "your best move was Nd2",
-// "the only move", "the engine's top choice", and evaluation claims ("I'm winning", "you're lost", "it's equal").
+// "the engine's top choice", and evaluation claims ("I'm winning", "you're lost", "it's equal").
 // They are checked against the engine data the caller puts in the verify context:
 //   engine: {
 //     positions: [{ fen, top: [san], played: san|null, only: true|false|null }],  // `top`: the engine's best move(s)
@@ -37,8 +37,8 @@ export function enginePosFromHuman(a) {
     only: typeof a.onlyMoveGap === 'number' ? a.onlyMoveGap >= 0.1 : null };
 }
 
-// "the best move", "your strongest reply", "the engine's top choice", "the only move", "Best move,"
-const BEST_RE = /\b(?:(?:the|your|my|his|their|its|a|our)\s+)?(?:(?:very|single|clear|objectively|engine's|computer's|stockfish's)\s+)*(?:(best|strongest|top|only|first[- ]choice)\s+(?:engine\s+)?(?:move|choice|reply|response|option|answer|try|defen[cs]e)\b(?!s)|(engine[- ](?:best|approved|top|perfect))\b|(?<=engine's\s+)(choice|pick|favou?rite|move)\b)/gi;
+// "the best move", "your strongest reply", "the engine's top choice", "Best move,"
+const BEST_RE = /\b(?:(?:the|your|my|his|their|its|a|our)\s+)?(?:(?:very|single|clear|objectively|engine's|computer's|stockfish's)\s+)*(?:(best|strongest|top|first[- ]choice)\s+(?:engine\s+)?(?:move|choice|reply|response|option|answer|try|defen[cs]e)\b(?!s)|(engine[- ](?:best|approved|top|perfect))\b|(?<=engine's\s+)(choice|pick|favou?rite|move)\b)/gi;
 const SKIP_BEFORE = /\b(?:if|whether|find|look(?:ing)?\s+for|search(?:ing)?\s+for|what(?:'s|\s+is|\s+was)?|which|try(?:ing)?\s+to|need(?:ed|s)?\s+to|hunt(?:ing)?\s+for)\s+(?:\S+\s+){0,2}$/i;
 const NEG_BEFORE = /(?:\bnot|n't|\bnever|\bhardly|\bfar\s+from)\s+(?:\S+\s+){0,2}$/i;
 
@@ -46,16 +46,16 @@ function legalIn(fen, san) {
   try { return new Chess(fen).moves().some((m) => norm(m) === norm(san)); } catch { return false; }
 }
 
-function bestClaims(text, engine) {
+function bestClaims(text, engine, covered) {
   const out = [], unchecked = [];
   // moves named in the sentence, with where they are (pawn moves look like squares: kept only if legal somewhere)
   let from = 0;
   const tokens = extractSanTokens(text).map((t) => { const at = text.indexOf(t.raw, from); from = at + t.raw.length; return { ...t, at }; })
     .filter((t) => !t.bareSquare || engine.positions.some((p) => legalIn(p.fen, t.token)));
   for (const m of text.matchAll(BEST_RE)) {
+    if (covered(m)) continue;
     const lead = text.slice(0, m.index);
     if (SKIP_BEFORE.test(lead) || /\?\s*$/.test(text)) { unchecked.push({ text: m[0], kind: 'best move', why: 'not an assertion' }); continue; }
-    const kind = /only/i.test(m[1] || '') ? 'only' : 'best';
     // the move the claim is about: "best move was Nd2" / "best move: Nd2"; "it's / that's the best move" and a
     // sentence that opens with "Best move," are about the move just played; otherwise a move named earlier
     const after = /^\s*(?:(?:was|is|would\s+(?:have\s+)?been|here\s+(?:was|is))\s+|[:,—–-]\s*)(?:\d+\.(?:\.\.)?)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?)[+#]?\b/.exec(text.slice(m.index + m[0].length));
@@ -71,7 +71,7 @@ function bestClaims(text, engine) {
     const where = engine.positions.filter((p) => p.top?.length && legalIn(p.fen, san));
     if (!where.length) { unchecked.push({ text: `${san} … ${m[0]}`, kind: 'best move', why: 'no engine verdict for that position' }); continue; }
     const neg = NEG_BEFORE.test(lead.slice(-30));
-    const isBest = where.some((p) => p.top.some((t) => norm(t) === norm(san)) && (kind !== 'only' || p.only !== false));
+    const isBest = where.some((p) => p.top.some((t) => norm(t) === norm(san)));
     const ok = neg ? !isBest : isBest;
     out.push({ token: `${san}: ${neg ? 'not ' : ''}${m[0].trim()}`.replace(/\s+/g, ' '), ok, via: ok ? 'engine verdict' : null, span: [m.index, m.index + m[0].length] });
   }
@@ -136,16 +136,20 @@ function evalClaims(text, engine, voss) {
   return { out, unchecked };
 }
 
-export function verifyEngineClaims(sentence, { engine = null, voss = null } = {}) {
+export function verifyEngineClaims(sentence, { engine = null, voss = null, checks = [] } = {}) {
+  // An exact rank already checked on the cited turn takes precedence
+  // over this broader search, which also permits near ties.
+  const covered = m => checks.some(c => c.kind === 'consequence' && c.span &&
+    c.span[0] >= m.index && c.span[1] === m.index + m[0].length);
   const text = String(sentence).replace(/[’]/g, "'");
   const checked = [], bad = [], unchecked = [];
   if (!engine) {
-    for (const m of text.matchAll(BEST_RE)) unchecked.push({ text: m[0], kind: 'best move', why: 'no engine verdict in context' });
+    for (const m of text.matchAll(BEST_RE)) if (!covered(m)) unchecked.push({ text: m[0], kind: 'best move', why: 'no engine verdict in context' });
     for (const m of [...text.matchAll(EVAL_RE), ...text.matchAll(EQUAL_RE), ...text.matchAll(BARE_RE)]) unchecked.push({ text: m[0].trim(), kind: 'evaluation', why: 'no engine evaluation in context' });
     return { checked, bad, unchecked };
   }
   engine = { ...engine, positions: (engine.positions || []).filter(Boolean) };
-  const b = bestClaims(text, engine), e = evalClaims(text, engine, voss);
+  const b = bestClaims(text, engine, covered), e = evalClaims(text, engine, voss);
   for (const r of [...b.out, ...e.out]) { checked.push(r); if (!r.ok) bad.push(r.token); }
   unchecked.push(...b.unchecked, ...e.unchecked);
   return { checked, bad, unchecked };

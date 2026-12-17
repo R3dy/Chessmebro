@@ -99,7 +99,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
@@ -121,6 +121,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
       if (!offer.move) bad.push(t.raw);
       continue;
     }
+    if (more.checked.some(c => c.origin && c.span?.[0] === t.index + t.token.length - t.raw.length && c.token === t.raw)) continue;
     if (t.numbered) {
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
@@ -128,7 +129,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
       // A proposed reply can be legal on the named turn even when a
       // different move was played. Keep actual history as separate evidence.
       const start = t.index + t.token.length - t.raw.length;
-      if (!inHist && more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
+      if (more.checked.some(c => (!inHist || c.via === 'history') && c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
       const inPast = !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
@@ -174,7 +175,13 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  checked.push(...more.checked); bad.push(...more.bad);
+  // The receipt illustrates the first eligible move. Prefer the option
+  // with the verified rank position over another SAN in the same sentence
+  // (for example, "d4, not Nh4"). Keep each check's original text span.
+  const ranked = more.checked.find(c => c.kind === 'consequence' && c.origin);
+  if (ranked) checked.unshift(ranked);
+  for (const check of more.checked) if (check !== ranked) checked.push(check);
+  bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
@@ -183,7 +190,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const cb = verifyCallbacks(text, { review, readResults, replay, previous, history, past, voss, fens })
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
-  const eng = verifyEngineClaims(text, { engine, voss });
+  const eng = verifyEngineClaims(text, { engine, voss, checks: more.checked });
   checked.push(...eng.checked); bad.push(...eng.bad);
   for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
   return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, eng.unchecked) };
