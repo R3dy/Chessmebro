@@ -42,7 +42,8 @@ function reference(text, refs, move, prev, next) {
   const proposal = proposalVerb.exec(left);
   // A current legality claim needs a legal move on this turn. An earlier
   // score, a standing piece and a hypothetical line cannot stand in for it.
-  const legal = /^\s*(?:is|looks|remains|would be)\b.*\b(?:legal|playable|possible|available)\b/i.test(right);
+  const legal = (move.predicate?.length && (live || contrast || !before)) ||
+    /^\s*(?:is|looks|remains|would be)\b.*\b(?:legal|playable|possible|available)\b/i.test(right);
   const action = /^\s*(?:(?:also|still|even|might|could|would|\w+ly)\s+)*(?:works?|wins?|plays?)\b/i.test(right);
   if (conditional || legal || (proposal && (live || contrast || /\bcan\b/i.test(proposal[0]))) ||
       (action && (live || contrast || here.test(gap))) || (live && /^\s*(?:now|here|today|this time)\b/i.test(right))) {
@@ -147,26 +148,26 @@ function citation(game, move) {
     ...(origin && origin !== played.from && { origin }), ...(played.captured && { captured: piece[played.captured] }) };
 }
 
-// A joined pawn option stays a move through modifiers and purpose clauses.
-// Stop inheriting the proposal only for a predicate about the square itself.
-export function describesSquare(tail) {
+// A bare square can inherit a play verb, start a separate description,
+// or assert permission in its own right. Read the governing predicate
+// before a time phrase or a dependent clause can introduce another move.
+export function squarePredicate(tail) {
   const clause = tail.split(boundary, 1)[0].split(/\bor\b|[.!?]/i, 1)[0];
-  // A finite predicate gives the square its own assertion. Do not decide
-  // this from a list of square properties or from the legality of a push.
-  const predicate = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|has|had|holds|contains|remains|looks|seems|stays|becomes|(?:can|could|might|would|will) be)\s+/i.exec(clause);
-  if (!predicate) return false;
-  // Classify the predicate's own complement. In "empty after that move"
-  // the move belongs to the time phrase, not to the subject square.
-  const complement = clause.slice(predicate[0].length)
-    .replace(/^(?:(?:also|still|now|even|not|quite|very|more|less|just as|as|\w+ly)\s+)+/i, '');
-  if (/^(?:legal|illegal|playable|possible|available|allowed|permitted|valid|played|better|best)\b/i.test(complement)) return false;
-  // A move noun can stand alone ("a pawn push") or take modifiers
-  // ("my other reasonable continuation"). Do not search past its phrase.
-  const noun = complement.replace(/^(?:like\s+)?(?:a|an|the|my|your|our|another)\s+/i, '');
-  const move = /^(?:moves?|push|break|advance|capture|option|choice|alternative|reply|response|continuation|idea)\b/i;
-  if (noun === complement) return !move.test(noun.replace(/^pawn\s+/i, ''));
-  const phrase = noun.split(/\b(?:a|an|the|my|your|our|that|this|after|before|since|when|if|on|in|for|with|by|from|to|of)\b/i, 1)[0];
-  return !phrase.split(/\s+/).some(word => move.test(word));
+  const verb = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|isn['’]t|wasn['’]t|has|had|holds|contains|remains|looks|seems|stays|becomes|(?:can|could|might|would|will) be)\s+/i.exec(clause);
+  if (!verb) return null;
+  // Keep partitives ("one of the legal replies") and adverbial
+  // interjections inside the complement. Other prepositions end it.
+  const complement = clause.slice(verb[0].length);
+  const phrase = complement
+    .replace(/\b(?:one|any|either|none)\s+of\b/gi, m => m.replace(/of$/i, '  '))
+    .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
+  const claim = /\b(legal|illegal|playable|possible|impossible|available|allowed|permitted|forbidden|valid|played|better|best|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
+  if (!claim) return { description: true };
+  const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?! only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
+  // Denying a preference ("not my idea") says nothing about legality.
+  if (negative && /^(?:best|better|idea|played)$/i.test(claim[1])) return { description: true };
+  const denied = negative !== /^(?:illegal|impossible|forbidden)$/i.test(claim[1]);
+  return { denied, length: verb[0].length + claim.index + claim[0].length };
 }
 
 export function pastMoves(text, tokens, facts, history) {
@@ -175,7 +176,8 @@ export function pastMoves(text, tokens, facts, history) {
   const refs = [...text.matchAll(REF_RE)].map(m => ({
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
   }));
-  if (!refs.some(r => !r.where?.current)) return { scoped, present };
+  const historical = refs.some(r => !r.where?.current);
+  if (!historical && !tokens.some(t => t.bareSquare)) return { scoped, present };
   // "e3" is a square in ordinary prose, but a pawn push in an
   // explicit list of moves. Keep it even when the push is illegal.
   const moves = [];
@@ -184,11 +186,14 @@ export function pastMoves(text, tokens, facts, history) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(cursor, start);
     const introduced = proposalVerb.test(gap) || conditionalVerb.test(gap);
-    const option = !t.bareSquare || t.numbered || !describesSquare(text.slice(end));
+    const predicate = t.bareSquare && squarePredicate(text.slice(end));
+    const option = t.numbered || !predicate?.description;
     choosing = introduced || choosing && choiceJoin.test(gap) && option;
-    if (t.numbered || !t.bareSquare || choosing) moves.push({ t, start, end });
+    const direct = predicate?.length && /\b(?:here|now|in this position)\b/i.test(text.slice(end).split(boundary)[0]);
+    if (t.numbered || !t.bareSquare || choosing || direct) moves.push({ t, start, end, predicate });
     cursor = end;
   }
+  if (!historical && !moves.some(m => m.predicate?.length)) return { scoped, present };
   // A date after a list applies to the joined moves as well. Stop at
   // an explicit date or a clause boundary, even for identical SAN.
   for (let i = moves.length - 1; i >= 0; i--) {

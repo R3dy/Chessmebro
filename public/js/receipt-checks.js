@@ -23,6 +23,7 @@ export function splitSentences(text) {
 // a passed "5.Bh6 … last game" was labelled "Attack / defence / check").
 const CALLBACK_KINDS = ['which game', 'count', 'earlier position', 'which piece'];
 export function claimKind(c) {
+  if (c.kind === 'legality') return 'legality';
   if (c.prediction || c.via === 'legal recorded worry') return 'prediction';
   if (CALLBACK_KINDS.includes(c.kind)) return 'callback';
   if (['legal', 'line', 'history', 'earlier game record', 'piece stands there'].includes(c.via)) return 'move';

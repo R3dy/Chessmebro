@@ -17,7 +17,7 @@ import { see, idx } from './chess/board.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
 import { verifiedMove } from './verify-record.js';
-import { describesSquare } from './verify-past-moves.js';
+import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
 import { NW, numOf } from './numwords.js';
 
@@ -179,7 +179,11 @@ function replacements(text, tokens) {
     const lead = text.slice(0, tokenStart(a)).replace(OFFER_DATE, '').replace(MOVE_OWNER, '');
     const gap = text.slice(a.index + a.token.length, tokenStart(b)).replace(OFFER_DATE, '').replace(MOVE_OWNER, '');
     const either = /^\s+or\s+$/i.test(gap);
-    if (either && b.bareSquare && !b.numbered && describesSquare(text.slice(b.index + b.token.length))) continue;
+    if (either && b.bareSquare) {
+      const predicate = squarePredicate(text.slice(b.index + b.token.length));
+      // A denial is checked independently on its own parent position.
+      if (predicate?.denied || (!b.numbered && predicate?.description)) continue;
+    }
     const first = REPLACED.exec(lead) ?? WHEN_PLAYED.exec(lead);
     const second = REPLACED.exec(gap) ?? WHEN_PLAYED.exec(gap);
     const add = (proposal, otherMove, actor, { temporal = false, played = false } = {}) => {

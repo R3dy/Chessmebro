@@ -144,7 +144,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       continue;
     }
     const offer = offers.get(t.index);
-    if (offer && live?.replyTo == null && !live?.alternative && !live?.replacement) {
+    if (offer && !live?.predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
       const end = t.index + t.token.length;
       const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
       checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
@@ -157,19 +157,39 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (live?.legalHere) {
       const parent = continuations.get(live.replyTo);
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
-      let ok = false;
+      const denied = live.predicate?.denied;
+      let legal, board, label;
       try {
-        const board = new Chess(origin);
-        const label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
+        board = origin && new Chess(origin);
         const side = live.actor && voss ? (/^(?:I|my)$/i.test(live.actor) ? voss : voss === 'w' ? 'b' : 'w') : null;
-        ok = !!origin && (!side || board.turn() === side) && (!t.numbered || t.raw.replace(/\s/g, '') === label + t.token) &&
-          board.moves().some(m => m === t.token || norm(m) === t.token);
+        if (board && (!live.actor || side === board.turn())) {
+          label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
+          if (!t.numbered || t.raw.replace(/\s/g, '') === label + t.token) {
+            legal = board.moves().some(m => m === t.token || norm(m) === t.token);
+          }
+        }
+      } catch {}
+      const after = parent && { after: parent.label };
+      const ok = denied ? legal === false : legal === true;
+      if (denied) {
+        // A missing board, wrong actor or unverified parent is not a
+        // demonstration of illegality. Never play or illustrate a denial.
+        const end = live.end + live.predicate.length;
+        if (legal == null) {
+          unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move legality' });
+          continue;
+        }
+        const token = text.slice(live.end, end).trimStart();
+        const annotation = { token, span: [end - token.length, end] };
+        checked.push({ ...span, ...after, token: t.raw, kind: 'legality', annotation, deniedFrom: origin, ok,
+          ...(ok ? { via: 'not legal on this turn' } : { via: null, why: 'legal on this turn' }) });
+      } else {
         if (ok && live.hasReply) {
           const move = board.move(t.token);
           continuations.set(tokenStart, { fen: board.fen(), label: label + move.san });
         }
-      } catch {}
-      checked.push({ ...span, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }), ...(parent && { after: parent.label }) });
+        checked.push({ ...span, ...after, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }) });
+      }
       if (!ok) bad.push(t.raw);
       continue;
     }

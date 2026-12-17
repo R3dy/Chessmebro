@@ -12,7 +12,7 @@ export { splitSentences, tally } from './receipt-checks.js';
 const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAMES = { p: 'pawns', n: 'knights', b: 'bishops', r: 'rooks', q: 'queens' };
 
-const KIND_LABEL = { prediction: 'Prediction', consequence: 'Consequence', move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation', callback: 'Earlier games' };
+const KIND_LABEL = { legality: 'Move legality', prediction: 'Prediction', consequence: 'Consequence', move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation', callback: 'Earlier games' };
 
 // ---------------- positions and lines behind a line of speech ----------------
 // fen after each ply (index 0 = start position), replayed from the moves the browser has.
@@ -169,6 +169,12 @@ function bindMoveChecks(sentence, checks, moves, replies) {
 function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
   const san = moveName(String(c.token));
+  if (kind === 'legality') {
+    const side = c.deniedFrom.split(' ')[1] === 'w' ? 'White' : 'Black';
+    const where = c.after ? 'after the proposed ' + c.after
+      : 'in ' + (ctx.positions.find(p => p.fen === c.deniedFrom)?.name || 'the stated position');
+    return side + (c.ok ? ' cannot play ' : ' can play ') + esc(c.token) + ' ' + esc(where) + '.';
+  }
   if (kind === 'prediction') {
     if (!c.ok) return 'This move did not match a legal worry recorded for that turn.';
     return 'Voss recorded this move as a worry in ' + esc(posName(S, c.ply - 1)) + '.';
@@ -294,7 +300,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
   const refs = moveReferences(sentence, checks, moves, moveCtx, S, R);
   const displayKind = c => refs.get(c)?.kind || claimKind(c);
   const counts = Object.entries(checks.reduce((m, c) => { const k = displayKind(c); m[k] = (m[k] || 0) + 1; return m; }, {}))
-    .map(([k, n]) => what(n, { prediction: 'recorded worry', consequence: 'consequence', move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
+    .map(([k, n]) => what(n, { legality: 'legality check', prediction: 'recorded worry', consequence: 'consequence', move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
   // The headline never calls a sentence verified or passed as a whole: it says what was checked and that the rest was not.
   let verdict;
   if (failed.length) verdict = `<div class="rc-verdict bad">✕ ${what(failed.length, 'claim')} failed the check</div>`;
@@ -315,7 +321,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
       <span class="rc-kind">${KIND_LABEL[displayKind(c)]}</span> <b class="mono">${esc(c.token)}</b>${c.via ? ` <span class="note">via ${esc(ev.via || VIA_LABEL[c.via] || c.via)}</span>` : ''}</div>
       <div class="rc-ev">${text}</div></li>`;
   }).join('');
-  const usesBoard = checks.some((c) => !refs.has(c) && !c.origin && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
+  const usesBoard = checks.some((c) => !refs.has(c) && !c.origin && !c.deniedFrom && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
   const boards = checks.some(c => claimKind(c) === 'move') ? moveCtx.positions : ctx.positions;
   const positions = usesBoard ? `<p class="note">Positions it was checked against: ${boards.map((p) => esc(p.name)).join('; ')}.</p>` : '';
   const notCheckedList = unchecked.length || skipped.length ? `<h4 class="rc-h nc">Not checked</h4><ul class="rc-unchecked">

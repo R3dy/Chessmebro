@@ -642,3 +642,64 @@ test('one cxd4 can have both a legality and a recorded prediction with different
   assert.deepEqual(missing.checked.map(claimKind), ['move']);
   assert.ok(notChecked(text, missing.checked, missing.unchecked).some(x => x.text === worry));
 });
+
+test('permission and denial keep their own polarity, mover and parent through modifiers', () => {
+  const old = game(a, 4).rec, recent = game(b, 5, 'b').rec;
+  for (const [score, prior, past, ply, first, choice, sibling, reply] of [
+    [b, [old], 'Last game you played Ba6', 19, 'Qd2', 'a3', 'Bd7', 'e6'],
+    [c, [old, recent], 'Two games ago I played exf3', 12, 'exf3', 'a6', 'gxf3', 'a3'],
+  ]) for (const seat of ['w', 'b']) {
+    const live = game(score, prior.length + 4, seat), ctx = context(live.rec, prior);
+    const [actor, other] = live.chess.turn() === seat ? ['you', 'I'] : ['I', 'you'];
+    const after = game(score + ' ' + first, prior.length + 4, seat);
+    const parent = after.rec.moves.at(-1).label;
+    for (const join of ['and', 'or']) for (const conditional of [false, true]) {
+      const lead = conditional ? 'if ' + actor + ' play ' + first + ' now, ' + other + ' can reply with ' + sibling
+        : actor + ' can play ' + first;
+      const board = conditional ? after.fen : live.fen;
+      for (const tail of ['is permitted', 'is indeed legal', 'is in fact legal', 'is one of the legal moves',
+        'is not permitted', 'is indeed not legal', 'is not one of the legal replies', 'is illegal']) {
+        const denied = /\b(?:not|illegal)\b/.test(tail);
+        for (const legal of [false, true]) {
+          const token = legal ? (conditional ? reply : choice) : 'e3';
+          const phrase = lead + ' ' + join + ' ' + token + ' ' + tail + ' here';
+          for (const text of orders(past, phrase)) {
+            const v = verifyText(text, ctx);
+            assert.equal(v.ok, legal !== denied, text);
+            assert.deepEqual(v.checked.filter(x => x.record).map(x => x.record.ply), [ply], text);
+            const moves = v.checked.filter(x => !x.record);
+            assert.equal(moves.length, conditional ? 3 : 2, text);
+            assert.equal(moves[0].origin, live.fen, text);
+            if (conditional) assert.equal(moves[1].origin, after.fen, text);
+            const x = moves.at(-1), start = text.indexOf(token + ' ' + tail);
+            assert.deepEqual([x.token, x.span, x.ok, x.after],
+              [token, [start, start + 2], legal !== denied, conditional ? parent : undefined], text);
+            assert.equal(x.origin, !denied && legal ? board : undefined, text);
+            assert.equal(x.deniedFrom, denied ? board : undefined, text);
+            if (denied) {
+              assert.equal(claimKind(x), 'legality');
+              assert.equal(locateRanges(text, x).length, 2);
+              assert.equal(x.via, legal ? null : 'not legal on this turn');
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('missing position, mover, date or continuation cannot prove a denied move', () => {
+  const ctx = context(game(b, 5, 'b').rec, [game(a, 4).rec]);
+  const text = 'Last game you played Ba6, but I can play Qd2 or e3 is not permitted here.';
+  for (const [s, input] of [[text, { ...ctx, fens: [] }], [text, { ...ctx, voss: null }],
+    [text.replace('I can', 'you can'), ctx], [text.replace('or e3', 'or 7.e3'), ctx],
+    ['Last game you played Ba6, but if I play Qh8 now, you can reply with Bd7 or e3 is not permitted here.', ctx]]) {
+    const v = verifyText(s, input);
+    assert.ok(!v.checked.some(x => x.deniedFrom), s);
+    assert.ok(v.unchecked.some(x => x.text.includes('e3 is not permitted')), s);
+  }
+  for (const s of ['I can play Qd2 or e3 is not permitted here.', 'e3 is not permitted here.']) {
+    const v = verifyText(s, ctx);
+    assert.equal(v.checked.at(-1).deniedFrom, ctx.fens.at(-1));
+  }
+});
