@@ -1339,6 +1339,51 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     await surfaces(t, games[5], others, 'review', following);
   });
 
+  test(label + 'changing the resignation leaves races and material comparisons untouched', async t => {
+    // White castles first and later trades a bishop for a pawn. Keep
+    // these moves identical while changing which player resigns.
+    const moves = 'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O d6 d3 Nf6 Nc3 O-O Bxf7+ Rxf7';
+    const white = side === 'w' ? 'you' : 'I';
+    const beat = white + ' beat ' + (white === 'I' ? 'you' : 'me');
+    const loss = (white === 'I' ? 'my' : 'your') + ' loss';
+    const race = 'This game, ' + beat + ' to kingside castling';
+    const material = 'Remember ' + loss + ' in material this game';
+    for (const winningColor of ['w', 'b']) {
+      const games = Array.from({ length: 6 }, (_, i) => ({
+        ...game(i + 1, side, moves), result: winningColor === 'w' ? '1-0' : '0-1',
+        termination: winningColor === side ? 'resignation (AI)' : 'resignation',
+      }));
+      const others = prior(games.slice(0, 5)), rec = games[5];
+      const ctx = lineContext(rec, { kind: 'review', ply: rec.moves.length }, { others });
+      const cases = [];
+      for (const text of [race + '.', beat + ' to short castling this game.', beat + ' to move ten this game.', material + '.',
+        'This game, ' + loss + ' in material was obvious.']) {
+        cases.push([text, text, true]);
+      }
+      const won = winningColor === 'w';
+      for (const [text, token, ok] of [
+        [race + ', but ' + white + ' won this game.', white + ' won this game', won],
+        [material + ', even though ' + white + ' won by resignation this game.', white + ' won by resignation this game', won],
+        ['Remember ' + loss + ' this game.', loss + ' this game', !won],
+        ['This game, ' + beat + ' to secure a win.', 'This game, ' + beat, won],
+        [beat + ' to take the lead this game.', beat, won],
+      ]) {
+        const checks = scrubText(text, ctx).checks;
+        assert.deepEqual(checks.map(c => [text.slice(...locate(text, c)), c.ok]), [[token, ok]], text);
+        cases.push([text, ok ? text : '']);
+      }
+      const lead = winningColor === side ? "You're six for six" : 'Six for six';
+      const streak = (winningColor === side ? 'Your' : 'My') + ' winning streak';
+      for (const clause of [race, material]) {
+        const suffix = ', but ' + clause[0].toLowerCase() + clause.slice(1) + '.';
+        const input = lead + suffix;
+        assert.deepEqual(scrubText(input, ctx).checks.map(c => c.token), [streak], input);
+        cases.push([input, streak + ' continues' + suffix]);
+      }
+      await surfaces(t, rec, others, 'review', cases);
+    }
+  });
+
   test(label + 'a purpose preserves the winner and each nested result owns its method', async t => {
     const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
     const resignation = { ...game(1, side, 'e4 e5'), result: '1-0', termination: side === 'b' ? 'resignation' : 'resignation (AI)' };

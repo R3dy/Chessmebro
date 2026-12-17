@@ -325,8 +325,12 @@ export function exposureChecks(text, facts, games, history) {
 const unit = /wins?|loss(?:es)?|draws?/;
 // Exclude objects and compounds that name something other than a game
 // result. The explanation following a result is not part of this decision.
+const materialNoun = /pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?/;
+// Resolve the object of a loss before looking for a game reference.
+// "In material" names what was lost, while "in our last game" dates it.
+const lossNoun = new RegExp(String.raw`loss(?:es)?\b(?! of\b| in (?:[a-z-]+ )?(?:${materialNoun.source}|time|position|mobility|space|development)\b)`, 'i');
 const drawNoun = /draws?\b(?![ -](?:offers?|proposals?|requests?|claims?|agreements?|chances?|odds|rules?)\b)/;
-const resultNoun = new RegExp(String.raw`(?:${drawNoun.source}|loss(?:es)?\b(?! of\b)|wins?\b(?![ -](?:rates?|percentages?|chances?|probability)\b))`, 'i');
+const resultNoun = new RegExp(String.raw`(?:${drawNoun.source}|${lossNoun.source}|wins?\b(?![ -](?:rates?|percentages?|chances?|probability)\b))`, 'i');
 const namedOutcome = new RegExp(String.raw`\b${resultNoun.source}`, 'i');
 // "Out of five" can omit "games". "In five moves" is not a denominator.
 const scoreDenominator = new RegExp(String.raw`(?: (?:in|across) (?<games>${NW}) games?| out of (?<outOf>${NW})(?: games?)?)`, 'i');
@@ -338,15 +342,16 @@ const resultDate = /this game|(?:the )?game before last|(?:(?:our|the) )?(?:last
 // "Drew in a piece" takes an object even when the particle comes first.
 const drawnObject = /(?:me|you|them|(?:my |your |our |the |an? |both )?(?:[a-z-]+ )?(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|kings?|opponents?|defenders?|attackers?))\b/;
 const resultVerb = new RegExp(String.raw`won|lost|drew(?! in ${drawnObject.source})`, 'i');
-// "To" normally introduces the target of a race. A purpose instead
-// has a verb and its own complement, as in "to earn a point". Do not
-// count the trailing game reference itself as that complement.
-const nominalTarget = /(?:the|an?|my|your|our|that|this|it|[a-h][1-8]|[a-z-]+(?:ing|tion)|first place)\b/;
-const purpose = String.raw`(?!${nominalTarget.source})[a-z-]+ (?!(?:${resultDate.source}|and|but|or)\b)\w`;
+// After "beat you to", require an action and its complement before
+// checking a win. A modified race target ("short castling") also has
+// two words, and a following game reference is not an object.
+const rewardVerb = /claim|get|take|win|earn|secure/;
+const purposeVerb = String.raw`(?:${rewardVerb.source}|extend|keep|gain|score|reach|maintain|clinch|seal|tie|break|end|prove|make|stay|advance)`;
+const purpose = String.raw`${purposeVerb} (?!(?:${resultDate.source}|and|but|or)\b)\w`;
 const beatOpponent = new RegExp(String.raw`beat (?:me|you)(?! to (?!${purpose}))`, 'i');
 // In "the pieces you lost this game", the object of "lost" is the
 // material. The date alone does not turn that into a result.
-const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:on|at|from) [a-h][1-8])?(?:,? (?:that|which))?/;
+const materialObject = new RegExp(String.raw`(?:${materialNoun.source})(?: (?:on|at|from) [a-h][1-8])?(?:,? (?:that|which))?`, 'i');
 const resultMethod = /(?:by|because of|due to) (?:checkmate|mate|resignation|(?:threefold )?repetition|stalemate|insufficient material|the 50-move rule)/;
 // "Beat me/you" already has its object. With won/lost/drew and a
 // leading date, the clause must close or move on to modifiers. A direct
@@ -371,7 +376,7 @@ const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|${dra
 // Present-tense conditions need a destination or reward. Match the
 // complement locally so a later goal cannot license a preceding tally.
 const destination = new RegExp(String.raw`^(?: (?:make it|reach|hit|get to|get up to)|(?:['’]m|['’]re| am| are) at) ${NW}(?! wins?\b)`, 'i');
-const reward = /^(?:['’]m|['’]re| am| are) (?:even\b|the \w+)|^ (?:claim|get|take|win|earn|secure) (?:(?:the|a|an|my|your|our) \w+|bragging rights)/i;
+const reward = new RegExp(String.raw`^(?:['’]m|['’]re| am| are) (?:even\b|the \w+)|^ (?:${rewardVerb.source}) (?:(?:the|a|an|my|your|our) \w+|bragging rights)`, 'i');
 const modifiers = /(?:(?:still|already|just|now|also|a total of|[a-z]+ly) )*/;
 const scoreActor = new RegExp(String.raw`\b(I|you|my|your)(?:['’]m|['’]re|['’]ve)? ${modifiers.source}(?:(?:am|are|have|had|got) ${modifiers.source})?(?:(?:racked up|picked up|suffered|banked|earned|recorded|scored|collected) ${modifiers.source})?$`, 'i');
 // A coordinated object can have the same modifiers as an object with
