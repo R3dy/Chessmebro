@@ -363,7 +363,10 @@ test('mixed alternatives and replies keep their positions across speech, writing
       const saved = structuredClone(g.rec);
       saved.verifiedWith = 'old';
       Object.assign(saved.transcript[0], { text, verification: { checks: [], removed: [] } });
-      saved.review = { summary: text, strengths: [{ text }], keyMoments: [{ ply, comment: text }] };
+      // The reaction comes after 6.c4 (ply 11). Link the alternative
+      // to the actual move it discusses, 5.Nf3 (ply 9).
+      const linkedPly = proposal.includes('5.exf6') ? 9 : ply;
+      saved.review = { summary: text, strengths: [{ text }], keyMoments: [{ ply: linkedPly, comment: text }] };
       reverifyRecord(saved, { others });
       for (const result of [saved.transcript[0].text, saved.review.summary, saved.review.strengths[0].text, saved.review.keyMoments[0].comment]) {
         assert.equal(result, end.text, text);
