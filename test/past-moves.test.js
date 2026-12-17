@@ -171,3 +171,103 @@ test('dated lists and trailing dates bind the capture without treating a square 
     if (text.includes('6.d4')) assert.equal(v.checked.find(x => x.token === '6.d4').record.ply, 11);
   }
 });
+
+test('independent current moves use their own position and span, in either order', () => {
+  const old = game(a, 4).rec, recent = game(b, 5, 'b').rec;
+  const ctx = context(recent, [compact(old)]);
+  const current = context(game(c, 6).rec, [old, recent]);
+  for (const [board, past, ply, proposal, ok] of [
+    [ctx, 'Last game you played Ba6', 19, 'Qh8 is also legal here', false],
+    [ctx, 'Last game you played Ba6', 19, 'Qh8 works now', false],
+    [ctx, 'Last game you played Ba6', 19, 'Qd2 is also legal here', true],
+    [ctx, 'Last game you played Ba6', 19, 'Qd2 wins now', true],
+    [ctx, 'Last game you played Ba6', 19, 'Ba6 is also legal here', true],
+    [ctx, 'Last game you played 10. Ba6', 19, '9. Qd2 works now', true],
+    [ctx, 'Last game you played 10.Ba6', 19, '10.Ba6 works now', false],
+    [ctx, 'Last game you played Ng5', 7, 'Ng5 is legal here', false],
+    [ctx, 'Last game I played Qxd1+', 14, 'Qxd1+ is also legal here', false],
+    [current, 'Two games ago I played exf3', 12, 'exf3 is also legal here', true],
+    [current, 'Two games ago I played exf3', 12, 'Qxd1+ works here', false],
+    [current, 'Two games ago I played 6... exf3', 12, '7... exf3 is still legal here', true],
+  ]) {
+    for (const text of [past + ', but ' + proposal + '.', proposal + ' but ' + past + '.']) {
+      const v = verifyText(text, board);
+      assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+      const earlier = v.checked.filter(x => x.record);
+      assert.deepEqual(earlier.map(x => x.record.ply), [ply], text);
+      const now = v.checked.find(x => x.span?.[0] === text.indexOf(proposal));
+      assert.equal(now?.ok, ok, text);
+      assert.equal(now.via, ok ? 'legal' : null, text);
+      if (ok) assert.equal(now.origin, board.fens.at(-1));
+      for (const check of [...earlier, now]) assert.equal(text.slice(...check.span), check.token);
+    }
+  }
+});
+
+test('suffixes, modifiers and changed speakers preserve the date and actor of each move', () => {
+  const old = game(a, 4).rec, recent = game(b, 5, 'b').rec;
+  const ctx = context(recent, [old]);
+  for (const text of ['Ba6 was played last game.', 'Ba6 was actually played by you last game.',
+    'Last game you actually played Ba6.', 'Last game you moved Ba6.']) {
+    const v = verifyText(text, ctx);
+    assert.equal(v.ok, true, text);
+    assert.deepEqual(v.checked.map(x => x.record?.ply), [19]);
+  }
+  for (const text of ['Last game I actually played Ba6.', 'Last game I went Ba6.', 'Last game I moved Ba6.',
+    'Ba6 was played by me last game.', 'Last game you played Ba6, but you can also play Ba6 here.',
+    'Last game I actually played 10. Ba6, but Qd2 works now.']) {
+    assert.equal(verifyText(text, ctx).ok, false, text);
+  }
+  assert.deepEqual(verifyText('Last game you played Ba6 and I replied with bxa6.', ctx).checked.map(x => x.record?.ply), [19, 20]);
+  assert.ok(!verifyText('Last game you played Ba6 and I answered with Qxd1+.', ctx).ok);
+  assert.ok(verifyText('Last game you played Ba6 and I played Qxd1+ earlier.', ctx).ok);
+  const current = context(game(c, 6).rec, [compact(old), compact(recent)]);
+  for (const date of ['6.d4', '6. d4']) {
+    const text = 'I played exf3 after ' + date + ' two games ago, but exf3 also works now.';
+    const v = verifyText(text, current);
+    assert.deepEqual(v.checked.map(x => x.record?.ply || x.via), [12, 11, 'legal']);
+    assert.equal(v.checked[0].record.origin, 'd7');
+    assert.ok(!verifyText(text.replace(date, '5.Nf3'), current).ok);
+  }
+  assert.ok(!verifyText('Two games ago you played 6.d4 and you actually played exf3.', current).ok);
+  const damaged = compact(old);
+  delete damaged.humanMoves[5].reply;
+  const v = verifyText('I played exf3 after 6.d4 two games ago, but exf3 works now.',
+    context(game(c, 6).rec, [damaged, recent]));
+  assert.deepEqual(v.checked.map(x => x.record?.ply || x.via), [11, 'legal']);
+  assert.equal(v.unchecked[0].text, 'exf3');
+});
+
+test('the mixed sentence passes or fails as a unit across speech, written fields and saved rechecks', async () => {
+  for (const previous of [game(a, 4).rec, compact(game(a, 4).rec)]) {
+    const others = [previous];
+    for (const [san, ok] of [['Qh8', false], ['Qd2', true], ['Ba6', true]]) {
+      const g = game(b, 5, 'b');
+      const text = 'Last game you played Ba6, but ' + san + ' is also legal here.';
+      const events = [];
+      deps.llmStream = async (_, opts, { onText }) => {
+        for (const ch of text) onText(ch);
+        return { text, meta: {} };
+      };
+      await g.speak({ kind: 'reaction', ply: 16, verifyCtx: context(g.rec, others), emit: e => events.push(e) });
+      assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), ok ? [text] : []);
+      const end = events.find(e => e.type === 'speech_end');
+      assert.equal(end.text, ok ? text : '');
+      assert.equal(tally([end]).checked, ok ? 2 : 0);
+      assert.equal(tally([end]).withheldClaims, ok ? 0 : 1);
+      for (const stamp of ['legacy', undefined]) {
+        const saved = structuredClone(g.rec);
+        saved.verifiedWith = stamp;
+        Object.assign(saved.transcript[0], { text, verification: { checks: [], removed: [] } });
+        saved.review = { summary: text, strengths: [{ text }], keyMoments: [{ ply: 16, comment: text }] };
+        reverifyRecord(saved, { others });
+        const expected = ok ? text : '';
+        assert.equal(saved.transcript[0].text, expected);
+        assert.equal(saved.review.summary, expected);
+        assert.equal(saved.review.strengths[0].text, expected);
+        assert.equal(saved.review.keyMoments[0].comment, expected);
+        assert.deepEqual(saved.transcript[0].verification.checks, end.verification.checks);
+      }
+    }
+  }
+});

@@ -95,7 +95,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
   const tokens = extractSanTokens(text);
-  const scoped = pastMoves(text, tokens, past?.callbacks, history);
+  const { scoped, present } = pastMoves(text, tokens, past?.callbacks, history);
   const unsupported = [];
   const more = verifyClaims(text, { scoped, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
@@ -115,17 +115,33 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
         if (!ok) bad.push(t.raw);
       } else if (earlier.contradiction) {
+        if (more.checked.some(c => !c.ok && c.span?.[0] === tokenStart && c.token === t.raw)) continue;
         checked.push({ token: t.raw, span: earlier.span, ok: false, via: null, kind: 'which game' });
         bad.push(t.raw);
       } else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
       continue;
     }
-    const span = scoped.size ? { span: [tokenStart, t.index + t.token.length] } : {};
+    const live = present.get(tokenStart);
+    const span = scoped.size || live ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);
     if (step) {
       const ok = !!step.origin;
       const end = t.index + t.token.length;
       checked.push({ token: t.raw, span: [end - t.raw.length, end], origin: step.origin, ok, via: ok ? 'legal' : null });
+      if (!ok) bad.push(t.raw);
+      continue;
+    }
+    if (live?.legalHere) {
+      const origin = moveFens.at(-1);
+      let ok = false;
+      try {
+        const board = new Chess(origin);
+        const label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
+        const side = live.actor && voss ? (/^(?:I|my)$/i.test(live.actor) ? voss : voss === 'w' ? 'b' : 'w') : null;
+        ok = !!origin && (!side || board.turn() === side) && (!t.numbered || t.raw.replace(/\s/g, '') === label + t.token) &&
+          board.moves().some(m => m === t.token || norm(m) === t.token);
+      } catch {}
+      checked.push({ ...span, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }) });
       if (!ok) bad.push(t.raw);
       continue;
     }
@@ -135,7 +151,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const inHist = history.some((h) => h.num === num && h.color === color && h.san === san);
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
-      const inPast = !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
+      const inPast = !live && !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
       // "when 8.Nxd6+ was winning": a move not played at that number, named as the alternative (#83)
       const alt = !inHist && !inLine && !inPast && alternativeMove(text, t, { history, past, engine });
       const ok = inHist || inLine || inPast || !!alt;
@@ -153,7 +169,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
     // played within the next two plies of a game that has that move ("8.Nd5 ... take it with cxd5" when 8...a5 was
     // played and cxd5 only came at move 14 does not verify)
-    const inPast = !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
+    const inPast = !live && !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
     const own = ownerOf(text, t.index, voss);
     if (own) {
       // "my Ne6 idea": that side can play it, it is in a line on that side's turn, that side played it here, or that

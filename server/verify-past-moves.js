@@ -4,34 +4,59 @@ import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 
 const clean = s => String(s || '').replace(/[+#]/g, '');
-const current = /\b(?:now|currently|today|tonight|this (?:time|game|round)|on this board|in this position|whereas|unlike)\b/i;
-const reset = /(?:[,;—–]|\b(?:and|but|while)\b)\s*(?:(?:and|but) )?(?:here|instead|(?:I|you) can|if (?:I|you))\b/i;
-const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally)\s+)?(?:(?:played|chose|tried|went for|answered with|replied with|took with|captured with)\s+)?$/i;
+const current = /\b(?:now|currently|today|tonight|this (?:time|game|round)|on this board|in this position)\b/i;
+const boundary = /[,;—–]|\b(?:and|but|while|whereas|yet|unlike)\b/i;
+const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
+const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally|actually|\w+ly)\s+){0,3}(?:(?:played|chose|tried|moved|went(?: for)?|answered with|replied with|took with|captured with)\s+)?$/i;
 const piece = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
 
-function reference(text, refs, start, end, next) {
-  // Postfix references take precedence, except when they introduce
-  // the next clause ("Ba6 and last game's Ba6").
+// Read the words adjacent to this occurrence only. A following date can
+// belong to the move ("Ba6 was played last game") or introduce the next
+// clause ("Ba6 works here, last game you played ...").
+function reference(text, refs, move, prev, next) {
+  const { start, end } = move;
+  const played = passive.exec(text.slice(end, next));
+  move.who = played?.[1] || owner.exec(text.slice(0, start))?.[1];
   const before = refs.findLast(r => r.end <= start);
   const after = refs.find(r => r.start >= end && r.end <= next &&
     (!text.slice(end, r.start).includes(',') || /^\s*[,;.!?—–]/.test(text.slice(r.end))) &&
     !/['’]s$/i.test(text.slice(r.start, r.end)) && !/^['’]s\b/.test(text.slice(r.end)) &&
-    /^\s*(?:(?:collected|took|captured) it|cost (?:you|me) (?:a|the) \w+)?\s*,?\s*(?:(?:back )?(?:from|in|during) )?$/i.test(text.slice(end, r.start)));
-  if (after) return after;
-  if (/^\s+(?:now|here|today|tonight|this time|is legal)\b/i.test(text.slice(end, next))) return null;
+    /^\s*(?:(?:collected|took|captured) it|cost (?:you|me) (?:a|the) \w+)?\s*,?\s*(?:(?:back )?(?:from|in|during) )?$/i.test(
+      text.slice(end, r.start).replace(passive, '')));
+  if (after && !after.where?.current) return after;
+
+  const gap = text.slice(Math.max(prev, before?.end || 0), start);
+  const left = gap.split(boundary).at(-1);
+  const right = text.slice(end, next).split(boundary)[0];
+  const contrast = /\b(?:but|whereas|yet|unlike)\b/i.test(gap);
+  const here = /\bhere\b/i;
+  const live = current.test(text.slice(before?.end || prev, start)) || current.test(right) || here.test(left) ||
+    (here.test(right) && !/\b(?:was|were|left|played|collected|took)\b/i.test(right));
+  const proposal = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}play\s*$/i.exec(left);
+  // A current legality claim needs a legal move on this turn. An earlier
+  // score, a standing piece and a hypothetical line cannot stand in for it.
+  const legal = /^\s*(?:is|looks|remains|would be)\b.*\b(?:legal|playable|possible|available)\b/i.test(right);
+  const action = /^\s*(?:(?:also|still|even|might|could|would|\w+ly)\s+)*(?:works?|wins?|plays?)\b/i.test(right);
+  if (legal || (proposal && (live || contrast || /\bcan\b/i.test(proposal[0]))) ||
+      (action && (live || contrast || here.test(gap))) || (live && /^\s*(?:now|here|today|this time)\b/i.test(right))) {
+    move.legalHere = true;
+    move.actor = proposal?.[1] || /\b(my|your)\s+$/i.exec(left)?.[1];
+    return null;
+  }
+  if (live || after?.where?.current || (contrast && !/\b(?:played|took|collected|replied|answered|was|were)\b/i.test(left + ' ' + right))) {
+    move.current = !!before && !before.where?.current;
+    return null;
+  }
   if (!before || /\b(?:same|as)\s+$/i.test(text.slice(0, before.start))) return null;
-  const between = text.slice(before.end, start);
-  if (current.test(between) || reset.test(between)) return null;
   return before;
 }
 
-function occurrence(game, t, prefix, prior) {
+function occurrence(game, { t, who }, prior, within = 2) {
   if (!game || game.rec?.status !== 'over') return null;
-  const who = owner.exec(prefix)?.[1];
   const matches = [...game.moves.values()].filter(m =>
     clean(t.numbered ? m.label : m.san) === clean(t.raw.replace(/\s/g, '')) &&
     (!who || m.human === /^you/i.test(who)) &&
-    (!prior || (m.ply > prior.ply && m.ply <= prior.ply + 2)));
+    (!prior || (m.ply > prior.ply && m.ply <= prior.ply + within)));
   if (matches.length !== 1) return null;
   const [m] = matches;
   const played = verifiedMove(game, m, m.human);
@@ -50,12 +75,12 @@ function citation(game, move) {
 }
 
 export function pastMoves(text, tokens, facts, history) {
-  const scoped = new Map();
-  if (!tokens.length) return scoped;
+  const scoped = new Map(), present = new Map();
+  if (!tokens.length) return { scoped, present };
   const refs = [...text.matchAll(REF_RE)].map(m => ({
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
   }));
-  if (!refs.length) return scoped;
+  if (!refs.some(r => !r.where?.current)) return { scoped, present };
   const moves = tokens.filter(t => t.numbered || !t.bareSquare).map(t => {
     const end = t.index + t.token.length, start = end - t.raw.length;
     return { t, start, end };
@@ -64,39 +89,60 @@ export function pastMoves(text, tokens, facts, history) {
   // an explicit date or a clause boundary, even for identical SAN.
   for (let i = moves.length - 1; i >= 0; i--) {
     const m = moves[i], next = moves[i + 1];
-    m.ref = reference(text, refs, m.start, m.end, next?.start ?? text.length);
+    m.ref = reference(text, refs, m, moves[i - 1]?.end || 0, next?.start ?? text.length);
+    if (m.legalHere) continue;
+    if (next?.ref && next.t.numbered && /^\s+after\s+$/i.test(text.slice(m.end, next.start))) {
+      m.ref = next.ref;
+      m.after = next;
+    }
     if (!m.ref && next?.ref && /^\s*(?:,|and|then|,\s*and)?\s*$/i.test(text.slice(m.end, next.start)) &&
         !current.test(text.slice(0, m.start).split(/[,;—–]/).at(-1))) m.ref = next.ref;
   }
   let anchor;
-  for (const [i, { t, start, end, ref }] of moves.entries()) {
+  for (const [i, item] of moves.entries()) {
+    const { t, start, end, ref } = item;
     const next = moves[i + 1]?.start ?? text.length;
-    if (!ref || ref.where?.current) { anchor = null; continue; }
+    if (!ref || ref.where?.current) {
+      if (item.current || item.legalHere) present.set(start, item);
+      anchor = null;
+      continue;
+    }
     const games = ref.where?.games || [];
     const named = games.length === 1 && games[0];
     // A missing game must not promote an older score to "last game".
     // At the intro the new game's number is still provisional.
     const dated = named && (!history.length || !facts.current?.num || named.num + named.ago === facts.current.num);
     const game = dated || ref.where?.num ? named : null;
-    const prefix = text.slice(0, start);
     // A bare follow-up is evidence of the sequence only if its
     // numbered anchor was established in this very game.
-    const follows = !t.numbered && anchor?.ref === ref;
-    const move = follows && !anchor.move ? null : occurrence(game, t, prefix, follows && anchor.move);
-    if (t.numbered) anchor = { ref, move };
+    if (item.after) anchor = { ref, move: occurrence(game, item.after) };
+    const follows = anchor?.ref === ref && (!t.numbered || anchor.expectsReply);
+    const prior = follows && anchor.move;
+    const within = anchor?.expectsReply ? 1 : 2;
+    const move = follows && !prior ? null : occurrence(game, item, prior, within);
+    // An explicit reply must also follow a bare move. An unrelated
+    // observation ("I played ... earlier") can refer to any turn.
+    const expectsReply = /\b(?:answered|replied) with\s*$/i.test(text.slice(end, next));
+    if (t.numbered || expectsReply || follows) anchor = { ref, move, expectsReply };
     const result = { token: t.raw, span: [start, end] };
     scoped.set(start, result);
     if (!move) {
       // A different move recorded at an exact turn contradicts the
       // claim. A gap or an ambiguous bare SAN supplies no such proof.
-      if (follows && anchor.move) {
-        const replies = verifiedGame(game)?.slice(anchor.move.ply, anchor.move.ply + 2);
-        result.contradiction = replies?.length === 2 && replies.every(m => clean(m.san) !== clean(t.token));
+      if (prior) {
+        const replies = verifiedGame(game)?.slice(prior.ply, prior.ply + within);
+        result.contradiction = replies?.length === within && replies.every(m => clean(m.san) !== clean(t.token));
       }
       if (game?.rec?.status === 'over' && t.numbered) {
         const turn = t.raw.match(/^\d+\.+/)[0];
-        result.contradiction = [...game.moves.values()].some(m =>
+        result.contradiction ||= [...game.moves.values()].some(m =>
           m.label.match(/^\d+\.+/)?.[0] === turn && clean(m.san) !== clean(t.token) && verifiedMove(game, m, m.human));
+      }
+      // A uniquely replayed move by the opposite player contradicts
+      // the actor even if another move in this sentence was verified.
+      if (item.who && (!follows || prior)) {
+        const other = occurrence(game, { t }, prior, within);
+        if (other && other.human !== /^you/i.test(item.who)) result.contradiction = true;
       }
       continue;
     }
@@ -114,5 +160,5 @@ export function pastMoves(text, tokens, facts, history) {
       }
     }
   }
-  return scoped;
+  return { scoped, present };
 }

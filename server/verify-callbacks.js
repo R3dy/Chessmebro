@@ -75,7 +75,7 @@ function attribute(text, facts, history) {
     tk.joined = i > 0 && /^\s*(?:,|and|or|&|,\s*and)?\s*$/i.test(text.slice(toks[i - 1].end, tk.start));
     // after the move: "13.Bc5 last game", "4.Qa4+ from last game", "9.Be3 in game one" (same clause, within 3 words)
     // (not a possessive one: in "this game's 8.Ne4 and last game's 16.Qg4", "last game's" is 16.Qg4's game, #65)
-    const after = refs.find((r) => !r.used && !/^['’]s\b/.test(text.slice(r.end)) && r.start >= tk.end && r.end <= stop && /^[\s]*(?:[\w']+\s+){0,3}$/.test(text.slice(tk.end, r.start)) && !/[,;:.!?—–(]/.test(text.slice(tk.end, r.start)));
+    const after = refs.find((r) => !r.used && !/^['’]s\b/.test(text.slice(r.end)) && r.start >= tk.end && r.end <= stop && /^[\s]*(?:[\w']+\s+){0,3}$/.test(text.slice(tk.end, r.start)) && !/[,;:.!?—–(]|\b(?:but|while|whereas|yet|and)\b/i.test(text.slice(tk.end, r.start)));
     if (after) { after.used = true; tk.ref = after; return; }
     // before it: "in game 2 you parked one on b5 with 6.Bb5", "game two's 6.Bb5"
     const from = toks[i - 1]?.end ?? 0;
@@ -125,7 +125,7 @@ function attributionChecks(toks, facts, text, scoped) {
     const ok = inNamed || (!!tk.where.current && tk.inCurrent);
     // Keep contradictory dates and actors as failures. The replayed
     // occurrence owns the positive receipt, including its exact ply.
-    if (ok && scoped?.has(tk.start)) continue;
+    if (scoped?.has(tk.start) && (ok || scoped.get(tk.start).contradiction)) continue;
     const g = tk.where.games.find((x) => x.moves.has(tk.key));
     out.push({ token, ok, via: ok ? (g ? `earlier game record (game ${g.num}, ${agoText(g.ago)})` : 'history') : null, span, kind: 'which game' });
   }
@@ -1233,7 +1233,7 @@ function placementChecks(text, toks, facts) {
   return out;
 }
 
-function historyChecks(text, toks, facts) {
+function historyChecks(text, toks, facts, scoped) {
   const out = [];
   const check = (m, ok) => out.push({ token: m[0], ok, via: ok ? 'earlier game record' : null, span: [m.index, m.index + m[0].length], kind: 'which game' });
   const resign = new RegExp('\\b(?:(' + NW + ') games?, (' + NW + ') resignations?(?: by (me|you))?|last (' + NW + ') (?:games )?in a row.*?(you|me) resigning)\\b', 'i').exec(text);
@@ -1272,7 +1272,7 @@ function historyChecks(text, toks, facts) {
     const ref = new RegExp(`^\\s*(?:,\\s*)?(?:as|reheated from|from)\\s+(?:games (${NW}) and (${NW})|(${REF_RE.source}))`, 'i').exec(text.slice(t.end));
     const owner = moveOwner(text, t);
     if (!ref) {
-      if (owner != null && !t.where && !t.inCurrent) {
+      if (owner != null && !t.where && !t.inCurrent && !scoped?.has(t.start)) {
         const named = namedGames(facts, text, text);
         if (named) check({ 0: t.raw, index: t.start }, named.some((g) => ownedMove(g, t, owner)));
       }
@@ -1612,7 +1612,7 @@ function claimChecks(text, facts, history, voss, fens = [], scoped) {
   const offers = exposureChecks(text, facts, games, history);
   out.push(...positions, ...offers);
   const outcomes = scopedOutcomes(text, toks, facts, history);
-  out.push(...historyChecks(text, toks, facts), ...outcomes, ...placementChecks(text, toks, facts));
+  out.push(...historyChecks(text, toks, facts, scoped), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
       ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks),
