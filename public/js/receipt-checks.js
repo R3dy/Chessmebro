@@ -252,7 +252,9 @@ function claimClauses(sentence, checks = []) {
   };
   const moveToks = new Set();
   for (const c of [...checks].sort((a, b) => Number(!!b.span) - Number(!!a.span))) {
-    if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
+    // A bare move check covers just SAN. An explicit legality predicate
+    // has a separate verified range, just like its negative counterpart.
+    if (claimKind(c) === 'move' && !c.annotation) { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
     const ranges = c.annotation ? locateRanges(orig, c) : [occurrence(c)];
     for (const r of ranges) if (r) masked.fill('\u0001', r[0], r[1]);
   }

@@ -772,6 +772,7 @@ test('direct and coordinated reply predicates use the responding side after the 
           assert.equal(negated ? last.deniedFrom : last.origin, after.fen);
           assert.deepEqual(last.span, [start, start + 2]);
           assert.deepEqual(last.annotation, { token: tail, span: [start + 3, start + 3 + tail.length] });
+          assert.ok(!notChecked(text, v.checked, v.unchecked).some(x => x.text.includes(tail)));
         }
       }
     }
@@ -782,6 +783,9 @@ test('direct and coordinated reply predicates use the responding side after the 
       assert.ok(!v.checked.some(x => x.token === 'e3' && x.ok), phrase);
       assert.ok(v.unchecked.some(x => x.text.includes('e3')), phrase);
     }
+    const purpose = lead + reply + ' is a legal reply to gain space.';
+    const v = verifyText(purpose, ctx);
+    assert.ok(notChecked(purpose, v.checked, v.unchecked).some(x => x.text === 'to gain space'));
     const direct = lead + reply + ' is a legal reply for ';
     assert.equal(verifyText(direct + wrong + '.', ctx).ok, false);
     assert.equal(verifyText(direct + who + '.', ctx).checked.at(-1).origin, after.fen);
