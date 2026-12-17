@@ -935,3 +935,39 @@ test('square protection and personal rankings do not substitute for move legalit
     }
   }
 });
+
+test('comparison modifiers preserve each option unless they describe the square', () => {
+  for (const [score, past, first, sibling] of [
+    [b, 'Last game you played Ba6', 'Qd2'],
+    [c, 'Two games ago I played exf3', 'exf3', 'gxf3'],
+  ]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (sibling) prior.push(game(b, 5, 'b').rec);
+    const g = game(score, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const [actor, responder] = g.chess.turn() === seat ? ['you', 'I'] : ['I', 'you'];
+    const prefix = sibling ? 'if ' + actor + ' play ' + first + ' now, ' + responder + ' can reply with ' + sibling
+      : actor + ' can play ' + first;
+    const board = sibling ? game(score + ' ' + first, g.rec.num, seat) : g;
+    for (const [tail, square] of [
+      ['is even better overall'], ['is better still'], ['is best played now'], ['is better right away'],
+      ['is better defended after that move', true], ['is under better control now', true],
+      ['is much better protected here', true], ['is better left unoccupied', true],
+    ]) for (const move of ['e3', 'a3']) for (const text of orders(past, prefix + ' and ' + move + ' ' + tail)) {
+      const v = verifyText(text, ctx), ok = square || move === 'a3';
+      assert.equal(v.ok, ok, text);
+      assert.deepEqual(v.bad, ok ? [] : ['e3'], text);
+      assert.equal(v.checked.length, (sibling ? 3 : 2) + Number(!square), text);
+      assert.equal(v.checked.find(x => x.record)?.record.ply, sibling ? 12 : 19);
+      const live = v.checked.filter(x => !x.record);
+      assert.equal(live[0].origin, g.fen);
+      if (sibling) assert.equal(live[1].origin, board.fen);
+      if (square) continue;
+      const check = live.at(-1), start = text.indexOf(move + ' ' + tail);
+      assert.deepEqual(check.span, [start, start + 2]);
+      assert.equal(check.origin, ok ? board.fen : undefined);
+      assert.equal(check.after, sibling ? '7...exf3' : undefined);
+      assert.equal(check.annotation, undefined);
+      assert.deepEqual(v.unchecked.map(x => x.text), [tail.replace(/ now$/, '')]);
+    }
+  }
+});

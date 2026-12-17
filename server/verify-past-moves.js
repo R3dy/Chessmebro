@@ -165,18 +165,17 @@ export function squarePredicate(tail) {
   const phrase = complement
     .replace(/\b(?:one|any|either|none)\s+of\b/gi, m => m.replace(/of$/i, '  '))
     .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
-  // “Better” can be the whole assessment of an option or modify a
-  // property of the square. Look for a move or permission predicate
-  // independently, so “better defended” never inherits the play verb.
+  // In a move clause, a comparison inherits the proposed option.
+  // Only a property of the square displaces it. Read the governing
+  // words in order so “best played” still proposes a move.
   const comparison = /\b(?:better|best|strongest)\b/i.exec(phrase);
   const move = /\b(?:legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
-  const rest = comparison && phrase.slice(comparison.index + comparison[0].length).trim();
-  const standalone = comparison && /^(?:(?:here|(?:right )?now|today|instead|\w+ly)\b\s*)*(?:than\b.*)?$/i.test(rest);
-  const claim = move || (standalone && comparison);
-  const property = comparison && (/\b(?:square|target|outpost)\b/i.test(phrase) ||
-    /^(?:\w+ly\s+)*\w+ed\b/i.test(rest));
-  if (!claim || property) {
-    return { description: true, comparative: !!comparison };
+  const claim = move || comparison;
+  if (!claim) return { description: true };
+  if (comparison) {
+    const property = /\b(?:square|target|outpost|weakness|empty|vacant|(?:un)?occupied|occupancy|(?:un)?(?:defended|protected|guarded|covered|controlled)|control|protection|coverage)\b/i.exec(phrase);
+    const play = /\b(?:play(?:ed|ing)?|moves?|push|capture|reply|response|continuation)\b/i.exec(phrase);
+    if (property && (!play || property.index < play.index)) return { description: true, comparative: true };
   }
   const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
