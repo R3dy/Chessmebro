@@ -116,7 +116,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
       checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
         ...(offer.origin ? { origin: offer.origin } : {}),
-        ...(offer.move ? { via: 'legal' } : { via: null, why: offer.why }) });
+        ...(offer.move ? { via: offer.recorded ? 'history' : 'legal' } : { via: null, why: offer.why }) });
       if (!offer.move) bad.push(t.raw);
       continue;
     }

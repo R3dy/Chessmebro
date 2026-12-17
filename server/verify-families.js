@@ -115,8 +115,10 @@ function offeredMove(text, tokens, claim, links) {
     const [suggested, link] = pair ?? [];
     if ((before.token.includes('x') || links.has(before) || suggested) &&
         /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
-      if (suggested && suggested.index < before.index) {
-        const direct = link.live && (link.either || /\bwhich\b/i.test(rest));
+      if (suggested) {
+        // A leading "Instead of B, which won ..., I could have played A"
+        // still proposes A. Only the gain belongs to the preceding B.
+        const direct = suggested.index > before.index || link.either || /\bwhich\b/i.test(rest);
         return { proposal: suggested, credited: direct ? before : suggested };
       }
       return { proposal: before, credited: before };
@@ -274,7 +276,7 @@ function resolveOffer(text, t, clause, ctx, recipient, replacement) {
       return { why };
     }
     if (found) return { why: 'ambiguous turn for the proposed capture' };
-    found = { board, move, origin: dated || live ? move.before : undefined, choice: live && choice };
+    found = { board, move, origin: dated || live ? move.before : undefined, choice };
     if (!live && (!dated || after)) break;
   }
   return found ?? { why: 'no such capture on this turn' };
@@ -308,8 +310,10 @@ export function freeChecks(text, ctx) {
     const link = links.get(t);
     const offer = resolveOffer(current, t, clause, ctx, recipient, link);
     offers.set(t.index, offer);
-    if (link?.live) {
-      offers.set(link.otherMove.index, { move: offer.choice, origin: offer.origin, why: offer.why });
+    if (link?.live || offer.choice) {
+      offers.set(link.otherMove.index, link.live
+        ? { move: offer.choice, origin: offer.origin, why: offer.why }
+        : { move: offer.choice, recorded: true });
       // The receipt illustrates the first legal move. In "Instead of A,
       // play B", put the suggestion first while keeping both text spans.
       if (link.otherMove.index < t.index) offer.beforeSpan = tokenStart(link.otherMove);

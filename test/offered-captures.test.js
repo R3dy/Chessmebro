@@ -334,3 +334,48 @@ for (const [fen, push, free, defended, quiet, prefix] of [
     }
   });
 }
+
+for (const [fen, push, free, defended, quiet, prefix, reply] of [
+  ['4kb2/5p2/3p4/4P3/8/8/8/4K1N1 b - - 0 6', 'f6', 'exf6', 'exd6', 'Nf3', '7.', 'Bxd6'],
+  ['4k1n1/8/8/8/4p3/3P4/5P2/4KB2 w - - 0 7', 'f3', 'exf3', 'exd3', 'Nf6', '7...', 'Bxd3'],
+]) {
+  test('a relative clause about the played move keeps its own gain and history label for ' + free, () => {
+    for (const voss of ['w', 'b']) for (const [suggested, played, response = ''] of [
+      [free, defended], [defended, free], [quiet, free], [free, quiet], [free, defended, reply],
+    ]) {
+      const ctx = position(fen, [push, played, response].filter(Boolean).join(' '), voss);
+      const [who, own, wrong, recipient] = ctx.history[1].color === voss
+        ? ['I', 'my', 'your', 'me'] : ['You', 'your', 'my', 'you'];
+      for (const label of ['', prefix]) {
+        const a = label + suggested, b = label + played;
+        const proposal = who + ' could have played ';
+        const gain = ', which won a free pawn for ' + recipient;
+        for (const [line, credited] of [
+          [proposal + a + ' instead of ' + b + gain, played],
+          ['Instead of ' + own + ' ' + b + gain + ', ' + proposal + a, played],
+          [proposal + a + ' for a free pawn instead of ' + b, suggested],
+          ['Instead of ' + b + ', ' + proposal + a + ' for a free pawn', suggested],
+          [proposal + a + ' instead of ' + wrong + ' ' + b + gain, null],
+          [proposal + '8' + prefix.slice(1) + suggested + ' instead of ' + b + gain, null],
+        ]) {
+          const text = line + '.', ok = credited === free;
+          const result = verifyText(text, ctx);
+          assert.equal(result.ok, ok, text + JSON.stringify(result.checked));
+          if (credited) {
+            const [option, actual] = result.checked;
+            assert.deepEqual([option.token, option.via, option.origin], [a, 'legal', ctx.history[1].fenBefore], text);
+            assert.deepEqual([actual.token, actual.via, actual.origin], [b, 'history', undefined], text);
+            const material = result.checked.find(c => c.kind === 'free material');
+            assert.equal(material.ok, ok, text);
+            assert.ok((material.via ?? material.why).startsWith(credited === defended ? reply : credited), text);
+            for (const c of [option, actual, material]) assert.equal(text.slice(...c.span), c.token, text);
+          }
+          const review = { summary: text, strengths: [2, 1].map(ply => ({ text, refs: [{ ply }] })) };
+          checkReview(review, ctx);
+          assert.equal(review.summary, ok ? text : '', text);
+          assert.deepEqual(review.strengths.map(s => s.text), [review.summary, ''], text);
+        }
+      }
+    }
+  });
+}
