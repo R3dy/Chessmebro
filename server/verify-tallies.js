@@ -121,15 +121,30 @@ function predicateWords(phrase) {
   return phrase.trim().replace(/^['’]ve +/i, '').replace(adverbs, '').toLowerCase().split(/ +/);
 }
 
-// “Kept you pinned” describes the object. “You pinned my knight”
-// has its own verb and object, even after a report without “that”.
-const causative = /^(?:kept|left|held|caught|had)$/;
-function objectState(governor, verb, next) {
-  // A causative verb can license a participle even when its particular
-  // state isn't in the chess vocabulary (“left you rattled”).
-  if (causative.test(governor) && /ed$/.test(verb)) return true;
-  return /^(?:pinned|trapped|cornered|attacked|checked|blocked|defeated|surrounded)$/.test(verb)
-    && (!next || /^(?:by|in|on|at|against|still|again|\w+ly)$/.test(next));
+// A result complement belongs to the preceding predicate. Use the
+// same parse when choosing a subject and when checking its whole verb
+// phrase. In particular, “boxed in” can describe an object, whereas
+// “boxed in my king” can be an embedded action with its own object.
+const causative = /^(?:kept|left|held|caught|had|got|made|rendered)$/;
+const observedState = /^(?:found|saw|noticed|felt|watched|discovered)$/;
+function objectState(governor, phrase) {
+  if (!causative.test(governor) && !observedState.test(governor)) return false;
+  if (/\bboth\b/i.test(phrase)) return false;
+  const [state, ...tail] = predicateWords(phrase);
+  if (!/^(?:\w+ed|stuck|cut|caught|beaten|frozen|bound|busy|helpless|alone)$/.test(state)) return false;
+  // A bare particle, adjunct or locative phrase can complete a state.
+  // Do not swallow a further clause or the object of a transitive verb.
+  if (/^(?:in|out|off|up|down|back|away)$/.test(tail[0]) && !determiner.test(tail[1])) tail.shift();
+  while (/^(?:again|still|early|late|\w+ly)$/.test(tail[0])) tail.shift();
+  if (!tail.length) return true;
+  const [preposition, ...place] = tail;
+  if (!/^(?:by|on|at|in|of|against|behind|near|with|under|between)$/.test(preposition)) return false;
+  if (place.length === 1) return recipient.test(place[0]) || /^(?:place|[a-h][1-8])$/.test(place[0]);
+  if (preposition === 'in') {
+    return determiner.test(place[0]) && place.slice(1, -1).every(word => modifier.test(word))
+      && /^(?:corner|cent(?:er|re)|position|middle|opening|endgame|trouble)$/.test(place.at(-1));
+  }
+  return topic(place, false);
 }
 
 function coordinatedVerb(phrase) {
@@ -140,6 +155,7 @@ function coordinatedVerb(phrase) {
     if (finiteVerb(action[0])) [verb, ...rest] = action;
   }
   if (!finiteVerb(verb)) return false;
+  if (recipient.test(rest[0]) && objectState(verb, rest.slice(1).join(' '))) return true;
   // An embedded pronoun would already have won subject selection.
   // Never let an unresolved report inherit the speaker. In particular,
   // the “me” in “told me someone spotted” is not the whole object.
@@ -151,8 +167,6 @@ function coordinatedVerb(phrase) {
   // Even an unfamiliar reporting verb can introduce a named or
   // unresolved actor. Do not inherit through a second predicate.
   if (rest.length > 1 && !topic(rest, false)) {
-    const [object, state, next] = rest;
-    if (recipient.test(object) && objectState(verb, state, next)) return true;
     if (rest.slice(1).some(word => finiteVerb(word) || /^(?:can|could|might|would|should|will)$/.test(word))) return false;
   }
   return true;
@@ -166,8 +180,11 @@ function subjectBoundary(lead, relative, subject, phrase) {
   const words = lead.trim().toLowerCase().split(/ +/);
   const governed = relative || words.some(finiteVerb);
   if (!governed) return true;
-  const [verb, next] = predicateWords(phrase);
-  if (objectState(words.at(-1), verb, next)) return false;
+  const governor = words.at(-1);
+  // An unparsed complement of a causative is not evidence that its
+  // object acted. The outer predicate still has to verify the phrase.
+  if (causative.test(governor) || objectState(governor, phrase)) return false;
+  const [verb] = predicateWords(phrase);
   return finiteVerb(verb) || introducesSubject(lead);
 }
 
@@ -194,10 +211,10 @@ function humanSubject(before) {
     // even if we cannot parse its predicate. Never try the observer
     // as a substitute for an unknown or denied embedded response.
     const subjects = [...part.matchAll(/\b(I|you|we|they|he|she)\b/gi)];
-    const subject = subjects.at(-1);
-    const lead = subject && part.slice(0, subject.index);
-    const phrase = subject && part.slice(subject.index + subject[0].length);
-    if (subject && subjectBoundary(lead, cleft && i === 0, subject[1], phrase)) {
+    for (const subject of subjects.reverse()) {
+      const lead = part.slice(0, subject.index);
+      const phrase = part.slice(subject.index + subject[0].length);
+      if (!subjectBoundary(lead, cleft && i === 0, subject[1], phrase)) continue;
       const start = body.lastIndexOf(part) + subject.index;
       if (!assertsHuman(body.slice(0, start), subject[1]) || denied.test(phrase)) return false;
       return coordinatedVerb(phrase);

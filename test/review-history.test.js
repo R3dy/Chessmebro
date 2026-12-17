@@ -2024,6 +2024,32 @@ for (const side of ['w', 'b']) {
         'I guessed you pinned my knight and'].map(response),
         ['It was me who kept you pinned and', 'It was me who left you rattled and',
           'It was you who assumed someone else might spot it and'].map(response));
+      // Result states stay with the object, even inside a relative
+      // clause. An embedded action can take its own direct object.
+      for (const [verb, state] of [['got', 'boxed in'], ['found', 'outnumbered'],
+        ['found', 'stranded'], ['caught', 'badly pinned by the rook'], ['left', 'completely rattled']]) {
+        const object = verb + ' you ' + state;
+        const inverse = verb + ' me ' + state;
+        paired(ctx, ['You ' + inverse + ' and', 'I ' + object + ' but you',
+          'It was you who ' + inverse + ' and'].map(response),
+          ['I ' + object + ' and', 'You ' + inverse + ' but I', 'You never ' + inverse + ' and',
+            ...['me', 'someone else', 'not you', 'Voss and you'].map(actor =>
+              'You knew it was ' + actor + ' who ' + object + ' and')].map(response));
+      }
+      for (const marker of ['', ' that']) {
+        paired(ctx, ['I knew' + marker + ' you boxed in my king and',
+          'I found' + marker + ' you both spotted and'].map(response),
+          ['You knew' + marker + ' I boxed in your king and',
+            'You found' + marker + ' someone boxed in my king and'].map(response));
+      }
+      const boxed = response('I got you boxed in and');
+      const boxInverse = response('You got me boxed in and');
+      await surfaces(t, rec, others, 'review', [[boxed, ''], [boxInverse, boxInverse]]);
+      for (const sentence of [boxed, boxInverse]) {
+        const check = scrubText(sentence, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(sentence.slice(...check.span), count);
+        assert.equal(check.ok, sentence === boxInverse);
+      }
       const bound = response('It was you who assumed I both spotted and');
       const inverse = response('It was me who assumed you both spotted and');
       await surfaces(t, rec, others, 'review', [[bound, ''], [inverse, inverse]]);
