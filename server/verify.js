@@ -516,30 +516,37 @@ function linePositions(fens, lines) {
 // A hypothetical is local to its clause. Keep the offset of each move
 // because identical SAN can refer to different turns in the same answer.
 const MOVE_DATE = new RegExp(`\\bmove\\s+(${NW})|\\b(${OW})\\s+move\\b`, 'gi');
-// SAN extraction also returns descriptive squares. Read only a move
-// sequence, stopping at the prose about the resulting position.
-function variationMoves(condition) {
+
+// A reply may follow prose ("and you took back with Bxg2"). Never
+// truncate a line at an unfamiliar connective. Only bare squares need
+// context to distinguish pawn moves from descriptions of the board.
+function variationMoves(condition, voss) {
   const moves = [];
   for (const token of extractSanTokens(condition)) {
     const prev = moves.at(-1);
     const from = prev ? prev.index + prev.token.length : 0;
     const gap = condition.slice(from, token.index + token.token.length - token.raw.length);
-    if (prev) {
-      const continuation = /^[\s,]*(?:(?:and\s+)?then\s+|and\s+|followed by\s+)?(?:(?:I|you|white|black)\s+(?:play|plays|reply with|answer with)\s+)?$/i;
-      if (!continuation.test(gap)) break;
-    } else if (token.bareSquare && !token.numbered) {
-      if (!/\b(?:after|if|once|when|play|plays|played|push|pushes|pushed|go|went|choose|chose|with)\s+$/i.test(gap)) break;
+    if (token.bareSquare && !token.numbered) {
+      const adjacent = prev && /^[\s,]*(?:and\s+)?(?:then\s+)?$/i.test(gap);
+      const introduced = /\b(?:after|if|once|when|play|plays|played|push|pushes|pushed|go|went|choose|chose|with|followed by)\s+$/i.test(gap);
+      if (!adjacent && !introduced) continue;
     }
-    moves.push(token);
+    const actor = subjects(gap).at(-1)?.who;
+    const side = actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w') : actor;
+    moves.push({ ...token, side });
   }
   return moves;
 }
 
+// Split a conjunction introducing a game reference without breaking
+// "and you played ..." or changing offsets used by the receipt.
+const GAME_JOIN = new RegExp(`\\band\\s+(?=(?:(?:back\\s+)?in|during)?\\s*(?:${REF_RE.source}))`, 'gi');
 function answerVariations(text, answer, voss, callbacks = { games: [] }) {
   const branches = [];
   // Keep commas inside a sequence ("After Qxg2, Bxg2, ...").
   const clauses = /[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while)\b|,\s*(?=now\b|currently\b|today\b)|\band\s+(?=now\b|currently\b|today\b|after\b|if\b))/gi;
-  for (const part of text.matchAll(clauses)) {
+  const scoped = text.replace(GAME_JOIN, join => ';' + ' '.repeat(join.length - 1));
+  for (const part of scoped.matchAll(clauses)) {
     const clause = part[0];
     const intro = /\b(?:after|if|once|when)\b/i.exec(clause);
     if (!intro) continue;
@@ -553,10 +560,9 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     // verifier, even when neither available position permits that move.
     if (!/\b(?:if|would|could|will|might|instead|now|currently|today)\b/i.test(clause)
         && !materialClaims(clause).length) continue;
-    const condition = clause.slice(intro.index).split(/\b(?:would|will|could|might)\b/i)[0];
-    const tokens = variationMoves(condition);
+    const tokens = variationMoves(clause.slice(intro.index), voss);
     if (!tokens.length) continue;
-    const lead = condition.slice(0, tokens[0].index);
+    const lead = clause.slice(intro.index, intro.index + tokens[0].index);
     const start = part.index + intro.index;
     const branch = { start, end: part.index + clause.length, steps: [], variation: { fen: null } };
     branches.push(branch);
@@ -567,8 +573,7 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
       || /^\s+(?:now|currently|today|this turn)\b/i.test(clause.slice(end));
     const past = /\bhad\b/i.test(lead) || /\b(?:instead|would have|back then)\b/i.test(clause);
     const dates = [...clause.matchAll(MOVE_DATE)].map(m => numOf(m[1] || m[2]));
-    const actor = subjects(lead).at(-1)?.who;
-    const side = actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w') : actor;
+    const side = tokens[0].side;
     // An actual last move already produced the current board.
     const last = /^(\d+)\.(\.\.)?(.+)$/.exec(answer.last || '');
     if (last && !now && !past && /^after\b/i.test(lead) && tokens.length === 1
@@ -582,9 +587,10 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     for (const origin of [answer.current, answer.decision]) {
       if (!origin || (now && origin !== answer.current) || (past && origin !== answer.decision)) continue;
       const board = new Chess(origin);
-      if ((side && board.turn() !== side) || dates.some(n => n !== board.moveNumber())) continue;
+      if (dates.some(n => n !== board.moveNumber())) continue;
       const steps = [], moves = [];
       for (const t of tokens) {
+        if (t.side && board.turn() !== t.side) break;
         const label = /^(\d+)\.(\.\.)?/.exec(t.raw);
         if (label && (+label[1] !== board.moveNumber() || (label[2] ? 'b' : 'w') !== board.turn())) break;
         const before = board.fen();

@@ -176,7 +176,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
   const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence, idx));
   const what = (n, kind) => `${n} ${kind}${n > 1 ? 's' : ''}`;
   const counts = Object.entries(checks.reduce((m, c) => { const k = claimKind(c); m[k] = (m[k] || 0) + 1; return m; }, {}))
-    .map(([k, n]) => what(n, { move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation' }[k])).join(', ');
+    .map(([k, n]) => what(n, { move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
   // The headline never calls a sentence verified or passed as a whole: it says what was checked and that the rest was not.
   let verdict;
   if (failed.length) verdict = `<div class="rc-verdict bad">✕ ${what(failed.length, 'claim')} failed the check</div>`;

@@ -6,14 +6,17 @@ import { registerHooks } from 'node:module';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { lineContext, reverifyLine, reverifyRecord, VERIFIER_STAMP } from '../server/saved-lines.js';
-import { compact } from '../public/js/store.js';
-import { assignChecks, tally } from '../public/js/receipt-checks.js';
-import { scrubText, splitSentences } from '../server/verify.js';
-
-process.env.OUTPLAYED_DATA_DIR = mkdtempSync(join(tmpdir(), 'current-game-'));
+// The store captures its directory on first import, including through
+// saved-lines -> callbacks -> profile. Load the whole app graph afterwards.
+const testDir = mkdtempSync(join(tmpdir(), 'current-game-'));
+process.env.OUTPLAYED_DATA_DIR = testDir;
 delete process.env.OUTPLAYED_STATELESS;
-const { paths, saveGame } = await import('../server/store.js');
+const { lineContext, reverifyLine, reverifyRecord, VERIFIER_STAMP } = await import('../server/saved-lines.js');
+const { compact } = await import('../public/js/store.js');
+const { assignChecks, tally } = await import('../public/js/receipt-checks.js');
+const { scrubText, splitSentences } = await import('../server/verify.js');
+const { DATA_DIR, paths, saveGame } = await import('../server/store.js');
+assert.equal(DATA_DIR, testDir);
 const { engines } = await import('../server/engine.js');
 const { Game, deps } = await import('../server/game.js');
 const { reactionWordCeiling } = await import('../server/prompts.js');
@@ -25,7 +28,7 @@ hooks.deregister();
 const real = { ...deps };
 after(() => {
   Object.assign(deps, real);
-  rmSync(process.env.OUTPLAYED_DATA_DIR, { recursive: true, force: true });
+  rmSync(testDir, { recursive: true, force: true });
 });
 
 async function live(kind, text, brief = false, score = 'Nf3 d5 Nd4 e5 Nb3 Nf6 e3 Be7 d3', humanColor = 'w', candidate) {
@@ -114,6 +117,23 @@ test('earlier placement and ordinary past tense remain separate from a current a
     assert.ok(assigned.shown[0].some(c => c.kind === 'earlier position' && c.ok));
     assert.ok(!assigned.shown[0].some(c => c.origin));
     assert.match(receipts[1], /Material after dxc4/);
+
+    const next = Game.create({});
+    t.after(() => rmSync(paths.game(next.rec.id), { force: true }));
+    play(next, 'e4 d5 Nf3 dxe4 d4');
+    const current = 'If I play Qxd4 now, I would be up two points';
+    const join = (a, b) => a + ', and ' + b[0].toLowerCase() + b.slice(1) + '.';
+    const valid = [join(current, old), join(old, current)];
+    const lines = valid.flatMap(s => [s, s.replace('two points', 'one point'), s.replace('on e4', 'on d5')]);
+    const both = await verifyLive(next, 'answer', lines.join(' '), false, 'What about this game?', undefined, [other]);
+    assert.equal(both.end.text, valid.join(' '));
+    assert.equal(both.end.verification.removed.length, 4);
+    for (const html of both.receipts) {
+      assert.match(html, /Material after Qxd4: White 37 .*Black 39/);
+      assert.match(html, /Matches the record of your earlier games/);
+      assert.match(html, /earlier-game claim/);
+      assert.doesNotMatch(html, /undefined/);
+    }
   }
 });
 
@@ -319,6 +339,22 @@ for (const [human, score, actual, push, capture, reply, uci, gain, loss, before,
     const sequence = await verifyLive(g, 'answer', both + ' ' + early, false, 'Why not ' + capture + '?');
     assert.equal(sequence.end.text, both);
     assert.match(sequence.html, current);
+    const conditions = [
+      `If I had played ${capture} and you played ${reply}`,
+      `After ${capture} and you recapture with ${reply}`,
+      `After ${capture} and you would take back with ${reply}`,
+    ];
+    const correct = conditions.map(s => s + ', you would be up ' + loss + '.');
+    const incorrect = conditions.map(s => s + ', I would be up ' + gain + '.');
+    incorrect.push(correct[0].replace('and you played', 'and I played'));
+    const prose = await verifyLive(g, 'answer', [...correct, ...incorrect].join(' '), false, 'Why not ' + capture + '?');
+    assert.equal(prose.end.text, correct.join(' '));
+    assert.equal(prose.end.verification.removed.length, incorrect.length);
+    for (const html of prose.receipts) {
+      assert.ok(html.includes('Material after ' + capture + ' ' + reply + ':'));
+      assert.match(html, current);
+      assert.doesNotMatch(html, branch);
+    }
     const illegal = `If I play ${capture} now, I would be up ${gain}.`;
     const punctuated = both.replace(capture, capture + ',').replace(reply, reply + ',');
     const leading = illegal.replace('If I', 'Now, if I').replace(' now,', ',');
