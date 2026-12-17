@@ -1301,7 +1301,8 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
   const actor = subject ? /^you$/i.test(subject[1]) : shared?.captureVictim;
   const namedOwner = /^(my|your)$/i.test(owner) ? /^your$/i.test(owner) : null;
   const humanLost = actor ?? namedOwner ?? shared?.humanLost ?? !/^your$/i.test(taker?.[1]);
-  const negative = /\b(?:never|not)\b|n['’]t\b/i.test(inherited || predicate[0]);
+  const negative = /\b(?:never|not)\b|n['’]t\b/i.test(inherited || predicate[0])
+    || (inherited && /\b(?:not|never) by\b/i.test(claim[0]));
   const wrongOwner = (subject && !subject[1]) || (count == null && !owns(owner, humanLost)) || !owns(taker?.[1], !humanLost);
   const byTaker = (m) => !taker || pieceOf(m.san) === taker[2].toLowerCase();
   const matches = (c, id) => c.gameId === id && c.human !== humanLost && (!location || c.square === location[3])
@@ -1317,7 +1318,7 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
   if (negative || count != null) {
     let reason = negative ? 'no matching escape on record' : 'the number of recorded captures differs';
     const ok = !wrongOwner && games.length > 0 && refs.every((r) => r.games.length) && games.every((g) => {
-      if (negative && location) return !taker && (count == null || count === 1)
+      if (negative && location) return (count == null || count === 1)
         && !facts.captures.some((c) => matches(c, g.id)) && verifiedEscape(g, piece, location[3], humanLost);
       const moves = verifiedGame(g);
       if (!moves) {
@@ -1397,12 +1398,25 @@ function coordinatedLosses(parts, facts) {
   // A contrast, semicolon or change of game closes the preceding list.
   const joined = parts.map(({ separator, body }) =>
     !/;|\b(?:but|while|unlike|whereas)\b/i.test(separator) && !refsIn(body, facts).length);
+  // "A was taken by X and B by Y" omits the second verb. A local
+  // by-phrase completes its own clause. Carry only the passive (including
+  // its polarity), so Y cannot qualify A or a following list of subjects.
+  for (let i = 1; i < parts.length; i++) {
+    const { body, separator } = parts[i];
+    if (RESULT.test(body) || !predicates[i - 1] || !PASSIVE_LOSS.test(predicates[i - 1])) continue;
+    if (/\bunlike\b/i.test(separator) || refsIn(body, facts).length) continue;
+    const taker = TAKER.exec(body);
+    if (!taker || !/^by /i.test(taker[0]) || !VICTIM.test(body.slice(0, taker.index))) continue;
+    predicates[i] = predicates[i - 1];
+    parts[i].shared = { inherited: predicates[i] };
+  }
   // Resolve the whole run of bare names between predicates together.
   // In "lost A and B, and C and D got taken", C starts a new subject.
   // In "lost A, B, and C" there is no closing passive, so C stays an object.
+  const hasResult = parts.map(({ body }, i) => !!predicates[i] || RESULT.test(body));
   const heads = parts.map((_, i) => i);
   for (let i = 0; i < parts.length;) {
-    if (RESULT.test(parts[i].body)) { i++; continue; }
+    if (hasResult[i]) { i++; continue; }
     const start = i;
     // Only a transitive verb can take another object. A passive can be
     // repeated explicitly ("so was the rook"), but an escape or a
@@ -1414,7 +1428,7 @@ function coordinatedLosses(parts, facts) {
     do {
       if (/,\s*and\b/i.test(parts[i].separator)) boundary = i;
       i++;
-    } while (joined[i] && !RESULT.test(parts[i].body));
+    } while (joined[i] && !hasResult[i]);
     const passive = joined[i] && PASSIVE_LOSS.exec(parts[i].body);
     let subject = i;
     if (passive && !echo) {
@@ -1446,7 +1460,7 @@ function coordinatedLosses(parts, facts) {
     const owners = group.map(({ body }) => VICTIM.exec(body)?.[1]).filter((o) => /^(my|your)$/i.test(o));
     const humanLost = owners.length && owners.every((o) => o === owners[0]) ? /^your$/i.test(owners[0]) : undefined;
     for (const part of group) {
-      part.shared = { inherited: part === parts[head] ? null : verb, humanLost, captureVictim,
+      part.shared = { inherited: part === parts[head] ? part.shared?.inherited : verb, humanLost, captureVictim,
         taker: capture?.[2] ? capture : takers.length === 1 ? takers[0] : null };
     }
   }

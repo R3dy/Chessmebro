@@ -414,6 +414,48 @@ for (const format of ['full', 'compact']) {
     });
   });
 
+  test(format + ' omitted passive verbs retain polarity and each victim’s own capturer', async (t) => {
+    const knight = ['your knight on f7', 'my king', true];
+    const pawn = ['your pawn on e4', 'my knight', true];
+    const bishop = ['your bishop on a6', 'my king', true];
+    const cases = [];
+    for (const [verb, a, b] of [
+      ['was taken', knight, pawn],
+      ['was taken', knight, ['your pawn on e4', 'my queen', false]],
+      ['was never taken', bishop, ['your queen on f3', 'my knight', true]],
+      ['was never taken', bishop, ['your pawn on e4', 'my knight', false]],
+    ]) {
+      for (const [x, y] of [[a, b], [b, a]]) for (const join of [' and ', ', and ']) {
+        for (const repeat of [true, false]) {
+          const first = x[0] + ' ' + verb + ' by ' + x[1];
+          const second = y[0] + (repeat ? ' ' + verb : '') + ' by ' + y[1];
+          cases.push({ text: 'Last game ' + first + join + second + '.', checks: [[first, x[2]], [second, y[2]]] });
+        }
+      }
+    }
+    const yes = cases.filter(({ checks }) => checks.every(([, ok]) => ok)).map((c) => c.text);
+    const no = cases.filter(({ checks }) => checks.some(([, ok]) => !ok)).map((c) => c.text);
+    yes.push(
+      'Last game your knight on f7 was captured and your pawn on e4 by my knight.',
+      'Last game your knight on f7 was taken by my king, while your pawn on e4 by my knight.',
+      'Last game your knight on f7 was taken by my king and your pawn on e4 by my knight, and your bishop on a6 and your queen on f3 were never taken.',
+    );
+    no.push(
+      'Last game your knight on f7 was captured and your pawn on e4 by your knight.',
+      'Last game your knight on f7 was taken by my king, while your pawn on e4 by my queen.',
+      'Last game your knight on f7 was taken by my king and your pawn on e4 not by my knight.',
+      'Last game your knight on f7 was taken by my king and your pawn on e4 by my queen, and your bishop on a6 and your queen on f3 were never taken.',
+    );
+    await reviewCases(t, records(wholeA), yes, no, (shown, withheld) => {
+      for (const { text, checks } of cases) {
+        const assigned = yes.includes(text) ? shown[yes.indexOf(text)] : withheld[no.indexOf(text)];
+        const outcomes = assigned.filter((c) => c.kind === 'earlier position');
+        assert.deepEqual(outcomes.map((c) => [c.token, c.ok]), checks, text);
+        for (const c of outcomes) assert.equal(text.slice(...c.span), c.token, text);
+      }
+    });
+  });
+
   for (const gap of [0, 40]) test(format + ' coordinated captures and exact totals ' + (gap ? 'without ply 40' : 'on a complete score'), async (t) => {
     const [prior] = records(wholeA);
     if (gap && prior.compact) delete prior.humanMoves.find((m) => m.ply === gap - 1).reply;
