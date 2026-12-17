@@ -777,7 +777,7 @@ async function surfaces(t, rec, others, kind, cases) {
     return { text, meta: {} };
   });
   try {
-    for (const [input, expected] of cases) {
+    for (const [input, expected, noReceipt] of cases) {
       text = input;
       const parts = [];
       const result = await runWithContext({ games: new Map(), saved: new Set() }, () =>
@@ -810,6 +810,10 @@ async function surfaces(t, rec, others, kind, cases) {
       for (const verification of [result.entry.verification, saved.transcript[0].verification]) {
         const sentences = splitSentences(expected);
         const { shown, withheld } = assignChecks(sentences, verification);
+        if (noReceipt) {
+          assert.deepEqual(verification.checks ?? [], [], input);
+          continue;
+        }
         const failed = verification.removed.length > 0;
         const checks = failed ? withheld.flat() : shown.flat();
         assert.ok(checks.some(c => c.ok !== failed && c.span && locate(failed
@@ -1028,6 +1032,83 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
       const others = records([game(1, side, 'd4 h6 Bg5 ' + end, 'Bg5')]);
       await surfaces(t, rec, others, 'review', [[both + echo, both + (end === 'a6 a4 hxg5' ? echo : '')],
         [lead + '.' + echo, lead + '.' + (end === 'hxg5' ? '' : echo)]]);
+    }
+  });
+}
+
+for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
+  const prefix = format + ' human ' + side + ' ';
+  const records = gs => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const white = side === 'w';
+  const wins = Array.from({ length: 6 }, (_, i) => ({ ...game(i + 1, side, 'f3 e5 g4 Qh4#'), termination: 'checkmate' }));
+  const lead = white ? 'Six for six' : "You're six for six";
+  const rewritten = (white ? 'My' : 'Your') + ' winning streak continues';
+
+  test(prefix + 'abbreviated deadlines follow the resolved player before or after a date', async t => {
+    const prior = game(1, side, 'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6 d3 O-O');
+    const current = game(2, white ? 'b' : 'w', 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 d6 Nc3 Nf6');
+    const others = records([prior]);
+    const ctx = lineContext(current, { kind: 'review', ply: 10 }, { others });
+    const cases = [];
+    for (const subject of ['I had castled', 'my king was castled', 'you had castled']) {
+      const later = /^you/.test(subject) ? !white : white;
+      for (const first of ['by move five ' + subject, subject + ' by move five']) {
+        const text = 'Last game, ' + first + ', but not by move four.';
+        const checks = verifyText(text, ctx).checked.filter(c => c.kind === 'earlier position');
+        assert.deepEqual(checks.map(c => [text.slice(...locate(text, c)), c.ok]), [[first, true], ['not by move four', later]]);
+        cases.push([text, later ? text : '']);
+      }
+    }
+    const switched = 'Last game, by move five I had castled and you had castled by move five but not by move four.';
+    cases.push([switched, white ? '' : switched]);
+    await surfaces(t, current, others, 'review', cases);
+  });
+
+  test(prefix + 'win goals stay prospective and each historical total still needs evidence', async t => {
+    const current = wins.at(-1), others = records(wins.slice(0, -1));
+    const ctx = lineContext(current, { kind: 'review', ply: 4 }, { others });
+    const goals = ['One more win and I get bragging rights.', 'I need one more win.', 'One more win for you would tie it.'];
+    const suffix = ', and one more win would make it seven.';
+    const text = lead + suffix;
+    const checks = scrubText(text, ctx).checks.filter(c => c.kind === 'count');
+    assert.deepEqual(checks.map(c => (rewritten + suffix).slice(...locate(rewritten + suffix, c))), [rewritten.split(' continues')[0]]);
+    const actor = white ? 'I' : 'you';
+    const opposite = white ? 'you' : 'I';
+    const yes = ', and ' + actor + ' won this game.';
+    const no = ', and ' + opposite + ' won this game.';
+    await surfaces(t, current, others, 'review', [
+      ...goals.map(s => [s, s, true]), [text, rewritten + suffix], [lead + yes, rewritten + yes], [lead + no, ''],
+      [lead + ', and ' + actor + ' lost this game.', ''], [lead + ', and this game was a draw.', ''],
+      [lead + ', and I need one more win, but ' + opposite + ' won this game.', ''],
+      [lead + ', and ' + actor + ' have six wins.', ''],
+    ]);
+    const mixed = [...wins.slice(0, -1), { ...current, humanColor: current.aiColor, aiColor: current.humanColor }];
+    const pair = white ? 'Five wins for me and one more win for you.' : 'Five wins for you and one more win for me.';
+    await surfaces(t, mixed.at(-1), others, 'review', [[pair, pair], [pair.replace('one more', 'two more'), ''],
+      [pair.replace('one more', 'six more'), ''], ['I need one more win, but ' + pair.toLowerCase(), 'I need one more win, but ' + pair.toLowerCase()],
+      ['I need one more win, but ' + pair.toLowerCase().replace('five', 'four'), '']]);
+  });
+
+  test(prefix + 'same-ply resignation cannot supply a current winner to an earlier line', async t => {
+    const current = { ...game(7, side, 'e4 e5 Nf3'), termination: white ? 'resignation' : 'resignation (AI)' };
+    const others = records(wins);
+    const suffix = ', and ' + (white ? 'I' : 'you') + ' won this game.';
+    const seven = lead.replace(/six/gi, word => word === 'Six' ? 'Seven' : 'seven');
+    const kind = white ? 'reaction' : 'move';
+    const ctx = lineContext(current, { kind, ply: 3 }, { others });
+    const input = lead + suffix;
+    t.mock.method(deps, 'llmStream', async (_, opts, { onText }) => { onText(input); return { text: input, meta: {} }; });
+    const parts = [];
+    await runWithContext({ games: new Map(), saved: new Set() }, () =>
+      new Game(structuredClone(current)).speak({ kind, ply: 3, verifyCtx: ctx, emit(e) {
+        if (e.type === 'speech_part') parts.push(e.text);
+      } }));
+    assert.deepEqual(parts, []);
+    current.transcript = [[kind, input], ['review', seven + suffix]].map(([kind, text]) => ({ kind, text, ply: 3, speaker: 'ai', verification: {} }));
+    for (let i = 0; i < 2; i++) {
+      delete current.verifiedWith;
+      reverifyRecord(current, { others });
+      assert.deepEqual(current.transcript.map(e => e.text), ['', rewritten + suffix]);
     }
   });
 }
