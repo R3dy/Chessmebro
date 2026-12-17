@@ -186,6 +186,9 @@ export function squarePredicate(tail) {
   // interjections inside the complement. Other prepositions end it.
   const complement = clause.slice(verb[0].length);
   const phrase = complement
+    // A leading degree phrase ("by far the better move") comes before
+    // the predicate. Keep its offsets while splitting off later agents.
+    .replace(/^by(?=\s+(?:\w+\s+){1,3}(?:better|best|strongest)\b)/i, '  ')
     .replace(/\b(?:one|any|either|none)\s+of\b/gi, m => m.replace(/of$/i, '  '))
     .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
   const comparison = /\b(?:better|best|strongest)\b/i.exec(phrase);
