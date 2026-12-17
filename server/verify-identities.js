@@ -50,6 +50,7 @@ const remaining = new RegExp(`\\b(${NW}) (queen|rook|knight|bishop|pawn)s? (?:st
 const possession = new RegExp(`\\b(I|you) (?:now |still )?have (?:now |just |only )?(${NW}) (queen|rook|bishop|knight|pawn)s?\\b`, 'gi');
 const escape = new RegExp(`\\b(my|your) (queen|rook|bishop|knight|king) (?:escaped|got away|got out|fled) (?:on|at) move (${NW})\\b`, 'gi');
 const residence = new RegExp(`\\b(my|your) ([a-h])[- ]pawn (?:has |had )?been (?:parked |sitting |standing )?on ([a-h][1-8]) since move (${NW})\\b`, 'gi');
+const promotionCount = new RegExp(`\\b(I|you)(?:'ve| have)? (promoted|queened) (once|twice|thrice|(?:${NW}) times)\\b`, 'gi');
 const promotion = new RegExp(`\\b(?:was a queen|(?:retired|promoted) (?:as|to) a queen|queened|did the same(?: thing)?) on ([a-h][18])(?: (by|on) move (${NW}))?`, 'gi');
 
 export function identityChecks(text, history, h, voss, add, boardAt, refs) {
@@ -64,7 +65,7 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
     if (!turn.fenAfter) continue;
     const pieces = Object.values(boardOf(turn.fenAfter)).filter(p => p.type === type(m[2]));
     const ok = pieces.length === numOf(m[1]) && (!m[3] || pieces.every(p => p.color === owner(m[3], voss)));
-    check(m, turn, ok, pieces.length + ' remaining, owners ' + pieces.map(p => p.color).join(', '), 'count this game');
+    check(m, turn, ok, pieces.length + ' remaining, owners ' + pieces.map(p => p.color).join(', '), pieces.length <= 5 ? 'count this game' : undefined);
   }
   for (const m of text.matchAll(possession)) {
     if (/\b(?:if|once|when|would)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
@@ -101,6 +102,16 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
     const ok = p?.type === type(m[2]) && p.color === owner(m[1], voss) && p.steps.some(s => s.from === m[3] && s.type === p.type);
     check(m, turn, ok, ok ? 'same piece previously left ' + m[3] : 'no prior visit by this piece');
   }
+  // Count completed events independently of the current material.
+  // Underpromotion is a promotion but never a queening.
+  for (const m of text.matchAll(promotionCount)) {
+    const turn = at(m), log = record(turn);
+    if (!log) continue;
+    const events = log.promotions.filter(s => s.piece.color === owner(m[1], voss) &&
+      (!/^queened$/i.test(m[2]) || s.piece.type === 'q'));
+    check(m, turn, events.length === numOf(m[3].replace(/ times$/i, '')),
+      'promotion turns ' + (events.map(s => s.h.label).join(', ') || 'none'), events.length <= 5 ? 'count this game' : undefined);
+  }
   for (const m of text.matchAll(residence)) {
     const turn = at(m), log = record(turn);
     if (!log) continue;
@@ -113,8 +124,10 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
   for (const m of text.matchAll(/\b(my|your|that|the) ([a-h])[- ]pawn's (?:crown|queen) (?:finally |now )?has company\b/gi)) {
     const turn = at(m), log = record(turn);
     if (!log) continue;
-    const queens = [...log.live.values()].filter(p => p.color === owner(m[1], voss) && p.type === 'q');
-    const ok = queens.length > 1 && log.promotions.some(s => queens.includes(s.piece) && s.piece.origin[0] === m[2]);
+    const queens = [...log.live.values()].filter(p => p.type === 'q');
+    const ok = log.promotions.some(({ piece }) => piece.origin[0] === m[2] && queens.includes(piece) &&
+      (!/^(my|your)$/i.test(m[1]) || piece.color === owner(m[1], voss)) &&
+      queens.some(q => q !== piece && q.color === piece.color));
     check(m, turn, ok, ok ? 'promoted queen and another queen survive' : 'no such pair of surviving queens');
   }
   let cursor = 0, prior;
@@ -127,8 +140,8 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
     const file = pawn?.[2] || /from the ([a-h])-file/i.exec(lead)?.[1];
     const account = lead.slice(pawn?.index ?? 0);
     const route = [...account.matchAll(/\b[a-h][1-8]\b/g)].map(r => r[0]);
-    const victims = /\b(?:took|captured|ate)\b/i.test(account)
-      ? [...account.matchAll(/\b(my|your) (?:([a-h])[- ])?(queen|rook|knight|bishop|pawn)\b/gi)].slice(1) : [];
+    const taking = /\b(?:took|captured|ate)\b/i.exec(account);
+    const victims = taking ? [...account.slice(taking.index).matchAll(/\b(my|your) (?:([a-h])[- ])?(queen|rook|knight|bishop|pawn)\b/gi)] : [];
     const during = /^ while (my|your) (bishop|rook|knight|king|queen) (?:was )?(?:[a-z]+ ){0,3}on ([a-h][1-8])/i.exec(text.slice(cursor));
     const found = log.promotions.find(s => {
       if (s.to !== m[1] || s.piece.type !== 'q' || (file && s.piece.origin[0] !== file)) return false;

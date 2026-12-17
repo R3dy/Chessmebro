@@ -156,3 +156,13 @@ test('a recorded interposition must actually thwart the checking capture on this
   h.threat = 'Qg7';
   assert.equal(stopped(), false);
 });
+
+test('two promotions can leave one queen, including after an underpromotion', () => {
+  const fen = '8/1P4Pk/8/8/8/8/6K1/1r6 w - - 0 18';
+  const ctx = context('b8=Q Rxb8 g8=Q', 'w', fen);
+  pair(ctx, 'I queened twice, but I have one queen.', 'I queened twice, but I have two queens.');
+  pair(ctx, 'My b-pawn queened on b8, then my g-pawn queened on g8.',
+    'My g-pawn queened on g8, then my b-pawn queened on b8.');
+  const under = context('b8=N Rxb8 g8=Q', 'b', fen);
+  pair(under, 'You promoted twice, but you queened once.', 'You promoted twice, but you queened twice.');
+});
