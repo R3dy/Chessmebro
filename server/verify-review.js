@@ -42,7 +42,7 @@ export function checkReview(review, ctx) {
         // must avoid a second legality check on the actual game board.
         replyStarts = new Set(verdict.checked.filter(c => c.ok && c.origin && c.after && c.span).map(c => c.span[0]));
       } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
-        engine: ctx.engine, links: item.refs, written: true, positions, resolved }).some(c => !c.ok)) {
+        engine: ctx.engine, links, written: true, positions, resolved }).some(c => !c.ok)) {
         continue;
       }
       // Proposals and explicit played moves have a specific board to replay.

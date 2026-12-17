@@ -734,6 +734,15 @@ test('an exclusivity assertion counts choices, while preference and rank require
       ['is not my first choice'], ['is my preferred move'], ["is not the engine's top choice"]]) {
       for (const text of orders(past, actor + ' can play ' + first + ' and ' + pawn + ' ' + tail + ' here')) {
         const v = verifyText(text, ctx), start = text.indexOf(pawn);
+        if (tail.includes("engine's top choice")) {
+          assert.equal(v.ok, false, text);
+          const rank = v.checked.find(c => c.token === "engine's top choice");
+          assert.equal(rank?.ok, false, text);
+          assert.equal(rank.ply, ctx.history.at(-1).ply + 1, text);
+          assert.equal(text.slice(...rank.span), rank.token, text);
+          assert.match(rank.why, /no legal option and recorded first choice/, text);
+          continue;
+        }
         assert.equal(v.ok, expected !== false, text);
         assert.equal(v.checked.length, expected == null ? 2 : 3, text);
         if (expected == null) {

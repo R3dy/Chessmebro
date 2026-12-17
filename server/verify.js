@@ -1,3 +1,4 @@
+import { namesEngineRank } from './verify-choices.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
@@ -106,12 +107,17 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // a verdict on the last recorded turn or on the preceding SAN.
   // Preserve offsets for all independent claims.
   let remaining = text;
+  const rankedEnds = new Set();
   for (const { end, predicate } of present.values()) {
+    if (predicate?.preference && namesEngineRank(text.slice(end, end + predicate.length))) {
+      rankedEnds.add(end);
+      continue;
+    }
     if (predicate?.exclusive || predicate?.preference) {
       remaining = remaining.slice(0, end) + ' '.repeat(predicate.length) + remaining.slice(end + predicate.length);
     }
   }
-  const more = verifyClaims(remaining, { scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
+  const more = verifyClaims(remaining, { scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
   const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
@@ -157,7 +163,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (predicate?.preference) {
       const end = live.end + predicate.length;
       const start = predicate.recommendation ? live.end + text.slice(live.end, end).search(/\S/) : tokenStart;
-      unsupported.push({ text: text.slice(start, end), span: [start, end], kind: 'move preference' });
+      if (!rankedEnds.has(live.end)) unsupported.push({ text: text.slice(start, end), span: [start, end], kind: 'move preference' });
       if (!predicate.recommendation) continue;
     }
     if (offer && !predicate?.exclusive && !predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
@@ -220,6 +226,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       if (!ok) bad.push(t.raw);
       continue;
     }
+    if (more.checked.some(c => c.origin && c.span?.[0] === t.index + t.token.length - t.raw.length && c.token === t.raw)) continue;
     if (t.numbered) {
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
@@ -249,7 +256,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       // A proposed reply can be legal on the named turn even when a
       // different move was played. Keep actual history as separate evidence.
       const start = t.index + t.token.length - t.raw.length;
-      if (!inHist && more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
+      if (more.checked.some(c => (!inHist || c.via === 'history') && c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
       // The callback pass resolved the date, so an earlier score or
       // engine line cannot fill a gap in the explicitly current record.
       const current = callbacks.find(c => c.kind === 'current move' && c.span[0] === start);
@@ -303,7 +310,13 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  checked.push(...more.checked); bad.push(...more.bad);
+  // The receipt illustrates the first eligible move. Prefer the option
+  // with the verified rank position over another SAN in the same sentence
+  // (for example, "d4, not Nh4"). Keep each check's original text span.
+  const ranked = more.checked.find(c => c.kind === 'consequence' && c.origin);
+  if (ranked) checked.unshift(ranked);
+  for (const check of more.checked) if (check !== ranked) checked.push(check);
+  bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   for (const c of fam) {
     const move = c.span && present.get(c.span[0]);
@@ -319,7 +332,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const cb = callbacks.filter(c => c.kind !== 'current move')
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
-  const eng = verifyEngineClaims(remaining, { engine, voss });
+  const eng = verifyEngineClaims(remaining, { engine, voss, checks: more.checked });
   checked.push(...eng.checked); bad.push(...eng.bad);
   for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
   return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, [...eng.unchecked, ...unsupported]) };
