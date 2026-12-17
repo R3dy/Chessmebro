@@ -1397,23 +1397,34 @@ function coordinatedLosses(parts, facts) {
   // A contrast, semicolon or change of game closes the preceding list.
   const joined = parts.map(({ separator, body }) =>
     !/;|\b(?:but|while|unlike|whereas)\b/i.test(separator) && !refsIn(body, facts).length);
-  for (const [i, part] of parts.entries()) {
-    let head = i;
-    if (!RESULT.test(part.body)) {
-      while (head && joined[head] && !RESULT.test(parts[head].body)) head--;
-      let next = i + 1;
-      while (joined[next] && !RESULT.test(parts[next].body)) {
-        // "lost A and B, and C and D were taken" starts a second list.
-        // Within a single passive list the same comma can be serial.
-        if (predicates[head] && /,\s*and\b/i.test(parts[next].separator)) break;
-        next++;
+  // Resolve the whole run of bare names between predicates together.
+  // In "lost A and B, and C and D got taken", C starts a new subject.
+  // In "lost A, B, and C" there is no closing passive, so C stays an object.
+  const heads = parts.map((_, i) => i);
+  for (let i = 0; i < parts.length;) {
+    if (RESULT.test(parts[i].body)) { i++; continue; }
+    const start = i;
+    const previous = joined[start] ? start - 1 : -1;
+    let boundary = -1;
+    do {
+      if (/,\s*and\b/i.test(parts[i].separator)) boundary = i;
+      i++;
+    } while (joined[i] && !RESULT.test(parts[i].body));
+    const passive = joined[i] && PASSIVE_LOSS.exec(parts[i].body);
+    let subject = i;
+    if (passive && !/^so (?:was|were)\b/i.test(parts[start].body)) {
+      const plural = /\bwere(?:n['’]t)?\b/i.test(passive[0]);
+      const got = /\bgot\b/i.test(passive[0]);
+      if (plural || got) {
+        if (previous < 0) subject = start;
+        else if (boundary >= start) subject = boundary;
+        else if (plural) subject = start;
       }
-      // A singular passive has its own subject. "Got taken" has no
-      // number marking, so share it only with an otherwise unbound list.
-      const passive = joined[next] && PASSIVE_LOSS.exec(parts[next].body);
-      if (passive && !/^so (?:was|were)\b/i.test(part.body)
-        && (/\bwere(?:n['’]t)?\b/i.test(passive[0]) || (!predicates[head] && /\bgot\b/i.test(passive[0])))) head = next;
     }
+    for (let j = start; j < i; j++) heads[j] = j < subject ? previous : i;
+  }
+  for (const [i, part] of parts.entries()) {
+    const head = heads[i];
     if (!predicates[head]) continue;
     if (!groups.has(head)) groups.set(head, []);
     groups.get(head).push(part);
