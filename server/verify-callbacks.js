@@ -1300,13 +1300,16 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
   const count = loss ? numOf(owner) : null;
   const actor = subject ? /^you$/i.test(subject[1]) : shared?.captureVictim;
   const namedOwner = /^(my|your)$/i.test(owner) ? /^your$/i.test(owner) : null;
-  const humanLost = actor ?? namedOwner ?? shared?.humanLost ?? !/^your$/i.test(taker?.[1]);
-  const negative = /\b(?:never|not)\b|n['’]t\b/i.test(inherited || predicate[0])
-    || (inherited && /\b(?:not|never) by\b/i.test(claim[0]));
+  const impliedOwner = /^(my|your)$/i.test(taker?.[1]) ? /^my$/i.test(taker[1]) : null;
+  const victimOwner = actor ?? namedOwner ?? shared?.humanLost ?? impliedOwner;
+  const humanLost = victimOwner ?? true;
+  const negatedTaker = /\b(?:not|never) (?:by|to)\b/i.test(claim[0]);
+  const negative = negatedTaker || /\b(?:never|not)\b|n['’]t\b/i.test(inherited || predicate[0]);
   const wrongOwner = (subject && !subject[1]) || (count == null && !owns(owner, humanLost)) || !owns(taker?.[1], !humanLost);
   const byTaker = (m) => !taker || pieceOf(m.san) === taker[2].toLowerCase();
-  const matches = (c, id) => c.gameId === id && c.human !== humanLost && (!location || c.square === location[3])
-    && (!piece || c.victim === piece) && byTaker(c.move);
+  const sameVictim = (c, id) => c.gameId === id && c.human !== humanLost && (!location || c.square === location[3])
+    && (!piece || c.victim === piece);
+  const matches = (c, id) => sameVictim(c, id) && byTaker(c.move);
   if (current) {
     if (!piece || !loss) return [];
     const taken = facts.captures.filter((c) => matches(c, facts.current.id));
@@ -1318,8 +1321,23 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
   if (negative || count != null) {
     let reason = negative ? 'no matching escape on record' : 'the number of recorded captures differs';
     const ok = !wrongOwner && games.length > 0 && refs.every((r) => r.games.length) && games.every((g) => {
-      if (negative && location) return (count == null || count === 1)
-        && !facts.captures.some((c) => matches(c, g.id)) && verifiedEscape(g, piece, location[3], humanLost);
+      if (negative && location) {
+        if (count != null && count !== 1) return false;
+        // A denial about a particular capturer still identifies a victim.
+        // Look up that event without filtering out the actual taker first.
+        const captures = facts.captures.filter((c) => sameVictim(c, g.id));
+        if (taker && victimOwner == null) return false;
+        if (!captures.length) {
+          // "Was taken, not by X" still asserts that a capture occurred.
+          if (negatedTaker && !inherited) return false;
+          return verifiedEscape(g, piece, location[3], humanLost);
+        }
+        if (!taker) return false;
+        reason = 'no verified capture by a different piece';
+        if (captures.length !== 1) return false;
+        const [capture] = captures;
+        return verifiedCapture(g, capture.move, capture.human, piece) && !byTaker(capture.move);
+      }
       const moves = verifiedGame(g);
       if (!moves) {
         reason = 'the complete move record could not be verified';

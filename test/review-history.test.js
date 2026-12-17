@@ -456,6 +456,65 @@ for (const format of ['full', 'compact']) {
     });
   });
 
+  test(format + ' a denied capturer is checked against the loss of the named side’s pawn', async (t) => {
+    // Both players lost a pawn on e4. Black played Nxe4 and White later played Qxe4.
+    const cases = [];
+    for (const [victim, actual, other] of [
+      ['your pawn on e4', 'my knight', 'my queen'],
+      ['my pawn on e4', 'your queen', 'your knight'],
+    ]) {
+      for (const [taker, denied] of [[actual, false], [other, true]]) {
+        for (const wording of ['was never taken by', 'was not taken by', 'was taken not by', 'was taken by']) {
+          const claim = [victim, wording, taker].join(' ');
+          cases.push([[claim, wording === 'was taken by' ? !denied : denied]]);
+        }
+        const lead = ['your knight on f7 was taken by my king', true];
+        for (const wording of ['not by', 'was not taken by']) {
+          cases.push([lead, [[victim, wording, taker].join(' '), denied]]);
+        }
+        const escape = ['your bishop on a6 was never taken by my king', true];
+        cases.push([escape, [victim + ' by ' + taker, denied]]);
+        cases.push([[victim + ' was never taken by ' + taker, denied], ['your bishop on a6 by my king', true]]);
+      }
+      cases.push([[victim + ' was never taken', false]]);
+    }
+    cases.push([['your knight on f7 was taken by my king', true], ['your bishop on a6 not by my queen', true]],
+      [['your pawn on e4 was never taken by your queen', false]],
+      [['my pawn on e4 was never taken by my knight', false]],
+      [['the pawn on e4 was never taken by a rook', false]]);
+    const sentence = (checks) => 'Last game ' + checks.map(([token]) => token).join(' and ') + '.';
+    const yes = cases.filter((checks) => checks.every(([, ok]) => ok)).map(sentence);
+    const no = cases.filter((checks) => checks.some(([, ok]) => !ok)).map(sentence);
+    await reviewCases(t, records(wholeA), yes, no, (shown, withheld) => {
+      for (const checks of cases) {
+        const text = sentence(checks);
+        const assigned = yes.includes(text) ? shown[yes.indexOf(text)] : withheld[no.indexOf(text)];
+        const outcomes = assigned.filter((c) => c.kind === 'earlier position');
+        assert.deepEqual(outcomes.map((c) => [c.token, c.ok]), checks, text);
+        for (const c of outcomes) assert.equal(text.slice(...c.span), c.token, text);
+      }
+    });
+  });
+
+  test(format + ' a named denial needs a resolved victim and consistent capture evidence', () => {
+    const claim = 'Last game your pawn on e4 was never taken by my queen.';
+    const pair = 'Last game your knight on f7 was taken by my king and your pawn on e4 not by my queen.';
+    expect(currentB, records(wholeA), [claim, pair], []);
+    for (const change of [null, { san: 'Qxe4' }, { uci: 'd8e4' }, { label: '6...Qxe4' }, { color: 'w' }]) {
+      const [prior] = records(wholeA);
+      const before = prior.humanMoves.find((m) => m.ply === 11);
+      if (change) Object.assign(prior.compact ? before.reply : prior.moves[11], change);
+      else if (prior.compact) delete before.reply;
+      else prior.moves.splice(11, 1);
+      expect(currentB, [prior], [], [claim, pair]);
+      const ctx = lineContext(currentB, { kind: 'review', ply: currentB.moves.length }, { others: [prior] });
+      const failed = verifyText(pair, ctx).checked.filter((c) => !c.ok);
+      assert.ok(failed.some((c) => c.token === 'your pawn on e4 not by my queen'), JSON.stringify(change));
+    }
+    const repeated = game(4, 'w', 'e4 d5 d3 dxe4 dxe4 Nf6 h3 Nxe4');
+    expect(currentB, records(repeated), [], [claim]);
+  });
+
   for (const gap of [0, 40]) test(format + ' coordinated captures and exact totals ' + (gap ? 'without ply 40' : 'on a complete score'), async (t) => {
     const [prior] = records(wholeA);
     if (gap && prior.compact) delete prior.humanMoves.find((m) => m.ply === gap - 1).reply;
