@@ -261,3 +261,67 @@ for (const voss of ['w', 'b']) {
     }
   });
 }
+
+for (const [score, played, option] of [['e4 e6', 'e6', 'e5'], ['e4 e5 Nf3', 'Nf3', 'd4']]) {
+  for (const voss of ['w', 'b']) {
+    test('rank, contrast and actual versus possible play ' + played + ' as ' + voss, () => {
+      const ctx = game(score, voss), h = ctx.history.at(-1);
+      const actor = h.color === voss ? 'I' : 'you', wrong = actor === 'I' ? 'you' : 'I';
+      const rank = "the engine's top choice";
+      const grade = { fen: h.fenBefore, top: [option, played] };
+      ctx.engine = { positions: [grade] };
+      const missed = actor + ' missed ' + rank;
+      const did = actor + ' played ' + rank;
+      for (const separator of [', ', ': ']) {
+        pair(ctx, missed + separator + option + '.', missed + separator + played + '.');
+        pair(ctx, actor + " didn't play " + rank + separator + option + '.', did + separator + option + '.');
+      }
+      for (const modal of ['could have played', 'should have played']) {
+        const prefix = actor + ' ' + modal + ' ';
+        pair(ctx, prefix + option + ', ' + rank + '.', prefix + played + ', ' + rank + '.');
+        pair(ctx, prefix + option + ', which was actually ' + rank + '.',
+          wrong + ' ' + modal + ' ' + option + ', which was ' + rank + '.');
+      }
+      pair(ctx, option + ', which ' + actor + ' missed, was ' + rank + '.',
+        option + ', which ' + actor + ' played, was ' + rank + '.');
+      const statement = rank + ' was ' + option;
+      pair(ctx, statement + ', which ' + actor + ' missed.', statement + ', which ' + actor + ' played.');
+      pair(ctx, statement + ', which ' + actor + ' could have played.', statement + ', which ' + wrong + ' missed.');
+      pair(ctx, statement + ', but ' + actor + ' played ' + played + '.', statement + ', and ' + actor + ' played it.');
+      pair(ctx, actor + ' played ' + played + ' instead of ' + option + ', ' + rank + '.',
+        actor + ' played ' + option + ', ' + rank + '.');
+      pair(ctx, option + ', not ' + played + ', was ' + rank + '.', played + ', not ' + option + ', was ' + rank + '.');
+      pair(ctx, rank + ', ' + option + ', was available.', rank + ', ' + played + ', was available.');
+      grade.top.reverse();
+      pair(ctx, did + ', ' + played + '.', did + ', ' + option + '.');
+      pair(ctx, rank + ' was ' + played + ', not ' + option + '.', statement + ', not ' + played + '.');
+      grade.top = [];
+      assert.equal(verifyText(did + ', ' + played + '.', ctx).ok, false);
+    });
+  }
+}
+
+test('a current rank uses only the resulting position, including a negative contrast', () => {
+  const ctx = game('e4 e5', 'w'), h = ctx.history.at(-1);
+  const prior = { fen: h.fenBefore, top: ['e5'] }, current = { fen: h.fenAfter, top: ['Nf3', 'a3'] };
+  ctx.engine = { positions: [prior, current] };
+  const yes = "I can play Nf3 and a3 is not the engine’s top choice here.";
+  const no = yes.replace('is not', 'is');
+  pair(ctx, yes, no);
+  assert.equal(verifyText(yes, ctx).checked.find(c => c.token === 'a3').origin, h.fenAfter);
+  current.top.reverse();
+  pair(ctx, no, yes);
+  ctx.engine.positions.pop();
+  for (const line of [yes, no]) assert.equal(verifyText(line, ctx).ok, false);
+});
+
+test('repeated SAN ranks on the cited turn, independently of a later action', () => {
+  const ctx = game('Nf3 Nf6 Ng1 Ng8 Nf3', 'b');
+  ctx.engine = { positions: [0, 4].map(i => ({ fen: ctx.history[i].fenBefore, top: [i ? 'd4' : 'Nf3'] })) };
+  const s = "You played the engine's top choice, 1.Nf3, and then you played 3.Nf3.";
+  assert.ok(verifyText(s, ctx).ok);
+  for (const wrong of ['3.Nf3', '1...Nf3', '2.Nf3']) assert.equal(verifyText(s.replace('1.Nf3', wrong), ctx).ok, false);
+  const w = { keyMoments: [1, 5].map(ply => ({ ply, comment: s })) };
+  checkReview(w, ctx);
+  assert.deepEqual(w.keyMoments.map(x => x.comment), [s, '']);
+});
