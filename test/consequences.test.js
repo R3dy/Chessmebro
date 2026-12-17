@@ -182,3 +182,51 @@ test('a legal reply may lose its mate or allow a new checking fork', () => {
   check(defended, 'That stopped Nh6#.', true);
   check(defended, 'That stopped my Nh6+ check.', false);
 });
+
+test('a pawn keeps its origin through captures and stops at promotion', () => {
+  const ep = ctx(play('e4 a6 e5 d5 exd6'), 'w');
+  check(ep, 'My e-pawn passed through d6.', true);
+  check(ep, 'My d-pawn passed through d6.', false);
+  check(ep, 'Your d-pawn passed through d5.', true);
+  check(ep, 'Your d-pawn passed through d4.', false);
+  const promotion = ctx(play('a4 Kh7 a5 Kh8 a6 Kh7 a7 Kh8 a8=Q Kh7 Qb7', '7k/8/8/8/8/8/P7/7K w - - 0 1'), 'w');
+  check(promotion, 'My a-pawn made it to a8.', true);
+  check(promotion, 'My a-pawn made it to b7.', false);
+  const race = ctx(play('e6 Kg1 exf5 Kh1 f4 Kg1 f3 Kh1 f2', '7k/4pp2/8/5P2/8/8/8/7K b - - 0 1'));
+  check(race, 'The e-pawn marched through f2.', true);
+  check(race, 'The e-pawn and f-pawn both marched through f2.', false);
+  check(race, 'Before 3...f4 the e-pawn marched through f2.', false);
+});
+
+test('cumulative material requires an existing net advantage retained after capture', () => {
+  for (const ok of [true, false]) {
+    const fen = '1q5k/8/2n5/8/3Q4/8/8/7K b - - 0 1';
+    const win = ctx(play('Nxd4', ok ? fen : fen.replace('7K', 'B6K')));
+    check(win, 'A queen on top of the minor piece I already had.', ok);
+  }
+  check(at(22), "That's a queen in the bag on top of the piece I already had.", false);
+});
+
+test('a forced material loss needs evidence against every legal defence', () => {
+  const loss = 'That knight on b3 was going to die anyway.';
+  const failure = check(at(24), loss, false);
+  assert.match(failure.why, /Qxa2/);
+  const saved = play('Qxa2 Kxc3 Kxe7 cxd5 Nc5', game[23].fenBefore);
+  assert.equal(saved.at(-1).uci, 'b3c5');
+  assert.equal(game[24].san, 'Rxd4');
+  const trapped = '7k/8/8/8/8/1P6/1bP5/N6K w - - 0 1';
+  const claim = 'That knight on a1 could not be saved.';
+  check(ctx(play('b4', trapped)), claim, true);
+  check(ctx(play('b4', trapped.replace('N6K', 'N4R1K'))), claim, false);
+});
+
+test('recorded worries must contain the named maneuver, and future review topics cannot be promised', () => {
+  const moves = play('Kh2', '7k/8/8/8/8/8/8/5R1K w - - 0 1');
+  for (const move of ['Re1', 'Rf3']) {
+    const decisions = [{ ply: 0, intent: { predictions: { worry: [{ move }] } } }];
+    const context = { ...ctx(moves), history: buildHistory({ moves, decisions }) };
+    check(context, 'Not the rook lift I braced for.', move === 'Rf3');
+  }
+  check(at(50), 'Our review will focus on b3.', false);
+  assert.ok(verifyText('We can talk more in the review.', at(50)).ok);
+});

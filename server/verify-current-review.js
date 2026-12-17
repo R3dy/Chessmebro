@@ -1,10 +1,9 @@
 // Review fields mix positions. Run the same consequence checks as speech,
 // using explicit citations or the field's single linked move, never the
 // final position as a fallback for an unanchored claim.
-import { extractSanTokens } from './chess/motifs.js';
 import { currentClauses } from './verify-claims.js';
 import { buildHistory, splitSentences } from './verify.js';
-import { consequenceChecks } from './verify-consequences.js';
+import { consequenceChecks, reviewSubject } from './verify-consequences.js';
 
 export function checkCurrentReview(review, rec) {
   if (!review || review.error || review.engineOnly) return;
@@ -20,14 +19,12 @@ export function checkCurrentReview(review, rec) {
     const kept = sentences.filter(sentence => {
       const current = currentClauses(sentence.replace(/’/g, "'"));
       const checks = consequenceChecks(current, { history, voss, subject, written: true });
-      const labels = extractSanTokens(current).filter(t => t.numbered).map(t => t.raw.replace(/\s/g, ''));
-      const anchors = history.filter(m => labels.includes(m.label));
-      if (anchors.length === 1) subject = anchors[0];
+      subject = reviewSubject(current, history, subject);
       return checks.every(c => c.ok);
     });
     if (kept.length !== sentences.length) item[key] = kept.join(' ');
   }
-  for (const key of ['headline', 'summary', 'spoken']) clean(review, key);
+  for (const key of ['headline', 'summary']) clean(review, key);
   for (const m of review.keyMoments || review.key_moments || []) clean(m, 'comment');
   for (const s of review.strengths || []) clean(s, 'text');
   for (const i of review.improvements || []) for (const key of ['focus', 'why', 'habit', 'habit_or_drill']) clean(i, key);

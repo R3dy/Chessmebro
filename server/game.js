@@ -1132,11 +1132,13 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       droppedRefs: [...(v.key_moments || []).map((k) => k.ply), ...(v.strengths || []).flatMap((s) => s.plies), ...(v.improvements || []).flatMap((s) => s.plies)].filter((p) => !valid.has(p)),
       meta: out.meta, at: now(),
     };
+    const ctx = { review: true, fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) };
+    const sc = review.spoken ? scrubText(review.spoken, ctx) : null;
+    if (sc) review.spoken = sc.text;
     r.review = review;
     this.save();
     emit({ type: 'review', review });
-    if (review.spoken) {
-      const sc = scrubText(review.spoken, { fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
+    if (sc) {
       this.emitLine({ kind: 'review', text: sc.text, ply: r.moves.length, emit, verification: { checks: sc.checks, removed: sc.removed, unchecked: sc.unchecked } });
       this.save(); // the spoken review is part of the transcript (it was lost after a resignation; Arbiter, c64b42f)
     }

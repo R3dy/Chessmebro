@@ -1,5 +1,6 @@
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
+import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
 import { analyzeMove, extractSanTokens } from './chess/motifs.js';
 import { idx, nullMoveFen, other, parseFen, see, VALUES } from './chess/board.js';
@@ -66,7 +67,38 @@ function forcedReply(h, san) {
 const STOP = /\b(?:stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|parr(?:y|ies|ied|ying)|handl(?:e|es|ed)|deal(?:s|ing)? with|dealt with|answer(?:s|ed)?|defus(?:e|es|ed)|neutrali[sz](?:e|es|ed)|shut(?:s|ting)? down|rul(?:e|ed|es) out|took away|cut off|warded off|headed off)\s+(?:(my|your|our|the|that|his)\s+)?(?:(?:direct )?(?:threat|idea)(?: of)?\s+)?$/i;
 const DEAD = /^\s*(?:(push|advance|check|threat|idea)\s+)?(?:(?:is|was|has been|just|now)\s+)*(dies|died|dead|gone|off the table|no longer (?:possible|legal|available|works)|doesn't work anymore)\b/i;
 const FORCED = /^\s+(?:is|was|looks|became)\s+(?:(?:the|your|my|our|absolutely|completely)\s+)*(?:forced|only (?:legal )?(?:move|reply|response|option|choice))\b(?! (?:that|which|to)\b)/i;
+const PROPOSAL = /\b(?:(my|your|the) (?:answer|reply|response) is|(I|you) (?:can |will )?(?:answer|reply|respond)(?: with)?)\s+$/i;
 const MUST = /\b(?:forced to (?:play|go)|had to play|no choice (?:but|except)(?: to play)?|only legal (?:move|reply|response) (?:was|is))\s+$/i;
+
+// Only the move directly governed by the threat wording can use a
+// hypothetical turn. In particular "my answer is ..." proposes a reply.
+export function threatToken(text, t) {
+  const lead = text.slice(0, t.index + t.token.length - t.raw.length);
+  const tail = text.slice(t.index + t.token.length);
+  if (PROPOSAL.test(lead) || /\bnext stop $/i.test(lead)) return false;
+  return STOP.test(lead) || DEAD.test(tail) ||
+    /\b(?:dodg\w*|avoid\w*|sidestep\w*|swerv\w*|threat(?:en\w*|s)?(?: of)?)\s+(?:(?:my|your|our|the)\s+)?$/i.test(lead);
+}
+
+// Reviews lack a current turn. A unique played SAN can anchor an
+// unlinked statement. A named threat or proposed reply cannot.
+export function reviewSubject(text, history, fallback) {
+  const ply = /\bply (\d+)\b/i.exec(text);
+  if (ply) return history.find(m => m.ply === +ply[1]);
+  const moves = extractSanTokens(text).filter(t => {
+    if (threatToken(text, t)) return false;
+    const lead = text.slice(0, t.index);
+    if (PROPOSAL.test(lead)) return false;
+    return t.numbered || FORCED.test(text.slice(t.index + t.token.length)) || MUST.test(lead) ||
+      /^(?:(?:you|I) played |after |with |my |your )?$/i.test(lead);
+  });
+  if (!moves.length) return fallback ?? (history.length === 1 ? history[0] : undefined);
+  const first = moves[0];
+  if (first.numbered) return history.find(m => norm(m.label) === norm(first.raw.replace(/\s/g, '')));
+  if (fallback?.san === norm(first.token)) return fallback;
+  const matches = history.filter(m => m.san === norm(first.token));
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
@@ -75,9 +107,14 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ply: h?.ply, ...evidence });
   const at = ply => history.find(h => h.ply === ply);
   const citation = /\bply (\d+)\b/i.exec(text);
-  let h = citation ? at(+citation[1]) : written ? subject : history.at(-1);
+  let h = written ? reviewSubject(text, history, subject) : citation ? at(+citation[1]) : history.at(-1);
   if (!written && !citation && fens.length >= 2 && !h?.fenAfter) {
     h = { ...h, fenBefore: fens[0], fenAfter: fens.at(-1) };
+  }
+  // No review has been generated at game over. A concrete promise about
+  // its contents cannot be substantiated, even if the named move happened.
+  for (const m of text.matchAll(/\b(?:the |our |my )?review (?:will|is going to) (?:cover|mention|discuss|focus on|have [^.;!?]{1,32} to say about) [^.;!?]{0,30}\b(?:[KQRBN]?x?[a-h][1-8]|queen|bishop|rook|knight|pawn)\b/gi)) {
+    add(m[0], h, { ok: false, why: 'future review topic is not guaranteed' });
   }
   const cited = [];
   const pronoun = /\b(?:it|that|this|the move) (?:was|is) (?:forced|(?:the|your|my) only legal (?:move|reply|option))\b/i.exec(text);
@@ -89,14 +126,23 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   for (const t of extractSanTokens(text)) {
     const start = t.index + t.token.length - t.raw.length;
     const lead = text.slice(0, start), tail = text.slice(t.index + t.token.length);
-    const stop = STOP.exec(lead);
+    const proposal = PROPOSAL.exec(lead);
+    if (proposal && h?.fenAfter && !/\b(?:if|would|could|after|suppose)\b/i.test(lead)) {
+      const reply = moveAt(h.fenAfter, t.token);
+      const actor = proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
+      const color = /^the$/i.test(actor) ? null : owner(actor, voss);
+      const legal = !!reply && (!color || color === reply.color);
+      add(proposal[0] + t.raw, h, result(legal, legal ? 'legal reply on this turn' : 'unavailable to the stated side'));
+    }
+    const stop = proposal ? null : STOP.exec(lead);
     const dead = DEAD.exec(tail);
     if (stop && /next $/i.test(lead.slice(0, stop.index))) continue;
     if (dead && t.bareSquare && !dead[1] && !/[+#]/.test(t.token)) continue;
     if (stop || dead) {
+      if (written && !h) continue;
       const prefix = stop || /\b(my|your|our)\s+$/i.exec(lead);
       if (negated(lead.slice(0, prefix?.index ?? lead.length))) continue;
-      const suffix = dead || /^\s+(check|mate|push|advance)\b/i.exec(tail);
+      const suffix = dead || /^\s+(?:from (?:giving|delivering) )?(check|mate|push|advance)\b/i.exec(tail);
       const effect = (stop && /push|advance/i.test(suffix?.[1] || '')) || /possible|legal|available/i.test(dead?.[2] || '') ? 'illegal'
         : /check|mate/i.test(suffix?.[1] || '') ? suffix[1].toLowerCase() : null;
       const who = /^(my|your|our)$/i.test(prefix?.[1]) ? owner(prefix[1], voss) : null;
@@ -109,7 +155,7 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
       if (h) cited.push(h);
     }
     const forced = FORCED.exec(tail), must = MUST.exec(lead);
-    if ((forced || must) && !negated(lead.slice(0, must?.index ?? lead.length))) {
+    if ((forced || must) && (!written || h) && !negated(lead.slice(0, must?.index ?? lead.length))) {
       add((must?.[0] || '') + t.raw + (forced?.[0] || ''), h, forcedReply(h, t.token));
     }
   }
@@ -132,6 +178,7 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
+  pathChecks(text, history, h, voss, add);
   if (h?.fenAfter) {
     positionChecks(text, h, voss, add, history);
     balanceChecks(text, h, voss, add);
@@ -222,7 +269,7 @@ function positionChecks(text, h, voss, add, history) {
     const hits = location && piece(to, m[1], h.color) && piece(m[5], m[4], owner(m[3], voss)) && board.attackers(m[5], h.color).includes(to);
     add(m[0], h, result(hits, hits ? 'open attack from the moved piece' : 'no attack from ' + to));
   }
-  for (const m of text.matchAll(/\b(?:offer(?:s|ed|ing)? (?:to |a )?(?:trade|swap|exchange) (?:with|for) (my|your|the) (bishop|knight|rook|queen|pawn) on ([a-h][1-8]))|^(?:swap|trade|exchange) (?:it|them|off)\b/gi)) {
+  for (const m of text.matchAll(/\b(?:offer(?:s|ed|ing)? (?:to |a )?(?:trade|swap|exchange) (?:with|for) (my|your|the) (bishop|knight|rook|queen|pawn) on ([a-h][1-8]))|^(?:you (?:can|may|could) (?:now )?)?(?:swap|trade|exchange) (?:it|them|off)\b/gi)) {
     if (negated(text.slice(0, m.index))) continue;
     const exchange = board.moves({ verbose: true }).some(r => r.to === to && r.captured &&
       (m[3] ? r.from === m[3] && piece(r.from, m[2], m[1] === 'the' ? null : owner(m[1], voss)) : r.piece === r.captured) &&

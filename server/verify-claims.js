@@ -1092,7 +1092,7 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { previous = '', fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
@@ -1108,7 +1108,7 @@ export function verifyClaims(sentence, { previous = '', fens = [], lines = [], h
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
-    ...consequenceChecks(current, { history, fens, voss }),
+    ...consequenceChecks(current, { history, fens, voss, written: review, subject }),
     ...pastGameChecks(text, voss, past),
     ...captureChecks(text, voss, history, past, pos),
     ...frozenChecks(text, voss, pos, fens),

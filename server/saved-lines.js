@@ -74,7 +74,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(lastHuman)].filter(Boolean), evalVoss: null, subject: null } };
     }
     case 'review':
-      return { fens: [fenAt(e.ply)].filter(Boolean), lines: [], history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText), engine: reviewEngine(rec) };
+      return { review: true, fens: [fenAt(e.ply)].filter(Boolean), lines: [], history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText), engine: reviewEngine(rec) };
     case 'resign': case 'gameover': {
       const f = fenAt(e.ply);
       // the evaluation at that point (#84: "a dead-level position" at +2.55)
@@ -125,6 +125,10 @@ export function reverifyLine(e, ctx) {
 export function reverifyRecord(rec, opts = {}) {
   if (!rec || rec.verifiedWith === VERIFIER_STAMP) return 0;
   checkCurrentReview(rec.review, rec);
+  if (rec.review?.spoken && !rec.review.engineOnly && !rec.review.error) {
+    const ctx = lineContext(rec, { kind: 'review', ply: rec.moves.length }, opts);
+    rec.review.spoken = V.scrubText(rec.review.spoken, ctx).text;
+  }
   let changed = 0;
   for (const e of rec.transcript || []) {
     if (e.speaker !== 'ai' || !e.verification) continue;

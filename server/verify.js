@@ -5,7 +5,8 @@
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
-import { verifyClaims } from './verify-claims.js';
+import { threatToken, reviewSubject } from './verify-consequences.js';
+import { verifyClaims, currentClauses } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { familyChecks, alternativeMove } from './verify-families.js';
@@ -24,9 +25,10 @@ function standsOn(fen, token, color = null) {
 export function buildHistory(rec) {
   // Lite turn requests keep aiThreats, but omit older aiThreatBefore copies.
   const threats = new Map((rec.aiThreats || []).filter(t => !t.check).map(t => [t.ply + 1, t.san]));
+  const worries = new Map((rec.decisions || []).map(d => [d.ply + 1, d.intent?.predictions?.worry?.map(p => norm(p.move))]));
   const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
   return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
-    bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
+    worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
 }
@@ -39,8 +41,6 @@ function capturedBy(m) {
 }
 
 // past: moves actually played in earlier games ({ labels, sans } sets, from playedRefs) plus the evidence text.
-// words that make a move of the side not to move a threat that was stopped, not a move to be played now
-const THREAT_CTX = /\b(?:deal(?:s|ing)? with|dealt with|handl\w*|answer\w*|dies|dead|dodg\w*|avoid\w*|stop\w*|prevent\w*|off\s+the\s+table|parr\w*|kill\w*|rul\w+\s+out|took\s+away|shut\w*|block\w*|defus\w*|neutrali\w*|no\s+longer|threat\w*|sidestep\w*|swerv\w*)\b/i;
 // "B3, a quiet luft", "Fxg3, the move I was dreading": a pawn move written with a capital at the start of a sentence.
 // A capital that is no piece letter (A, C-H), or B before a bare rank ("B3" is no bishop move), is read as the pawn
 // move. The text is lower-cased there (same length, so spans still match) and the token is checked as a move.
@@ -68,8 +68,11 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { previous = '', fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { previous = '', review = false, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
+  const subject = review ? reviewSubject(currentClauses(text, past), history,
+    previous ? reviewSubject(currentClauses(previous, past), history) : undefined) : undefined;
+  if (subject?.fenBefore && subject?.fenAfter) moveFens = [subject.fenBefore, subject.fenAfter];
   const legal = new Set(), threat = new Set();
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
   for (const f of moveFens) {
@@ -135,7 +138,7 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
     }
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token));
-    const isThreat = !legal.has(san) && threat.has(san) && THREAT_CTX.test(text);
+    const isThreat = !legal.has(san) && threat.has(san) && threatToken(text, t);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
     checked.push({ token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
@@ -144,7 +147,7 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject });
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
@@ -214,6 +217,7 @@ function earlierDetailGuard(text0, checked, past) {
 // Claim words that no check covered (issue #34): the receipts must not call a sentence "all passed" when its
 // attack, pin, material, best-move or evaluation claim was never parsed. Each is { text, kind, why? }.
 const CLAIM_WORDS = [
+  ['move consequence', /\b(?:forced(?! mate)|only legal (?:reply|move|response)|stopped|neutralized|parried|(?:trade|swap|exchange) it)\b/gi],
   ['elapsed moves', /\bmoves?\s+later\b/gi],
   ['attack', /\b(?:attack(?:s|ed|ing)?|hit(?:s|ting)?|eye(?:s|ing)?|star(?:e|es|ing)\s+(?:at|down|right\s+back)|look(?:s|ing)?\s+at|aim(?:s|ing)?\s+at|target(?:s|ing)?|threat(?:en|ens|ening)?)\b/gi],
   ['defence', /\b(?:defend(?:s|ed|ing)?|guard(?:s|ed|ing)?|protect(?:s|ed|ing)?|cover(?:s|ed|ing)?|backup|undefended|unprotected)\b/gi],
