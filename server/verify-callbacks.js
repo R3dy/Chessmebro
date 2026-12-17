@@ -772,6 +772,17 @@ function sameSquareChecks(text, facts) {
   }
   return out;
 }
+// A turn inside a live option belongs to that option, even when
+// "pawn move on move 9" also resembles an earlier-game comparison.
+function liveTurn(present, match) {
+  if (!present) return false;
+  for (const { legalHere, end, predicate } of present.values()) {
+    if (legalHere && predicate?.turns?.length && end + (predicate.offset || 0) <= match.index &&
+        match.index + match[0].length <= end + predicate.length) return true;
+  }
+  return false;
+}
+
 // "your bishop strolled to c7 on move 11" (last game), "hopped to h6 twice, once on move four": a move of the player's
 // with that number in the earlier game, of the piece and to the square named before it in the sentence
 function moveNumberChecks(text, facts, outcomes, present) {
@@ -781,11 +792,7 @@ function moveNumberChecks(text, facts, outcomes, present) {
   if (!refs.length) return out;
   for (const m of text.matchAll(new RegExp(`\\b(?:on|at|by)\\s+move\\s+(${NW})\\b`, 'gi'))) {
     if (/game playing it\s*$/i.test(text.slice(0, m.index))) continue;
-    // The live option already tests its own date on the current or
-    // hypothetical board. A nearby historical reference cannot claim it.
-    if (present && [...present.values()].some(({ legalHere, end, predicate }) =>
-      legalHere && predicate?.turns?.length && end + (predicate.offset || 0) <= m.index &&
-      m.index + m[0].length <= end + predicate.length)) continue;
+    if (liveTurn(present, m)) continue;
     // A capture's move number refers to the capture, not the player's arrival.
     if (outcomes.some((c) => c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     const n = numOf(m[1]);
@@ -869,7 +876,7 @@ export function verifyCallbacks(sentence, { scoped, present, review, readResults
     }
   }
   const games = namedGames(facts, text, text) || [];
-  out.push(...comparisonChecks(text, previous, attribute(text, facts, history), games, facts, history));
+  out.push(...comparisonChecks(text, previous, attribute(text, facts, history), games, facts, history, m => liveTurn(present, m)));
   out.push(...againChecks(text, facts, history));
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // a question asserts nothing else, but what comes before "here's my question:" does (Arbiter 8409103, G6-2:

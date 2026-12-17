@@ -1179,7 +1179,12 @@ test('a route must satisfy the source, piece, mover and date together before neg
         assert.deepEqual(x.routes, san ? [{ san, from }] : []);
       }
     }
-    for (const claim of ['is a legal pawn move for Black', 'is a legal destination for a pawn on move 20',
+    for (const text of orders(past, prefix + ' and a3 is a legal pawn move on move ' + turn)) {
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, true, text);
+      assert.equal(v.checked.length, reply ? 4 : 3);
+    }
+    for (const claim of ['is a legal pawn move on move 20', 'is a legal pawn move for Black', 'is a legal destination for a pawn on move 20',
       'is a legal pawn move by White for Black', 'is a legal destination for Black’s pawn on a2 for White']) {
       for (const text of orders(past, prefix + ' and a3 is empty and ' + claim)) {
         const v = verifyText(text, ctx);
