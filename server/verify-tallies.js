@@ -170,7 +170,13 @@ function actionModifiers(words, i) {
 function complementRole(governor, phrase) {
   if (!causative.test(governor) && !observation.test(governor)) return;
   const [verb, ...tail] = predicateWords(phrase);
-  if (/\bboth\b/i.test(phrase) || !/^(?:\w+ed|stuck|cut|caught|beaten|frozen|bound|busy|helpless|alone)$/.test(verb)) return;
+  if (/\bboth\b/i.test(phrase)) return;
+  // Some irregular verbs have identical past and participial forms.
+  // A following location can describe the observed person, whereas
+  // “held the file” or a bare “held out” remains a finite predicate.
+  const located = /^(?:held|kept|left|put|sent|shut)$/.test(verb)
+    && tail.length > 1 && (preposition.test(tail[0]) || particle.test(tail[0]));
+  if (!located && !/^(?:\w+ed|stuck|cut|caught|beaten|frozen|bound|busy|helpless|alone)$/.test(verb)) return;
 
   // Resolve a direct object before processing optional adjuncts.
   // A particle may also separate the verb from its object.

@@ -2057,6 +2057,10 @@ for (const side of ['w', 'b']) {
           [saw + 'advanced your pawn one square but I', saw + 'never advanced your pawn one square and',
             'You saw' + marker + ' someone else counterattacked on the queenside and'].map(response));
       }
+      paired(ctx, ['You noticed me held out of play and', 'I noticed you held the file twice and',
+        'I noticed you held out of play but you'].map(response),
+        ['I noticed you held out of play and', 'Someone noticed you held out of play and',
+          'You noticed I held the file twice and'].map(response));
       const advanced = response('I saw you advanced your pawn one square and');
       const reversed = response('You saw I advanced my pawn one square and');
       await surfaces(t, rec, others, 'review', [[advanced, advanced], [reversed, '']]);
