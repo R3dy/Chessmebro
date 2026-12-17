@@ -158,12 +158,15 @@ export function describesSquare(tail) {
   // Classify the predicate's own complement. In "empty after that move"
   // the move belongs to the time phrase, not to the subject square.
   const complement = clause.slice(predicate[0].length)
-    .replace(/^(?:(?:also|still|now|even|not|quite|very|more|less|\w+ly)\s+)+/i, '');
-  const permission = /^(?:legal|illegal|playable|possible|available|allowed|permitted|valid|played|better|best)\b/i;
-  if (permission.test(complement)) return false;
-  // Only look for a move noun within the subject's own noun phrase.
-  const nounPhrase = complement.split(/\b(?:after|before|following|during|until|when|once|if|because|despite|on|in|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
-  return !/\b(?:moves?|push|break|advance|capture|option|choice|alternative|reply|response|continuation|idea)\b/i.test(nounPhrase);
+    .replace(/^(?:(?:also|still|now|even|not|quite|very|more|less|just as|as|\w+ly)\s+)+/i, '');
+  if (/^(?:legal|illegal|playable|possible|available|allowed|permitted|valid|played|better|best)\b/i.test(complement)) return false;
+  // A move noun can stand alone ("a pawn push") or take modifiers
+  // ("my other reasonable continuation"). Do not search past its phrase.
+  const noun = complement.replace(/^(?:like\s+)?(?:a|an|the|my|your|our|another)\s+/i, '');
+  const move = /^(?:moves?|push|break|advance|capture|option|choice|alternative|reply|response|continuation|idea)\b/i;
+  if (noun === complement) return !move.test(noun.replace(/^pawn\s+/i, ''));
+  const phrase = noun.split(/\b(?:a|an|the|my|your|our|that|this|after|before|since|when|if|on|in|for|with|by|from|to|of)\b/i, 1)[0];
+  return !phrase.split(/\s+/).some(word => move.test(word));
 }
 
 export function pastMoves(text, tokens, facts, history) {

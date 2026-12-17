@@ -533,7 +533,8 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
         const reply = 'if ' + actor + ' play ' + first + ' now, ' + other + ' can reply with ' + sibling + ' ' + join + ' ';
         const replies = [[first, true], [sibling, true, after.fen, parent]];
         for (const tail of ['is permitted here', 'is allowed here', 'is a valid continuation here',
-          'is also legal after that move', 'would be perfectly playable', 'is my other idea', 'is a reasonable continuation after that move']) {
+          'is also legal after that move', 'would be perfectly playable', 'is my other idea', 'is a reasonable continuation after that move',
+          'is just as legal here']) {
           for (const ok of [true, false]) {
             const move = ok ? choice : 'e3', response = ok ? legal : 'e3';
             check(start + move + ' ' + tail, [[first, true], [move, ok]]);
@@ -541,6 +542,7 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
           }
         }
         for (const tail of ['is empty after that move', 'is occupied on the next move',
+          'is occupied since your move', 'is empty throughout the next move',
           'is still a weakness despite the legal reply', 'has your pawn on it before that capture']) {
           for (const square of ['e3', choice]) check(start + square + ' ' + tail, [[first, true]]);
           for (const square of ['e3', legal]) check(reply + square + ' ' + tail, replies);
