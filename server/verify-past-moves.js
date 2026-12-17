@@ -7,7 +7,6 @@ const clean = s => String(s || '').replace(/[+#]/g, '');
 const current = /\b(?:now|currently|today|tonight|this (?:time|game|round)|on this board|in this position)\b/i;
 const boundary = /[,;—–]|\b(?:and|but|while|whereas|yet|unlike)\b/i;
 const choiceJoin = /^\s*(?:,|,?\s*(?:or|and))\s*$/i;
-const choiceTail = /^\s*(?:$|[.,;!?—–]|(?:and|or|but|while|whereas|yet|now|here|instead|then|for|with|works|is (?:also )?(?:legal|possible|playable|available))\b)/i;
 const conditionalVerb = /\bif\s+(I|you)\s+play\s*$/i;
 const proposalVerb = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}(?:play|reply with)\s*$/i;
 const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
@@ -148,6 +147,14 @@ function citation(game, move) {
     ...(origin && origin !== played.from && { origin }), ...(played.captured && { captured: piece[played.captured] }) };
 }
 
+// A joined pawn option stays a move through modifiers and purpose clauses.
+// Stop inheriting the proposal only for a predicate about the square itself.
+function describesSquare(tail) {
+  const predicate = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|remains?|looks?|seems?|stays?|becomes?|would be|will be)\s+/i.exec(tail);
+  if (!predicate) return false;
+  return /^(?:(?:not|now|still|already|also|an?|the|my|your|\w+ly)\s+)*(?:empty|occupied|vacant|open|undefended|defended|attacked|controlled|protected|weak|target|(?:dark|light|strong|key) square|square|under attack)\b/i.test(tail.slice(predicate[0].length));
+}
+
 export function pastMoves(text, tokens, facts, history) {
   const scoped = new Map(), present = new Map();
   if (!tokens.length) return { scoped, present };
@@ -163,9 +170,7 @@ export function pastMoves(text, tokens, facts, history) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(cursor, start);
     const introduced = proposalVerb.test(gap) || conditionalVerb.test(gap);
-    // A joined square can start a new assertion ("and e3 is empty").
-    // Inherit the move verb only for another option in the list.
-    const option = !t.bareSquare || t.numbered || choiceTail.test(text.slice(end));
+    const option = !t.bareSquare || t.numbered || !describesSquare(text.slice(end));
     choosing = introduced || choosing && choiceJoin.test(gap) && option;
     if (t.numbered || !t.bareSquare || choosing) moves.push({ t, start, end });
     cursor = end;

@@ -490,9 +490,26 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
         const phrase = actor + ' can play ' + first + (tail.startsWith(',') ? '' : ' ') + tail;
         check(phrase, [[first, true], ...(option ? [[option, ok]] : [])]);
       }
+      const choice = score === b ? 'a3' : 'a6', numberPrefix = score === b ? '9. ' : '7... ';
+      for (const tail of ['immediately', 'right now', 'to gain space', 'looks legal here',
+        'before the queen retreats', 'without committing the knight', 'if I want']) {
+        for (const [token, ok] of [[choice, true], ['e3', false], [numberPrefix + 'e3', false]]) {
+          check(actor + ' can play ' + first + ' or ' + token + ' ' + tail, [[first, true], [token, ok]]);
+        }
+      }
+      for (const tail of ['is still occupied', 'remains a target', 'looks empty', 'is under attack']) {
+        check(actor + ' can play ' + first + ' or e3 ' + tail, [[first, true]]);
+      }
       const after = game(score + ' ' + first, number, seat);
       const parent = after.rec.moves.at(-1).label;
       const legal = number === 5 ? 'e6' : 'a3', label = number === 5 ? '9...' : '8.';
+      const sibling = score === b ? 'Bd7' : 'gxf3';
+      for (const tail of ['immediately', 'to gain space', 'looks legal here']) {
+        for (const [token, ok] of [[legal, true], ['e3', false], [label + ' e3', false]]) {
+          check('if ' + actor + ' play ' + first + ' now, ' + other + ' can reply with ' + sibling + ' or ' + token + ' ' + tail,
+            [[first, true], [sibling, true, after.fen, parent], [token, ok, after.fen, parent]]);
+        }
+      }
       for (const verb of ['play', 'reply with']) for (const date of ['', label, label + ' ']) {
         for (const [reply, ok] of [[legal, true], ['e3', false]]) {
           const move = date + reply;
