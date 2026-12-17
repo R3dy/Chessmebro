@@ -141,6 +141,8 @@ function complementRole(governor, phrase) {
   // object. A particle can also end a state or precede a location.
   if (recipient.test(tail[0])) return tail.length === 1 ? 'action' : 'unknown';
   if (determiner.test(tail[0])) return topic(tail, false) ? 'action' : 'unknown';
+  // A degree adverb can qualify the following prepositional phrase.
+  if (preposition.test(tail[1]) && /^(?:deep|far|right|just|still|well|way|\w+ly)$/.test(tail[0])) tail.shift();
   if (particle.test(tail[0])) {
     if (tail.length === 1) return 'state';
     if (preposition.test(tail[1])) tail.shift();

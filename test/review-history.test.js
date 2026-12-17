@@ -2046,7 +2046,7 @@ for (const side of ['w', 'b']) {
       // its own object changes the actor of the coordinated defense.
       for (const observer of ['saw', 'spotted', 'noticed']) {
         for (const state of ['pinned', 'pinned in place', 'badly trapped in the open',
-          'boxed in by the rook', 'completely pinned on the far wing', 'stranded beyond the pawn chain']) {
+          'boxed in by the rook', 'completely pinned on the far wing', 'stranded far beyond the pawn chain']) {
           const player = observer + ' me ' + state;
           const voss = observer + ' you ' + state;
           paired(ctx, ['You ' + player + ' and', 'I ' + voss + ' but you',
