@@ -278,8 +278,8 @@ test('unique SAN and explicit links resolve without falling back to the final po
 async function reviewCases(t, cases) {
   let data;
   t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
-  for (const { game, link, text, expected, receipts } of cases) {
-    const games = new Map();
+  for (const { game, link, text, expected, receipts, prior } of cases) {
+    const games = new Map(prior ? [[prior.id, prior]] : []);
     await runWithContext({ games, saved: new Set() }, async () => {
       const events = [];
       data = { headline: text, summary: text, spoken: text, key_moments: [{ ply: link, comment: text }],
@@ -288,6 +288,7 @@ async function reviewCases(t, cases) {
       const saved = games.get(game.id), emitted = events.find(e => e.type === 'review').review;
       const entry = saved.transcript.at(-1);
       assert.deepEqual(emitted, saved.review);
+      assert.deepEqual(events.find(e => e.type === 'speech_end').verification, entry.verification);
       assert.equal(emitted.strengths[0].refs[0].ply, link);
       for (const field of [emitted.summary, emitted.spoken, emitted.headline, emitted.keyMoments[0].comment,
         emitted.strengths[0].text, emitted.improvements[0].why, entry.text]) assert.equal(field, expected, text);
@@ -296,7 +297,7 @@ async function reviewCases(t, cases) {
       for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
       const snapshot = structuredClone([saved.review, saved.transcript]);
       saved.verifiedWith = 'stale';
-      reverifyRecord(saved);
+      reverifyRecord(saved, { others: prior ? [prior] : [] });
       assert.deepEqual([saved.review, saved.transcript], snapshot, text);
     });
   }
@@ -366,11 +367,91 @@ test('a date on a relative pawn event constrains the move without advancing it t
   await reviewCases(t, cases);
 });
 
-test('mixed review preserves the original order, evidence and indices of spoken removals', async t => {
+function escapedBishop() {
   const prior = record('d4 h6 Bg5 a6 Bf4');
   prior.humanMoves = prior.moves.filter(m => m.color === 'w').map(m => ({
     ...m, tags: m.san === 'Bg5' ? [{ tag: 'hung_piece', detail: '2.Bg5 left the bishop on g5 en prise' }] : [],
   }));
+  return prior;
+}
+
+test('a factual clause resumes the game, while lists of alternatives stay on the incoming turn', async t => {
+  const cases = [];
+  for (const [score, color, actual, mine, theirs] of [
+    ['d4 Nf6 c3', 'b', 'Nf6', 'Nc6', 'Nc3'],
+    ['e4 e5 Bc4 c6', 'w', 'Bc4', 'Nf3', 'Nc6'],
+  ]) {
+    const game = record(score, undefined, color);
+    const { label, ply } = game.moves.at(-1), link = ply - 1;
+    const first = 'I answer with ' + actual + '.';
+    const alternative = ' You could have played ' + theirs;
+    for (const [transition, played] of [
+      [' and instead you played ', true], [' and you actually played ', true],
+      [', but you played ', true], [' instead of ', true], [' and ', false], [', or ', false], [' and then ', false],
+    ]) {
+      const middle = alternative + transition + label;
+      for (const ok of [true, false]) {
+        const reply = ok === played ? 'I can reply with ' + mine : 'You can reply with ' + theirs;
+        const receipts = [[link, true], [played ? ply : link, ok]];
+        const text = first + middle + '. ' + reply + '.';
+        cases.push({ game, link, text, expected: ok ? text : first + middle + '.', receipts });
+        if (played) {
+          const together = first + middle + ' so ' + reply + '.';
+          cases.push({ game, link, text: together, expected: ok ? together : first, receipts });
+        }
+      }
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('a sentence rejected by the historical check cannot supply a turn to later fields or speech', async t => {
+  const prior = escapedBishop();
+  const cases = [];
+  for (const [score, color, actual, mine, theirs] of [
+    ['d4 Nf6 c3', 'b', 'Nf6', 'Nc6', 'Nc3'],
+    ['e4 e5 Bc4 c6', 'w', 'Bc4', 'Nf3', 'Nc6'],
+  ]) {
+    const game = record(score, undefined, color, 2);
+    const { label, ply } = game.moves.at(-1), link = ply - 1;
+    const first = 'I answer with ' + actual + '.';
+    const rejected = ' Last game you lost your bishop on g5, but this game you played ' + label + '.';
+    for (const ok of [true, false]) {
+      const reply = ok ? ' You can reply with ' + theirs + '.' : ' I can reply with ' + mine + '.';
+      cases.push({ game, link, prior, text: first + rejected + reply, expected: ok ? first + reply : first,
+        receipts: [[link, true], [link, ok]] });
+    }
+  }
+  await reviewCases(t, cases);
+});
+
+test('changed grades preserve prior removal indices and attach new failures to their own sentences', () => {
+  const r = record('d4 Nf6 c3');
+  r.humanMoves = [{ ...r.moves[2], bestCpHuman: 0, playedCpHuman: -600 }];
+  const sentences = ['I answer with Nf6.', 'At ply 3 you can reply with Nc3.', '2.c3 cost you the game.', 'I can reply with Nc6.'];
+  const text = sentences.join(' ');
+  const entry = { speaker: 'ai', kind: 'review', ply: 3, text, verification: {} };
+  r.transcript = [entry];
+  r.review = { spoken: text, summary: text, keyMoments: [{ ply: 2, comment: text }] };
+  reverifyRecord(r);
+  assert.deepEqual(entry.verification.removed.map(x => x.sentence), [sentences[1]]);
+  entry.verification.checks.find(c => c.shownIndex === 0).via = 'legacy';
+  r.humanMoves[0].playedCpHuman = -60;
+  r.verifiedWith = 'stale';
+  reverifyRecord(r);
+  for (const field of [entry.text, r.review.spoken, r.review.summary, r.review.keyMoments[0].comment]) {
+    assert.equal(field, sentences[0]);
+  }
+  const { shown, withheld } = assignChecks([entry.text], entry.verification);
+  assert.ok(shown[0].some(c => c.ok && c.ply === 2 && c.via !== 'legacy'));
+  assert.deepEqual(entry.verification.removed.map(x => x.sentence), sentences.slice(1));
+  assert.deepEqual(withheld.map(cs => cs.find(c => !c.ok).ply), [3, 3, 2]);
+  withheld.forEach((cs, i) => assert.ok(cs.every(c => c.removedIndex === i && locate(sentences[i + 1], c))));
+  assert.ok(withheld[1].some(c => c.ok && c.token === '2.c3'));
+});
+
+test('mixed review preserves the original order, evidence and indices of spoken removals', async t => {
+  const prior = escapedBishop();
   const current = record('e4 e5 Nf3 Nc6', undefined, 'b', 2);
   const games = new Map([[prior.id, prior]]);
   const no = ['Last game you lost your bishop on g5.', '1.e4 was forced.', 'Last game you played 1.Nf3.'];

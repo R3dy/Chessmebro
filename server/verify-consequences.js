@@ -81,7 +81,18 @@ export function threatToken(text, t) {
     /\b(?:dodg\w*|avoid\w*|sidestep\w*|swerv\w*|threat(?:en\w*|s)?(?: of)?)\s+(?:(?:my|your|our|the)\s+)?$/i.test(lead);
 }
 
-const hypothetical = lead => /\b(?:if|would|could|after|suppose)\b/i.test(lead);
+// A conjunction alone can extend a list of alternatives. A new
+// subject with an indicative verb resumes the played game instead.
+function clauseLead(lead) {
+  const factual = /(?:,|\b(?:and|yet|then)\b)\s*(?:instead\s+)?(?:you|I|we|white|black)\s+(?:(?:actually|instead|really|finally)\s+)?played\b/i;
+  const clause = lead.split(/[;—]|\bbut\b/i).at(-1).split(factual).at(-1);
+  // A past alternative can contrast with a recorded move ("could have
+  // played A instead of B"). A list of proposed moves stays hypothetical.
+  return /\b(?:could|would|might) have played\b/i.test(clause)
+    ? clause.split(/\b(?:instead of|rather than)\b/i).at(-1) : clause;
+}
+
+const hypothetical = lead => /\b(?:if|would|could|after|suppose)\b/i.test(clauseLead(lead));
 
 // In a move bubble the speaker can narrate the move just made. A future
 // reply (or a reaction to the other side's move) still needs the next turn.
@@ -104,8 +115,8 @@ function replyEvidence(h, t, proposal, voss) {
 // A proposed continuation can mention a move that also happened to be
 // played. It does not establish a new turn in the game record.
 function conditional(lead) {
-  const clause = lead.split(/[,;—]|\b(?:but|then)\b/i).at(-1);
-  return /\b(?:if|suppose|imagine|could|would|might|(?:can|will) (?:play|try|reply|answer|respond))\b/i.test(clause);
+  const clause = clauseLead(lead);
+  return /\b(?:if|suppose|imagine|considered|considering|could|would|might|(?:can|will) (?:play|try|reply|answer|respond))\b/i.test(clause);
 }
 
 // A first-person present reply can identify a turn in an unlinked
