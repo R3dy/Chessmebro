@@ -1,0 +1,143 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import { buildHistory, scrubText, verifyText } from '../server/verify.js';
+import { checkReview } from '../server/verify-review.js';
+
+function game(score, voss, fen) {
+  const board = new Chess(fen);
+  const moves = score.split(' ').map((san, i) => {
+    const num = board.moveNumber(), m = board.move(san);
+    return { ...m, ply: i + 1, label: num + (m.color === 'w' ? '.' : '...') + m.san,
+      fenBefore: m.before, fenAfter: m.after, uci: m.lan };
+  });
+  const history = buildHistory({ moves });
+  return { history, voss, fens: [moves.at(-1).before, board.fen()] };
+}
+
+function pair(ctx, yes, no) {
+  for (const [s, ok] of [[yes, true], [no, false]]) {
+    const v = verifyText(s, ctx);
+    assert.equal(v.ok, ok, s + JSON.stringify(v.checked));
+    assert.ok(v.checked.some(c => c.ok === ok && c.span && s.slice(...c.span) === c.token), s);
+    const review = { keyMoments: [{ ply: ctx.history.at(-1).ply, comment: s }] };
+    checkReview(review, ctx);
+    assert.equal(review.keyMoments[0].comment, ok ? s : '', s);
+  }
+}
+
+for (const [score, voss, san] of [['e4', 'b', 'e4'], ['d4 d5', 'w', 'd5']]) {
+  test('rank, uniqueness and exact turn ' + san, () => {
+    const ctx = game(score, voss), h = ctx.history.at(-1);
+    ctx.engine = { subject: san, positions: [{ fen: h.fenBefore, top: [san], only: true }] };
+    const top = h.label + " was the engine's top choice";
+    pair(ctx, top + '.', 'Only good move you had.');
+    pair(ctx, top + '.', h.label + ' was the only move that kept your edge.');
+    assert.equal(scrubText(top + ' and the only move that kept your advantage.', ctx).text, top + '.');
+    const wrong = { strengths: [{ refs: [{ ply: h.ply + 1 }], text: top + '.' }] };
+    checkReview(wrong, ctx);
+    assert.equal(wrong.strengths[0].text, '');
+    ctx.engine.positions[0].fen = h.fenAfter;
+    assert.equal(verifyText(top + '.', ctx).ok, false);
+    assert.equal(verifyText('Only good move you had.', { ...ctx, engine: null }).ok, false);
+    assert.ok(verifyText('Find the only good move.', ctx).ok);
+  });
+}
+
+test('sole legal reply versus evaluation, forced queen versus interposition', () => {
+  pair(game('Kh2', 'b', '7k/7p/8/8/8/8/6P1/r6K w - - 0 1'),
+    'Kh2 was the only move.', 'Kh2 was the only winning move.');
+  for (const [fen, san, ok] of [
+    ['7k/6pp/8/8/8/1q6/6PP/4R2K w - - 0 1', 'Re8+', true],
+    ['7k/6pp/8/8/8/1q6/6PP/4R2K w - - 0 1', 'Re3', false],
+  ]) {
+    const ctx = game(san, 'w', fen);
+    assert.equal(verifyText('Your queen has to move.', ctx).ok, ok);
+  }
+});
+
+test('defended throughout, interrupted attack, sparse history and file', () => {
+  const ctx = game('e4 e5 Nf3 d6 h3 a6 d4 exd4', 'b');
+  pair(ctx, 'My e-pawn has been guarded since 2...d6, and now it takes on d4.',
+    'My e-pawn spent three moves being guarded, and now it takes on d4.');
+  const rook = game('Re1 Kh7', 'w', '7k/8/4p3/8/8/8/8/R5NK w - - 0 1');
+  pair(rook, "I've had a rook pointed at your pawn on e6 since 1.Re1.",
+    "I've had a rook pointed at your pawn on e5 since 1.Re1.");
+  const broken = game('Re1 Kh7 Ne2 Kh8 Ng1', 'w', '7k/8/4p3/8/8/8/8/R5NK w - - 0 1');
+  assert.equal(verifyText("I've had a rook pointed at your pawn on e6 since 1.Re1.", broken).ok, false);
+  delete ctx.history[4].fenAfter;
+  assert.equal(verifyText('My e-pawn has been guarded since 2...d6.', ctx).ok, false);
+});
+
+test('adjacency, replacement pawn and promotion origin', () => {
+  pair(game('e4 e5 d4', 'w'), 'My d4 and e4 pawns are on the same rank.', 'My d4 and e5 pawns are on the same rank.');
+  pair(game('e4 d5 e5 d4', 'b'), 'Pawns side by side on a7 and b7.', 'Pawns side by side on d4 and e5.');
+  pair(game('d4 c5 c3 cxd4 cxd4 e6 d5', 'w'), 'The pawn that took on d4 on move three just went to d5.',
+    'The pawn I pushed on move one just went to d5.');
+  pair(game('bxa1=Q+', 'b', '7k/8/8/8/8/8/1p6/R6K b - - 0 1'),
+    'The pawn that started on b2 just promoted on a1.', 'The pawn that started on a2 just promoted on a1.');
+});
+
+test('queen donation needs the actual taker, and an unrelated later date stays independent', () => {
+  const ctx = game('Qe3 dxe3 a3', 'b', '7k/8/8/8/3p4/8/P3Q3/7K w - - 0 1');
+  pair(ctx, 'You gave me your queen with 1.Qe3, my d-pawn said thank you, and then 2.a3.',
+    'You gave me your queen with 1.Qe3, my c-pawn said thank you, and then 2.a3.');
+  ctx.voss = 'w';
+  pair(ctx, 'I gave you my queen with 1.Qe3.', 'I gave you your queen with 1.Qe3.');
+});
+
+test('rook connection and chase refer to recorded events', () => {
+  const ctx = game('Nd2 Bxa1', 'w', '7k/8/8/8/8/8/1b6/RN2R2K w - - 0 1');
+  pair(ctx, 'That rook waited 0 moves for daylight, and your bishop ate it.',
+    'That rook waited three moves for daylight, and your bishop ate it.');
+});
+
+test('a prior attack followed by a retreat needs the plan before the chase', () => {
+  const ctx = game('Ra6 h3 Ra7 Qd3 Kg7 Ne6+', 'w', '7k/3Q4/8/r7/5N2/6P1/7P/7K b - - 0 1');
+  const s = 'Knight to e6, check, and I had it planned since before you chased my queen off d7.';
+  assert.equal(verifyText(s, ctx).ok, false);
+  ctx.history[0].threat = 'Ne6';
+  pair(ctx, s, s.replace('d7', 'e7'));
+});
+
+test('a continuation is checked after the proposed capture, including the named victim', () => {
+  const ctx = game('Kxe7', 'w', '4k3/4P3/4p3/8/8/8/8/4R2K b - - 0 1');
+  pair(ctx, 'Kxe7 allows Rxe6+, but Kxe6 takes my rook.',
+    'Kxe7 allows Rxe6+, but Kxe6 takes my knight.');
+});
+
+for (const [score, fen, threat, voss] of [
+  ['g5', '7k/8/6p1/8/5N2/6P1/7P/K7 b - - 0 1', 'h4', 'w'],
+  ['b4', '7k/p7/1p6/2n5/8/1P6/8/K7 w - - 0 1', 'a5', 'b'],
+]) {
+  test('a countercapture against a specific pawn idea ' + threat, () => {
+    const ctx = game(score, voss, fen);
+    ctx.history[0].threat = threat;
+    const claim = 'You shut down my ' + threat + ' idea.';
+    assert.ok(verifyText(claim, ctx).ok);
+    assert.equal(verifyText('You made ' + threat + ' illegal.', ctx).ok, false);
+    delete ctx.history[0].threat;
+    assert.equal(verifyText(claim, ctx).ok, false);
+  });
+}
+
+test('a fork after the named capture is evidence, a legal reply alone is not', () => {
+  for (const [fen, works] of [
+    ['4k3/8/3q1n2/4N3/3P4/8/5P2/4K3 w - - 0 1', false],
+    ['4k3/3n4/3q1n2/4N3/3P4/8/5P2/4K3 w - - 0 1', true],
+  ]) {
+    const ctx = game('f4', 'b', fen);
+    ctx.history[0].threat = 'Nxe5';
+    assert.equal(verifyText('It dealt with my threat of Nxe5.', ctx).ok, works);
+    assert.equal(verifyText('It made Nxe5 illegal.', ctx).ok, false);
+  }
+});
+
+test('pressure on the queen and the newly opened diagonal must both exist', () => {
+  for (const [rank, works] of [['6b1', true], ['8', false]]) {
+    const ctx = game('Nc4', 'w', '6k1/' + rank + '/8/4n3/8/4B3/1P3P2/1N1Q2K1 b - - 0 1');
+    ctx.history[0].threat = 'Nd2';
+    assert.equal(verifyText('It dealt with my idea of Nd2.', ctx).ok, works);
+    assert.equal(verifyText('It made Nd2 illegal.', ctx).ok, false);
+  }
+});

@@ -1064,8 +1064,14 @@ function enPriseCountChecks(text, voss, history, fens) {
 
 export function verifyClaims(sentence, { engine, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
-  if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
+  if (!fens.length) {
+    if (/\bonly\b/i.test(text)) {
+      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine });
+      return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
+    }
+    return { checked, bad };
+  }
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // A rhetorical question can presuppose a concrete free capture.
     if (!/\bhad a free\b/i.test(text)) return { checked, bad };

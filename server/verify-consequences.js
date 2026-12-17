@@ -3,6 +3,7 @@
 import { actorColor, historyChecks, boardClaims } from './verify-history.js';
 import { movementChecks } from './verify-motion.js';
 import { identityChecks } from './verify-identities.js';
+import { choiceChecks } from './verify-choices.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
 import { analyzeMove, extractSanTokens } from './chess/motifs.js';
@@ -62,6 +63,44 @@ function allowsMate(move) {
   return new Chess(move.after).moves().some(san => san.endsWith('#'));
 }
 
+// Test the stated idea on the actual board. Credit a newly prepared
+// countercapture only when it wins material, forks major targets, or
+// forces an exchange that leaves a second capture on a newly opened ray.
+function preparedCapture(h, before, reply, answers) {
+  const from = h.uci.slice(0, 2), to = h.uci.slice(2, 4);
+  const old = new Chess(before.after);
+  for (const hit of answers) {
+    if (hit.from !== to || !hit.captured || old.attackers(hit.to, h.color).includes(from)) continue;
+    const after = new Chess(hit.after);
+    const responses = after.moves({ verbose: true });
+    if (responses.some(m => m.san.endsWith('#'))) continue;
+    const backs = responses.filter(m => m.to === hit.to && m.captured);
+    const line = reply.san + ' ' + hit.san;
+    if (reply.captured) {
+      // Recapture the threatening piece and check both targets of the fork.
+      if (hit.to !== reply.to || VALUES[hit.captured] < VALUES[reply.captured] || hit.piece !== 'p') continue;
+      const targets = after.board().flat().filter(p => p?.color === reply.color &&
+        VALUES[p.type] >= 3 && after.attackers(p.square, h.color).includes(hit.to));
+      if (targets.length > 1 && targets.some(p => p.type === 'q') &&
+          backs.every(m => losesMaterial(m))) return line + ' forks ' + targets.map(p => p.square).join(' and ');
+      continue;
+    }
+    if (VALUES[hit.captured] > VALUES[hit.piece] && new Chess(reply.after).attackers(to, reply.color).includes(reply.to) &&
+        !responses.some(r => r.to !== hit.to && VALUES[r.captured] >= VALUES[hit.captured] && !losesMaterial(r))) {
+      return line + ' wins material even on recapture';
+    }
+    if (VALUES[hit.captured] !== VALUES[hit.piece] || !backs.length ||
+        !after.findPiece({ type: 'q', color: reply.color }).some(sq => after.attackers(sq, h.color).includes(hit.to))) continue;
+    // The alternative capture must come from a slider previously blocked
+    // by this defender, and survive every immediate recapture branch.
+    const follow = backs.map(back => new Chess(back.after).moves({ verbose: true }).find(m =>
+      m.captured && !old.attackers(m.to, h.color).includes(m.from) &&
+      old.attackers(from, h.color).includes(m.from) && ['b', 'r', 'q'].includes(m.piece) &&
+      !losesMaterial(m) && !allowsMate(m)));
+    if (follow.every(Boolean)) return line + ' threatens the queen, ' + backs[0].san + ' allows ' + follow[0].san;
+  }
+}
+
 // The recorded continuation is a candidate, not a proof. Replay on
 // the actual branch and require a new resource against this very piece.
 function counterplay(h, before, reply, lines) {
@@ -72,6 +111,8 @@ function counterplay(h, before, reply, lines) {
   const ep = answers.find(m => m.isEnPassant() && m.from === moved && !losesMaterial(m));
   if (ep && !allowsMate(ep)) return ep.san + ' removes the advancing pawn en passant';
 
+  const capture = preparedCapture(h, before, reply, answers);
+  if (capture) return capture;
   for (const line of lines) {
     if (line.length < 3 || !line[1].includes('x') || !line[2].includes('x')) continue;
     const block = answers.find(m => m.from === moved && m.san === line[0]);
@@ -362,6 +403,24 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
       span: [m.index, m.index + m[0].length] });
   }
+  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish)\b/i.test(text)) {
+    choiceChecks(text, { refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
+  }
+  // An explicit two-ply line needs its own board for the recapture.
+  for (let i = 1; i < resolved.refs.length; i++) {
+    const a = resolved.refs[i - 1], b = resolved.refs[i];
+    const victim = /^ (?:takes|captures|wins) (my|your) (rook|bishop|knight|queen|pawn)\b/i.exec(b.tail);
+    if (!victim || !/\ballows? $/i.test(a.lead) || !/^,? (?:but|then|and) $/i.test(text.slice(a.end, b.start))) continue;
+    const anchor = resolved.refs[i - 2];
+    const turn = anchor?.move ?? h;
+    const take = moveAt(turn?.fenAfter, a.t.token);
+    const back = moveAt(take?.after, b.t.token);
+    const exact = (m, t) => m && (!/[+#]$/.test(t.token) || t.token === m.san) &&
+      (!t.numbered || t.raw.replace(/\s/g, '').startsWith(m.before.split(' ')[5] + (m.color === 'w' ? '.' : '...')));
+    const ok = (!anchor || norm(anchor.t.token) === turn?.san) && exact(take, a.t) && exact(back, b.t) &&
+      back.to === take.to && back.captured === types[victim[2].toLowerCase()] && take.color === owner(victim[1], voss);
+    add(b.t.raw, turn, { ...result(!!ok, ok ? take.san + ' ' + back.san : 'no such recapture'), span: [b.start, b.end] });
+  }
   const cited = [];
   const pronoun = /\b(?:it|that|this|the move) (?:was|is) (?:forced|(?:the|your|my) only legal (?:move|reply|option))\b/i.exec(text);
   if (pronoun) {
@@ -424,7 +483,10 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
         const outcomes = [...choices].map(piece => stopped(h, t.token + '=' + piece, who, 'illegal'));
         add(t.raw, h, { ...(outcomes.find(r => !r.ok) || outcomes[0]), span: [start, end] });
       } else {
-        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
+        const token = (prefix?.[0] || '') + t.raw + (suffix?.[0] || '');
+        const response = stopped(h, t.token, who, effect);
+        const offset = start - (prefix?.[0].length ?? 0);
+        add(token, h, { ...response, span: [offset, offset + token.length] });
       }
       continue;
     }
