@@ -1,4 +1,4 @@
-import { phraseStreak } from './verify-comparisons.js';
+import { phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
 // every stated material balance must match the board (see verifyMaterial below), and every stated
@@ -69,7 +69,7 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { previous = '', review = false, reviewTurn, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { readResults, previous = '', review = false, reviewTurn, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -161,7 +161,7 @@ export function verifyText(text0, { previous = '', review = false, reviewTurn, f
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
-  const cb = verifyCallbacks(text, { previous, history, past, voss, fens })
+  const cb = verifyCallbacks(text, { review, readResults, previous, history, past, voss, fens })
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });
@@ -315,6 +315,7 @@ export function sentenceVerifier(ctx) {
 
 // Remove sentences that contain unverifiable move claims.
 export function scrubText(text, ctx) {
+  ctx = withResults(ctx);
   const kept = [], removed = [], checks = [], unchecked = [];
   const verify = sentenceVerifier(ctx);
   for (const raw of splitSentences(text)) {

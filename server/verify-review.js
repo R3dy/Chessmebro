@@ -1,4 +1,4 @@
-import { mentionsResults, repeatedOffer, phraseStreak } from './verify-comparisons.js';
+import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
 // validate the prose attached to an arbitrary earlier ply of this game.
@@ -15,6 +15,7 @@ function mentionsHistory(text, past) {
 // Walk the mapped fields once. Neither a current-game failure nor a
 // historical failure may change the position for the next sentence.
 export function checkReview(review, ctx) {
+  ctx = withResults(ctx);
   const { history, voss, past } = ctx;
   function clean(item, key) {
     if (!item?.[key]) return;

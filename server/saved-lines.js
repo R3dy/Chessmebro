@@ -1,4 +1,4 @@
-import { phraseStreak } from './verify-comparisons.js';
+import { phraseStreak, withResults } from './verify-comparisons.js';
 // Saved lines are re-checked with the current verifier when a game is loaded or resumed (issue #44).
 // A transcript line keeps the verification it was saved with, so a game saved before a verifier fix (#41: earlier-game
 // moves must have been played) would keep showing "✓ checked Rxd1 via earlier games" for a move that never happened.
@@ -98,6 +98,7 @@ export function reviewEngine(r) {
 // Re-check one saved line. Sentences that were withheld stay withheld (with their recorded checks); the shown
 // sentences are verified again. Returns the new { text, verification, withheld } or null when nothing changed.
 export function reverifyLine(e, ctx) {
+  ctx = withResults(ctx);
   const old = e.verification || { checks: [], removed: [], unchecked: [] };
   const removed = [...(old.removed || [])];
   // Existing withheld sentences retain their indices. Older records only
@@ -151,7 +152,7 @@ export function reverifyRecord(rec, opts = {}) {
     }
   }
   if (rec.review && !rec.review.engineOnly && !rec.review.error) {
-    const ctx = lineContext(rec, { kind: 'review', ply: rec.moves.length }, opts);
+    const ctx = withResults(lineContext(rec, { kind: 'review', ply: rec.moves.length }, opts));
     checkReview(rec.review, ctx);
     if (rec.review.spoken) rec.review.spoken = V.scrubText(rec.review.spoken, ctx).text;
   }

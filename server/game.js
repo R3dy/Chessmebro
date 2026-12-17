@@ -1,4 +1,4 @@
-import { phraseStreak } from './verify-comparisons.js';
+import { phraseStreak, withResults } from './verify-comparisons.js';
 // Game orchestration: the decision loop, persistent strategic intent, live speech.
 import { checkReview } from './verify-review.js';
 import { Chess } from 'chess.js';
@@ -265,6 +265,7 @@ export class Game {
       if (firstSentenceMs == null) firstSentenceMs = Date.now() - t0;
       emit({ type: 'speech_part', id, kind, ply, text });
     };
+    verifyCtx = withResults(verifyCtx);
     const say = (s) => {
       s = phraseStreak(s, verifyCtx);
       const n = P.countWords(s);
@@ -813,7 +814,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
         // notes on the writing itself are never spoken (issue #89)
         const { text: draft, meta: selfNote } = selfTalk(raw);
         if (selfNote || !draft) continue;
-        const ctx = verifyCtx();
+        const ctx = withResults(verifyCtx());
         const sentence = phraseStreak(draft, ctx);
         const v = verifyText(sentence, { ...ctx, previous: talk.spoken.at(-1) });
         if (!recordSentence(talk, sentence, talk.spoken.length, v)) continue;
@@ -1135,7 +1136,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       droppedRefs: [...(v.key_moments || []).map((k) => k.ply), ...(v.strengths || []).flatMap((s) => s.plies), ...(v.improvements || []).flatMap((s) => s.plies)].filter((p) => !valid.has(p)),
       meta: out.meta, at: now(),
     };
-    const ctx = { review: true, fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) };
+    const ctx = withResults({ review: true, fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) });
     checkReview(review, ctx);
     const sc = review.spoken ? scrubText(review.spoken, ctx) : null;
     if (sc) review.spoken = sc.text;

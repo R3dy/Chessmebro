@@ -826,11 +826,11 @@ function overFiveChecks(text) {
   return out;
 }
 
-export function verifyCallbacks(sentence, { previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
+export function verifyCallbacks(sentence, { review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
-  out.push(...resultChecks(text, facts, history));
+  out.push(...resultChecks(text, facts, history, review, readResults));
   if (!facts?.games) return out;
   const refs = [...text.matchAll(REF_RE)];
   for (const m of refs) {
