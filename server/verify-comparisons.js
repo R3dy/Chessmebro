@@ -322,7 +322,9 @@ export function exposureChecks(text, facts, games, history) {
 
 // Game totals and winning streaks are different claims. Resolve each
 // speaker locally, including in a second count after "and" or "but".
-const score = new RegExp('\\b(?:(' + NW + ') games?(?:,? and|,)? )?(' + NW + ') (?:(?:straight|consecutive|more) )?wins?(?: in a row)?(?: for (me|you))?\\b', 'i');
+const unit = /wins?|loss(?:es)?|draws?/;
+const namedOutcome = new RegExp(String.raw`\b(?:${unit.source})\b`, 'i');
+const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|${NW}) (?:(?:straight|consecutive|more) )?(${unit.source})(?: in a row)?(?: for (me|you))?\b`, 'i');
 const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\b', 'i');
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
@@ -339,8 +341,10 @@ const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${re
 // Present-tense conditions need a destination or reward. Match the
 // complement locally so a later goal cannot license a preceding tally.
 const destination = new RegExp(String.raw`^(?: (?:make it|reach|hit|get to|get up to)|(?:['’]m|['’]re| am| are) at) ${NW}(?! wins?\b)`, 'i');
-const reward = /^(?:['’]m|['’]re| am| are) (?:even|the champion)\b|^ (?:claim|get|take|win|earn) (?:the (?:crown|title|trophy)|bragging rights)\b/i;
-const parallelScore = new RegExp(String.raw`\b(I|you) (?:still )?(?:(?:have|had) (?:exactly )?(none|zero|no wins?|${NW})(?=[,.!?;]|$| (?:and|but|so far)\b)|won nothing|never (?:won|beat (?:me|you)) once|lost (?:them all|every (?:single )?game))\b`, 'i');
+const reward = /^(?:['’]m|['’]re| am| are) (?:even\b|the \w+)|^ (?:claim|get|take|win|earn|secure) (?:(?:the|a|an|my|your|our) \w+|bragging rights)/i;
+const modifiers = /(?:(?:still|already|just|now|also|[a-z]+ly) )*/;
+const scoreActor = new RegExp(String.raw`\b(I|you|my|your)(?:['’]m|['’]re|['’]ve)? ${modifiers.source}(?:(?:am|are|have|had|got) ${modifiers.source})?(?:(?:racked up|picked up|banked|earned|recorded|scored|collected) ${modifiers.source})?$`, 'i');
+const parallelScore = new RegExp(String.raw`\b(I|you) ${modifiers.source}(?:(?:have|had) ${modifiers.source}(none|zero|${NW})(?=[,.!?;]|$| (?:and|but|so far)\b)|won nothing|never (?:won|beat (?:me|you)) once|lost (?:them all|every (?:single )?game))\b`, 'i');
 
 // Only the local goal or conditional is prospective. A second, historical
 // count in the same sentence must still pass the usual evidence and cap.
@@ -350,7 +354,7 @@ function prospective(text, match) {
   if (/^ (?:would|will|could|might|should|away|to go)\b/i.test(after)) return true;
   if (match[1] || !/\bmore wins?\b/i.test(match[0]) || /in a row/i.test(match[0])
     || !/(?:^|[,;]\s*|\b(?:and|but)\s+)(?:just\s+)?$/i.test(before)) return false;
-  if (!match[3] && numOf(match[2]) === 1 && /^[.!?…]*$/.test(after)) return true;
+  if (!match[4] && numOf(match[2]) === 1 && /^[.!?…]*$/.test(after)) return true;
   const consequence = /^,?\s+and\s+(?:I|you|we)\b(.+)/i.exec(after)?.[1];
   if (!consequence) return false;
   if (/^(?:['’]ll|['’]d| (?:will|would|could|might|can))\b/i.test(consequence)) return true;
@@ -359,7 +363,7 @@ function prospective(text, match) {
 
 export function mentionsResults(text) {
   return perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text)
-    || (score.test(text) && parallelScore.test(text))
+    || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
 }
 
@@ -440,22 +444,45 @@ export function withResults(ctx) {
 }
 
 const occurrences = (text, re) => text.matchAll(new RegExp(re.source, 'gi'));
+// A count without a noun inherits the local topic. A new topic can
+// change the outcome being counted or leave game results altogether.
+const topic = new RegExp(String.raw`\b(?:as for|regarding|when it comes to|of|about|with) (?:(?:the|my|your|our) )?(?:${NW} )?(\w+)|\b(${unit.source}|winning streak)\b`, 'i');
+function comparisonUnit(before) {
+  const last = [...occurrences(before, topic)].at(-1);
+  const noun = last?.[1] || last?.[2];
+  if (!noun) return perfect.test(before) || streak.test(before) ? 'wins' : null;
+  return namedOutcome.test(noun) || /^winning streak$/i.test(noun) ? noun : null;
+}
+
+function outcome(noun, human) {
+  if (/^draw/i.test(noun)) return null;
+  return /^loss/i.test(noun) ? !human : human;
+}
+
 function resultClaims(text, snapshot) {
   const claims = [];
   for (const re of [score, perfect]) for (const m of occurrences(text, re)) {
     if (re === score && prospective(text, m)) continue;
-    const n = numOf(re === perfect ? m[1] : m[2]);
+    const n = numOf(re === perfect ? m[1] : m[2]) ?? 0;
     const total = numOf(re === perfect ? m[2] : m[1]);
-    const prefix = /\b(I|you|my|your)(?:['’]m|['’]re|['’]ve| am| are| have| had| got)?(?: already)?(?: (?:racked up|picked up|banked|earned|recorded|scored|collected))? $/i.exec(text.slice(0, m.index));
-    const human = m[3] ? /^you$/i.test(m[3]) : /^you/i.test(prefix?.[1]);
+    const noun = re === perfect ? 'wins' : m[3];
+    const owner = re === perfect ? m[3] : m[4];
+    const prefix = scoreActor.exec(text.slice(0, m.index));
+    // In "you have two wins and three losses" only the unit changes.
+    const previous = claims.at(-1);
+    const joined = previous && re === score && /^,? (?:and |but |plus )?$/i.test(
+      text.slice(previous.match.index + previous.match[0].length, m.index));
+    const actor = owner || prefix?.[1];
+    const human = actor ? /^you/i.test(actor) : joined ? previous.human : false;
+    const winner = outcome(noun, human);
     const { list } = snapshot;
-    const count = list.filter(x => x.human === human).length;
+    const count = list.filter(x => x.human === winner).length;
     const straight = /straight|consecutive|in a row/i.test(m[0]);
-    const stop = list.findIndex(x => x.human !== human);
+    const stop = list.findIndex(x => x.human !== winner);
     const run = stop === -1 ? list.length : stop;
-    const ok = n > 0 && (total == null || total === list.length) && (straight ? run : count) === n
+    const ok = list.length > 0 && (total == null || total === list.length) && (straight ? run : count) === n
       && (!prefix || /^you/i.test(prefix[1]) === human);
-    claims.push({ match: m, n, total, human, straight, ok });
+    claims.push({ match: m, n, total, human, noun, straight, ok });
   }
   return claims.sort((a, b) => a.match.index - b.match.index);
 }
@@ -466,14 +493,16 @@ export function resultChecks(text, facts, history, review, readResults) {
   for (const { match, ok, n, total } of resultClaims(text, snapshot)) {
     out.push(receipt(match, ok && n <= COUNT_CAP && (total == null || total <= COUNT_CAP), 'count'));
   }
-  // An elliptical counter-score borrows the unit (wins), never the
-  // subject or the evidence. Losing every game also rules out draws.
-  if (score.test(text) || perfect.test(text) || streak.test(text)) {
+  // Losing every game also rules out draws. Having no wins does not.
+  if (namedOutcome.test(text) || perfect.test(text) || streak.test(text)) {
     for (const m of occurrences(text, parallelScore)) {
       const human = /^you$/i.test(m[1]), n = numOf(m[2]) ?? 0;
+      const noun = m[2] ? comparisonUnit(text.slice(0, m.index)) : 'wins';
+      if (!noun) continue;
+      const winner = outcome(noun, human);
       const { list } = snapshot;
       const ok = /\blost\b/i.test(m[0]) ? list.every(x => x.human === !human)
-        : list.filter(x => x.human === human).length === n;
+        : list.filter(x => x.human === winner).length === n;
       out.push(receipt(m, list.length > 0 && n <= COUNT_CAP && ok, 'count'));
     }
   }
@@ -513,7 +542,7 @@ export function phraseStreak(text, { past, history = [], review, readResults }) 
   const lead = perfect.exec(text) || score.exec(text);
   if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;
   const [claim] = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));
-  if (!claim?.ok || claim.n <= COUNT_CAP || !(claim.total === claim.n || claim.straight && claim.total == null)) return text;
+  if (!claim?.ok || !/^win/i.test(claim.noun) || claim.n <= COUNT_CAP || !(claim.total === claim.n || claim.straight && claim.total == null)) return text;
   const prefix = text.slice(0, claim.match.index);
   if (!/^(?:that makes |that['’]s |I['’]m |you['’]re |I am |you are )?$/i.test(prefix)) return text;
   if (claim.human && /the streak is still mine/i.test(text)) return text;

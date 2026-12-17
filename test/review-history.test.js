@@ -1163,6 +1163,63 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     await surfaces(t, wins[4], prior(wins.slice(0, 4)), 'review', below);
   });
 
+  test(label + 'each count keeps its local unit and player across seat changes and draws', async t => {
+    const owner = side === 'w' ? 'me' : 'you';
+    const split = wins.slice(0, 5).map((g, i) => i < 2
+      ? { ...game(i + 1, g.aiColor, 'f3 e5 g4 Qh4#'), termination: 'checkmate' } : g);
+    const cases = [];
+    for (const ending of ['two', 'two wins', 'only two', 'exactly two wins']) {
+      const text = 'Three wins for ' + owner + ', and ' + loser + ' still have ' + ending + '.';
+      cases.push([text, text], [text.replace('two', 'three'), '']);
+    }
+    const joined = loser + ' still have only two wins and three losses.';
+    cases.push([joined, joined], [joined.replace('three', 'two'), '']);
+    const switched = 'Three wins for ' + owner + ', but as for losses, ' + loser + ' still have three.';
+    cases.push([switched, switched], [switched.replace('three', 'two'), '']);
+    await surfaces(t, split[4], prior(split.slice(0, 4)), 'review', cases);
+
+    const drawn = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const start = 'Four wins for ' + owner + ', but as for draws, ' + loser;
+    const draw = start + ' still have only one.';
+    const losses = start + ' have one, and ' + loser + ' have four losses.';
+    await surfaces(t, wins[4], prior([drawn, ...wins.slice(1, 4)]), 'review', [
+      [draw, draw], [draw.replace('one', 'none'), ''], [losses, losses], [losses.replace('four', 'five'), ''],
+    ]);
+  });
+
+  test(label + 'reward goals and unrelated nouns receive no borrowed score receipts', async t => {
+    const owner = side === 'w' ? 'me' : 'you';
+    const start = 'Five wins for ' + owner + ', ';
+    const others = prior(wins.slice(0, 4));
+    const ctx = lineContext(wins[4], { kind: 'review', ply: 4 }, { others });
+    const cases = [];
+    for (const subject of [winner, loser]) {
+      const text = start + 'and of the two bishops ' + subject + ' still have two.';
+      assert.deepEqual(scrubText(text, ctx).checks.map(c => c.token), ['Five wins for ' + owner]);
+      cases.push([text, text]);
+    }
+    const loss = 'but as for losses, ' + winner + ' have none.';
+    cases.push([start + loss, start + loss], [start + loss.replace('none', 'five'), ''],
+      [start + 'but as for losses, ' + loser + ' have none.', '']);
+    const goal = 'One more win and ' + winner + ' ';
+    for (const reward of ['win the match', 'win the title', 'get the prize', 'get the trophy', 'take the lead']) {
+      const text = goal + reward + '.';
+      cases.push([text, text, true]);
+    }
+    const combined = goal + 'get the prize, but ' + winner + ' already have five wins.';
+    cases.push([combined, combined], [combined.replace('five', 'four'), '']);
+    await surfaces(t, wins[4], others, 'review', cases);
+
+    const lead = (side === 'w' ? 'Six for six' : "You're six for six") + ', ';
+    const replacement = (side === 'w' ? 'My' : 'Your') + ' winning streak continues, ';
+    const condition = 'and one more win and ' + winner + ' get the prize.';
+    await surfaces(t, wins[5], prior(wins.slice(0, 5)), 'review', [
+      [lead + loss, replacement + loss], [lead + loss.replace('none', 'six'), ''],
+      [lead + condition, replacement + condition], [lead + condition + ' ' + loser + ' have six losses.', replacement + condition],
+      ['Six straight losses for ' + (side === 'w' ? 'you' : 'me') + '.', ''],
+    ]);
+  });
+
   test(label + 'a conditional win goal has no historical receipt, including after a streak rewrite', async t => {
     const rec = wins.at(-1), others = prior(wins.slice(0, -1));
     const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });
