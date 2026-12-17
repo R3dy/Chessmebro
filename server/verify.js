@@ -160,7 +160,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   checked.push(...rel.checked); bad.push(...rel.bad);
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject });
   for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words

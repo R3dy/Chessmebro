@@ -3,7 +3,8 @@ import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './ver
 // game history through the callback gate. The final board alone cannot
 // validate the prose attached to an arbitrary earlier ply of this game.
 import { REF_RE, resolveRef } from './verify-callbacks.js';
-import { splitSentences, verifyText } from './verify.js';
+import { lowerPawnMoves, splitSentences, verifyText } from './verify.js';
+import { freeChecks } from './verify-families.js';
 import { currentClauses } from './verify-claims.js';
 import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from './verify-consequences.js';
 
@@ -38,6 +39,11 @@ export function checkReview(review, ctx) {
         engine: ctx.engine, links: item.refs, written: true, positions, resolved }).some(c => !c.ok)) {
         continue;
       }
+      // Only proposed captures have a specific move to replay here.
+      // A general material claim cannot be checked on the final board.
+      if (/x[a-h][1-8]/.test(current) && freeChecks(lowerPawnMoves(current).text, {
+        history, voss, subject: linked ?? subject, proposalsOnly: true,
+      }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
     }
