@@ -517,33 +517,59 @@ function linePositions(fens, lines) {
 // because identical SAN can refer to different turns in the same answer.
 const MOVE_DATE = new RegExp(`\\bmove\\s+(${NW})|\\b(${OW})\\s+move\\b`, 'gi');
 
-// The actor precedes the move verb. In "you took my queen with Bxg2"
-// the possessive after the verb names the victim, not the player.
-const MOVE_ACTION = /\b(?:play(?:s|ed)?|mov(?:e|es|ed)|push(?:es|ed)?|go|goes|went|cho(?:ose|oses|se)|repl(?:y|ies|ied)|answer(?:s|ed)?|respond(?:s|ed)?|counter(?:s|ed)?|(?:re)?captur(?:e|es|ed)|take|takes|took)\b/i;
-const MOVE_SUBJECT = new RegExp(
-  String.raw`\b(I|we|you|white|black|(?:my|our|your|white's|black's)\s+(?:pawn|knight|bishop|rook|queen|king))\s+(?:(?:had|have|could|would|will|can|might|then|now|just|instead|immediately)\s+)*${MOVE_ACTION.source}`, 'gi');
+// Recognize the action independently of its actor. A modifier or a phrase
+// such as "decide to" can separate them, and the object can have a
+// different owner ("you replied to my capture with ...").
+const MOVE_ACTION = /\b(?:play(?:s|ed)?|mov(?:e|es|ed)|push(?:es|ed)?|go|goes|went|cho(?:ose|oses|se)|opt(?:s|ed)?\s+for|repl(?:y|ies|ied)|answer(?:s|ed)?|respond(?:s|ed)?|counter(?:s|ed)?|(?:re)?captur(?:e|es|ed)|take|takes|took)\b/gi;
+const MOVE_ACTOR = /\b(?:I|we|you|white|black)\b(?!['’]s)|\b(?:my|our|your|white['’]s|black['’]s)\s+(?:pawn|knight|bishop|rook|queen|king)\b/gi;
+function moveAction(gap, voss) {
+  const verb = [...gap.matchAll(MOVE_ACTION)].findLast(m =>
+    !/\b(?:a|the|my|our|your|their|his|her|white['’]s|black['’]s)\s+$/i.test(gap.slice(0, m.index)));
+  const prefix = verb ? gap.slice(0, verb.index) : '';
+  // Prefer the acting pronoun over a possessive noun in a modifier
+  // ("you, after considering my queen, decide to play ...").
+  const local = prefix.replace(/,[^,]+,/g, ' ').split(/[,;]|\b(?:and|before)\b/i).at(-1);
+  const candidates = [...local.matchAll(MOVE_ACTOR)].filter(m =>
+    !/\b(?:of|to|at|for|on|with|despite|against|from|over|under|by)\s+$/i.test(local.slice(0, m.index)));
+  const subject = candidates.findLast(m => !/\s/.test(m[0])) || candidates.at(-1);
+  const actor = subject && subjects(subject[0])[0]?.who;
+  const side = actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w')
+    : actor || ownerOf(gap, gap.length, voss);
+  return { side, verb, tail: verb && gap.slice(verb.index + verb[0].length) };
+}
+
 function variationMoves(condition, voss) {
   const moves = [];
   for (const token of extractSanTokens(condition)) {
     const prev = moves.at(-1);
     const from = prev ? prev.index + prev.token.length : 0;
     const gap = condition.slice(from, token.index + token.token.length - token.raw.length);
-    const action = [...gap.matchAll(MOVE_SUBJECT)].at(-1);
+    const { side, verb, tail } = moveAction(gap, voss);
     if (token.bareSquare && !token.numbered) {
-      // "with e4 occupied" describes the board. A bare square after
-      // "with" needs a reply verb, as in "you answer with e4".
+      // "with e4 occupied" describes the board. "choose e4" names
+      // a move even if the actor is implicit or the push is illegal.
       const adjacent = prev && /^[\s,]*(?:and\s+)?(?:then\s+)?$/i.test(gap);
       const introduced = /\b(?:after|if|once|when|followed by)\s+$/i.test(gap)
-        || (action && /^(?:\s+|\s+.*?\bwith\s+)$/i.test(gap.slice(action.index + action[0].length)))
-        || /\b(?:play|push|reply with|respond with|answer with)\s+$/i.test(gap);
+        || (verb && /^(?:\s+|\s+[^,;]*?\bwith\s+)$/i.test(tail));
       if (!adjacent && !introduced) continue;
     }
-    const actor = action && subjects(action[1])[0]?.who;
-    const side = actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w')
-      : actor || ownerOf(gap, gap.length, voss);
-    moves.push({ ...token, side });
+    const label = /^(\d+)\.(\.\.)?/.exec(token.raw);
+    moves.push({ ...token, side, turn: label && { number: +label[1], color: label[2] ? 'b' : 'w' } });
   }
   return moves;
+}
+
+// A capture on the previous target is only a fallback clue. A numbered
+// turn or stated actor can identify two different moves from one board.
+function continuesLine(previous, token, clause, lead, dates) {
+  if (!previous?.fen || !/^after\b/i.test(lead)) return false;
+  const [, color, , , , number] = previous.fen.split(' ');
+  if (/\b(?:recaptur\w*|repl(?:y|ies|ied)|(?:take|took) back)\b/i.test(lead)) return true;
+  if (token.turn) return token.turn.color === color && token.turn.number === +number;
+  if (dates.some(n => n !== +number)) return false;
+  if (token.side) return token.side === color;
+  if (/^\s*(?:whereas|while|or|alternatively)\b/i.test(clause) || /\binstead\b/i.test(clause)) return false;
+  return /x([a-h][1-8])/.exec(token.token)?.[1] === previous.to;
 }
 
 // Split a conjunction introducing a game reference without breaking
@@ -552,7 +578,7 @@ const GAME_JOIN = new RegExp(`\\band\\s+(?=(?:(?:back\\s+)?in|during)?\\s*(?:${R
 function answerVariations(text, answer, voss, callbacks = { games: [] }) {
   const branches = [];
   // Keep commas inside a sequence ("After Qxg2, Bxg2, ...").
-  const clauses = /[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while)\b|,\s*(?=now\b|currently\b|today\b)|\band\s+(?=now\b|currently\b|today\b|after\b|if\b))/gi;
+  const clauses = /[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while)\b|,\s*(?=now\b|currently\b|today\b)|\b(?:and|or)\s+(?=now\b|currently\b|today\b|after\b|if\b))/gi;
   const scoped = text.replace(GAME_JOIN, join => ';' + ' '.repeat(join.length - 1));
   for (const part of scoped.matchAll(clauses)) {
     const clause = part[0];
@@ -580,7 +606,9 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     const end = intro.index + tokens[0].index + tokens[0].token.length;
     const now = /\b(?:now|currently|today|this turn)\b/i.test(clause.slice(0, end))
       || /^\s+(?:now|currently|today|this turn)\b/i.test(clause.slice(end));
-    const past = /\bhad\b/i.test(lead) || /\b(?:instead|would have|back then)\b/i.test(clause);
+    const comparing = prior?.end === part.index && /\b(?:but|whereas|while|or|alternatively)\b/i.test(clause.slice(0, intro.index));
+    const past = /\bhad\b/i.test(lead) || /\b(?:would have|back then)\b/i.test(clause)
+      || (!comparing && /\binstead\b/i.test(clause));
     const dates = [...clause.matchAll(MOVE_DATE)].map(m => numOf(m[1] || m[2]));
     const side = tokens[0].side;
     // An actual last move already produced the current board.
@@ -594,10 +622,8 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     // A reply may introduce a second balance across a contrast. Only
     // continue an adjacent line when the wording explicitly links them.
     const preceding = prior?.steps.at(-1);
-    const target = /x([a-h][1-8])/.exec(tokens[0].token)?.[1];
-    const continuation = preceding?.fen && prior.end === part.index && /^after\b/i.test(lead)
-      && !now && !past && ((target && preceding.to === target)
-        || /\b(?:recaptur\w*|repl(?:y|ies|ied)|(?:take|took) back)\b/i.test(lead));
+    const continuation = prior?.end === part.index && !now && !past
+      && continuesLine(preceding, tokens[0], clause, lead, dates);
     const origins = continuation ? [preceding.fen] : [answer.current, answer.decision];
     for (const origin of origins) {
       if (!origin || (now && origin !== answer.current) || (past && origin !== answer.decision)) continue;
@@ -606,8 +632,7 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
       const steps = [];
       for (const t of tokens) {
         if (t.side && board.turn() !== t.side) break;
-        const label = /^(\d+)\.(\.\.)?/.exec(t.raw);
-        if (label && (+label[1] !== board.moveNumber() || (label[2] ? 'b' : 'w') !== board.turn())) break;
+        if (t.turn && (t.turn.number !== board.moveNumber() || t.turn.color !== board.turn())) break;
         const before = board.fen();
         const index = start + t.index;
         try {

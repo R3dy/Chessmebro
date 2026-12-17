@@ -504,3 +504,44 @@ for (const [human, score, capture, recapture, occupied, push] of [
     });
   });
 }
+
+async function checkAnswerPairs(g, pairs) {
+  const text = pairs.flatMap(([yes, no]) => [yes, no]).join('. ') + '.';
+  const { end, assigned, receipts } = await verifyLive(g, 'answer', text, false, 'What would happen?');
+  assert.equal(end.text, pairs.map(([yes]) => yes).join('. ') + '.');
+  assert.equal(end.verification.removed.length, pairs.length);
+  pairs.forEach(([yes, , expected], i) => {
+    const checks = assigned.shown[i].filter(c => c.variation);
+    assert.deepEqual(checks.map(c => c.variation.moves.join(' ')), expected, yes);
+    assert.deepEqual([...receipts[i].matchAll(/Material after ([^:]+):/g)].map(m => m[1]), expected, yes);
+  });
+}
+
+for (const [human, score, capture, reply, pawn, illegal, develop, sameTurn, nextTurn] of [
+  ['w', 'e4 d5 Nf3 dxe4 d4', 'Qxd4', 'Nxd4', 'b3', 'e4', 'Nc6 Nc3', '4...', '5.'],
+  ['b', 'a3 e5 d4 Nf6 dxe5 d5', 'Qxd5', 'Nxd5', 'b6', 'e5', 'Nc3 Nc6', '5.', '5...'],
+]) {
+  test(capture + ' binds modified actions and keeps competing captures on separate boards', async () => {
+    const g = Game.create({ humanColor: human });
+    play(g, score);
+    const start = `If I play ${capture} now`, gain = 'I would be up two points', loss = 'you would be up seven points';
+    const replies = ['simply play', 'decide to play', 'quietly take my queen with', 'respond to my capture with', 'after considering my queen decide to play'];
+    const pushes = ['simply choose', 'simply played', 'decide to play', 'opt for'];
+    await checkAnswerPairs(g, [
+      ...replies.map(verb => [`${start} and you ${verb} ${reply}, ${loss}`,
+        `${start} and I ${verb} ${reply}, ${loss}`, [capture + ' ' + reply]]),
+      ...pushes.map(verb => [`${start} and you ${verb} ${pawn}, ${gain}`,
+        `${start} and you ${verb} ${illegal}, ${gain}`, [capture + ' ' + pawn]]),
+    ]);
+
+    play(g, develop);
+    const compare = `${start}, ${gain}, `;
+    await checkAnswerPairs(g, [
+      ...[`whereas after ${sameTurn}`, 'but after I play ', 'but if I choose ', 'but after I instead play ', 'whereas after ', 'or after '].map(lead =>
+        [compare + lead + reply + ', ' + gain, compare + lead + reply + ', ' + loss, [capture, reply]]),
+      ...[`but after ${nextTurn}`, 'but after you play ', 'and after you take my queen with '].map(lead =>
+        [compare + lead + reply + ', ' + loss, compare + lead + reply + ', ' + gain, [capture, capture + ' ' + reply]]),
+      [`${start} and you simply play ${reply}, ${loss}`, `${start} and I simply play ${reply}, ${loss}`, [capture + ' ' + reply]],
+    ]);
+  });
+}
