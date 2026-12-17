@@ -118,3 +118,24 @@ test('a material surplus can be narrower than a surplus of a named type', () => 
   const text = 'That puts me ahead on material, so let the extra knight shine.';
   assert.equal(scrubText(text, ctx).text, text.replace('knight', 'piece'));
 });
+
+test('the escaping rook is also the continuing defender', () => {
+  const ctx = game('Rd8', 'w', '2b1r1k1/2N5/8/8/8/8/8/6K1 b - - 0 1');
+  const line = 'The rook dodged my c7 knight and still guards your bishop.';
+  pair(ctx, line, line.replace('bishop', 'queen'));
+  const result = verifyText(line, ctx);
+  assert.ok(result.checked.some(c => c.token.startsWith('The rook') && c.token.endsWith('bishop')));
+  assert.ok(!result.checked.some(c => c.token.startsWith('knight and')));
+  pair(ctx, line, line.replace('The rook', 'My rook'));
+});
+
+test('one grouped receipt requires a separate first choice at every turn', () => {
+  const ctx = game('Nf3 d5 g3', 'b'), [a,,b] = ctx.history;
+  ctx.engine = { positions: [a,b].map(h => ({ fen: h.fenBefore, top: [h.san] })) };
+  const line = '1.Nf3 and 2.g3 were both top choices.';
+  const ranks = verifyText(line, ctx).checked.filter(c => c.token === 'top choices');
+  assert.equal(ranks.length, 1);
+  assert.match(ranks[0].via, /1.Nf3, 2.g3/);
+  ctx.engine.positions[0].top = ['e4'];
+  assert.equal(verifyText(line, ctx).ok, false);
+});

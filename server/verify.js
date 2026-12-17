@@ -181,8 +181,13 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   checked.push(...mat.checked); bad.push(...mat.bad);
   // Resolve a coordinated subject once. Reading the second piece in
   // isolation would discard its owner and could bind it to a later move.
-  const relations = text.replace(/\b(?:my|your) (?:queen|rook|bishop|knight|pawn) and (?:(?:my|your) )?(?:[a-h][1-8] )?(?:queen|rook|bishop|knight|pawn) both (?:attack|hit|guard|defend) /gi,
-    (words, index) => more.checked.some(c => c.span?.[0] === index && c.token.startsWith(words)) ? ' '.repeat(words.length) : words);
+  let relations = text;
+  for (const c of more.checked) {
+    if (!c.coordinated) continue;
+    const [a, b] = c.span;
+    relations = relations.slice(0, a) + ' '.repeat(b - a) + relations.slice(b);
+    delete c.coordinated;
+  }
   const rel = verifyRelations(relations, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
   // The receipt illustrates the first eligible move. Prefer the option

@@ -12,9 +12,9 @@ export function positionFacts(text, h, voss, positions, add) {
   const has = (sq, name, side) => is(board().get(sq), name, side);
   const attacks = (name, side, sq, from) => board().attackers(sq, side).some(a =>
     (!from || a === from) && has(a, name, side));
-  function check(m, ok, evidence) {
+  function check(m, ok, evidence, coordinated = false) {
     add(m[0], h, { ok: !!ok, span: [m.index, m.index + m[0].length],
-      ...(ok ? { via: evidence } : { why: 'not supported at ' + h.label }) });
+      ...(coordinated && { coordinated }), ...(ok ? { via: evidence } : { why: 'not supported at ' + h.label }) });
   }
 
   for (const m of text.matchAll(/\b(my|your) ([a-h])-pawn (?:is )?(?:breathing on|attacks?|hits?|eyes) (my|your) ([a-h][1-8]) (knight|bishop|rook|queen|pawn)\b/gi)) {
@@ -57,11 +57,22 @@ export function positionFacts(text, h, voss, positions, add) {
     const square = m[6] || h.uci?.slice(2, 4);
     const owner = /\b(my|your) \w+$/i.exec(m[0]);
     check(m, square && (!owner || color(owner[1]) === h.color) && (!m[7] || has(square, m[7], h.color)) && attacks(m[2], side, square) &&
-      attacks(m[5], second, square, m[4]), 'both attackers of ' + square);
+      attacks(m[5], second, square, m[4]), 'both attackers of ' + square, true);
   }
   for (const m of text.matchAll(/\b(I|you)(?:'ve| have)? got (both|one|two) (bishops?|knights?|rooks?|queens?) and (I|you)(?:'ve| have)? got (one|two|both)\b/gi)) {
     const count = actor => board().board().flat().filter(p => is(p, m[3].replace(/s$/i, ''), color(actor))).length;
     check(m, count(m[1]) === (/one/i.test(m[2]) ? 1 : 2) && count(m[4]) === (/one/i.test(m[5]) ? 1 : 2), 'piece counts for both sides');
+  }
+  // In "the rook dodged my knight and still guards your bishop"
+  // the defender is the mover, not the object of the first verb.
+  for (const m of text.matchAll(/\b(the|my|your) (rook|bishop|knight|queen) (?:dodged|avoided) (my|your) [a-h][1-8] (?:knight|bishop|rook|queen|pawn) and still (?:guards|defends|protects) (my|your) (bishop|knight|rook|queen|pawn)\b/gi)) {
+    const before = h.fenBefore && positions.board(h.fenBefore);
+    const from = h.uci?.slice(0, 2), to = h.uci?.slice(2, 4);
+    const ok = before && from && (/^the$/i.test(m[1]) || color(m[1]) === h.color) &&
+      color(m[3]) !== h.color && color(m[4]) === h.color && has(to, m[2], h.color) &&
+      board().findPiece({ type: types[m[5].toLowerCase()], color: h.color }).some(target =>
+        before.attackers(target, h.color).includes(from) && board().attackers(target, h.color).includes(to));
+    check(m, ok, 'same defender and target before and after ' + h.label, true);
   }
   for (const m of text.matchAll(/\b(?:bold )?(rook|bishop|knight|queen) dodge to ([a-h][1-8])\b/gi)) {
     const from = h.uci?.slice(0, 2);

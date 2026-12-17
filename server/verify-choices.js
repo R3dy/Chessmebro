@@ -301,13 +301,16 @@ export function choiceChecks(text, context) {
             put(m, null, false, 'no distinct dated subjects for this comparison');
             continue;
           }
-          for (const r of named) {
+          const ok = named.every(r => {
             const h = r.move;
             const top = h && context.engine?.positions?.find(p => p.fen === h.fenBefore)?.top?.[0];
-            const ok = top && !r.invalid && norm(top) === h.san && norm(r.t.token) === h.san && hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
+            return top && !r.invalid && norm(top) === h.san && norm(r.t.token) === h.san && hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
               (!links?.length || links.some(l => l.ply === h.ply));
-            put(m, h, ok, ok ? h.label + ', recorded first choice ' + top : 'no matching rank on this turn');
-          }
+          });
+          // One phrase, one receipt. Do not imply that all the choices
+          // were evaluated at the position of any single move.
+          put(m, null, ok, ok ? 'recorded first choices ' + named.map(r => r.move.label).join(', ') :
+            'missing or conflicting individual ranks');
           continue;
         }
         rankClaim(m, text, context, put);
