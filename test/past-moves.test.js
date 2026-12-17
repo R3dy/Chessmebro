@@ -1325,3 +1325,60 @@ test('shortened destination predicates agree with their fully repeated equivalen
     }
   }
 });
+
+test('availability to a player and to a piece use the same sibling board', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const player = white === 'I' ? 'me' : 'you';
+    const prefix = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3'
+      : white + ' can play Qd2';
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const bishop = reply ? 'c1' : 'g5';
+    const turn = board.chess.moveNumber();
+    for (const [subject, phrase, ok, piece] of [
+      ['a3', 'is unavailable', false],
+      ['a3', 'is unavailable to White', false],
+      ['a3', 'is unavailable to White as a pawn move', false],
+      ['a3', 'is unavailable to ' + player + ' as a pawn push', false],
+      ['a3', 'is not available to ' + player + ' on move ' + turn, false],
+      ['a3', 'is unavailable to the player to move', false],
+      ['the pawn move a3', 'is unavailable to White', false],
+      ['a3', 'is available to White', true],
+      ['a3', 'is available to ' + player + ' at move ' + turn, true],
+      ['a3', 'is unavailable to the pawn on a2', false, 'pawn'],
+      ['a3', 'is unavailable to the bishop on ' + bishop, true, 'bishop'],
+      ['a3', 'is unavailable to White as a bishop move', true, 'bishop'],
+      ['a3', 'is available to Black', false],
+      ['a3', 'is available to White on move 20', false],
+      ['a3', 'is unavailable to Black', null],
+      ['a3', 'is unavailable to White on move 20', null],
+      ['a3', 'is unavailable to the bishop at a6', null],
+      ['a3', 'is empty', null],
+      ['a3', 'is available to White as a target', null],
+    ]) for (const text of orders(past, [prefix, 'and', subject, phrase].join(' '))) {
+      const v = verifyText(text, ctx);
+      assert.equal(v.checked.length, (reply ? 3 : 2) + Number(ok !== null), text);
+      assert.deepEqual(v.bad, ok === false ? ['a3'] : [], text);
+      assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
+      assert.equal(v.checked.find(x => x.token === (reply ? 'gxf3' : 'Qd2')).origin, board.fen);
+      if (ok === null) continue;
+      const x = v.checked.find(x => x.token === 'a3');
+      assert.equal(x.ok, ok, text);
+      assert.equal(x.destinationPiece, piece);
+      assert.equal(x.after, reply ? '7...exf3' : undefined);
+      assert.equal(text.slice(...x.span), 'a3');
+      assert.equal(text.slice(...x.annotation.span), phrase);
+      if (piece) assert.deepEqual(x.routes, piece === 'pawn' ? [{ san: 'a3', from: 'a2' }] : []);
+      if (piece) assert.equal(x.checkedFrom, board.fen);
+      else if (ok) assert.equal(x.origin, board.fen);
+      else if (phrase.includes('unavailable') || phrase.includes('not available')) {
+        assert.equal(x.deniedFrom, board.fen);
+        assert.equal(x.why, 'legal on this turn');
+      }
+    }
+  }
+});

@@ -217,7 +217,7 @@ export function squarePredicate(tail) {
 // the same choice position. Offsets stay relative to the original square.
 function coordinated(tail, first) {
   const claims = [first];
-  while (claims.at(-1).destinationPiece) {
+  while (claims.at(-1).destinationPiece || claims.at(-1).relation) {
     const previous = claims.at(-1);
     const end = previous.length;
     const join = /^\s*(?:(?:right )?now|here|on this turn)?\s*,?\s*(?:and|but|yet)\s+/i.exec(tail.slice(end));
@@ -236,7 +236,7 @@ function coordinated(tail, first) {
     const implied = fragment ? previous.relation : sharedAdjective.test(rest) ? 'is ' : '';
     const skip = fragment ? lead.length + (prep?.[0].length || 0) : 0;
     const next = predicateClause(implied + rest.slice(skip));
-    if (!next?.length || next.preference || fragment && !next.destinationPiece) break;
+    if (!next?.length || next.preference || fragment && !next.relation) break;
     if (fragment) {
       // Explicit "not" negates the adjective ("not illegal"), whereas
       // an unmarked object shares the whole preceding assertion.
@@ -275,12 +275,20 @@ function predicateClause(tail) {
   // destination or a SAN move. Resolve the noun before testing SAN.
   if (/\b(?:target|outpost|weakness)\b/i.test(phrase)) return { description: true };
   const destination = /\b(?:destination|landing (?:spot|square)|square)\b/i.test(phrase);
-  const qualified = clause.split(/\b(?:because|though|when|if|which|where|so that|(?<!available )to (?!play\b))\b/i, 1)[0];
+  const qualified = clause.split(/\b(?:because|though|when|if|which|where|so that|(?<!available |the player )to (?!play\b))\b/i, 1)[0];
   const mover = /\b(?:for|by|with|to)\s+(?:either of\s+)?(?:(?:the|a|an|either|any)\s+)?(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)s?\b/i.exec(qualified)
     ?? /\b(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)\s+(?:destination|move|square)\b/i.exec(phrase);
-  const pieceDestination = destination || /\b(?:un)?available to\b/i.test(qualified);
-  const pieceMove = pieceDestination || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
-  const destinationPiece = pieceMove ? mover?.[2].toLowerCase() : undefined;
+  // "Available to White" qualifies the move, while "available to
+  // White's bishop" asks about a route. Keep the player's qualifier
+  // and explicit pawn wording in the same receipt as the move.
+  const availability = /\b(?:un)?available\b/i.test(phrase);
+  const player = availability && /\b(?:to|for)\s+(?:(White|Black|you|me)\b(?!['’]s)|the player to move\b)/i.exec(qualified);
+  const asMove = availability && /\bas\s+(?:(?:a|the)\s+)?(?:pawn\s+)?(?:move|push|advance)\b/i.exec(qualified);
+  if (availability && /\bas\s+(?:(?:a|an|the)\s+)?(?:target|square|outpost|weakness)\b/i.test(qualified)) return { description: true };
+  const pieceDestination = destination || (!player && /\b(?:un)?available to\b/i.test(qualified));
+  const pieceMove = pieceDestination || availability || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
+  const asPiece = availability && /\bas (?:a |the )?(bishop|knight|rook|queen|king) move\b/i.exec(qualified);
+  const destinationPiece = pieceMove ? (mover?.[2] || asPiece?.[1])?.toLowerCase() : undefined;
   if (pieceDestination && !destinationPiece) return { description: true };
   const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
@@ -324,14 +332,16 @@ function predicateClause(tail) {
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
   const length = scope.slice(0, Math.max(verb[0].length + phrase.length,
-    ...[...qualifiers, ...turns, ...sources, ...dates, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
+    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, asPiece, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
   const actors = qualifiers.map(m => m[1]);
-  if (destinationPiece && mover[1]) actors.push(mover[1]);
+  if (player?.[1] && /^to\b/i.test(player[0])) actors.push(player[1]);
+  if (destinationPiece && mover?.[1]) actors.push(mover[1]);
   else if (!actors.length && recommendation && possessive) actors.push(possessive[1]);
-  const preposition = destinationPiece && /^(?:for|to)\s+/i.exec(mover[0]);
-  const relation = preposition ? qualified.slice(0, mover.index + preposition[0].length) : undefined;
-  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, relation, negativeAdjective, origins, unresolved,
+  const object = mover ?? player;
+  const preposition = object && /^(?:for|to)\s+/i.exec(object[0]);
+  const relation = preposition ? qualified.slice(0, object.index + preposition[0].length) : undefined;
+  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, availability, relation, negativeAdjective, origins, unresolved,
     turns: turns.map(m => Number(m[1])), dated };
 }
 
@@ -358,7 +368,8 @@ export function pastMoves(text, tokens, facts, history) {
     const option = !t.bareSquare || t.numbered || !predicate?.description;
     // A new square can follow either an unchecked description or a
     // checked route. Only the latter has advanced past its qualifier.
-    const listed = !!predicate?.length && (described && conjunct.exec(gap)?.[0] === gap ||
+    const namedMove = choosing && predicate?.availability && /^\s*(?:,|,?\s*(?:or|and))\s+(?:the )?(?:pawn )?(?:move|push)\s+$/i.test(gap);
+    const listed = !!predicate?.length && (namedMove || described && conjunct.exec(gap)?.[0] === gap ||
       moves.at(-1)?.predicates && /^\s*,?\s*(?:and|but|yet)\s+$/i.test(gap));
     described = choosing && choiceJoin.test(gap) && !option;
     choosing = introduced || listed || choosing && choiceJoin.test(gap) && option;
@@ -366,12 +377,12 @@ export function pastMoves(text, tokens, facts, history) {
     // the engine's top choice") without proposing a move on this turn.
     const response = predicate?.length && moves.at(-1)?.condition &&
       /^\s*(?:now|here)?\s*,\s*(?:then\s+)?(?:(my|your)\s+)?$/i.exec(gap);
-    const direct = predicate?.length && (response ||
+    const direct = predicate?.length && (response || predicate.availability ||
       /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
     cursor = end;
     if (t.numbered || !t.bareSquare || choosing || direct) {
       const claim = (choosing || direct) && predicate;
-      const predicates = claim?.destinationPiece && coordinated(tail, claim);
+      const predicates = (claim?.destinationPiece || claim?.relation) && coordinated(tail, claim);
       if (predicates) cursor += predicates.at(-1).length;
       moves.push({ t, start, end, condition, response, listed, predicate: claim, predicates });
     }
