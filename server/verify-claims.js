@@ -1021,7 +1021,7 @@ function pastGameChecks(text, voss, past) {
   if (!(past?.text || past?.callbacks) || !PAST_GAME_RE.test(text)) return out;
   const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
   // only the clauses that talk about the earlier game: "that pawn on h6 just takes it, and that's ... last game"
-  const all = text.split(/[,;:—–]|\s+-\s+/);
+  const all = text.split(/[,;:—–]|\s+-\s+|\s+(?:but|and|while|whereas|unlike)\s+(?=(?:this|last|previous|prior) game\b|today\b|tonight\b|\w+ games ago\b)/i);
   const tr = trailingRef(text);
   const clauses = tr ? all.map((c) => `${c} ${tr}`) : all.filter((c) => PAST_GAME_RE.test(c));
   for (const c of clauses) for (const np of nounPhrases(c, voss)) {

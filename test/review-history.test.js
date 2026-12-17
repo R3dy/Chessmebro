@@ -164,3 +164,123 @@ test('a recorded trade proves a loss but cannot establish a decisive result or a
   delete gap.humanMoves.at(-1).reply;
   expect(rec, [gap], [], [claim, 'Last game after 4.Bxc6 your bishop was taken by a pawn.']);
 });
+
+const priorA = game(4, 'w', 'e4 c5 h4 e5 Nf3 Bd6 Ng5 Nf6 Nf3 Bc7 a4 Nxe4 Nc3 Nd6 Nd5 Nf5 Ng5 h6 Nxf7 Kxf7 Bc4 Ba5 Qf3 d6 Ba6 Nc6 Bc4', 'Ba6');
+const currentB = game(5, 'b', 'e4 d5 Nc3 h5 d4 Nf6 e5 Ng4 a3 Nf6 exf6 a5');
+
+for (const format of ['full', 'compact']) {
+  const records = (...gs) => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const others = records(game(1, 'w', 'e4 c5 h4'), game(2, 'w', 'e4 c5 h4'), game(3, 'w', 'e4 c5 a3 d6 h4'), priorA);
+  const yes = [
+    'You played h4 by move three in all four previous games.',
+    'I also played c5 on move one in all four previous games.',
+    'You played e4 and h4 in all four previous games.',
+    'Last game your knight on f7 was taken and your bishop on a6 escaped.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on f6.',
+    'You lost your knight on f6 this game, unlike last game when your bishop on a6 escaped.',
+  ];
+  const no = [
+    'You played h4 on move two in all four previous games.',
+    'I also played h4 in all four previous games.',
+    'You never played h4 in all four previous games.',
+    'You played h4 and a4 in all four previous games.',
+    'Last game your knight on f7 was taken and your bishop on a6 was taken.',
+    'Last game you lost your knight on f7 and your bishop on a6.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on b8.',
+    'You lost your knight on f6 this game, unlike last game when your knight on f7 escaped.',
+  ];
+
+  test(format + ' historical move lists bind every actor, time and conjunct', () => {
+    expect(currentB, others, [
+      'You played 1.e4 and I played 1...c5 in all four previous games.',
+      'In all four previous games, you played h4.',
+      'You played e4 then h4 in all four previous games.',
+      'You played h4 in all four previous games and I played c5 in all four previous games.',
+      'You played h4 in all four previous games by move three.',
+      'Last game your bishop on a6 escaped and this game you lost your knight on f6.',
+      'This game you lost your knight on f6 but last game your bishop on a6 escaped.',
+      'Last game your bishop on a6 was en prise and your knight on f7 was taken.',
+      'Last game your bishop on a6 was not taken.',
+      'Last game your bishop on a6 escaped to c4.',
+    ], [
+      'They played h4 in all four previous games.',
+      'You played h4 then e4 in all four previous games.',
+      'You played h4 in all four previous games and a4.',
+      'Last game your knight on f7 and your bishop on a6 were taken.',
+      'Last game your bishop on a6 got lucky and escaped to h4.',
+      "You didn't play h4 in all four previous games.",
+      'You played h4 in all four previous games on move two.',
+      'You played h4 in all four previous games and I played h4 in all four previous games.',
+      'You played 2.h4 in all four previous games.',
+      'You played h4 and I played e4 in all four previous games.',
+    ]);
+  });
+
+  test(format + ' each review field, spoken sentence and reloaded receipt keeps its own evidence', async (t) => {
+    const games = new Map(others.map((g) => [g.id, g]));
+    await runWithContext({ games, saved: new Set() }, async () => {
+      const g = new Game(structuredClone(currentB));
+      const text = [...yes, ...no].join(' ');
+      const data = { headline: text, summary: text, key_moments: [{ ply: 10, comment: text }],
+        strengths: [{ text, plies: [10] }], improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [10] }], spoken: text };
+      t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
+      const events = [];
+      await g.review((e) => events.push(structuredClone(e)));
+      assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), yes);
+      const saved = games.get(currentB.id);
+      const review = events.find((e) => e.type === 'review').review;
+      assert.deepEqual(saved.review, review);
+      const i = review.improvements[0];
+      for (const field of [review.headline, review.summary, review.keyMoments[0].comment,
+        review.strengths[0].text, i.focus, i.why, i.habit, review.spoken]) assert.equal(field, yes.join(' '));
+      const verify = () => {
+        const e = saved.transcript.at(-1);
+        assert.equal(e.text, yes.join(' '));
+        assert.deepEqual(e.verification.removed.map((x) => x.sentence), no);
+        const { shown, withheld } = assignChecks(yes, e.verification);
+        for (const [sets, sentences, show] of [[shown, yes, true], [withheld, no, false]]) {
+          sets.forEach((cs, index) => {
+            const checks = cs.filter((c) => c.span);
+            assert.ok(checks.some((c) => c.ok === show), sentences[index]);
+            for (const c of checks) assert.deepEqual(locate(sentences[index], c), c.span, c.token);
+          });
+        }
+        const losses = withheld[4].filter((c) => c.kind === 'earlier position');
+        assert.deepEqual(losses.map((c) => [c.token, c.ok]), [['your knight on f7 was taken', true], ['your bishop on a6 was taken', false]]);
+      };
+      verify();
+      saved.review.summary = saved.review.spoken = text;
+      saved.verifiedWith = 'old';
+      reverifyRecord(saved, { others });
+      assert.deepEqual(saved.review, review);
+      verify();
+    });
+  });
+
+  test(format + ' rejects inconsistent replies even when a hanging tag identifies the victim', () => {
+    const g = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const claims = ['Last game you lost your bishop on g5.', 'Last game I took your bishop on g5.',
+      'Last game your bishop on g5 was taken by a pawn.'];
+    expect(currentB, records(g), claims, ['Last game your bishop on g5 was not taken.', 'Last game you lost two bishops on g5.']);
+    for (const change of [{ label: '2...a6' }, { san: 'Nxf6' }, { ply: 8 }, { color: 'w' }, { by: 'human' },
+      { uci: 'h7g5' }, { fenBefore: g.startFen }, { fenAfter: g.startFen }, { label: undefined }]) {
+      const prior = records(g);
+      const reply = prior[0].compact ? prior[0].humanMoves.at(-1).reply : prior[0].moves.at(-1);
+      Object.assign(reply, change);
+      expect(currentB, prior, [], claims);
+    }
+  });
+
+  test(format + ' a repeated pawn move and a returning knight need the cited earlier moves', () => {
+    const pawn = '2.h4, the same h-pawn lunge from games one and two; develop something first.';
+    const knight = "Didn't have that on my list, but I've seen this exact knight before: 4...Nb4, two games ago, and it bailed back to c6 then.";
+    const route = game(3, 'b', 'e4 c5 c3 h5 Bc4 Nc6 Nf3 Nb4 Ne5 Nc6');
+    const current = game(5, 'b', 'e4 c5 c3 h5 Bc4 Nc6 Nf3 Nb4');
+    const ctx = lineContext(current, { kind: 'reaction', ply: 8 }, { others: [...others.slice(0, 2), ...records(route, priorA)] });
+    for (const [text, ok] of [[pawn, true], [pawn.replace('two', 'three'), false], [knight, true], [knight.replace('c6', 'a6'), false]]) {
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+      assert.ok(v.checked.some((c) => c.kind === 'which game' && c.ok === ok && locate(text, c)), text);
+    }
+  });
+}
