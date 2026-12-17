@@ -49,11 +49,24 @@ const irregularPast = new Set([
   'held', 'left', 'won', 'lost', 'met', 'sought', 'read', 'understood', 'stood', 'broke', 'cut', 'set', 'hit',
   'told', 'chose', 'drew', 'brought', 'ran', 'went', 'came', 'led', 'spent', 'heard', 'dealt', 'built', 'struck',
 ]);
-const reportingVerb = /\b(?:saw|see|know|knew|think|thought|said|say|noticed|believe|realized|heard|felt|told me|remember|recall|agreed|admitted|claimed|confirmed|explained) $/i;
-function coordinatedVerb(phrase) {
-  const predicate = phrase.trimStart().replace(/^['’]ve +/i, '').replace(adverbs, '');
-  const verb = /^\w+/.exec(predicate)?.[0].toLowerCase();
-  return irregularPast.has(verb) || /^(?:\w+ed|did|have|had|was|were)\b/i.test(predicate);
+const reportingVerb = /\b(?:saw|see|know|knew|think|thought|said|say|noticed|believe|realized|heard|felt|told me|remember|recall|agreed|admitted|claimed|confirmed|explained|reported|noted) $/i;
+function coordinatedVerb(phrase, lead = '') {
+  const predicate = phrase.trim().replace(/^['’]ve +/i, '').replace(adverbs, '');
+  const [verb, ...rest] = predicate.toLowerCase().split(/ +/);
+  if (!irregularPast.has(verb) && !/^(?:\w+ed|did|have|had|was|were)$/.test(verb)) return false;
+  // A perception can describe the object's state. These transitive
+  // actions need an object of their own to establish an active reading.
+  if (/\b(?:saw|see|noticed|heard|felt) $/i.test(lead) &&
+      /^(?:pinned|trapped|cornered|attacked|checked|blocked|defeated|surrounded)$/.test(verb) &&
+      (!rest.length || /^(?:by|in|on|at|against)$/.test(rest[0]))) return false;
+  // An unresolved reported clause must not inherit its reporter. A
+  // simple object (“saw the threat”) has no second predicate.
+  if (reportingVerb.test(verb + ' ') && rest.length) {
+    if (/^(?:said|thought|claimed|explained|confirmed|admitted|reported)$/.test(verb) || rest[0] === 'that') return false;
+    if (/^(?:me|him|her|us|them)$/.test(rest[0])) return true;
+    if (rest.some(word => irregularPast.has(word) || /ed$/.test(word))) return false;
+  }
+  return true;
 }
 const denied = /\b(?:not|never)\b|n['’]t\b/i;
 function humanSubject(before) {
@@ -79,9 +92,7 @@ function humanSubject(before) {
       // pinned”) is not evidence of a change of subject.
       const lead = part.slice(0, subject.index);
       if (subjects.length > 1 && !/\bthat $/i.test(lead) && !reportingVerb.test(lead)) return false;
-      const complement = /\b(?:that|someone|somebody|either|neither)\s+/i.exec(phrase);
-      if (complement && reportingVerb.test(phrase.slice(0, complement.index))) return false;
-      return coordinatedVerb(phrase);
+      return coordinatedVerb(phrase, lead);
     }
     // Skip intervening modifiers and bare coordinated verbs only.
     if (denied.test(part) ||

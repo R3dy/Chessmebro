@@ -1922,11 +1922,13 @@ for (const side of ['w', 'b']) {
         ['You saw that I both spotted and parried most of the serious threats.', '']]);
       paired(ctx, ['You read my plan and', 'I never said you read the position and',
         'You said I read the position but you', 'I waited, but you both noticed and',
-        'I saw that you spotted that fork and'].map(prefix => prefix + ' ' + count + '.'),
+        'I saw that you spotted that fork and', 'I saw you pinned my knight and',
+        'You saw me trapped and'].map(prefix => prefix + ' ' + count + '.'),
         ['I read your plan and', 'I said you never read the position and',
           'I said you read the position but I', 'You waited, but I both noticed and',
-          'You said that someone spotted and', 'You said that I somehow and',
-          'You saw that they both spotted and', 'You said I glorp and', 'I said you glorp and']
+          'You said Voss read the plan and', 'You saw the opponent read the plan and',
+          'I saw you pinned and', 'I saw you trapped by the rook and', 'You said that someone spotted and', 'You said that I could see it and',
+          'You saw that they both spotted and', 'You said I might spot it and', 'I said you might spot it and']
           .map(prefix => prefix + ' ' + count + '.'));
       const method = 'You ' + count + ' by advancing your pawn.';
       const embedded = 'I saw that you ' + count + '.';
