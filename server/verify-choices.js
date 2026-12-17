@@ -22,8 +22,9 @@ export function narrowChoice(text) {
 const boundary = /;|\b(?:but|then|and|while|whereas|although|(?:even )?though|when|yet)\b/i;
 const negative = /\b(?:not|never|\w+n't)\b/i;
 const action = /\b(I|you|white|black) ((?:[\w']+ ){0,4}?)(played|play|found|find|missed|miss|chose|choose)\b/i;
-const exclusion = /^\s*,?\s*(?:instead of|rather than|not)\s+(?:(?:your|my|white's|black's) )?$/i;
-const relativeAction = new RegExp(String.raw`,?\s*\b(?:which|that) ${action.source}(?: (?:on|at) (?:move|ply) \d+)?`, 'gi');
+const exclusion = /^[\s,:()—–]*(?:instead of|rather than|not)[\s,:()—–]+(?:(?:your|my|white's|black's)\s+)?$/i;
+const rankDate = /\b(?:(?:at|on)\s+)?(ply|move)\s+(\d+)\b/gi;
+const relativeAction = new RegExp(String.raw`,?\s*\b(?:which|that) ${action.source}`, 'gi');
 
 // Recover a dependent "when you played X" on either side of the rank.
 // Only its own clause can date this action. A later independent statement
@@ -72,10 +73,12 @@ function contrastedActions(text, refs, start, stop) {
 
 function rankParts(m, source, refs) {
   const end = m.index + m[0].length;
-  // Attach a relative before parsing comparisons. Blanking the words
-  // keeps SAN offsets intact and keeps "did not play" out of rank polarity.
+  // Parse syntax on an equal-width copy. Dates constrain the position,
+  // and relative verbs have their own polarity. Neither changes the
+  // comparison connector or the original character offsets.
   const relatives = [];
-  const text = source.replace(relativeAction, (phrase, actor, modifiers, verb, index) => {
+  const undated = source.replace(rankDate, phrase => ' '.repeat(phrase.length));
+  const text = undated.replace(relativeAction, (phrase, actor, modifiers, verb, index) => {
     relatives.push({ index, actor, modifiers, verb });
     return ' '.repeat(phrase.length);
   });
@@ -133,9 +136,10 @@ function rankParts(m, source, refs) {
   if (leading) actions.push(bindAction(leading, replacement ?? ref));
   if (when) actions.push(when.action);
   let ambiguous = false;
+  const scopeEnd = when && !when.front ? when.to : stop;
   for (const { index, ...relative } of relatives) {
-    if (index < start || index >= stop) continue;
-    const target = [ref, contrast, replacement, recorded].find(r => r && r.end <= index &&
+    if (index < clauseStart || index >= scopeEnd) continue;
+    const target = [ref, contrast, replacement, recorded, actual].find(r => r && r.end <= index &&
       /^\s*$/.test(text.slice(r.end, index)));
     if (target) actions.push({ ...relative, target });
     else if (index >= end && /^\s*$/.test(text.slice(end, index))) actions.push({ ...relative, target: ref });
@@ -147,7 +151,7 @@ function rankParts(m, source, refs) {
     if (contrast || replacement) ambiguous = true;
     else actions.push(bindAction(followup, ref));
   }
-  const wording = source.slice(clauseStart, when && !when.front ? when.to : stop);
+  const wording = source.slice(clauseStart, scopeEnd);
   const current = /\b(?:here|now|in this position)\b/i.test(wording) &&
     !/\b(?:was|wasn't|played|missed|would have been)\b/i.test(wording);
   const comparison = !ref && leading ? predicate.slice(leading.index + leading[0].length) : predicate;
@@ -158,7 +162,7 @@ function rankParts(m, source, refs) {
 function rankClaim(m, text, { refs, history, subject, linked, links, engine, voss, positions, add }, put) {
   const { ref, contrast, replacement, recorded, actual, actions, current, wording, denied, ambiguous } = rankParts(m, text, refs);
   const options = [...new Set([ref, contrast, replacement, recorded, actual, ...actions.map(a => a.target)].filter(Boolean))];
-  const dates = [...wording.matchAll(/\b(ply|move) (\d+)\b/gi)];
+  const dates = [...wording.matchAll(rankDate)];
   const color = word => /^white/i.test(word) ? 'w' : /^black/i.test(word) ? 'b' : voss && side(word, voss);
   const matches = h => dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]) &&
     (!recorded || norm(recorded.t.token) === norm(h.san)) &&
@@ -179,7 +183,17 @@ function rankClaim(m, text, { refs, history, subject, linked, links, engine, vos
       fenBefore: parent.fenAfter, label: 'after ' + parent.label };
   } else if (options.some(r => r.t.numbered) || dates.length) {
     const turns = history.filter(h => allowed(h) && matches(h));
-    turn = turns.length === 1 ? turns[0] : turns.find(h => h.ply === turn?.ply);
+    const exact = turns.length === 1 ? turns[0] : turns.find(h => h.ply === turn?.ply);
+    // A full move has two plies. Without a specific subject, let the
+    // legal options resolve the side only if they fit exactly one board.
+    // Do not select a position by looking for a favorable engine grade.
+    if (!exact && turns.length === 2 && options.length && turns.every(h => h.fenBefore)) {
+      const possible = turns.filter(h => {
+        const legal = positions.board(h.fenBefore).moves().map(norm);
+        return options.every(r => legal.includes(norm(r.t.token)));
+      });
+      turn = possible.length === 1 ? possible[0] : null;
+    } else turn = exact;
   }
   if (!turn?.fenBefore || !matches(turn) || (!current && !allowed(turn)) || options.some(r => r.invalid)) {
     return put(m, null, false, 'rank has no matching mover, date and position');

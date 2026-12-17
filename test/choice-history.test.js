@@ -497,3 +497,70 @@ test('a separate play denial names its own option on either side of a contrast',
     pair(ctx, by + 'e5.', by + 'e6.');
   }
 });
+
+for (const [line, alternative] of [
+  ['e4 e6', 'e5'],
+  ['e4 e5 Nf3 Nc6 Nh4', 'd4'],
+  ['e4 b5 Nf3 b4 e5 Nf6 d4 Nd5 Be2 Nb6 h3 Nc4', 'b3'],
+]) {
+  test('moving the date keeps the ranked option, its span and its board for ' + alternative, () => {
+    const ctx = game(line, 'w'), h = ctx.history.at(-1);
+    const grade = { fen: h.fenBefore };
+    ctx.engine = { positions: [grade] };
+    const rank = "the engine’s top choice";
+    for (const [first, second] of [[alternative, h.san], [h.san, alternative]]) {
+      grade.top = [first, second];
+      for (const date of ['on move ' + h.num, 'at ply ' + h.ply]) {
+        for (const link of ['instead of', 'rather than']) {
+          for (const format of [
+            (a, b) => date + ', ' + a + ' was ' + rank + ' ' + link + ' ' + b,
+            (a, b) => a + ' was ' + rank + ' ' + date + ' ' + link + ' ' + b,
+            (a, b) => a + ' was ' + rank + ' ' + link + ' ' + b + ' ' + date,
+            (a, b) => rank + ' ' + date + ' was ' + a + ' ' + link + ' ' + b,
+            (a, b) => rank + ' was ' + a + ', ' + date + ', ' + link + ' ' + b,
+            (a, b) => a + ' (' + date + ') ' + link + ' ' + b + ' was ' + rank,
+          ]) {
+            const text = format(first, second) + '.';
+            pair(ctx, text, format(second, first) + '.');
+            const proof = verifyText(text, ctx).checked.find(c => c.origin);
+            assert.equal(proof?.token, first, text);
+            assert.equal(proof.origin, h.fenBefore);
+            assert.equal(proof.ply, h.ply);
+            assert.deepEqual(proof.span, [text.indexOf(first), text.indexOf(first) + first.length]);
+          }
+        }
+        pair(ctx, rank + ' ' + date + ' was ' + first + '.', rank + ' ' + date + ' was ' + second + '.');
+        pair(ctx, second + ' was not ' + rank + ' ' + date + '.', first + ' was not ' + rank + ' ' + date + '.');
+      }
+      const lead = first + ' was ' + rank + ' on move ';
+      const tail = ' instead of ' + second + '.';
+      const good = lead + h.num + tail;
+      pair(ctx, good, lead + (h.num + 1) + tail);
+      pair(ctx, good, 'At ply ' + (h.ply + 1) + ', ' + good);
+      const review = { keyMoments: [{ ply: h.ply - 1, comment: good }] };
+      checkReview(review, ctx);
+      assert.equal(review.keyMoments[0].comment, '');
+      grade.top = [];
+      assert.equal(verifyText(good, ctx).ok, false);
+    }
+  });
+}
+
+test('a dated comparison in a later review uses only the earlier board and grade', () => {
+  const ctx = game('e4 e6 d4 d5', 'w');
+  const before = ctx.history[1].fenBefore;
+  ctx.engine = { positions: [{ fen: before, top: ['e5'] }] };
+  for (const claim of ["The engine's top choice on move 1 was e5, not e6", "e5 was the engine's top choice at ply 2 rather than e6"]) {
+    const text = claim + ', and I played 2.d4.';
+    const verdict = verifyText(text, ctx);
+    assert.equal(verdict.ok, true, text);
+    assert.equal(verdict.checked.find(c => c.origin)?.origin, before);
+    const review = { summary: text, keyMoments: [2, 4].map(ply => ({ ply, comment: text })) };
+    checkReview(review, ctx);
+    assert.equal(review.summary, text);
+    assert.deepEqual(review.keyMoments.map(m => m.comment), [text, '']);
+  }
+  const played = "e5 was the engine's top choice when you played e6 on move 1, which ";
+  assert.ok(verifyText(played + 'you played.', ctx).ok);
+  assert.ok(!verifyText(played + 'I played.', ctx).ok);
+});
