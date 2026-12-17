@@ -287,9 +287,13 @@ for (const side of ['w', 'b']) {
     pair(ctx, 'After 1.e4 ' + mine + ' pawn left e2.', 'After e4 ' + mine + ' pawn left d4.');
     const later = context('e4 c5 d4 Nc6 d5 e5 d6', side);
     const start = white + ' played 1.e4, and now ' + mine + ' pawn just left ';
-    const item = { ply: 5, comment: start + 'e2. ' + start + 'd4.' };
-    checkReview({ keyMoments: [item] }, later);
-    assert.equal(item.comment, start + 'd4.');
+    for (const order of [['e2', 'd4'], ['d4', 'e2']]) {
+      const comment = order.map(sq => start + sq + '.').join(' ');
+      const review = { keyMoments: [{ ply: 5, comment }], strengths: [{ refs: [{ ply: 5 }], text: comment }] };
+      checkReview(review, later);
+      assert.equal(review.keyMoments[0].comment, start + 'd4.');
+      assert.equal(review.strengths[0].text, start + 'd4.');
+    }
     for (const h of ctx.history) delete h.fenAfter;
     pair(ctx, start + 'd4.', start + 'e2.');
   });

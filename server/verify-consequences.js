@@ -313,7 +313,7 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
 
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
-export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, engine, previous, links, written = false,
+export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, linked, engine, previous, links, written = false,
   positions = boardEvidence(), resolved }) {
   // Some older records supply the final board separately. Complete the
   // turn before resolving references so paths still find it in history.
@@ -443,9 +443,12 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
-  const current = (written && subject) || history.at(-1);
+  // The inherited review subject can change after every sentence. The
+  // linked field's board remains the reference for "now" and "just".
+  const present = linked ?? history.at(-1);
+  const current = written && subject && !/\b(?:now|just)\b/i.test(text) ? subject : present;
   movementChecks(text, history, current, voss, resolved.refs, add);
-  identityChecks(text, history, h, voss, add, positions.board, resolved.refs, current);
+  identityChecks(text, history, h, voss, add, positions.board, resolved.refs, linked ?? current);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
     positionChecks(text, h, voss, add, history, positions.board);

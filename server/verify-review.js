@@ -19,7 +19,8 @@ export function checkReview(review, ctx) {
   function clean(item, key) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
-    let subject = ply == null ? null : history.find(m => m.ply === ply);
+    const linked = ply == null ? null : history.find(m => m.ply === ply);
+    let subject = linked;
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
@@ -30,7 +31,7 @@ export function checkReview(review, ctx) {
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject }).ok) continue;
-      } else if (consequenceChecks(current, { history, voss, subject, previous: kept.at(-1),
+      } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
         engine: ctx.engine, links: item.refs, written: true, positions, resolved }).some(c => !c.ok)) {
         continue;
       }
