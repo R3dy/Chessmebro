@@ -155,15 +155,24 @@ function citation(game, move) {
 // A comparative can modify a noun ("has better support"), a state
 // ("best left open") or the proposed move itself ("best played now").
 // Compare heads within the complement, before any reason or time clause.
-function describesSquare(verb, phrase) {
+function describesSquare(verb, phrase, following) {
   if (/\b(?:has|had|holds|contains)\s+$/i.test(verb)) return true;
   // Permission adjectives can modify either noun ("available square"
   // or "available move"). Only the action or noun fixes the subject.
-  const play = /\b(?:play(?:ed|ing)?|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation)\b/i.exec(phrase);
-  const state = /\b(?:under|left|kept|held|made|remains?|stays?)\b/i.exec(phrase);
+  const play = /\b(?:play(?:ed|ing)?|made|moves?|push(?:ed)?|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea|try)\b/i.exec(phrase);
+  const state = /\b(?:under|left|kept|held|remains?|stays?)\b/i.exec(phrase);
   const location = /\b(?:square|place|spot|target|outpost|weakness|empty|vacant|open|(?:un)?occupied|occupancy)\b/i.exec(phrase);
   const coverage = /\b(?:defen[cs]e|protection|coverage|(?:un)?(?:defended|protected|guarded|covered|controlled|supported|secured|reinforced)|control|guard|support)\b/i.exec(phrase);
-  return [state, location, coverage].some(head => head && (!play || head.index < play.index));
+  if ([state, location, coverage].some(head => head && (!play || head.index < play.index))) return true;
+  if (play) return false;
+
+  // The first preposition can supply the agent of a passive or name
+  // the piece that belongs on the square. Don't scan its explanation.
+  const piece = /^(?:by|for)\s+(?:(?:a|an|the|my|your|our|his|her|their|white|black|\d+)\s+)*(?:pawn|knight|bishop|rook|queen|king|piece)s?\b/i;
+  if (!piece.test(following)) return false;
+  return /^by\b/i.test(following)
+    ? /\b\w+(?:ed|en)\s*$/i.test(phrase)
+    : /\b(?:a|an|the)\s+.*\b(?:better|best|strongest)\s+\w+\s*$/i.test(phrase);
 }
 
 // A bare square can inherit a play verb, start a separate description,
@@ -183,7 +192,7 @@ export function squarePredicate(tail) {
   const move = /\b(?:legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
   const claim = move || comparison;
   if (!claim) return { description: true };
-  if (comparison && describesSquare(verb[0], phrase)) {
+  if (comparison && describesSquare(verb[0], phrase, complement.slice(phrase.length))) {
     return { description: true, comparative: true };
   }
   const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));

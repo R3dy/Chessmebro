@@ -956,6 +956,8 @@ test('comparison modifiers preserve each option unless they describe the square'
       ['has much better support', true], ['is now under better guard', true],
       ['is best left open', true], ['is a better place for a knight', true],
       ['is best played to gain support'], ['is the better legal move here'],
+      ['is a better home for the knight', true], ['is better shielded by the bishop', true],
+      ['is the better move for the queen'],
     ]) for (const move of ['e3', 'a3']) for (const text of orders(past, prefix + ' and ' + move + ' ' + tail)) {
       const v = verifyText(text, ctx), ok = square || move === 'a3';
       assert.equal(v.ok, ok, text);
@@ -971,7 +973,7 @@ test('comparison modifiers preserve each option unless they describe the square'
       assert.equal(check.origin, ok ? board.fen : undefined);
       assert.equal(check.after, sibling ? '7...exf3' : undefined);
       assert.equal(check.annotation, undefined);
-      assert.deepEqual(v.unchecked.map(x => x.text), [tail.replace(/ (?:now|here|to gain support)$/, '')]);
+      assert.deepEqual(v.unchecked.map(x => x.text), [tail.replace(/ (?:now|here|to gain support|for the queen)$/, '')]);
     }
   }
 });
