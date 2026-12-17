@@ -1895,10 +1895,12 @@ for (const side of ['w', 'b']) {
         assert.equal(check.token, count);
       }
       paired(ctx, ['You saw me coming and', 'You attacked me first and then',
+        'You kept me busy and', 'You first spotted and then',
         'I watched you closely but you', 'I never said you', 'I never said that you spotted and',
         'Only once have you spotted and', "You've already spotted and"]
         .map(s => s + ' answered one serious threat.'),
         ['I saw you coming and', 'I attacked you first and then', 'You watched me closely but I',
+          'I kept you busy and', 'I first spotted and then', 'Never in any of our games have you',
           'You never said I', 'You never said that I spotted and', 'Never once have you',
           'Never have you', 'Not once have you spotted and', 'You have never spotted and',
           "You haven't spotted and", 'You never spotted and', 'Someone watched you closely and',
