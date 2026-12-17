@@ -10,6 +10,7 @@ import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
+import { pastMoves } from './verify-past-moves.js';
 import { familyChecks, alternativeMove } from './verify-families.js';
 import { NW, OW, numOf } from './numwords.js';
 
@@ -93,10 +94,33 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline });
+  const tokens = extractSanTokens(text);
+  const scoped = pastMoves(text, tokens, past?.callbacks, history);
+  const unsupported = [];
+  const more = verifyClaims(text, { scoped, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
-  for (const t of extractSanTokens(text)) {
+  for (const t of tokens) {
     const san = norm(t.token);
+    const tokenStart = t.index + t.token.length - t.raw.length;
+    const earlier = scoped.get(tokenStart);
+    if (earlier) {
+      if (earlier.record) checked.push({ ...earlier, ok: true, via: 'earlier game record', kind: 'which game' });
+      // Legacy contexts can lack callback facts. Keep the played-score
+      // guard, but never use current legality as a substitute.
+      else if (!past?.callbacks && past?.games?.length) {
+        const label = norm(t.raw).replace(/\s/g, '');
+        const ok = t.numbered ? past.labels.has(label) : past.sans.has(san) && (!anchor || followsIn(past.games, anchor, san));
+        if (t.numbered) anchor = label;
+        if (!ok || past.games.length === 1) checked.push({ ...earlier, ok, via: ok ? 'earlier game record' : null });
+        else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
+        if (!ok) bad.push(t.raw);
+      } else if (earlier.contradiction) {
+        checked.push({ token: t.raw, span: earlier.span, ok: false, via: null, kind: 'which game' });
+        bad.push(t.raw);
+      } else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
+      continue;
+    }
+    const span = scoped.size ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);
     if (step) {
       const ok = !!step.origin;
@@ -116,7 +140,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const alt = !inHist && !inLine && !inPast && alternativeMove(text, t, { history, past, engine });
       const ok = inHist || inLine || inPast || !!alt;
       anchor = !inHist && !inLine && inPast ? `${num}${color === 'b' ? '...' : '.'}${san}` : null;
-      checked.push({ token: t.raw, ok, via: inHist ? 'history' : inLine ? 'line' : inPast ? 'earlier game record' : alt ? 'alternative at that move (legal there, not losing)' : null });
+      checked.push({ ...span, token: t.raw, ok, via: inHist ? 'history' : inLine ? 'line' : inPast ? 'earlier game record' : alt ? 'alternative at that move (legal there, not losing)' : null });
       if (!ok) bad.push(t.raw);
       continue;
     }
@@ -139,7 +163,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const ownHist = history.some((h) => h.san === san && h.color === own);
       const ownHere = /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token, own));
       const ok = ownLegal || ownLine || ownHist || inPast || ownHere;
-      checked.push({ token: shown, ok, via: ownLegal ? 'legal' : ownLine ? 'line' : ownHist ? 'history' : inPast ? 'earlier game record' : ownHere ? 'piece stands there' : null, ...(ok ? {} : { why: `not a move of ${own === voss ? 'Voss' : "the player"}'s side` }) });
+      checked.push({ ...span, token: shown, ok, via: ownLegal ? 'legal' : ownLine ? 'line' : ownHist ? 'history' : inPast ? 'earlier game record' : ownHere ? 'piece stands there' : null, ...(ok ? {} : { why: `not a move of ${own === voss ? 'Voss' : "the player"}'s side` }) });
       if (!ok) bad.push(shown);
       continue;
     }
@@ -147,7 +171,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token));
     const isThreat = !legal.has(san) && threat.has(san) && threatToken(text, t);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
-    checked.push({ token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
+    checked.push({ ...span, token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
   }
   const mat = verifyMaterial(text, { fens, lines, voss, answer, branches });
@@ -161,13 +185,13 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
-  const cb = verifyCallbacks(text, { review, readResults, previous, history, past, voss, fens })
+  const cb = verifyCallbacks(text, { scoped, review, readResults, previous, history, past, voss, fens })
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });
   checked.push(...eng.checked); bad.push(...eng.bad);
   for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
-  return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, eng.unchecked) };
+  return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, [...eng.unchecked, ...unsupported]) };
 }
 
 // Item 3 of #84: a clause about an earlier game that names a move, a square, a piece or a count needs a check that read

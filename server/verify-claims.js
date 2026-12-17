@@ -992,7 +992,7 @@ const PAST_GAME_RE = new RegExp(`\\b(?:last|previous|earlier|other)\\s+(?:game|t
 // "..., six games ago." (#83): a sentence that ends on a game reference alone is about that game throughout
 const TRAILING_REF = /[,;:—–]\s*((?:(?:that\s+was|this\s+was|all\s+the\s+way)\s+)?(?:back\s+)?(?:in\s+)?(?:(?:the\s+)?(?:last|previous|prior)\s+game|(?:the\s+)?game\s+before(?:\s+last)?|[\w-]+\s+games?\s+ago|game\s+[\w-]+))\s*[.!]*\s*$/i;
 export const trailingRef = (text) => TRAILING_REF.exec(text)?.[1] || null;
-function pastGameChecks(text, voss, past) {
+function pastGameChecks(text, voss, past, scoped) {
   const out = [];
   if (!(past?.text || past?.callbacks) || !PAST_GAME_RE.test(text)) return out;
   const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
@@ -1002,6 +1002,10 @@ function pastGameChecks(text, voss, past) {
   const clauses = tr ? all.map((c) => `${c} ${tr}`) : all.filter((c) => PAST_GAME_RE.test(c));
   for (const c of clauses) for (const np of nounPhrases(c, voss)) {
     if (!np.type || !np.sq) continue;
+    // In a dated move sequence the SAN occurrences (including any
+    // current contrast) already have their own checks. Merely standing
+    // on the square at some turn does not establish the move.
+    if (scoped?.size && /\b[KQRBN][a-h][1-8]$/.test(np.text)) continue;
     let ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
     // the earlier game's own moves (callback facts): "last game you ... dropped your bishop on a6"
     if (!ok && past.callbacks) ok = !!earlierStood(past.callbacks, { type: np.type, sq: np.sq, side: np.color ? (np.color === voss ? 'voss' : 'human') : null }, c, text);
@@ -1102,7 +1106,7 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { engine, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { scoped, engine, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   if (!fens.length) return { checked, bad };
   const text = String(sentence).replace(/[’]/g, "'");
@@ -1120,7 +1124,7 @@ export function verifyClaims(sentence, { engine, previous = '', review = false, 
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
     ...consequences,
-    ...pastGameChecks(text, voss, past),
+    ...pastGameChecks(text, voss, past, scoped),
     // A resolved pronoun has a specific victim and a specific reply.
     ...captureChecks(text, voss, history, past, pos).filter(c => !consequences.some(r => r.captureSpan &&
       c.span[0] >= r.captureSpan[0] && c.span[1] <= r.captureSpan[1])),

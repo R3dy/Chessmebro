@@ -114,7 +114,7 @@ function ownedMove(g, tk, human) {
   return !!mv && (human == null || (['w', 'b'].includes(g.humanColor) && mv.human === human && (tk.color === g.humanColor) === human));
 }
 
-function attributionChecks(toks, facts, text) {
+function attributionChecks(toks, facts, text, scoped) {
   const out = [];
   for (const tk of toks) {
     if (!tk.where) continue;
@@ -123,6 +123,9 @@ function attributionChecks(toks, facts, text) {
     const owner = moveOwner(text, tk);
     const inNamed = tk.where.games.some((g) => ownedMove(g, tk, owner));
     const ok = inNamed || (!!tk.where.current && tk.inCurrent);
+    // Keep contradictory dates and actors as failures. The replayed
+    // occurrence owns the positive receipt, including its exact ply.
+    if (ok && scoped?.has(tk.start)) continue;
     const g = tk.where.games.find((x) => x.moves.has(tk.key));
     out.push({ token, ok, via: ok ? (g ? `earlier game record (game ${g.num}, ${agoText(g.ago)})` : 'history') : null, span, kind: 'which game' });
   }
@@ -826,7 +829,7 @@ function overFiveChecks(text) {
   return out;
 }
 
-export function verifyCallbacks(sentence, { review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
+export function verifyCallbacks(sentence, { scoped, review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
@@ -847,9 +850,9 @@ export function verifyCallbacks(sentence, { review, readResults, previous = '', 
     // "You've also reached move ten without castling three times now, so here's my question: can ...?")
     const cut = text.lastIndexOf(':');
     if (cut < 0) return out;
-    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens)];
+    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens, scoped)];
   }
-  return [...out, ...claimChecks(text, facts, history, voss, fens)];
+  return [...out, ...claimChecks(text, facts, history, voss, fens, scoped)];
 }
 // ---- repeats with no number (#84, item 3): "You keep doing this", "Party snacks, again", "You've hung a bishop
 // again", "another game uncastled at move ten", "you keep leaving pieces en prise". Arbiter (21b9bb5) found 28 of 47
@@ -1601,7 +1604,7 @@ function scopedOutcomes(text, toks, facts, history) {
   });
 }
 
-function claimChecks(text, facts, history, voss, fens = []) {
+function claimChecks(text, facts, history, voss, fens = [], scoped) {
   const out = [];
   const toks = attribute(text, facts, history);
   const games = namedGames(facts, text, text) || [];
@@ -1611,7 +1614,7 @@ function claimChecks(text, facts, history, voss, fens = []) {
   const outcomes = scopedOutcomes(text, toks, facts, history);
   out.push(...historyChecks(text, toks, facts), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
-  out.push(...attributionChecks(toks, facts, text), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
+  out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
       ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks),
     ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions]));
   return out;

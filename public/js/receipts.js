@@ -175,6 +175,16 @@ function evidence(c, ctx, S, R) {
       : kind === 'material' ? `Does not match the material on the board in ${ctx.positions.map((p) => p.name).join(' or ')}.`
         : `The board in ${ctx.positions.map((p) => p.name).join(' or ')} does not show that.`;
   }
+  if (c.record) {
+    const describe = m => {
+      const origin = m.origin ? ` (pawn from ${esc(m.origin)})` : '';
+      const capture = m.captured ? `, taking a ${esc(m.captured)}` : '';
+      return `${esc(m.label)} (ply ${esc(m.ply)}), ${esc(m.from)} to ${esc(m.to)}${origin}${capture}`;
+    };
+    const r = c.record;
+    const when = r.ago === 1 ? 'last game' : esc(r.ago) + ' games ago';
+    return `Game ${esc(r.game)} (${when}). ${describe(r)}.${r.reply ? ' The reply was ' + describe(r.reply) + '.' : ''}`;
+  }
   if (kind === 'callback') return `Matches the record of your earlier games${c.via ? ` (${esc(c.via)})` : ''}.`;
   if (c.via === 'legal') {
     const p = c.origin ? ctx.positions.find(x => x.fen === c.origin) : ctx.positions.find(x => legalIn(x.fen, san));

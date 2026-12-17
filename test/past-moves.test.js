@@ -1,0 +1,158 @@
+// #111. The same SAN can be a legal proposal now and a different
+// player's move from an earlier score. Use public score prefixes only.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { compact } from '../public/js/store.js';
+import { assignChecks, locateRanges, tally } from '../public/js/receipt-checks.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'past-moves-'));
+process.env.OUTPLAYED_DATA_DIR = dir;
+delete process.env.OUTPLAYED_STATELESS;
+const { Game, deps } = await import('../server/game.js');
+const { verifyText } = await import('../server/verify.js');
+const { checkReview } = await import('../server/verify-review.js');
+const { lineContext, reverifyRecord } = await import('../server/saved-lines.js');
+const original = deps.llmStream;
+after(() => {
+  deps.llmStream = original;
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const a = 'e4 e5 h4 d5 Nf3 dxe4 Ng5 Nc6 Nf3 Bf5 d4 exf3 dxe5 Qxd1+ Kxd1 O-O-O+ Nd2 Nxe5 Ba6 bxa6';
+const b = 'e4 d5 exd5 h5 Nc3 Nf6 Nf3 Ng4 d4 Nf6 Bd3 a5 Bc4 g6 Bg5 Rh6';
+const c = 'd4 c6 h4 Qa5+ Nd2 e5 dxe5 f6 Nf3 fxe5 c4 e4 e3';
+const bishop = "Because it parked right on my g5 bishop's diagonal, and Ba6 last game cost you a bishop the same way.";
+const pawn = 'Two games ago, 6.d4 left a knight on that very square, and exf3 collected it.';
+
+function game(score, num, humanColor = 'w') {
+  const g = Game.create({ humanColor });
+  for (const san of score.split(' ')) {
+    const before = g.fen, m = g.chess.move(san);
+    g.pushMove(m, m.color === humanColor ? 'human' : 'ai', before);
+  }
+  Object.assign(g.rec, { num, createdAt: new Date(Date.UTC(2021, 3, num)).toISOString(),
+    humanMoves: g.rec.moves.filter(m => m.color === humanColor).map(m => ({ ...m, tags: [], cpLoss: 0 })),
+    status: 'over', result: '0-1', termination: 'resignation' });
+  return g;
+}
+
+function context(rec, others, kind = 'reaction') {
+  return lineContext(rec, { kind, ply: rec.moves.length }, { others });
+}
+
+for (const pack of [r => r, compact]) {
+  for (const [text, spans] of [[bishop, [[56, 59]]], [pawn, [[15, 19], [59, 63]]]]) {
+    test(`${pack === compact ? 'compact' : 'full'}: ${text} survives speech, written review and reload`, async () => {
+      const others = [game(a, 4).rec];
+      if (text === pawn) others.push(game(b, 5, 'b').rec);
+      const g = text === bishop ? game(b, 5, 'b') : game(c, 6);
+      const history = others.map(pack);
+      const events = [];
+      deps.llmStream = async (_, opts, { onText }) => {
+        for (const ch of text) onText(ch);
+        return { text, meta: {} };
+      };
+      await g.speak({ kind: 'reaction', ply: g.rec.moves.length, verifyCtx: context(g.rec, history), emit: e => events.push(e) });
+      const end = events.find(e => e.type === 'speech_end');
+      assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), [text]);
+      assert.equal(end.text, text);
+      assert.equal(tally([end]).checked, spans.length);
+      const checks = assignChecks([text], end.verification).shown[0];
+      assert.deepEqual(checks.map(x => locateRanges(text, x)[0]), spans);
+      assert.ok(checks.every(x => x.record.game === 4 && x.via === 'earlier game record'));
+      assert.deepEqual(checks.map(x => x.record.ply), text === bishop ? [19] : [11, 12]);
+      if (text === bishop) {
+        assert.equal(checks[0].record.reply.label, '10...bxa6');
+        assert.equal(checks[0].record.reply.ply, 20);
+      } else {
+        assert.equal(checks[1].record.origin, 'd7');
+        assert.equal(checks[1].record.captured, 'knight');
+      }
+      g.rec.review = { strengths: [{ text }] };
+      checkReview(g.rec.review, context(g.rec, history, 'review'));
+      for (const stamp of [g.rec.verifiedWith, 'legacy', undefined]) {
+        const saved = JSON.parse(JSON.stringify(g.rec));
+        saved.verifiedWith = stamp;
+        if (stamp === 'legacy') saved.transcript[0].verification.checks = [{ token: checks.at(-1).token, ok: true, via: 'legal' }];
+        reverifyRecord(saved, { others: history });
+        assert.equal(saved.review.strengths[0].text, text);
+        assert.equal(saved.transcript[0].text, text);
+        assert.deepEqual(saved.transcript[0].verification, end.verification);
+      }
+    });
+  }
+}
+
+test('identical captures use their own actor, pawn and date even with reversed input', () => {
+  const old = game(a, 4).rec, recent = game(c + ' exf3', 5, 'b').rec;
+  const now = game(c, 6).rec;
+  for (const others of [[recent, old], [compact(old), compact(recent)]]) {
+    const ctx = context(now, others);
+    const line = 'Two games ago I played exf3, last game you played exf3, and now exf3 is legal.';
+    const v = verifyText(line, ctx);
+    assert.deepEqual(v.checked.map(x => x.record?.origin || x.via), ['d7', 'f7', 'legal']);
+    assert.deepEqual(v.checked.map(x => x.span[0]), [...line.matchAll(/exf3/g)].map(m => m.index));
+    for (const wrong of ['Last game I played exf3.', 'Two games ago you played exf3.', 'Last game 6...exf3.']) {
+      assert.ok(!verifyText(wrong, ctx).checked.some(x => x.ok && x.token.includes('exf3')));
+    }
+  }
+});
+
+test('a missing or conflicting reply cannot borrow a legal capture, another score or a later ply', () => {
+  const now = game(c, 6).rec, recent = game(c + ' exf3', 5).rec;
+  for (const damage of [
+    r => { delete r.humanMoves[5].reply; },
+    r => { r.humanMoves[5].reply.uci = 'f7f3'; },
+    r => { r.humanMoves[5].reply.label = '7...exf3'; },
+    r => { r.humanMoves[5].reply.san = 'Qxd4'; },
+  ]) {
+    const old = compact(game(a, 4).rec);
+    damage(old);
+    const v = verifyText(pawn, context(now, [old, recent]));
+    assert.ok(v.checked.some(x => x.record?.ply === 11));
+    assert.ok(!v.checked.some(x => x.ok && x.token.includes('exf3')));
+    assert.ok(v.unchecked.some(x => x.text === 'exf3'));
+  }
+});
+
+test('postfix and prefix references leave the current occurrence alone', () => {
+  const ctx = context(game(b, 5, 'b').rec, [game(a, 4).rec]);
+  for (const [s, expected] of [
+    ['Ba6 last game, but Ba6 now.', [19, 'legal']],
+    ['Ba6 now, and Ba6 last game.', ['legal', 19]],
+    ['Last game you played Ba6 and now I can play Ba6.', [19, 'legal']],
+  ]) {
+    const v = verifyText(s, ctx);
+    assert.deepEqual(v.checked.map(x => x.record?.ply || x.via), expected);
+    assert.deepEqual(v.checked.map(x => x.span[0]), [s.indexOf('Ba6'), s.lastIndexOf('Ba6')]);
+  }
+});
+
+test('the same numbered sequence in two earlier games keeps the right pawn and human seat', () => {
+  const old = game(a, 4).rec;
+  const recent = game('e4 e5 h4 f5 Nf3 fxe4 Ng5 Nc6 Nf3 Nf6 d4 exf3', 5, 'b').rec;
+  const now = game(c, 6).rec;
+  for (const others of [[recent, old], [compact(old), compact(recent)]]) {
+    const ctx = context(now, others);
+    for (const [date, actor, origin] of [['Two games ago', 'I', 'd7'], ['Last game', 'you', 'f7']]) {
+      const text = date + ', 6.d4 left a knight and ' + actor + ' played exf3.';
+      const v = verifyText(text, ctx);
+      assert.equal(v.checked.find(x => x.token === 'exf3')?.record?.origin, origin);
+      const shifted = text.replace('6.d4', '5.d4');
+      assert.ok(!verifyText(shifted, ctx).checked.some(x => x.ok && x.token === 'exf3'));
+    }
+  }
+});
+
+test('gaps never redate a game and a missing reply cannot certify a loss', () => {
+  const old = compact(game(a, 4).rec);
+  delete old.humanMoves.at(-1).reply;
+  const v = verifyText(bishop, context(game(b, 5, 'b').rec, [old]));
+  assert.equal(v.checked[0].record.ply, 19);
+  assert.equal(v.checked[0].record.reply, undefined);
+  const shifted = verifyText(bishop, context(game(b, 6, 'b').rec, [old]));
+  assert.ok(!shifted.checked.some(x => x.ok && x.token === 'Ba6'));
+});
