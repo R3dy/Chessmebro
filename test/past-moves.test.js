@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compact } from '../public/js/store.js';
-import { assignChecks, locateRanges, tally } from '../public/js/receipt-checks.js';
+import { assignChecks, claimKind, locateRanges, notChecked, tally } from '../public/js/receipt-checks.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'past-moves-'));
 process.env.OUTPLAYED_DATA_DIR = dir;
@@ -596,4 +596,49 @@ test('disjunctions in the offer checker respect the mixed move scope', () => {
       assert.equal(review.summary, move ? '' : text);
     }
   }
+});
+
+test('this game until 14.Nd5 uses just the current score even with an identical earlier move', () => {
+  const score = 'd4 Nf6 c4 c6 Nc3 g6 Nf3 d5 e3 a6 Bd3 Bg7 O-O Qd6 Ne5 Nbd7 f4 O-O c5 Qc7 Bd2 Nxe5 dxe5 Ne8 e4 dxe4';
+  const previous = game(score + ' Nd5 cxd5', 1).rec;
+  for (const prior of [previous, compact(previous)]) {
+    const ctx = context(game(score + ' Nd5 cxd5', 2).rec, [prior], 'review');
+    const text = 'You had the better side of this game until 14.Nd5.';
+    const result = verifyText(text, ctx);
+    assert.deepEqual(result.checked.map(c => [c.via, claimKind(c), c.span]), [['history', 'move', [43, 49]]]);
+    for (const sentence of orders('Last game you played 14.Nd5', 'this game you played 14.Nd5')) {
+      const v = verifyText(sentence, ctx);
+      assert.equal(v.ok, true);
+      assert.equal(v.checked.length, 2);
+      assert.deepEqual(v.checked.map(c => c.span[0]), [sentence.indexOf('14.Nd5'), sentence.lastIndexOf('14.Nd5')]);
+      assert.equal(v.checked.find(c => c.record).record.ply, 27);
+      assert.equal(v.checked.filter(c => c.via === 'history').length, 1);
+    }
+    const missing = verifyText(text, context(game(score, 2).rec, [prior], 'review'));
+    assert.equal(missing.ok, false);
+    assert.ok(!missing.checked.some(c => c.ok));
+  }
+});
+
+test('one cxd4 can have both a legality and a recorded prediction with different spans', () => {
+  const live = game('e4 e6 d4 d5 e5 c5 Nf3 Nc6 Bd3 Nf6 exf6 Be7 fxe7 Qa5+ Bd2 Qc7 Bb5 f5', 2, 'b');
+  const rec = live.rec;
+  const text = 'My pawn on d4 was there for the taking, and I was worried about cxd4.';
+  const worry = 'I was worried about cxd4';
+  const run = s => verifyText(s, context(rec, []));
+  rec.decisions = [{ ply: 17, intent: { predictions: { worry: [{ move: 'cxd4' }] } } }];
+  const v = run(text);
+  assert.equal(v.ok, true);
+  assert.deepEqual(v.checked.map(c => [claimKind(c), c.span]), [['move', [64, 68]], ['prediction', [44, 68]]]);
+  assert.deepEqual(notChecked(text, v.checked, v.unchecked).map(x => x.text), ['My pawn on d4 was there for the taking']);
+  const twice = run(worry + ' and ' + worry + '.');
+  assert.deepEqual(twice.checked.map(c => c.span), [[20, 24], [49, 53], [0, 24], [29, 53]]);
+  rec.decisions[0].intent.predictions.worry = [{ move: 'f5' }];
+  const mismatch = run(text);
+  assert.equal(mismatch.ok, false);
+  assert.deepEqual(mismatch.checked.map(c => [c.ok, c.span]), [[true, [64, 68]], [false, [44, 68]]]);
+  rec.decisions = [];
+  const missing = run(text);
+  assert.deepEqual(missing.checked.map(claimKind), ['move']);
+  assert.ok(notChecked(text, missing.checked, missing.unchecked).some(x => x.text === worry));
 });

@@ -118,6 +118,13 @@ function attributionChecks(toks, facts, text, scoped) {
   const out = [];
   for (const tk of toks) {
     if (!tk.where) continue;
+    // An explicit current turn has one source: the numbered move in
+    // this score. Keep "last time" and other mixed dates distinct.
+    if (tk.where.current && !tk.where.games.length && !scoped?.has(tk.start)) {
+      out.push({ token: tk.raw, ok: tk.inCurrent, via: tk.inCurrent ? 'history' : null,
+        span: [tk.start, tk.end], kind: 'current move' });
+      continue;
+    }
     const span = [Math.min(tk.start, tk.ref.start), Math.max(tk.end, tk.ref.end)];
     const token = tk.ref.start > tk.start ? `${tk.raw} … ${tk.ref.text}` : `${tk.ref.text} … ${tk.raw}`;
     const owner = moveOwner(text, tk);

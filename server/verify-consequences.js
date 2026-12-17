@@ -391,9 +391,11 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       }
       if (evidence) add(t.raw, h, { ...evidence, span: [start, end] });
     }
-    if (/\bI (?:was |had been )?(?:guarding against|braced for|worried about|feared) $/i.test(lead) && h?.worries && h.fenBefore) {
+    const worry = /\bI (?:was |had been )?(?:guarding against|braced for|worried about|feared)\s+$/i.exec(lead);
+    if (worry && h?.worries && h.fenBefore) {
       const ok = h.worries.includes(norm(t.token)) && !!moveAt(h.fenBefore, t.token);
-      add(t.raw, h, result(ok, ok ? 'legal recorded worry' : 'no such legal recorded worry'));
+      add(text.slice(worry.index, end), h, { ...result(ok, ok ? 'legal recorded worry' : 'no such legal recorded worry'),
+        prediction: t.raw, span: [worry.index, end] });
     }
     if (/^ (?:is|was|would have been) (?:much|far|clearly|significantly) (?:better|stronger)\b/i.test(tail)) {
       const number = /^(\d+)\.(\.\.)?/.exec(t.raw);

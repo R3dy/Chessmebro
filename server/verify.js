@@ -133,7 +133,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       continue;
     }
     const live = present.get(tokenStart);
-    const span = scoped.size || live ? { span: [tokenStart, t.index + t.token.length] } : {};
+    const predicted = more.checked.some(c => c.prediction === t.raw);
+    const span = scoped.size || live || predicted ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);
     if (step) {
       const ok = !!step.origin;
@@ -202,6 +203,14 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       // different move was played. Keep actual history as separate evidence.
       const start = t.index + t.token.length - t.raw.length;
       if (!inHist && more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
+      // The callback pass resolved the date, so an earlier score or
+      // engine line cannot fill a gap in the explicitly current record.
+      const current = callbacks.find(c => c.kind === 'current move' && c.span[0] === start);
+      if (current) {
+        checked.push(current);
+        if (!current.ok) bad.push(current.token);
+        continue;
+      }
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
       const inPast = !live && !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
@@ -260,7 +269,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
-  const cb = callbacks
+  const cb = callbacks.filter(c => c.kind !== 'current move')
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });

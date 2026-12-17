@@ -12,7 +12,7 @@ export { splitSentences, tally } from './receipt-checks.js';
 const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAMES = { p: 'pawns', n: 'knights', b: 'bishops', r: 'rooks', q: 'queens' };
 
-const KIND_LABEL = { consequence: 'Consequence', move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation', callback: 'Earlier games' };
+const KIND_LABEL = { prediction: 'Prediction', consequence: 'Consequence', move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation', callback: 'Earlier games' };
 
 // ---------------- positions and lines behind a line of speech ----------------
 // fen after each ply (index 0 = start position), replayed from the moves the browser has.
@@ -169,7 +169,12 @@ function bindMoveChecks(sentence, checks, moves, replies) {
 function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
   const san = moveName(String(c.token));
+  if (kind === 'prediction') {
+    if (!c.ok) return 'This move did not match a legal worry recorded for that turn.';
+    return 'Voss recorded this move as a worry in ' + esc(posName(S, c.ply - 1)) + '.';
+  }
   if (!c.ok) {
+    if (c.kind === 'current move') return 'No matching move at this turn in the current game.';
     if (kind === 'callback') return 'Does not match the record of your earlier games.';
     return kind === 'move' ? `Not legal in ${ctx.positions.map((p) => p.name).join(' or ')}, not in any engine line he was given, and not a move played in this game.`
       : kind === 'material' ? `Does not match the material on the board in ${ctx.positions.map((p) => p.name).join(' or ')}.`
@@ -285,11 +290,11 @@ export function receiptHtml(R, idx, S, boardSpec) {
     .filter((t) => !tested.has(moveName(t))))];
   // the server's own unchecked list merged with the clause detection, so the receipt never disagrees with the verifier
   const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence, idx));
-  const what = (n, kind) => `${n} ${kind}${n > 1 ? 's' : ''}`;
+  const what = (n, kind) => kind === 'recorded worry' && n > 1 ? n + ' recorded worries' : `${n} ${kind}${n > 1 ? 's' : ''}`;
   const refs = moveReferences(sentence, checks, moves, moveCtx, S, R);
   const displayKind = c => refs.get(c)?.kind || claimKind(c);
   const counts = Object.entries(checks.reduce((m, c) => { const k = displayKind(c); m[k] = (m[k] || 0) + 1; return m; }, {}))
-    .map(([k, n]) => what(n, { consequence: 'consequence', move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
+    .map(([k, n]) => what(n, { prediction: 'recorded worry', consequence: 'consequence', move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
   // The headline never calls a sentence verified or passed as a whole: it says what was checked and that the rest was not.
   let verdict;
   if (failed.length) verdict = `<div class="rc-verdict bad">✕ ${what(failed.length, 'claim')} failed the check</div>`;
