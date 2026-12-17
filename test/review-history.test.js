@@ -1137,6 +1137,32 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     await surfaces(t, wins[4], prior(wins.slice(0, 4)), 'review', [[exact, exact], [exact.replace('five', 'four'), '']]);
   });
 
+  test(label + 'parallel scores require separate evidence even after a goal or streak', async t => {
+    const owner = side === 'w' ? 'me' : 'you';
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const replacement = (side === 'w' ? 'My' : 'Your') + ' winning streak continues.';
+    const goal = 'One more win and ' + winner + ' make it seven.';
+    const tally = 'seven more wins for ' + owner + ' and ' + loser + ' still have none.';
+    const rec = wins[5], others = prior(wins.slice(0, 5));
+    const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });
+    const split = lead + '. ' + goal + ' Final tally: ' + tally;
+    const kept = replacement + ' ' + goal;
+    const { shown, withheld } = assignChecks(splitSentences(kept), scrubText(split, ctx));
+    assert.deepEqual(shown.map(cs => cs.map(c => c.ok)), [[true], []]);
+    assert.deepEqual(withheld.flat().map(c => [c.ok, c.removedIndex]), [[false, 0], [true, 0]]);
+    const pairs = [[split, kept], ['One more win and ' + winner + ' will make it seven, but so far: ' + tally, ''],
+      [lead + ', and one more win would make seven, but so far: ' + tally, '']];
+    const below = [];
+    for (const ending of ['have none', 'still have none', 'lost them all', 'never won once']) {
+      for (const n of ['Six', 'Seven']) pairs.push([n + ' more wins, and ' + loser + ' ' + ending + '.', '']);
+      const start = 'Final tally: five more wins for ' + owner + ' and ';
+      const valid = start + loser + ' ' + ending + '.';
+      below.push([valid, valid], [valid.replace('five', 'four'), ''], [start + winner + ' ' + ending + '.', '']);
+    }
+    await surfaces(t, rec, others, 'review', pairs);
+    await surfaces(t, wins[4], prior(wins.slice(0, 4)), 'review', below);
+  });
+
   test(label + 'a conditional win goal has no historical receipt, including after a streak rewrite', async t => {
     const rec = wins.at(-1), others = prior(wins.slice(0, -1));
     const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });

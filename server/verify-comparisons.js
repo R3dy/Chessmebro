@@ -336,27 +336,30 @@ const subjectFirst = String.raw`(?<!\b${materialObject.source} )(I|you) (${resul
 const dateFirst = String.raw`(${resultDate.source}),? (I|you) (${resultVerb.source})(?=[,.!?;]|$| (?:and|but|too|${resultMethod.source})\b)`;
 const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${resultDate.source}) was a draw)(?: (${resultMethod.source}))?\b`, 'i');
 
+// Present-tense conditions need a destination or reward. Match the
+// complement locally so a later goal cannot license a preceding tally.
+const destination = new RegExp(String.raw`^(?: (?:make it|reach|hit|get to|get up to)|(?:['’]m|['’]re| am| are) at) ${NW}(?! wins?\b)`, 'i');
+const reward = /^(?:['’]m|['’]re| am| are) (?:even|the champion)\b|^ (?:claim|get|take|win|earn) (?:the (?:crown|title|trophy)|bragging rights)\b/i;
+const parallelScore = new RegExp(String.raw`\b(I|you) (?:still )?(?:(?:have|had) (?:exactly )?(none|zero|no wins?|${NW})(?=[,.!?;]|$| (?:and|but|so far)\b)|won nothing|never (?:won|beat (?:me|you)) once|lost (?:them all|every (?:single )?game))\b`, 'i');
+
 // Only the local goal or conditional is prospective. A second, historical
 // count in the same sentence must still pass the usual evidence and cap.
 function prospective(text, match) {
   const before = text.slice(0, match.index), after = text.slice(match.index + match[0].length);
   if (/\b(?:need|needs|want|wants|aim for|aiming for|hoping for|would like|going for|if (?:I|you) get) (?:just )?$/i.test(before)) return true;
   if (/^ (?:would|will|could|might|should|away|to go)\b/i.test(after)) return true;
-  // A freestanding "one more win" can introduce a condition. Its
-  // consequence starts a new clause and need not use the future tense.
-  // A count governed by "I racked up ..." stays with its past clause.
-  if (match[1] || !/\bmore wins?\b/i.test(match[0])
-    || !/(?:^|[,;:]\s*|\b(?:and|but)\s+)(?:just\s+)?$/i.test(before)) return false;
+  if (match[1] || !/\bmore wins?\b/i.test(match[0]) || /in a row/i.test(match[0])
+    || !/(?:^|[,;]\s*|\b(?:and|but)\s+)(?:just\s+)?$/i.test(before)) return false;
   if (!match[3] && numOf(match[2]) === 1 && /^[.!?…]*$/.test(after)) return true;
-  const consequence = /^,?\s+and\s+(?:I|you|we)\b(.+)/i.exec(after);
+  const consequence = /^,?\s+and\s+(?:I|you|we)\b(.+)/i.exec(after)?.[1];
   if (!consequence) return false;
-  // A parallel score ("six more wins and you have none") contrasts
-  // two totals. Any later explicit counts are checked independently.
-  return !/^\s+(?:have|had)\s+(?:none|zero|no wins?)\b/i.test(consequence[1]);
+  if (/^(?:['’]ll|['’]d| (?:will|would|could|might|can))\b/i.test(consequence)) return true;
+  return destination.test(consequence) || reward.test(consequence) || /^ celebrate\b/i.test(consequence);
 }
 
 export function mentionsResults(text) {
   return perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text)
+    || (score.test(text) && parallelScore.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
 }
 
@@ -462,6 +465,17 @@ export function resultChecks(text, facts, history, review, readResults) {
   const snapshot = readResults ? readResults() : results(facts, history, review), out = [];
   for (const { match, ok, n, total } of resultClaims(text, snapshot)) {
     out.push(receipt(match, ok && n <= COUNT_CAP && (total == null || total <= COUNT_CAP), 'count'));
+  }
+  // An elliptical counter-score borrows the unit (wins), never the
+  // subject or the evidence. Losing every game also rules out draws.
+  if (score.test(text) || perfect.test(text) || streak.test(text)) {
+    for (const m of occurrences(text, parallelScore)) {
+      const human = /^you$/i.test(m[1]), n = numOf(m[2]) ?? 0;
+      const { list } = snapshot;
+      const ok = /\blost\b/i.test(m[0]) ? list.every(x => x.human === !human)
+        : list.filter(x => x.human === human).length === n;
+      out.push(receipt(m, list.length > 0 && n <= COUNT_CAP && ok, 'count'));
+    }
   }
   for (const m of occurrences(text, streak)) {
     const { list } = snapshot;
