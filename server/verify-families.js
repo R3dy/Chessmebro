@@ -123,10 +123,17 @@ function offeredMove(text, tokens, claim, links) {
       && PLAYED_MOVE.exec(text.slice(0, tokenStart(before)));
     if ((before.token.includes('x') || links.has(before) || suggested || played) &&
         /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
+      const comparison = links.get(before);
+      // In "I played B instead of A, which won ...", only B happened.
+      // A hypothetical gain ("would win") can still describe A.
+      if (comparison?.played && comparison.otherMove.index < before.index &&
+          /\bwhich\s+won\b/i.test(rest)) {
+        return { proposal: before, credited: comparison.otherMove };
+      }
       if (suggested) {
         // A leading "Instead of B, which won ..., I could have played A"
         // still proposes A. Only the gain belongs to the preceding B.
-        const direct = suggested.index > before.index || link.either || /\bwhich\b/i.test(rest);
+        const direct = link.played || suggested.index > before.index || link.either || /\bwhich\b/i.test(rest);
         return { proposal: suggested, credited: direct ? before : suggested };
       }
       return { proposal: before, credited: before, playedBy: played?.[1] };
@@ -145,6 +152,7 @@ const OFFER_DATE = new RegExp('\\b(on|at|by)\\s+(move|ply)\\s+(' + NW + ')\\b', 
 // In "instead of A, B was available" and "B when you played A", A is
 // the recorded move. Keep it distinct from a second independent proposal.
 const tokenStart = t => t.index + t.token.length - t.raw.length;
+const MOVE_OWNER = /\b(my|our|your|white's|black's)\s+(?:own\s+)?$/i;
 const PLAYED_MOVE = /\b(I|you|white|black)\s+(?:(?:actually|instead)\s+)?(?:played|chose|went for)\s+$/i;
 const REPLACED = /\b(?:instead\s+of|rather\s+than|in\s+place\s+of)\s+(?:what\s+)?(?:(my|our|your|I|you|white(?:'s)?|black(?:'s)?)\s+(?:own\s+)?)?(?:actually\s+)?(?:(?:played|playing|chose|choosing|went for|going for),?\s+)?(?:the\s+(?:actual\s+)?)?$/i;
 const WHEN_PLAYED = /\b(?:when|where)\s+(I|you|white|black)\s+(?:actually\s+)?(?:played|chose|went for)\s+$/i;
@@ -162,13 +170,14 @@ function replacements(text, tokens) {
   for (let i = 1; i < tokens.length; i++) {
     const a = tokens[i - 1], b = tokens[i];
     if (!a.token.includes('x') && !b.token.includes('x')) continue;
-    const lead = text.slice(0, tokenStart(a)).replace(OFFER_DATE, '');
-    const gap = text.slice(a.index + a.token.length, tokenStart(b)).replace(OFFER_DATE, '');
-    const either = /^\s+or\s+(?:(?:my|your|white's|black's)\s+)?$/i.test(gap);
+    // Strip the adjacent owner only for verb matching. resolveOffer
+    // checks each possessive separately against the mover.
+    const lead = text.slice(0, tokenStart(a)).replace(OFFER_DATE, '').replace(MOVE_OWNER, '');
+    const gap = text.slice(a.index + a.token.length, tokenStart(b)).replace(OFFER_DATE, '').replace(MOVE_OWNER, '');
+    const either = /^\s+or\s+$/i.test(gap);
     const first = REPLACED.exec(lead) ?? WHEN_PLAYED.exec(lead);
     const second = REPLACED.exec(gap) ?? WHEN_PLAYED.exec(gap);
-    const played = PLAYED_MOVE.exec(lead);
-    const add = (proposal, otherMove, actor, temporal = false) => {
+    const add = (proposal, otherMove, actor, { temporal = false, played = false } = {}) => {
       // A third move may be a historical aside, even with just a comma
       // before "now". Its tense and actor do not belong to this pair.
       const previous = tokens[i - 2], next = tokens[i + 1];
@@ -177,17 +186,24 @@ function replacements(text, tokens) {
       const clause = captureClause(text, a, { otherMove: b, from, until });
       const live = !temporal && liveChoice(clause);
       // The key is the suggestion, regardless of word order or which move captures.
-      links.set(proposal, { otherMove, actor, temporal, live, clause, either });
+      links.set(proposal, { otherMove, actor, temporal, live, clause, either, played });
+    };
+    // Locate the main verb independently of the position of "instead of".
+    // "I played B" records B, whereas "I could have played B" proposes B.
+    const contrast = (marked, main, marker, mainLead) => {
+      const temporal = WHEN_PLAYED.test(marker[0]);
+      const action = !temporal && PLAYED_MOVE.exec(mainLead);
+      if (action) add(marked, main, action[1], { played: true });
+      else add(main, marked, marker[1], { temporal });
     };
     if (either && liveChoice(lead.split(OFFER_BREAK).at(-1))) {
       add(a, b);
     } else if (second && !OFFER_BREAK.test(gap.slice(0, second.index).replace(/[—–]\s*$/, ''))) {
-      if (played && !WHEN_PLAYED.test(gap)) add(b, a, played[1]);
-      else add(a, b, second[1], WHEN_PLAYED.test(gap));
+      contrast(b, a, second, lead);
     } else if (first && !OFFER_BREAK.test(gap.replace(/^\s*[—–]/, ''))) {
-      add(b, a, first[1], WHEN_PLAYED.test(lead));
+      contrast(a, b, first, gap);
     } else if (/^\s+instead\b(?!\s+of)/i.test(text.slice(b.index + b.token.length))) {
-      const chosen = PLAYED_MOVE.exec(gap);
+      const played = PLAYED_MOVE.exec(lead), chosen = PLAYED_MOVE.exec(gap);
       if (chosen || /\bbut\s+(?:played|chose|went for)\s+$/i.test(gap)) add(a, b, chosen?.[1]);
       else if (played && /\b(?:could|should)(?:'ve| have) played\s+$/i.test(gap)) add(b, a, played[1]);
     }
@@ -217,7 +233,7 @@ function resolveOffer(text, t, clause, ctx, recipient, replacement) {
   ), m => owner(m[1], voss))];
   for (const move of [t, otherMove]) {
     if (!move) continue;
-    const possessive = /\b(my|our|your|white's|black's)\s+(?:own\s+)?$/i.exec(text.slice(0, tokenStart(move)));
+    const possessive = MOVE_OWNER.exec(text.slice(0, tokenStart(move)));
     if (possessive) actors.push(owner(possessive[1], voss));
   }
 

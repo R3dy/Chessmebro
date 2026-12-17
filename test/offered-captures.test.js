@@ -385,4 +385,66 @@ for (const [fen, push, free, defended, quiet, prefix, reply] of [
       }
     }
   });
+
+  test('fronting a comparison preserves the roles set by the main verb for ' + free, () => {
+    for (const voss of ['w', 'b']) for (const [played, option] of [
+      [free, defended], [defended, free], [free, quiet], [quiet, free],
+    ]) {
+      const ctx = position(fen, push + ' ' + played, voss);
+      const [who, wrong, own, theirs, recipient] = ctx.history[1].color === voss
+        ? ['I', 'You', 'my', 'your', 'me'] : ['You', 'I', 'your', 'my', 'you'];
+      const won = ', which won a free pawn for ' + recipient;
+      for (const label of ['', prefix]) {
+        const a = label + option, b = label + played;
+        const actual = who + ' played ' + b;
+        const missed = who + ' could have played ' + a;
+        const cases = [];
+        for (const marker of ['instead of ', 'instead of playing ']) {
+          const front = marker + a + ', ';
+          const back = ' ' + marker + a;
+          cases.push(
+            [front + actual, true], [actual + back, true],
+            [front + actual + won, played === free, played],
+            [actual + won + back, played === free, played],
+            [actual + back + won, played === free, played],
+            [marker + b + ', ' + missed, true], [missed + ' ' + marker + b, true],
+            [marker + b + ', ' + missed + ' for a free pawn', option === free, option],
+            [marker + own + ' ' + a + ', ' + who + ' actually played ' + own + ' ' + b, true],
+            [marker + theirs + ' ' + a + ', ' + actual, false],
+            [front + who + ' played ' + theirs + ' ' + b, false],
+            [front + wrong + ' played ' + b, false],
+            [front + who + ' could have played ' + b, false],
+            [marker + b + ', ' + who + ' played ' + a, false],
+          );
+        }
+        cases.push(
+          ['rather than ' + a + ', ' + who + ' chose ' + b, true],
+          ['in place of ' + a + ', ' + who + ' went for ' + b, true],
+          ['instead of ' + a + ', ' + actual + ' on move 8', false],
+          ['instead of 8' + prefix.slice(1) + option + ', ' + actual, false],
+          ['instead of ' + a + ', ' + who + ' played 8' + prefix.slice(1) + played, false],
+        );
+        for (const [line, ok, credited] of cases) {
+          const text = line[0].toUpperCase() + line.slice(1) + '.';
+          const result = verifyText(text, ctx);
+          assert.equal(result.ok, ok, text + JSON.stringify(result.checked));
+          if (ok || credited) {
+            const [legal, recorded] = result.checked;
+            assert.deepEqual([legal.token, legal.via, legal.origin], [a, 'legal', ctx.history[1].fenBefore], text);
+            assert.deepEqual([recorded.token, recorded.via, recorded.origin], [b, 'history', undefined], text);
+            for (const c of [legal, recorded]) assert.equal(text.slice(...c.span), c.token, text);
+          }
+          if (credited) {
+            const material = result.checked.find(c => c.kind === 'free material');
+            assert.equal(material.ok, ok, text);
+            assert.ok((material.via ?? material.why).startsWith(credited === defended ? reply : credited), text);
+          }
+          const review = { summary: text, strengths: [2, 1].map(ply => ({ text, refs: [{ ply }] })) };
+          checkReview(review, ctx);
+          assert.equal(review.summary, ok ? text : '', text);
+          assert.deepEqual(review.strengths.map(s => s.text), [review.summary, ''], text);
+        }
+      }
+    }
+  });
 }
