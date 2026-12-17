@@ -156,3 +156,18 @@ test('gaps never redate a game and a missing reply cannot certify a loss', () =>
   const shifted = verifyText(bishop, context(game(b, 6, 'b').rec, [old]));
   assert.ok(!shifted.checked.some(x => x.ok && x.token === 'Ba6'));
 });
+
+test('dated lists and trailing dates bind the capture without treating a square as a time change', () => {
+  const ctx = context(game(c, 6).rec, [game(a, 4).rec, game(b, 5, 'b').rec]);
+  for (const text of [
+    '6.d4 and exf3 two games ago.',
+    'Two games ago 6.d4 left a knight here, and exf3 collected it.',
+    'Two games ago 6.d4 and I could play exf3.',
+    'I played exf3 two games ago.',
+    'exf3 collected it two games ago.',
+  ]) {
+    const v = verifyText(text, ctx);
+    assert.deepEqual(v.checked.filter(x => x.token === 'exf3').map(x => x.record?.ply), [12], text);
+    if (text.includes('6.d4')) assert.equal(v.checked.find(x => x.token === '6.d4').record.ply, 11);
+  }
+});

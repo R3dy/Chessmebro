@@ -3,8 +3,9 @@
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 
-const clean = s => s.replace(/[+#]/g, '');
-const current = /\b(?:now|here|currently|today|tonight|this (?:time|game|round)|on this board|in this position|instead|can play|could play|is legal|if I|if you)\b/i;
+const clean = s => String(s || '').replace(/[+#]/g, '');
+const current = /\b(?:now|currently|today|tonight|this (?:time|game|round)|on this board|in this position|whereas|unlike)\b/i;
+const reset = /(?:[,;—–]|\b(?:and|but|while)\b)\s*(?:(?:and|but) )?(?:here|instead|(?:I|you) can|if (?:I|you))\b/i;
 const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally)\s+)?(?:(?:played|chose|tried|went for|answered with|replied with|took with|captured with)\s+)?$/i;
 const piece = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
 
@@ -15,12 +16,12 @@ function reference(text, refs, start, end, next) {
   const after = refs.find(r => r.start >= end && r.end <= next &&
     (!text.slice(end, r.start).includes(',') || /^\s*[,;.!?—–]/.test(text.slice(r.end))) &&
     !/['’]s$/i.test(text.slice(r.start, r.end)) && !/^['’]s\b/.test(text.slice(r.end)) &&
-    /^\s*,?\s*(?:(?:back )?(?:from|in|during) )?$/i.test(text.slice(end, r.start)));
+    /^\s*(?:(?:collected|took|captured) it|cost (?:you|me) (?:a|the) \w+)?\s*,?\s*(?:(?:back )?(?:from|in|during) )?$/i.test(text.slice(end, r.start)));
   if (after) return after;
   if (/^\s+(?:now|here|today|tonight|this time|is legal)\b/i.test(text.slice(end, next))) return null;
   if (!before || /\b(?:same|as)\s+$/i.test(text.slice(0, before.start))) return null;
   const between = text.slice(before.end, start);
-  if (current.test(between) || /\b(?:whereas|unlike)\b/i.test(between)) return null;
+  if (current.test(between) || reset.test(between)) return null;
   return before;
 }
 
@@ -55,12 +56,21 @@ export function pastMoves(text, tokens, facts, history) {
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
   }));
   if (!refs.length) return scoped;
-  let anchor;
-  for (const [i, t] of tokens.entries()) {
-    if (t.bareSquare && !t.numbered) continue;
+  const moves = tokens.filter(t => t.numbered || !t.bareSquare).map(t => {
     const end = t.index + t.token.length, start = end - t.raw.length;
-    const next = tokens[i + 1]?.index ?? text.length;
-    const ref = reference(text, refs, start, end, next);
+    return { t, start, end };
+  });
+  // A date after a list applies to the joined moves as well. Stop at
+  // an explicit date or a clause boundary, even for identical SAN.
+  for (let i = moves.length - 1; i >= 0; i--) {
+    const m = moves[i], next = moves[i + 1];
+    m.ref = reference(text, refs, m.start, m.end, next?.start ?? text.length);
+    if (!m.ref && next?.ref && /^\s*(?:,|and|then|,\s*and)?\s*$/i.test(text.slice(m.end, next.start)) &&
+        !current.test(text.slice(0, m.start).split(/[,;—–]/).at(-1))) m.ref = next.ref;
+  }
+  let anchor;
+  for (const [i, { t, start, end, ref }] of moves.entries()) {
+    const next = moves[i + 1]?.start ?? text.length;
     if (!ref || ref.where?.current) { anchor = null; continue; }
     const games = ref.where?.games || [];
     const named = games.length === 1 && games[0];
@@ -94,7 +104,7 @@ export function pastMoves(text, tokens, facts, history) {
     result.annotation = { token: text.slice(ref.start, ref.end), span: [ref.start, ref.end] };
     // Show the immediate capture as evidence only when it actually
     // took the named mover. This says nothing about the analogy or cause.
-    const tail = text.slice(Math.max(end, ref.end), next);
+    const tail = text.slice(end, next).replace(text.slice(ref.start, ref.end), '');
     const cost = /^\s*cost (you|me) (?:a|the|your|my) (bishop|rook|knight|queen|pawn)\b/i.exec(tail);
     if (cost && move.human === /^you$/i.test(cost[1])) {
       const reply = [...game.moves.values()].find(m => m.ply === move.ply + 1);
