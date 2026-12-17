@@ -106,41 +106,80 @@ function captures(history) {
 }
 // "Bxc6 was there, free knight included" describes a particular
 // alternative. A different capture, even a recent one, cannot prove it.
-function offeredCapture(text, claim) {
-  if (EARLIER_GAME.test(text)) return;
-  const tokens = extractSanTokens(text);
+function offeredCapture(text, tokens, claim) {
   const before = tokens.findLast(t => t.index < claim.index);
   if (before?.token.includes('x')) {
     const gap = text.slice(before.index + before.token.length, claim.index);
-    const rest = gap.replace(AVAIL_AFTER, '');
+    const rest = gap.replace(OFFER_DATE, '').replace(AVAIL_AFTER, '');
     if (/^\s*[,—:–]?\s*(?:(?:was|is|for|with|wins?|won|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) return before;
   }
   const end = claim.index + claim[0].length;
   const after = tokens.find(t => t.index >= end);
   if (after?.token.includes('x') && /^\s+(?:with|via|by playing)\s+$/i.test(
-    text.slice(end, after.index + after.token.length - after.raw.length))) return after;
+    text.slice(end, after.index + after.token.length - after.raw.length).replace(OFFER_DATE, ''))) return after;
 }
 
-// Measure the change from immediately before the proposed move. An
-// engine recommendation or an even exchange is not a free piece.
-function captureGain(t, type, recipient, history, subject, fens, limit) {
-  const date = /^(\d+)\.(\.\.)?/.exec(t.raw);
-  const turn = date ? history.find(h => h.num === +date[1] && h.color === (date[2] ? 'b' : 'w'))
-    : subject ?? history.at(-1);
+// A free-material claim may be separated from its SAN by a comma.
+// Contrasts, new subjects and unrelated asides do not date the proposal.
+const OFFER_BREAK = /[;—–]|\b(?:but|yet|whereas|while|and|instead)\b/i;
+const OFFER_DATE = new RegExp('\\b(on|at|by)\\s+(move|ply)\\s+(' + NW + ')\\b', 'gi');
+function captureClause(text, t, claim) {
+  const start = Math.min(t.index + t.token.length - t.raw.length, claim?.index ?? t.index);
+  const end = Math.max(t.index + t.token.length, claim ? claim.index + claim[0].length : 0);
+  return text.slice(0, start).split(OFFER_BREAK).at(-1) + text.slice(start, end) +
+    text.slice(end).split(OFFER_BREAK)[0];
+}
+
+// Select the opportunity before looking at material. A missed move
+// replaces the recorded move, a currently available move follows it.
+function resolveCapture(t, clause, ctx, recipient) {
+  const { history = [], subject, fens = [], voss } = ctx;
+  const turn = subject ?? history.at(-1);
   const i = history.indexOf(turn);
+  const sanDate = /^(\d+)\.(\.\.)?/.exec(t.raw);
+  const dates = [...clause.matchAll(OFFER_DATE)];
+  const actors = [recipient, ...Array.from(clause.matchAll(
+    /\b(I|you|white|black)\s+(?:(?:just|also|still|now)\s+)?(?:missed|had|have|has|can(?:\s+still)?\s+play|could(?:'ve| have) played|should(?:'ve| have) played)\b/gi
+  ), m => owner(m[1], voss))];
+  const possessive = /\b(my|your|white's|black's)\s+$/i.exec(clause.slice(0, clause.indexOf(t.raw)));
+  if (possessive) actors.push(owner(possessive[1], voss));
+
+  const past = /\b(?:missed|had|was|were|won|(?:could|should|would)(?:'ve| have))\b/i.test(clause);
+  const present = /\b(?:now|can|is|have|has|wins|available)\b/i.test(clause);
+  const choices = past ? [false] : present ? [true] : [true, false];
+  for (const after of choices) {
+    const index = i + Number(after);
+    let fen = after ? turn?.fenAfter ?? history[i + 1]?.fenBefore : turn?.fenBefore ?? history[i - 1]?.fenAfter;
+    if (!fen && !subject) fen = after ? fens.at(-1) : fens[0];
+    if (!fen && i >= 0) fen = replay(history, history[0].fenBefore)[index];
+    if (!fen) continue;
+    let board, move, num;
+    try {
+      board = new Chess(fen);
+      num = board.moveNumber();
+      move = board.move(t.token);
+    } catch { continue; }
+    if (!move.captured || norm(move.san) !== norm(t.token) ||
+        (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1)))) continue;
+    const ply = turn?.ply != null ? turn.ply + Number(after) : 2 * num - Number(move.color === 'w');
+    if (actors.some(actor => actor && actor !== move.color)) return { why: 'wrong player for the proposed capture' };
+    if (sanDate && (+sanDate[1] !== num || (sanDate[2] ? 'b' : 'w') !== move.color))
+      return { why: 'the SAN date does not match the proposed turn' };
+    for (const [, preposition, unit, value] of dates) {
+      const actual = /^move$/i.test(unit) ? num : ply;
+      if (/^by$/i.test(preposition) ? actual > numOf(value) : actual !== numOf(value))
+        return { why: 'the capture does not match the stated ' + unit + ' ' + value };
+    }
+    return { board, move };
+  }
+  return { why: 'no such capture on this turn' };
+}
+
+// Measure only the gain from this capture through immediate recaptures.
+function captureGain({ board, move, why }, type) {
   const failure = why => ({ ok: false, via: null, why });
-  let board, move;
-  try {
-    const fen = turn?.fenBefore ?? history[i - 1]?.fenAfter ??
-      (!date && !subject && (fens.length > 1 || !history.length) ? fens[0] : null) ??
-      (i >= 0 ? replay(history, history[0].fenBefore)[i] : null);
-    if (!fen) return failure('no position for the proposed capture');
-    board = new Chess(fen);
-    if (limit != null && board.moveNumber() > limit) return failure('the proposed capture misses the deadline');
-    move = board.move(t.token);
-  } catch { return failure('no such capture on this turn'); }
-  if (norm(move.san) !== norm(t.token) || !typeOk(type, move.captured, move.piece) ||
-      (recipient && recipient !== move.color)) return failure('the capture or recipient does not match');
+  if (!move) return failure(why);
+  if (!typeOk(type, move.captured, move.piece)) return failure('the captured piece does not match');
   const balance = fen => {
     const b = boardOf(fen);
     return points(b, move.color) - points(b, other(move.color));
@@ -153,13 +192,17 @@ function captureGain(t, type, recipient, history, subject, fens, limit) {
     : { ok: true, via: move.san + ' wins material on ' + move.to };
 }
 
-export function freeChecks(text, { voss, history = [], past, fens = [], subject, proposalsOnly = false }) {
+export function freeChecks(text, ctx) {
+  const { voss, history = [], past, fens = [], current = text, offers = new Map(), proposalsOnly = false } = ctx;
   const out = [];
   if (!voss) return out;
+  const tokens = /x[a-h][1-8]/.test(current) ? extractSanTokens(current) : [];
   const human = other(voss);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
     if (negatedBefore(text, m.index)) continue;
-    const proposal = offeredCapture(text, m);
+    const candidate = offeredCapture(current, tokens, m);
+    const clause = candidate && captureClause(current, candidate, m);
+    const proposal = clause && !EARLIER_GAME.test(clause) && current[m.index] !== ' ' && candidate;
     if (!proposal && (proposalsOnly || hypothetical(text, m.index))) continue;
     if (/\b(?:almost|nearly|wanted|tried|trying|hoping|offer(?:ed|ing)?|looks?\s+like|thought)\b[^,;.]{0,25}$/i.test(text.slice(Math.max(0, m.index - 30), m.index))) continue;
     // A repeated offer needn't have been accepted. The historical
@@ -176,7 +219,9 @@ export function freeChecks(text, { voss, history = [], past, fens = [], subject,
     const by = deadline.exec(cl.text) || new RegExp(`${deadline.source}\\s*,\\s*$`, 'i').exec(text.slice(0, cl.start));
     const limit = by && numOf(by[1]);
     if (proposal) {
-      const verdict = captureGain(proposal, type, owner(recipient, voss), history, subject, fens, limit);
+      const offer = resolveCapture(proposal, clause, ctx, owner(recipient, voss));
+      offers.set(proposal.index, offer);
+      const verdict = captureGain(offer, type);
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...verdict });
       continue;
     }
@@ -237,6 +282,20 @@ export function freeChecks(text, { voss, history = [], past, fens = [], subject,
     if (!verdicts.length) continue;
     const ok = verdicts.some((v) => v === true);
     out.push({ token: m[0].trim(), ok, via: ok ? 'capture not taken back' : null, span: [m.index, m.index + m[0].length], kind: 'free material', ...(ok ? {} : { why: 'the piece was taken back, or nothing wins it' }) });
+  }
+  // A standalone dated option can be one ply beyond recorded history.
+  // It needs the same turn check even when no material was promised.
+  for (const t of tokens) {
+    if (offers.has(t.index) || !t.numbered || !t.token.includes('x')) continue;
+    const start = t.index + t.token.length - t.raw.length;
+    const end = start + t.raw.length;
+    if (!/\b(?:can play|could have played)\s+$/i.test(current.slice(0, start)) &&
+        !/^\s+(?:is|was) available\b/i.test(current.slice(end))) continue;
+    const clause = captureClause(current, t);
+    if (EARLIER_GAME.test(clause)) continue;
+    const offer = resolveCapture(t, clause, ctx);
+    offers.set(t.index, offer);
+    if (proposalsOnly && !offer.move) out.push({ token: t.raw, ok: false, why: offer.why });
   }
   return out;
 }
@@ -399,7 +458,7 @@ function notLosing(fen, san, engine) {
   const gain = (VAL[mv.captured] || 0) + (mv.promotion ? VAL[mv.promotion] - 1 : 0);
   return gain - Math.max(0, seeOn(b, mv.to, other(mv.color))) >= 0;
 }
-function tacticChecks(text, { fens = [], history = [], past, engine }) {
+function tacticChecks(text, { fens = [], history = [], past, engine, offers }) {
   const out = [];
   if (!fens.length && !history.length) return out;
   const hfens = history.length ? replay(history) : [];
@@ -413,8 +472,11 @@ function tacticChecks(text, { fens = [], history = [], past, engine }) {
     if (!suffix && !prefix) continue;
     if (negatedBefore(text, start) || /^\s*(?:was|is|'s)?\s*(?:not|n't|never)\b/i.test(after)) continue;
     // where it would be played: before the numbered move of this game (or an earlier game), else the context positions
+    const offer = offers?.get(t.index);
+    if (offer && !offer.move) continue;
     let where = [];
-    if (t.numbered) {
+    if (offer) where.push(offer.move.before);
+    else if (t.numbered) {
       const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(mm[1]), color = mm[2] ? 'b' : 'w';
       const i = history.findIndex((h) => h.num === num && h.color === color);

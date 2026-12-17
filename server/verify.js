@@ -89,6 +89,11 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
+  // A named free capture has one board, actor and date for both the
+  // move receipt and the material check. Other move tokens stay independent.
+  const offers = new Map();
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject,
+    offers, current: /x[a-h][1-8]/.test(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
@@ -103,6 +108,14 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const end = t.index + t.token.length;
       checked.push({ token: t.raw, span: [end - t.raw.length, end], origin: step.origin, ok, via: ok ? 'legal' : null });
       if (!ok) bad.push(t.raw);
+      continue;
+    }
+    const offer = offers.get(t.index);
+    if (offer) {
+      const end = t.index + t.token.length;
+      checked.push({ token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
+        ...(offer.move ? { via: 'legal' } : { via: null, why: offer.why }) });
+      if (!offer.move) bad.push(t.raw);
       continue;
     }
     if (t.numbered) {
@@ -160,7 +173,6 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   checked.push(...rel.checked); bad.push(...rel.bad);
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject });
   for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
