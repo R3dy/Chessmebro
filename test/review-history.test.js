@@ -2143,6 +2143,32 @@ for (const side of ['w', 'b']) {
         assert.equal(text.slice(...proofs[0].span), count);
         assert.equal(proofs[0].ok, text === defended);
       }
+      // The noun after “by” can vary without changing what the
+      // preposition modifies. Compare a located target with an offset.
+      for (const pieces of ['my rook', 'my two rooks', 'one of my rooks', 'both my active bishops',
+        'each of my two remaining knights']) {
+        const target = 'a square near the pawn by ' + pieces;
+        const nested = 'I saw you vacated ' + target;
+        const offset = 'one square away by ' + pieces;
+        const line = lead => lead + ' ' + count + ' yourself.';
+        paired(ctx, [line(nested + ' and'), response(nested + ' and'),
+          line('I saw that you controlled ' + target + ' and'),
+          line('I saw you attacked ' + target + ' and'),
+          line('I saw you protected one square beside the bishop by ' + pieces + ' and'),
+          line('You saw me attacked ' + offset.replace('my ', 'your ') + ' and'),
+          line('I saw you attacked ' + offset + ' but you')],
+          [line('I saw you attacked ' + offset + ' and'),
+            response('I saw you attacked by ' + pieces + ' one square away and'),
+            response('You saw I vacated ' + target + ' and'), response(nested + ' and never'),
+            nested + ' and ' + count + ' myself.', nested + ' but I ' + count + ' myself.']);
+      }
+      const locatedTarget = 'I saw you vacated a square near the pawn by my two rooks and '
+        + count + ' yourself.';
+      await surfaces(t, rec, others, 'review', [[locatedTarget, locatedTarget]]);
+      const targetChecks = scrubText(locatedTarget, ctx).checks;
+      assert.equal(targetChecks.length, 1);
+      assert.equal(locatedTarget.slice(...targetChecks[0].span), count);
+      assert.equal(targetChecks[0].ok, true);
       // Agent substitutions and word order leave the coordinated
       // defender unchanged. A reflexive must agree with that defender.
       for (const agent of ['my two rooks', 'both my rooks', 'both of my rooks', 'one of my rooks',

@@ -174,7 +174,10 @@ const motionVerb = /^(?:moved|traveled|travelled|shifted)$/;
 // Resolve the first noun phrase against its verb before attaching
 // adjuncts. A square can be a target or a distance, a move can be a
 // choice or a time interval. A unit alone establishes neither action.
-const boardAction = /^(?:occupied|vacated|controlled|guarded|protected|covered|attacked|targeted|secured|claimed|opened|closed|cleared|ruled|defended|abandoned|contested|dominated|surrendered)$/;
+// Some actions on a square can also describe the observed player
+// (“you attacked one square away”). Others require a board target.
+const playerOrBoard = /^(?:guarded|protected|covered|attacked|targeted|defended)$/;
+const boardAction = /^(?:occupied|vacated|controlled|secured|claimed|opened|closed|cleared|ruled|abandoned|contested|dominated|surrendered)$/;
 const moveAction = /^(?:considered|selected|planned|calculated|examined|analyzed|analysed|studied|evaluated|weighed|identified|picked|prepared|discovered|played|rejected|proposed|anticipated|suggested)$/;
 function directObjectEnd(verb, tail) {
   if (recipient.test(tail[0])) return 1;
@@ -187,7 +190,7 @@ function directObjectEnd(verb, tail) {
   // “Blocked a file” has an object, but “blocked a file away”
   // can describe the observed person.
   if (verb === 'blocked' && tail.length === end) return end;
-  return boardAction.test(verb) ? end : -1;
+  return boardAction.test(verb) || playerOrBoard.test(verb) ? end : -1;
 }
 
 // Read through the noun head before deciding whether “by” introduces
@@ -218,26 +221,27 @@ function agentIndex(words) {
   });
 }
 
-function measuredState(words, agent, objectCase) {
-  if (!measure(words, 0) || !/^(?:squares?|files?|ranks?|steps?)$/.test(words[1])) return false;
-  const offset = words.slice(2, agent < 0 ? undefined : agent);
-  if (agent < 0 && (!objectCase || words.includes('by'))) return false;
+// Decide attachment from the phrase *before* “by”. The candidate
+// agent's determiner, quantity and modifiers cannot change that parse.
+function measuredState(verb, prefix, objectCase) {
+  if (!playerOrBoard.test(verb) || !measure(prefix, 0)) return false;
+  const offset = prefix.slice(2);
   if (particle.test(offset[0]) && !determiner.test(offset[1])) return true;
   if (!locationPhrase(offset)) return false;
+  if (objectCase) return true; // “me” cannot be the embedded subject
 
-  // “Me” cannot act as the embedded subject. For “you”, distinguish
-  // a relative distance (“in front of the pawn”) from a target's
-  // location or instrument (“behind the pawn”, “with the pawn”).
-  // In the latter a second location can modify the first noun.
-  if (objectCase) return true;
+  // A target can carry its own location or instrument (“a square
+  // near the pawn”, “two squares with the bishop”). Only a distance
+  // relation on the player can displace this complete object.
   if (offset[0] === 'with') return false;
   const anchor = offset.findIndex((word, i) => determiner.test(word) && nounEnd(offset, i) > 0);
   const relation = offset.slice(0, anchor < 0 ? offset.length : anchor);
-  const group = words[agent + 1];
-  const number = determiner.test(group) ? words[agent + 2] : group;
+  // Bare locatives can be ambiguous. Keep “a square behind the
+  // pawn” as a target, but read a plural gap (“three squares behind”)
+  // as a distance for a player who can be under attack.
   return relation.includes('of') || relation.includes('from')
-    || /^(?:both|each|either|all|any)$/.test(group) || quantity.test(number)
-    || words.at(-1) === 'alone';
+    || relation[0] === 'beyond'
+    || (relation[0] === 'behind' && prefix[1].endsWith('s'));
 }
 
 function complementRole(governor, pronoun, phrase) {
@@ -261,8 +265,14 @@ function complementRole(governor, pronoun, phrase) {
   // instrument inside its modifier (“with the pawn by mine”). Validate
   // the entire remainder before accepting the embedded action.
   const agent = agentIndex(tail);
-  const objectEnd = measuredState(tail, agent, !/^you$/i.test(pronoun)) ? -1 : directObjectEnd(verb, tail);
-  if (objectEnd > 0) return actionModifiers(tail, objectEnd) ? action : 'unknown';
+  const objectEnd = directObjectEnd(verb, tail);
+  if (objectEnd > 0) {
+    const objectCase = !/^you$/i.test(pronoun);
+    const prefix = agent < 0 ? tail : tail.slice(0, agent);
+    const state = (agent >= 0 || (objectCase && !tail.includes('by')))
+      && measuredState(verb, prefix, objectCase);
+    if (!state) return actionModifiers(tail, objectEnd) ? action : 'unknown';
+  }
 
   if (particle.test(tail[0])) {
     const end = nounEnd(tail, 1);
