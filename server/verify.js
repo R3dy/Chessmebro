@@ -547,6 +547,23 @@ const REPLY_NOUN = String.raw`(?:(my|our|your|white['’]s|black['’]s|the|a)\s
 const BEFORE_REPLY = new RegExp(String.raw`\b${REPLY_NOUN}(?:\s+(?:of|with|is))?\s*$`, 'i');
 const AFTER_REPLY = new RegExp(String.raw`^\s+(?:as|in)\s+${REPLY_NOUN}`, 'i');
 
+// The owner in "my reply to your last move" describes the actor before
+// "to" and the referenced move after it. Keep the latter out of moveAction.
+const REPLY_TARGET = /\b(repl(?:y|ies|ied)|respond(?:s|ed)?|response|answer)\s+(to\s+(?:(my|our|your|white['’]s|black['’]s|the|that)\s+)?(?:(last|previous|actual|recorded|proposed|hypothetical)\s+)?(?:(pawn|knight|bishop|rook|queen|king)\s+)?(move|capture|recapture))\b/i;
+
+function replyTarget(m, voss) {
+  if (!m) return null;
+  const role = !m[4] ? null : /proposed|hypothetical/i.test(m[4]) ? 'variation' : 'record';
+  return { role, color: actorColor(m[3], voss), piece: PIECE_TYPE[m[5]?.toLowerCase()], capture: /capture/i.test(m[6]) };
+}
+
+function matchesTarget(target, move, role) {
+  if (!move?.san || (target.role && target.role !== role)) return false;
+  const piece = /^O-O/.test(move.san) ? 'k' : /^[KQRBN]/.test(move.san) ? move.san[0].toLowerCase() : 'p';
+  return (!target.color || target.color === move.color) && (!target.piece || target.piece === piece)
+    && (!target.capture || move.san.includes('x'));
+}
+
 function replyCues(gap, suffix, side, voss) {
   const before = BEFORE_REPLY.exec(gap), after = AFTER_REPLY.exec(suffix);
   const by = /^\s+by\s+(me|you|white|black)\b/i.exec(suffix.slice(after?.[0].length || 0));
@@ -561,10 +578,16 @@ function replyCues(gap, suffix, side, voss) {
 
 function variationMoves(condition, voss) {
   const moves = [];
+  let from = 0;
   for (const token of extractSanTokens(condition)) {
     const prev = moves.at(-1);
-    const from = prev ? prev.index + prev.token.length : 0;
-    const gap = condition.slice(from, token.index + token.token.length - token.raw.length);
+    const rawGap = condition.slice(from, token.index + token.token.length - token.raw.length);
+    const suffix = condition.slice(token.index + token.token.length);
+    const before = REPLY_TARGET.exec(rawGap);
+    const marker = AFTER_REPLY.exec(suffix);
+    const match = marker && REPLY_TARGET.exec(suffix);
+    const after = match && match.index < marker[0].length ? match : null;
+    const gap = before ? rawGap.replace(before[0], before[1]) : rawGap;
     const { side, verb, tail } = moveAction(gap, voss);
     if (token.bareSquare && !token.numbered) {
       // "with e4 occupied" describes the board. "choose e4" names
@@ -575,8 +598,12 @@ function variationMoves(condition, voss) {
       if (!adjacent && !introduced && !BEFORE_REPLY.test(gap)) continue;
     }
     const label = /^(\d+)\.(\.\.)?/.exec(token.raw);
-    const cues = replyCues(gap, condition.slice(token.index + token.token.length), side, voss);
-    moves.push({ ...token, ...cues, turn: label && { number: +label[1], color: label[2] ? 'b' : 'w' } });
+    const cues = replyCues(gap, suffix, side, voss);
+    const target = replyTarget(before || after, voss);
+    if (before && after) cues.conflict = true;
+    // A trailing reference belongs to this move alone.
+    from = token.index + token.token.length + (after ? after.index + after[0].length : 0);
+    moves.push({ ...token, ...cues, target, turn: label && { number: +label[1], color: label[2] ? 'b' : 'w' } });
   }
   return moves;
 }
@@ -586,9 +613,9 @@ function variationMoves(condition, voss) {
 function continuesLine(previous, token, clause, lead, dates) {
   if (!previous?.fen || !/^after\b/i.test(lead)) return false;
   const [, color, , , , number] = previous.fen.split(' ');
-  if (token.reply) return true;
   if (token.turn) return token.turn.color === color && token.turn.number === +number;
   if (dates.some(n => n !== +number)) return false;
+  if (token.reply) return true;
   if (token.side) return token.side === color;
   if (/^\s*(?:whereas|while|or|alternatively)\b/i.test(clause) || /\binstead\b/i.test(clause)) return false;
   return /x([a-h][1-8])/.exec(token.token)?.[1] === previous.to;
@@ -635,7 +662,7 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     const side = tokens[0].side;
     // An actual last move already produced the current board.
     const last = /^(\d+)\.(\.\.)?(.+)$/.exec(answer.last || '');
-    if (last && !tokens[0].conflict && !now && !past && /^after\b/i.test(lead) && tokens.length === 1
+    if (last && !tokens[0].target && !tokens[0].conflict && !now && !past && /^after\b/i.test(lead) && tokens.length === 1
         && (!side || side === (last[2] ? 'b' : 'w')) && dates.every(n => n === +last[1])
         && norm(tokens[0].raw.replace(/\s/g, '')) === norm(tokens[0].numbered ? answer.last : last[3])) {
       branch.recorded = answer.current;
@@ -643,23 +670,42 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     }
     // A reply may introduce a second balance across a contrast. Only
     // continue an adjacent line when the wording explicitly links them.
-    const preceding = prior?.steps.at(-1);
-    const continuation = prior?.end === part.index && !now && !past
-      && continuesLine(preceding, tokens[0], clause, lead, dates);
-    const origins = continuation ? [preceding.fen] : [answer.current, answer.decision];
+    const preceding = prior?.end === part.index && prior.steps.at(-1);
+    const first = tokens[0];
+    let continuation, origins;
+    if (first.target) {
+      // A named target limits us to boards immediately after that move.
+      // If neither or both fit, the reference cannot certify a balance.
+      const recorded = last && { color: last[2] ? 'b' : 'w', san: last[3] };
+      const matches = [
+        { move: recorded, role: 'record', fen: answer.current },
+        { move: preceding, role: 'variation', fen: preceding?.fen },
+      ].filter(({ move, role, fen }) => {
+        if (!fen || !matchesTarget(first.target, move, role)) return false;
+        const [, color, , , , number] = fen.split(' ');
+        return (!first.side || first.side === color) && dates.every(n => n === +number)
+          && (!first.turn || (first.turn.color === color && first.turn.number === +number));
+      });
+      continuation = matches.length === 1 && matches[0].role === 'variation';
+      origins = matches.length === 1 ? [matches[0].fen] : [];
+    } else {
+      continuation = !now && !past && continuesLine(preceding, first, clause, lead, dates);
+      origins = continuation ? [preceding.fen] : [answer.current, answer.decision];
+    }
     for (const origin of origins) {
       if (!origin || (now && origin !== answer.current) || (past && origin !== answer.decision)) continue;
       const board = new Chess(origin);
       if (dates.some(n => n !== board.moveNumber())) continue;
       const steps = [];
       for (const t of tokens) {
+        if (steps.length && t.target && !matchesTarget(t.target, steps.at(-1), 'variation')) break;
         if (t.conflict || (t.side && board.turn() !== t.side)) break;
         if (t.turn && (t.turn.number !== board.moveNumber() || t.turn.color !== board.turn())) break;
         const before = board.fen();
         const index = start + t.index;
         try {
           const move = board.move(t.token, { strict: true });
-          steps.push({ index, end: index + t.token.length, origin: before, san: move.san, to: move.to, fen: board.fen() });
+          steps.push({ index, end: index + t.token.length, origin: before, san: move.san, color: move.color, to: move.to, fen: board.fen() });
         } catch { break; }
       }
       // The first legal move fixes the origin. A later illegal reply

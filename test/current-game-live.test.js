@@ -515,6 +515,7 @@ async function checkAnswerPairs(g, pairs) {
     assert.deepEqual(checks.map(c => c.variation.moves.join(' ')), expected, yes);
     assert.deepEqual([...receipts[i].matchAll(/Material after ([^:]+):/g)].map(m => m[1]), expected, yes);
   });
+  return { receipts, assigned };
 }
 
 for (const [human, score, capture, reply, pawn, illegal, develop, sameTurn, nextTurn] of [
@@ -567,6 +568,50 @@ for (const [human, score, capture, reply, pawn, illegal, develop, sameTurn, next
     assert.equal(end.text, '');
     assert.equal(end.verification.removed.length, lines.length);
     for (const checks of assigned.withheld) {
+      assert.deepEqual(checks.filter(c => c.variation).map(c => c.variation.moves), [[capture]]);
+      assert.ok(checks.some(c => !c.ok && c.token.endsWith(reply)));
+    }
+  });
+
+  test(capture + ' distinguishes the recorded last move from the proposed capture', async () => {
+    const g = Game.create({ humanColor: human });
+    play(g, score + ' ' + develop);
+    const gain = 'I would be up two points', loss = 'you would be up seven points';
+    const compare = move => `If I play ${capture} now, ${gain}, whereas after ${move}, `;
+    const alternatives = [
+      `${reply} in reply to your last move`, `${reply} in response to your last move`,
+      `${sameTurn}${reply} as my reply to your last move`, `I reply to your last move with ${reply}`,
+      `I reply with ${sameTurn}${reply}`,
+    ];
+    const continuations = [
+      `${reply} in reply to my queen capture`, `${reply} in response to my proposed capture`,
+      `${nextTurn}${reply} as your response to my queen capture`, `you reply to my queen capture with ${reply}`,
+    ];
+    const { receipts, assigned } = await checkAnswerPairs(g, [
+      ...alternatives.map(m => [compare(m) + gain, compare(m) + loss, [capture, reply]]),
+      ...continuations.map(m => [compare(m) + loss, compare(m) + gain, [capture, capture + ' ' + reply]]),
+    ]);
+    const base = human === 'w' ? [37, 39] : [39, 37], taken = human === 'w' ? [37, 30] : [30, 37];
+    receipts.forEach((html, i) => {
+      const independent = i < alternatives.length;
+      const balances = [...html.matchAll(/Material after [^:]+: White (\d+) [^<]*?Black (\d+)/g)];
+      assert.deepEqual(balances.map(m => [+m[1], +m[2]]), [base, independent ? base : taken]);
+      const [first, second] = assigned.shown[i].filter(c => c.origin);
+      assert.equal(first.origin, g.fen);
+      assert.equal(second.origin, independent ? g.fen : assigned.shown[i].find(c => c.variation).variation.fen);
+    });
+    const line = compare(`${reply} as your reply to my queen capture and I take back with ${reply}`);
+    await checkAnswerPairs(g, [[line + 'you would be up four points', line + loss, [capture, `${capture} ${reply} ${reply}`]]]);
+    const conflicts = [
+      `${nextTurn}${reply} in reply to your last move`, `${sameTurn}${reply} in reply to my queen capture`,
+      `${reply} as your reply to your last move`, `${reply} as my response to my queen capture`,
+      `${reply} in response to my last move`, `${reply} in response to your queen capture`,
+    ];
+    const text = conflicts.flatMap(m => [compare(m) + gain, compare(m) + loss]).join('. ') + '.';
+    const rejected = await verifyLive(g, 'answer', text, false, 'What would happen?');
+    assert.equal(rejected.end.text, '');
+    assert.equal(rejected.end.verification.removed.length, 2 * conflicts.length);
+    for (const checks of rejected.assigned.withheld) {
       assert.deepEqual(checks.filter(c => c.variation).map(c => c.variation.moves), [[capture]]);
       assert.ok(checks.some(c => !c.ok && c.token.endsWith(reply)));
     }
