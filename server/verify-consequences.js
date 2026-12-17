@@ -294,7 +294,9 @@ export function moveReferences(text, history, voss) {
     // ply 27, then you played ..."). Do not transfer it to the SAN.
     const following = predicate && /\b(?:recaptured|left|vacated)\b/i.test(gap) &&
       /\b(?:I|you|white|black) (?:then )?played\b/i.exec(gap);
-    const dates = [...gap.matchAll(PLY)].filter(d => !following || d.index >= following.index);
+    const local = predicate ? gap.split(/;|\b(?:and|but|then|whereas|while|although|though|yet)\b/i).at(-1) : gap;
+    const dateStart = Math.max(gap.length - local.length, following?.index ?? 0);
+    const dates = [...gap.matchAll(PLY)].filter(d => d.index >= dateStart);
     const date = dates.at(-1);
     let ply;
     if (date && !MODAL.test(gap.slice(0, date.index)) && (!alternative || proposal)) ply = +date[1];

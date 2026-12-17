@@ -45,30 +45,56 @@ function bindAction([, actor, modifiers, verb], target) {
   return { actor, modifiers, verb, target };
 }
 
-// A contrasting clause can describe a separate action. Do not let
-// "did not play A, whereas B was first" negate B or test play against B.
-// A dated action or one with its own time context is separate history.
-function contrastedActions(text, refs, start, stop) {
-  const before = /\b(?:whereas|while|although|(?:even )?though|yet)$/i.exec(text.slice(0, start));
-  const after = /^(?:whereas|while|although|(?:even )?though|yet)\b/i.exec(text.slice(stop));
+// Only an undated contrast shares the rank's turn. A dated play in a
+// neighboring clause has its own actor and turn, even for the same SAN.
+function adjacentActions(source, refs, start, stop) {
+  const before = /(?:;|\b(?:and|but|then|whereas|while|although|(?:even )?though|yet))$/i.exec(source.slice(0, start));
+  const after = /^(?:;|(?:and|but|then|whereas|while|although|(?:even )?though|yet)\b)/i.exec(source.slice(stop));
   const clauses = [];
   if (before) {
-    const prior = text.slice(0, before.index).split(boundary).at(-1);
-    clauses.push([before.index - prior.length, before.index]);
+    const prior = source.slice(0, before.index).split(boundary).at(-1);
+    clauses.push([before.index - prior.length, before.index, before[0]]);
   }
   if (after) {
     const from = stop + after[0].length;
-    clauses.push([from, from + text.slice(from).split(boundary)[0].length]);
+    clauses.push([from, from + source.slice(from).split(boundary)[0].length, after[0]]);
   }
-  const actions = [];
-  for (const [from, to] of clauses) {
+  const actions = [], plays = [];
+  for (const [from, to, connector] of clauses) {
     const target = refs.find(r => r.start >= from && r.end <= to);
-    if (!target || target.t.numbered || !/^[,\s.!?]*$/.test(text.slice(target.end, to))) continue;
-    const lead = text.slice(from, target.start).trim();
+    if (!target) continue;
+    const dates = [...source.slice(from, to).matchAll(rankDate)];
+    const words = part => part.replace(rankDate, ' ').replace(/[\s,():.!?]+/g, ' ').trim();
+    if (words(source.slice(target.end, to))) continue;
+    const lead = words(source.slice(from, target.start));
     const match = action.exec(lead);
-    if (match && match[0] === lead) actions.push(bindAction(match, target));
+    if (!match || match[0] !== lead) continue;
+    const event = bindAction(match, target);
+    if (dates.length || target.t.numbered) plays.push({ ...event, dates });
+    else if (!/^(?:;|and|but|then)$/i.test(connector)) actions.push(event);
   }
-  return actions;
+  return { actions, plays };
+}
+
+function datedTurn(h, dates, t) {
+  const date = t?.numbered && /^(\d+)\.(\.\.)?/.exec(t.raw);
+  return (!date || h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) &&
+    dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]);
+}
+
+function checkPlay({ actor, modifiers, verb, target, dates }, { history, positions, add }, color) {
+  if (target.invalid) return; // Already rejected by the move reference check.
+  const { t, start, end } = target;
+  const turn = history.find(h => h.color === color(actor) && datedTurn(h, dates, t));
+  const played = turn && turn.san === norm(t.token);
+  const missed = /^miss/i.test(verb);
+  const modal = /\b(?:could|should|would|might|can)\b/i.test(modifiers);
+  const possible = (missed || modal) && turn?.fenBefore &&
+    positions.board(turn.fenBefore).moves().some(s => norm(s) === norm(t.token));
+  const ok = !!turn?.san && (!played || !/[+#]$/.test(t.token) || turn.label.endsWith(t.token)) && (modal ? possible && !negative.test(modifiers) :
+    (!missed || possible) && played === (missed === negative.test(modifiers)));
+  const via = played ? 'history' : modal ? 'legal alternative at ' + turn?.label : 'recorded ' + turn?.label;
+  add(t.raw, turn, { ok: !!ok, span: [start, end], ...(ok ? { via } : { why: 'action does not match the stated turn' }) });
 }
 
 function rankParts(m, source, refs) {
@@ -77,8 +103,7 @@ function rankParts(m, source, refs) {
   // and relative verbs have their own polarity. Neither changes the
   // comparison connector or the original character offsets.
   const relatives = [];
-  const undated = source.replace(rankDate, phrase => ' '.repeat(phrase.length));
-  const text = undated.replace(relativeAction, (phrase, actor, modifiers, verb, index) => {
+  const text = source.replace(relativeAction, (phrase, actor, modifiers, verb, index) => {
     relatives.push({ index, actor, modifiers, verb });
     return ' '.repeat(phrase.length);
   });
@@ -91,8 +116,9 @@ function rankParts(m, source, refs) {
   const prior = refs.filter(r => r.start >= start && r.end <= m.index);
   const following = refs.filter(r => r.start >= end && r.end <= stop);
   const before = prior.at(-1), after = following[0];
-  const between = (a, b) => text.slice(a.end, b.start);
-  const gap = after && text.slice(end, after.start);
+  const syntax = (from, to) => text.slice(from, to).replace(rankDate, ' ');
+  const between = (a, b) => syntax(a.end, b.start);
+  const gap = after && syntax(end, after.start);
 
   // "A was first instead of B" and "first was A instead of B" rank A.
   // "Played A instead of B, the first choice" ranks B and asserts A.
@@ -103,7 +129,7 @@ function rankParts(m, source, refs) {
   } else if (after && !/\b(?:which|who|played|playing|with|missed|after|before|because|if)\b/i.test(gap)) {
     ref = after;
     if (following[1] && exclusion.test(between(after, following[1]))) contrast = following[1];
-    const relation = before && text.slice(before.end, m.index).replace(/the $/i, '');
+    const relation = before && syntax(before.end, m.index).replace(/the $/i, '');
     if (before && (exclusion.test(relation) || /^,\s*missing $/i.test(relation))) replacement = before;
   } else if (before) {
     ref = before;
@@ -132,7 +158,7 @@ function rankParts(m, source, refs) {
   const independent = !replacement && prior.some(r => r.end <= start + lead.length) && /,\s*(?:the )?$/i.test(lead);
   const leading = independent ? null : action.exec(lead);
   const predicate = forward ? gap : ref ? text.slice(contrast && contrast.end < m.index ? contrast.end : ref.end, m.index) : left;
-  const actions = contrastedActions(text, refs, clauseStart, stop);
+  const { actions, plays } = adjacentActions(source, refs, clauseStart, stop);
   if (leading) actions.push(bindAction(leading, replacement ?? ref));
   if (when) actions.push(when.action);
   let ambiguous = false;
@@ -140,9 +166,9 @@ function rankParts(m, source, refs) {
   for (const { index, ...relative } of relatives) {
     if (index < clauseStart || index >= scopeEnd) continue;
     const target = [ref, contrast, replacement, recorded, actual].find(r => r && r.end <= index &&
-      /^\s*$/.test(text.slice(r.end, index)));
+      /^\s*$/.test(syntax(r.end, index)));
     if (target) actions.push({ ...relative, target });
-    else if (index >= end && /^\s*$/.test(text.slice(end, index))) actions.push({ ...relative, target: ref });
+    else if (index >= end && /^\s*$/.test(syntax(end, index))) actions.push({ ...relative, target: ref });
     else ambiguous = true;
   }
   const pronoun = /^\s*,?\s*(?:and|but) ((?:I|you|white|black) [^,;.!?]*?\bit\b)/i.exec(text.slice(stop));
@@ -156,20 +182,21 @@ function rankParts(m, source, refs) {
     !/\b(?:was|wasn't|played|missed|would have been)\b/i.test(wording);
   const comparison = !ref && leading ? predicate.slice(leading.index + leading[0].length) : predicate;
   const denied = negative.test(comparison);
-  return { ref, contrast, replacement, recorded, actual, actions, current, wording, denied, ambiguous };
+  return { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous };
 }
 
-function rankClaim(m, text, { refs, history, subject, linked, links, engine, voss, positions, add }, put) {
-  const { ref, contrast, replacement, recorded, actual, actions, current, wording, denied, ambiguous } = rankParts(m, text, refs);
+function rankClaim(m, text, context, put) {
+  const { refs, history, subject, linked, links, engine, voss, positions, add } = context;
+  const { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous } = rankParts(m, text, refs);
   const options = [...new Set([ref, contrast, replacement, recorded, actual, ...actions.map(a => a.target)].filter(Boolean))];
   const dates = [...wording.matchAll(rankDate)];
   const color = word => /^white/i.test(word) ? 'w' : /^black/i.test(word) ? 'b' : voss && side(word, voss);
-  const matches = h => dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]) &&
+  for (const play of plays) checkPlay(play, context, color);
+  const matches = h => datedTurn(h, dates) &&
     (!recorded || norm(recorded.t.token) === norm(h.san)) &&
     actions.every(a => h.color === color(a.actor)) && options.every(r => {
-      const date = r.t.numbered && /^(\d+)\.(\.\.)?/.exec(r.t.raw);
       const owner = /\b(my|your|white's|black's) $/i.exec(r.lead)?.[1];
-      return (!date || h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) && (!owner || h.color === color(owner));
+      return datedTurn(h, [], r.t) && (!owner || h.color === color(owner));
     });
   const allowed = h => (!links?.length || links.some(l => l.ply === h.ply)) && (!linked || linked.ply === h.ply);
   let turn = linked ?? subject ?? (history.length === 1 ? history[0] : null);
@@ -218,7 +245,7 @@ function rankClaim(m, text, { refs, history, subject, linked, links, engine, vos
   const ok = first !== denied && actionOK &&
     (!contrast || norm(contrast.t.token) !== norm(top)) &&
     (!replacement || norm(replacement.t.token) !== norm(named));
-  if (ref && (!played || contrast || replacement)) {
+  if (ref && (!played || contrast || replacement || plays.length)) {
     add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
   }
   for (const r of [recorded, actual]) {

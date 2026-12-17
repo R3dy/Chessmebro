@@ -564,3 +564,42 @@ test('a dated comparison in a later review uses only the earlier board and grade
   assert.ok(verifyText(played + 'you played.', ctx).ok);
   assert.ok(!verifyText(played + 'I played.', ctx).ok);
 });
+
+for (const score of ['e4 e6 d4 d5', 'e4 e5 Nf3 Nc6 Nh4 d6 Nf3', 'e4 b5 Nf3 b4 d4 Nf6 Nc3 Nd5 Be2 Nb6 h3 d6 a3 Bd7 h4 Nc4']) {
+  for (const voss of ['b', 'w']) test('a dated play beside an independent ranking, ' + score + ' as ' + voss, () => {
+    const ctx = game(score, voss), prior = ctx.history.at(-3), h = ctx.history.at(-1);
+    const who = h.color === voss ? 'I' : 'you', wrong = who === 'I' ? 'you' : 'I';
+    const top = "the engine's top choice";
+    ctx.engine = { positions: [{ fen: h.fenBefore, top: [h.san] }] };
+    const played = who + ' played ' + prior.san + ' on move ' + prior.num;
+    const rank = h.san + ' was ' + top + ' at ply ' + h.ply;
+    for (const [connector, play, claim] of [
+      ['whereas', played, rank],
+      ['while', who + ' played ' + prior.label, h.label + ' was ' + top],
+      ['although', who + ' played ' + prior.san + ' at ply ' + prior.ply, who + ' found ' + top + ' on move ' + h.num],
+      ['and', 'on move ' + prior.num + ' ' + who + ' played ' + prior.san, rank],
+    ]) {
+      for (const clauses of [[play, claim], [claim, play]]) {
+        const s = clauses.join(', ' + connector + ' ') + '.';
+        const v = verifyText(s, ctx);
+        assert.ok(v.ok, s + JSON.stringify(v.checked));
+        assert.ok(v.checked.some(c => c.ply === prior.ply && c.via === 'history'), s);
+        assert.ok(v.checked.some(c => c.ply === h.ply && c.token === top.slice(4)), s);
+        for (const c of v.checked) assert.equal(s.slice(...c.span), c.token);
+        if (claim === rank) assert.equal(v.checked.find(c => c.origin)?.origin, h.fenBefore);
+      }
+    }
+    const s = played + ', whereas ' + rank + '.';
+    pair(ctx, s, s.replace(who, wrong));
+    pair(ctx, s, s.replace(prior.san, h.san));
+    pair(ctx, s.replace('played ' + prior.san, 'did not play ' + h.san), s.replace('played', 'did not play'));
+    pair(ctx, s, s.replace(prior.san, prior.label).replace('move ' + prior.num, 'move ' + h.num));
+    const review = { keyMoments: [{ ply: prior.ply, comment: s }] };
+    checkReview(review, ctx);
+    assert.equal(review.keyMoments[0].comment, '');
+    ctx.engine.positions[0].top = [new Chess(h.fenBefore).moves().find(m => m !== h.san)];
+    pair(ctx, s.replace('was', 'was not'), s);
+    ctx.engine.positions = [{ fen: prior.fenBefore, top: [prior.san] }];
+    assert.equal(verifyText(s, ctx).ok, false);
+  });
+}
