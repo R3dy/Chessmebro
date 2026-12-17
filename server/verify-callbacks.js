@@ -377,7 +377,7 @@ function individualCount(text, facts, repeats, claims) {
 // Read the complete move list before crediting a count. "I also played"
 // has an explicit actor, while "the h4 shuffle" recalls the player's move.
 // Unsupported actors, negations and qualifiers cannot become positive facts.
-const ALL_GAMES = new RegExp(`\\ball (?:of )?(?:(?:our|the|your) )?(${NW}) (?:of (?:our|the|your) )?(?:(?:previous|prior|past|completed|earlier) )?games\\b`, 'gi');
+export const ALL_GAMES = new RegExp(`\\ball (?:of )?(?:(?:our|the|your) )?(${NW}) (?:of (?:our|the|your) )?(?:(?:previous|prior|past|completed|earlier) )?games\\b`, 'gi');
 const MOVE_TIME = new RegExp(`^(on|at|by) move (${NW})$`, 'i');
 const PLAYED = /^(I|you) (?:(?:also|both|then|always|each|again) )*(played|pushed|tried|opened with|started with|went for)$/i;
 

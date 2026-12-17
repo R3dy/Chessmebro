@@ -94,7 +94,7 @@ CURRENT TASK: YOU ARE RESIGNING this game because the verified evaluation is hop
 
   gameover: `${PERSONA}
 
-CURRENT TASK: THE GAME JUST ENDED. Give a short spoken reaction (1-3 sentences) to how it ended, grounded in the final position and the records. The detailed review comes separately.`,
+CURRENT TASK: THE GAME JUST ENDED. Give a short spoken reaction (1-3 sentences) to how it ended, grounded in the final position and the records. The detailed review comes separately. Do not promise what it will cover.`,
 
   review: `${PERSONA}
 

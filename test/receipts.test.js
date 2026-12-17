@@ -11,9 +11,11 @@ test('the browser splits sentences exactly like the server', () => {
     'After 12...Rd8 I am fine. You played 1.e4! Why not Nf3? Fine…',
     'Nxe4, and that pawn comes home with me. If your knight helps itself to e5, I\'ve got d5 ready.',
     'One sentence without a stop',
+    'You chose 2. c3 at ply 3. I can reply with Nc6.',
     '"Quoted." Then more.',
     '“Don’t open the file.” My turn.',
   ]) assert.deepEqual(splitSentences(t), serverSplit(t));
+  assert.deepEqual(splitSentences('You chose 2. c3 at ply 3. I can reply with Nc6.'), ['You chose 2. c3 at ply 3.', 'I can reply with Nc6.']);
   assert.deepEqual(splitSentences('“Don’t open the file.” My turn.'), ['“Don’t open the file.”', 'My turn.']);
 });
 
