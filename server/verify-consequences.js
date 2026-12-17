@@ -81,6 +81,8 @@ export function threatToken(text, t) {
     /\b(?:dodg\w*|avoid\w*|sidestep\w*|swerv\w*|threat(?:en\w*|s)?(?: of)?)\s+(?:(?:my|your|our|the)\s+)?$/i.test(lead);
 }
 
+const hypothetical = lead => /\b(?:if|would|could|after|suppose)\b/i.test(lead);
+
 // In a move bubble the speaker can narrate the move just made. A future
 // reply (or a reaction to the other side's move) still needs the next turn.
 function replyEvidence(h, t, proposal, voss) {
@@ -89,32 +91,37 @@ function replyEvidence(h, t, proposal, voss) {
   const actual = h.color === voss && PRESENT_REPLY.test(proposal[0]);
   const move = moveAt(actual ? h.fenBefore : h.fenAfter, t.token);
   if (!move || (color && color !== move.color)) return result(false, 'unavailable to the stated side');
+  if (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1))) {
+    return result(false, 'the move does not give the stated check or mate');
+  }
   if (actual && (norm(h.san) !== norm(move.san) || (h.uci && move.lan !== h.uci) ||
-    (t.numbered && norm(t.raw.replace(/\s/g, '')) !== norm(h.label)) ||
-    (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1))))) {
+    (t.numbered && norm(t.raw.replace(/\s/g, '')) !== norm(h.label)))) {
     return result(false, 'different move played on this turn');
   }
   return result(true, actual ? 'played by the speaker from the recorded position' : 'legal reply on this turn');
 }
 
-// Reviews lack a current turn. A unique played SAN can anchor an
-// unlinked statement. A named threat or proposed reply cannot.
-export function reviewSubject(text, history, fallback) {
+// A first-person present reply can identify a turn in an unlinked
+// review. A later citation must not change the board for earlier words.
+export function reviewSubject(text, history, fallback, voss) {
   const ply = /\bply (\d+)\b/i.exec(text);
-  if (ply) return history.find(m => m.ply === +ply[1]);
-  const moves = extractSanTokens(text).filter(t => {
-    if (threatToken(text, t)) return false;
-    const lead = text.slice(0, t.index);
-    if (PROPOSAL.test(lead)) return false;
-    return t.numbered || FORCED.test(text.slice(t.index + t.token.length)) || MUST.test(lead) ||
-      /^(?:(?:you|I) played |after |with |my |your )?$/i.test(lead);
-  });
-  if (!moves.length) return fallback ?? (history.length === 1 ? history[0] : undefined);
-  const first = moves[0];
-  if (first.numbered) return history.find(m => norm(m.label) === norm(first.raw.replace(/\s/g, '')));
-  if (fallback?.san === norm(first.token)) return fallback;
-  const matches = history.filter(m => m.san === norm(first.token));
-  return matches.length === 1 ? matches[0] : undefined;
+  const linked = fallback ?? (history.length === 1 ? history[0] : undefined);
+  const cited = ply && history.find(m => m.ply === +ply[1]);
+  for (const t of extractSanTokens(text)) {
+    if (ply && ply.index < t.index) return cited;
+    if (threatToken(text, t)) continue;
+    const lead = text.slice(0, t.index + t.token.length - t.raw.length);
+    const actual = voss && PRESENT_REPLY.test(lead) && !hypothetical(lead);
+    if (!actual && PROPOSAL.test(lead)) continue;
+    if (t.numbered) return history.find(m => norm(m.label) === norm(t.raw.replace(/\s/g, '')));
+    if (actual && linked) return linked;
+    if (!actual && !FORCED.test(text.slice(t.index + t.token.length)) && !MUST.test(lead) &&
+      !/^(?:(?:you|I) played |after |with |my |your )?$/i.test(lead)) continue;
+    if (fallback?.san === norm(t.token)) return fallback;
+    const matches = history.filter(m => m.san === norm(t.token) && (!actual || m.color === voss));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+  return ply ? cited : linked;
 }
 
 // Numbered moves are local anchors, including separate anchors within a
@@ -124,7 +131,7 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ply: h?.ply, ...evidence });
   const at = ply => history.find(h => h.ply === ply);
   const citation = /\bply (\d+)\b/i.exec(text);
-  let h = written ? reviewSubject(text, history, subject) : citation ? at(+citation[1]) : history.at(-1);
+  let h = written ? reviewSubject(text, history, subject, voss) : citation ? at(+citation[1]) : history.at(-1);
   if (!written && !citation && fens.length >= 2 && !h?.fenAfter) {
     h = { ...h, fenBefore: fens[0], fenAfter: fens.at(-1) };
   }
@@ -140,23 +147,29 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
     const move = subjectMove ? history.find(m => norm(m.label) === norm(subjectMove.raw.replace(/\s/g, ''))) : h;
     if (move) add(pronoun[0], move, forcedReply(move, move.san));
   }
+  let cursor = 0;
   for (const t of extractSanTokens(text)) {
     const start = t.index + t.token.length - t.raw.length;
     const lead = text.slice(0, start), tail = text.slice(t.index + t.token.length);
+    const localPly = citation && [...text.slice(cursor, start).matchAll(/\bply (\d+)\b/gi)].at(-1);
+    if (localPly) h = at(+localPly[1]);
+    else if (!written && !cursor && citation && citation.index > start) h = history.at(-1);
+    cursor = t.index + t.token.length;
     const proposal = PROPOSAL.exec(lead);
-    if (proposal && !/\b(?:if|would|could|after|suppose)\b/i.test(lead)) {
-      let turn = h;
-      const token = proposal[0] + t.raw;
-      if (written && !turn && PRESENT_REPLY.test(proposal[0]) && voss) {
-        // An unlinked present-tense account can identify an actual move
-        // by its speaker and SAN. Never select the last of several matches.
-        const matches = history.filter(m => m.color === voss && m.san === norm(t.token));
-        if (matches.length === 1) turn = matches[0];
-        else if (!matches.length && history.some(m => m.color === voss)) {
-          add(token, null, result(false, 'no such reply played by the speaker'));
+    if (proposal && !hypothetical(lead)) {
+      let evidence;
+      if (h?.fenAfter) evidence = replyEvidence(h, t, proposal, voss);
+      else if (written && voss && PRESENT_REPLY.test(proposal[0]) &&
+        history.some(m => m.color === voss) && !history.some(m => m.color === voss && m.san === norm(t.token))) {
+        evidence = result(false, 'no such reply played by the speaker');
+      } else if (written && !h && /[+#]$/.test(t.token) && history.length && history.every(m => m.fenAfter)) {
+        // Without a turn, only reject an effect impossible at every
+        // candidate position. Do not award evidence for a guessed turn.
+        if (!history.some(m => replyEvidence(m, t, proposal, voss).ok)) {
+          evidence = result(false, 'no recorded turn permits that reply with the stated effect');
         }
       }
-      if (turn?.fenAfter) add(token, turn, replyEvidence(turn, t, proposal, voss));
+      if (evidence) add(t.raw, h, { ...evidence, span: [start, cursor] });
     }
     const stop = proposal ? null : STOP.exec(lead);
     const dead = DEAD.exec(tail);

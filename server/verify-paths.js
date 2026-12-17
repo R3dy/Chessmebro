@@ -54,12 +54,16 @@ function pawnClauses(text, pattern) {
   });
 }
 
-function interval(text, history, asOf) {
+function interval(text, history, asOf, voss, event) {
+  const next = /\b(?:on )?(my|your|our|white's|black's) next move\b/i.exec(text);
   let after = 0, through = Infinity, explicit = false;
   function bound(word, ply) {
     explicit = true;
     if (/^(after|since)$/i.test(word)) after = Math.max(after, ply);
-    else through = Math.min(through, ply - Number(/^before$/i.test(word)));
+    else {
+      through = Math.min(through, ply - Number(/^before$/i.test(word)));
+      if (event && /^(at|on)$/i.test(word)) after = Math.max(after, ply - 1);
+    }
   }
   for (const m of text.matchAll(/\b(after|since|before|by|at|on|as of|through)\s+ply\s+(\d+)\b/gi)) {
     if (!history.some(h => h.ply === +m[2])) return null;
@@ -77,9 +81,19 @@ function interval(text, history, asOf) {
     if (!last) return null;
     bound('after', last.ply);
   }
+  if (next) {
+    // A relative move needs a starting turn. An unlinked summary may
+    // have none, in which case a visit elsewhere proves nothing.
+    const from = Number.isFinite(through) ? through : after || asOf;
+    if (from == null || !voss) return null;
+    const color = claimedColor(next[1], voss);
+    const move = history.find(m => m.ply > from && m.color === color);
+    if (!move) return { after: from, through: from };
+    return { after: move.ply - 1, through: move.ply };
+  }
   // A field's ply limits an otherwise undated observation. Explicit
   // retrospectives may describe later events in the recorded game.
-  if (!explicit && asOf != null && !/\b(?:later|eventually|afterwards?)\b/i.test(text)) through = asOf;
+  if (!explicit && asOf != null && !/\b(?:later|eventually|afterwards?|by (?:the )?end(?: of (?:the )?game)?)\b/i.test(text)) through = asOf;
   return { after, through };
 }
 
@@ -114,7 +128,7 @@ function advantage(fen, color, types) {
 export function pathChecks(text, history, h, voss, add, asOf) {
   const march = /\b(?:(my|your|our|the|that|white's|black's) )?(?:original )?([a-h])(?:[- ]pawn|-(?= and))(?: (?:and|&) (?:(the|my|your) )?([a-h])[- ]pawns?)? (?:both |just |had )*(?:marched|went|passed|ran|came|pushed|advanced|made it) (?:through|via|to|onto) (?:your |my |the )?([a-h][1-8])\b/gi;
   for (const { match: m, clause } of pawnClauses(text, march)) {
-    const range = interval(clause, history, asOf);
+    const range = interval(clause, history, asOf, voss, !/\bhad\b/i.test(m[0]));
     if (!range || !voss) continue;
     const named = [[m[1], m[2]]];
     if (m[4]) named.push([m[3] || m[1], m[4]]);

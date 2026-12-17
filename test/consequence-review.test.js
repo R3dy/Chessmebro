@@ -28,17 +28,19 @@ function record(score, startFen = new Chess().fen(), aiColor = 'b', num = 1) {
     humanMoves: [], decisions: [], evals: [], gameTags: [], transcript: [], trash: 2 };
 }
 
-function surfaces(rec, text, expected) {
+function surfaces(rec, text, expected, { link = rec.moves.length, retrospective = false } = {}) {
   const r = structuredClone(rec), ply = r.moves.length;
   const kind = r.moves.at(-1).color === r.aiColor ? 'move' : 'reaction';
-  const e = { speaker: 'ai', kind, ply, text, verification: {} };
+  const e = { speaker: 'ai', kind: retrospective ? 'review' : kind, ply, text, verification: {} };
   const live = verifyText(text, lineContext(r, e));
   assert.equal(live.ok, expected, JSON.stringify({ text, checks: live.checked }));
   r.transcript = [e];
-  r.review = { summary: text, spoken: text, keyMoments: [{ ply, comment: text }], strengths: [{ refs: [{ ply }], text }] };
+  r.review = { summary: text, spoken: text, keyMoments: [{ ply: link, comment: text }], strengths: [{ refs: [{ ply: link }], text }] };
   reverifyRecord(r);
+  const snapshot = structuredClone([r.review, r.transcript]);
   r.verifiedWith = 'force-reload';
   reverifyRecord(r);
+  assert.deepEqual([r.review, r.transcript], snapshot);
   const review = r.review;
   for (const field of [e.text, review.spoken, review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
     assert.equal(field, expected ? text : '', text);
@@ -48,6 +50,105 @@ function surfaces(rec, text, expected) {
   assert.ok(checks.some(c => c.ok === expected && locate(text, c)), text);
   return checks;
 }
+
+test('check and mate suffixes must match the legal move on the stated turn', () => {
+  for (const [fen, setup, speaker, check, mate] of [
+    ['8/k7/2K5/1Q6/8/8/8/8 b - - 0 1', 'Ka8', 'w', 'Qb8+', 'Qb7#'],
+    ['8/8/8/8/1q6/2k5/K7/8 w - - 0 1', 'Ka1', 'b', 'Qb1+', 'Qb2#'],
+  ]) {
+    for (const san of [check, mate]) {
+      for (const actual of [true, false]) {
+        const r = record(actual ? setup + ' ' + san : setup, fen, speaker);
+        surfaces(r, 'My answer is ' + san + '.', true);
+        const wrong = san.slice(0, -1) + (san === check ? '#' : '+');
+        const checks = surfaces(r, 'My answer is ' + wrong + '.', false);
+        assert.ok(checks.some(c => !c.ok && c.why?.includes('check or mate')));
+      }
+    }
+  }
+});
+
+test('castling keeps its check suffix for either speaker', () => {
+  for (const [fen, color] of [
+    ['5k2/8/8/8/8/8/8/4K2R w K - 0 1', 'w'],
+    ['4k2r/8/8/8/8/8/8/5K2 b k - 0 1', 'b'],
+  ]) {
+    const r = record('O-O', fen, color);
+    surfaces(r, 'I reply with O-O+.', true);
+    surfaces(r, 'I reply with O-O#.', false);
+  }
+});
+
+test('an actual move anchors the proposed reply until the next explicit citation', () => {
+  for (const [score, color, actual, reply, wrong, later] of [
+    ['d4 Nf6', 'b', 'Nf6', 'Nc3', 'Nc6', 'c3'],
+    ['e4 e5 Bc4', 'w', 'Bc4', 'Nc6', 'Nf3', 'c6'],
+  ]) {
+    const game = record(score, undefined, color);
+    const ply = game.moves.length;
+    const longer = record(score + ' ' + later, undefined, color);
+    for (const suffix of ['+', '#']) {
+      surfaces(game, 'You can reply with ' + reply + suffix + '.', false);
+      surfaces(game, 'I answer with ' + actual + suffix + '.', false);
+    }
+    const lead = 'I answer with ' + actual + ' and ';
+    for (const [proposal, ok] of [[reply, true], [reply + '+', false], [wrong, false]]) {
+      const text = lead + 'you can reply with ' + proposal + '.';
+      const checks = surfaces(game, text, ok);
+      assert.deepEqual(checks.map(c => [c.ply, c.ok]), [[ply, true], [ply, ok]]);
+      const reviewed = surfaces(longer, text, ok, { link: ply, retrospective: true });
+      assert.deepEqual(reviewed.map(c => [c.ply, c.ok]), [[ply, true], [ply, ok]]);
+    }
+    const back = structuredClone(longer);
+    const first = 'I answer with ' + actual + '.';
+    const second = ' You can reply with ' + reply + '.';
+    back.review = { summary: first + second, spoken: first + second,
+      headline: first + ' You can reply with ' + wrong + '.' };
+    reverifyRecord(back);
+    assert.equal(back.review.spoken, first + second);
+    assert.equal(back.review.summary, first + second);
+    assert.equal(back.review.headline, first);
+    for (const ref of ['ply ' + (ply + 1), longer.moves.at(-1).label]) {
+      const checks = surfaces(longer, lead + 'at ' + ref + ' I can reply with ' + wrong + '.', true,
+        { link: ply, retrospective: true });
+      assert.deepEqual(checks.filter(c => c.kind === 'consequence').map(c => c.ply), [ply, ply + 1]);
+      surfaces(longer, lead + 'at ' + ref + ' you can reply with ' + reply + '.', false,
+        { link: ply, retrospective: true });
+    }
+  }
+});
+
+test('exact pawn events, next turns and inclusive deadlines use different intervals', () => {
+  for (const [score, color, from, to, beyond] of [
+    ['b4 c5 bxc5 h6 c6', 'w', 'b4', 'c5', 'c6'],
+    ['c4 b5 Nf3 bxc4 h3 c3', 'b', 'b5', 'c4', 'c3'],
+  ]) {
+    const r = record(score, undefined, color);
+    const early = r.moves.at(-5), capture = r.moves.at(-3);
+    const link = early.ply;
+    const claim = sq => 'my b-pawn went to ' + sq;
+    for (const ref of [capture.label, 'ply ' + capture.ply]) {
+      surfaces(r, 'At ' + ref + ' ' + claim(from) + '.', false, { link });
+      surfaces(r, claim(from) + ' on ' + ref + '.', false, { link });
+      surfaces(r, 'On ' + ref + ' ' + claim(to) + '.', true, { link });
+      surfaces(r, 'By ' + ref + ' ' + claim(from) + '.', true, { link });
+      surfaces(r, 'As of ' + ref + ' ' + claim(from) + '.', true, { link });
+    }
+    surfaces(r, claim(beyond) + ' by the end of the game.', true, { link });
+    surfaces(r, 'By the end ' + claim('a6') + '.', false, { link });
+    for (const sq of [from, to, beyond]) {
+      const next = 'On my next move ' + claim(sq) + '.';
+      const checks = surfaces(r, 'At ply ' + link + ', ' + next, sq === to, { link });
+      assert.ok(checks.some(c => c.ply === capture.ply && c.ok === (sq === to)));
+      const linked = structuredClone(r);
+      linked.review = { keyMoments: [{ ply: link, comment: next }, { ply: link, comment: claim(to) + '.' }],
+        strengths: [{ refs: [{ ply: link }], text: next }] };
+      reverifyRecord(linked);
+      assert.deepEqual(linked.review.keyMoments.map(m => m.comment), [sq === to ? next : '', '']);
+      assert.equal(linked.review.strengths[0].text, sq === to ? next : '');
+    }
+  }
+});
 
 test('present replies name the actual move while proposals need the next turn', () => {
   for (const [game, played, alternative, next] of [
@@ -174,9 +275,12 @@ test('unique SAN and explicit links resolve without falling back to the final po
 
 test('mixed review preserves the original order, evidence and indices of spoken removals', async t => {
   const prior = record('d4 h6 Bg5 a6 Bf4');
+  prior.humanMoves = prior.moves.filter(m => m.color === 'w').map(m => ({
+    ...m, tags: m.san === 'Bg5' ? [{ tag: 'hung_piece', detail: '2.Bg5 left the bishop on g5 en prise' }] : [],
+  }));
   const current = record('e4 e5 Nf3 Nc6', undefined, 'b', 2);
   const games = new Map([[prior.id, prior]]);
-  const no = ['Last game you played 1.e4.', '1.e4 was forced.', 'Last game you played 1.Nf3.'];
+  const no = ['Last game you lost your bishop on g5.', '1.e4 was forced.', 'Last game you played 1.Nf3.'];
   const text = no.join(' ') + ' Nice fight.';
   await runWithContext({ games, saved: new Set() }, async () => {
     const g = new Game(current);
@@ -190,6 +294,8 @@ test('mixed review preserves the original order, evidence and indices of spoken 
       assert.deepEqual(verification.removed.map(r => r.sentence), no);
       const { withheld } = assignChecks(['Nice fight.'], verification);
       withheld.forEach((cs, i) => assert.ok(cs.some(c => c.removedIndex === i && !c.ok && locate(no[i], c))));
+      assert.ok(withheld[0].some(c => c.ok && c.token === 'your bishop on g5'));
+      assert.ok(withheld[0].some(c => !c.ok && c.kind === 'earlier position'));
       assert.ok(withheld[1].some(c => c.ok && c.token === '1.e4'));
       assert.ok(withheld[1].some(c => !c.ok && c.why.includes('20 legal replies')));
     };
@@ -197,13 +303,19 @@ test('mixed review preserves the original order, evidence and indices of spoken 
     assert.equal(emitted.spoken, 'Nice fight.');
     assert.deepEqual(saved.review, emitted);
     assert.equal(emitted.strengths[0].refs[0].ply, 1);
-    assert.ok(!emitted.summary.includes('forced'));
+    for (const field of [emitted.headline, emitted.summary, emitted.keyMoments[0].comment, emitted.strengths[0].text,
+      emitted.improvements[0].focus, emitted.improvements[0].why, emitted.improvements[0].habit]) {
+      assert.equal(field, 'Nice fight.');
+    }
     check(events.find(e => e.type === 'speech_end').verification);
     check(saved.transcript.at(-1).verification);
     saved.verifiedWith = 'old';
-    saved.review.spoken = text;
+    saved.review.spoken = saved.review.summary = text;
+    const evidence = structuredClone(saved.transcript.at(-1).verification);
     reverifyRecord(saved, { others: [prior] });
     assert.equal(saved.review.spoken, 'Nice fight.');
+    assert.equal(saved.review.summary, 'Nice fight.');
+    assert.deepEqual(saved.transcript.at(-1).verification, evidence);
     check(saved.transcript.at(-1).verification);
   });
 });

@@ -71,7 +71,7 @@ export function answerBoards(current, lastMove, decision) {
 export function verifyText(text0, { previous = '', review = false, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const subject = review ? reviewSubject(currentClauses(text, past), history,
-    previous ? reviewSubject(currentClauses(previous, past), history) : undefined) : undefined;
+    previous ? reviewSubject(currentClauses(previous, past), history, undefined, voss) : undefined, voss) : undefined;
   if (subject?.fenBefore && subject?.fenAfter) moveFens = [subject.fenBefore, subject.fenAfter];
   const legal = new Set(), threat = new Set();
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
@@ -91,6 +91,7 @@ export function verifyText(text0, { previous = '', review = false, fens = [], mo
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
@@ -117,6 +118,10 @@ export function verifyText(text0, { previous = '', review = false, fens = [], mo
       if (!ok) bad.push(t.raw);
       continue;
     }
+    // A scoped reply already checked this SAN against its own turn,
+    // including the speaker and check suffix. The review's final board
+    // cannot provide additional evidence for it.
+    if (more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === t.index && c.token === t.raw)) continue;
     if (t.bareSquare && !capAt.has(t.index)) continue; // "the f7 square" is not a move claim ("B3, a quiet move" is)
     const shown = capAt.has(t.index) ? text0.slice(t.index, t.index + t.token.length) : t.token;
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
@@ -147,7 +152,6 @@ export function verifyText(text0, { previous = '', review = false, fens = [], mo
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject });
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine });

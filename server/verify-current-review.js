@@ -19,7 +19,7 @@ export function checkCurrentReview(review, rec) {
     const kept = sentences.filter(sentence => {
       const current = currentClauses(sentence.replace(/’/g, "'"));
       const checks = consequenceChecks(current, { history, voss, subject, written: true });
-      subject = reviewSubject(current, history, subject);
+      subject = reviewSubject(current, history, subject, voss);
       return checks.every(c => c.ok);
     });
     if (kept.length !== sentences.length) item[key] = kept.join(' ');
