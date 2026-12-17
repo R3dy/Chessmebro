@@ -1028,3 +1028,80 @@ test('local receipts for dated losses, range predicates and immediate reply date
   }
   await reviewCases(t, cases);
 });
+
+test('temporal rook captures and coordinated engine picks keep their own evidence across review and streaming', async t => {
+  const prior = record('e4 e5 Nf3 Nc6');
+  prior.humanMoves = [prior.moves[0]];
+  const cases = [];
+  const line = 'e4 c5 Nf3 d6 Bc4 Nc6 d3 e6 Nc3 Be7 h3 Nf6 O-O O-O Re1 a6 a4 h6 Rb1 Rb8 b4 cxb4 Ne2 d5 exd5 Na5 Bf4 Bd6 dxe6 fxe6 Qd2 Ne4 Qe3 Bxf4 Nxf4 Nd6 Bb3 Re8 Nxe6 Bxe6 Bxe6+ Kh7 Rxb4 Qf6 Rg4 Nc6 d4 Nb4 d5 Nxd5 Qd3+ g6 Qxd5 Rbd8 g3 b6 Rf4 Nf5 Kg2 Rxd5 Kh2 Rxe6 Kg2 Rd7 Kh2 Rde7 Kg2 Rxe1';
+  for (const mirror of [false, true]) {
+    const flip = s => mirror ? s.replace(/[1-8]/g, d => 9 - d) : s;
+    const start = new Chess().fen().replace(' w ', mirror ? ' b ' : ' w ');
+    const game = record(flip(line), start, mirror ? 'w' : 'b', 2);
+    const label = ply => game.moves[ply - 1].label;
+    game.humanMoves = game.moves.filter(m => m.color === game.humanColor).map(m =>
+      ({ ...m, bestSan: m.ply === 31 ? flip('Ba2') : m.san, cpLoss: 0, tags: [] }));
+    function check(link, claim, receipts, spans, stream = false) {
+      const text = 'Nice game. ' + claim + '. Good luck.';
+      const keep = receipts.every(([, ok]) => ok);
+      cases.push({ game, prior, link, text, receipts, spans, stream, reloadCompact: true,
+        expected: keep ? text : 'Nice game. Good luck.', indices: receipts.map(() => keep ? [1, undefined] : [undefined, 0]) });
+    }
+    const capture = label(68) + flip(' took your first rook on e1');
+    for (const [intro, action, before, after] of [
+      [label(67), capture, true, true],
+      [label(67), capture.replace('first', 'second'), true, false],
+      [label(67) + ' at ply 66', capture, false, true],
+      [label(67), capture + ' at ply 67', true, false],
+      [label(67), 'ply 68, ' + capture + ' at ply 68', true, true],
+    ]) {
+      check(68, 'After ' + intro + ', ' + action, [[67, before], [68, after]], [intro, action], intro === label(67) && !action.includes('ply'));
+    }
+    const wrong = capture + ' with ' + label(66);
+    check(68, 'After ' + label(67) + ', ' + wrong, [[67, true], [undefined, false]], [label(67), wrong]);
+    const short = [23, 25, 27, 29].map(p => [p, true]);
+    for (const end of [29, 33]) {
+      const range = label(23) + ' through ' + label(end);
+      const receipts = end === 29 ? short : [...short, [31, false], [33, true]];
+      for (const [claim, stream] of [
+        ['From ' + range + ', you found the top pick each and every time', true],
+        ['You found the top pick every time from ' + range, false],
+      ]) check(23, claim, receipts, receipts.map(() => 'top pick'), stream);
+    }
+    const range = 'from ' + label(23) + ' through ' + label(29);
+    const picks = ' the top pick each and every time ' + range;
+    check(23, 'I played ' + label(22) + ', then found' + picks, [[23, false]], ['then found']);
+    check(23, 'I played ' + label(22) + ' and you, ' + range + ', found the top pick every time',
+      short, short.map(() => 'top pick'));
+    check(23, 'You played ' + label(23) + ' and I, ' + range + ', found the top pick every time',
+      [[23, false]], ['found']);
+    for (const [subject, ply, verb, ok] of [
+      ['I', 22, 'found', false], ['I', 22, 'you found', true],
+      ['You', 23, 'found', true], ['You', 23, 'I found', false],
+    ]) {
+      const prefix = subject + ' played ' + label(ply) + ', and ';
+      check(23, prefix + verb + picks, ok ? short : [[23, false]], ok ? short.map(() => 'top pick') : [verb], verb === 'found');
+    }
+  }
+  await reviewCases(t, cases);
+  let input, size;
+  t.mock.method(deps, 'llmStream', async (_, options, { onText }) => {
+    for (let i = 0; i < input.length; i += size) onText(input.slice(i, i + size));
+    return { meta: {} };
+  });
+  for (const { game, text, expected, receipts, indices, link, stream } of cases) {
+    if (!stream) continue;
+    input = text;
+    const kind = link === 68 ? 'move' : 'review', ply = game.moves.length;
+    const verifyCtx = lineContext(game, { kind, ply }, { others: [prior] });
+    for (size of [1, 7, text.length]) {
+      const events = [];
+      const { entry } = await new Game(structuredClone(game)).speak({ kind, ply, verifyCtx, emit: e => events.push(e) });
+      assert.equal(entry.text, expected, text);
+      assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), splitSentences(expected));
+      const checks = entry.verification.checks.filter(c => c.kind === 'consequence');
+      assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
+      assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
+    }
+  }
+});

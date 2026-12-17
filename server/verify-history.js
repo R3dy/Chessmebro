@@ -37,6 +37,21 @@ function ordinalEnd(text, end, refs) {
   return end;
 }
 
+// Resolve citations within one event. Dates qualify that event even
+// when its SAN is already unambiguous.
+function citedEvent(text, start, end, citations, history) {
+  const local = citations.filter(r => r.start >= start && r.end <= end);
+  const dates = [...text.slice(start, end).matchAll(/\b(ply|move) (\d+)\b/gi)];
+  const dated = x => dates.every(d => (/^ply$/i.test(d[1]) ? x.ply : x.num) === +d[2]);
+  const matches = !local.length ? history : history.filter(x => local.every(({ t, move }) =>
+    (t.numbered ? move === x : norm(t.token) === x.san) &&
+    (!/[+#]$/.test(t.token) || x.label.endsWith(t.token.at(-1)))));
+  const candidates = !dates.length || (local.length && matches.length === 1) ? matches : matches.filter(dated);
+  const event = candidates.length === 1 ? candidates[0] : undefined;
+  const begin = Math.min(end, ...local.map(r => r.start), ...dates.map(d => start + d.index));
+  return { local, dates, event, dated, begin };
+}
+
 function ordinalCaptures(text, history, h, voss, add, refs) {
   let end = 0, previous;
   const ordinals = new RegExp("\\b(my|your) (" + OW + ") (rook|bishop|knight|pawn|queen)(?: on ([a-h][1-8]))?\\b", 'gi');
@@ -45,7 +60,11 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     const gap = text.slice(end, m.index);
     // In "I then took", then modifies the verb, not the clause boundary.
     const join = [...gap.matchAll(/[;—]|\b(?:and|but|while|whereas|(?<!\b(?:I|you|white|black) )then)\b/gi)].at(-1);
-    const start = end + (join ? join.index + join[0].length : 0);
+    const clause = end + (join ? join.index + join[0].length : 0);
+    // "After Kg2, Rxe1 took ..." names two events. In "after Rxe1
+    // you lost ..." the citation still belongs to the loss.
+    const intro = /^\s*after\s+[^,;]+,\s*/i.exec(text.slice(clause, m.index));
+    const start = clause + (intro?.[0].length || 0);
     const lead = text.slice(start, m.index);
     if (hypothetical(lead)) continue;
     const verb = /\b(?:(I|you|white|black) (?:just |then |also )?)?(took|ate|bagged|won|grabbed|captured|lost|removed|takes?|loses?|snapped up|picked off|picked up) (?:even |just )?$/i.exec(lead);
@@ -56,37 +75,36 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     if (!verb && !gone && !(continued && (!lead.trim() || /^\s*(?:after|at|on|with) /i.test(lead)))) continue;
 
     end = ordinalEnd(text, m.index + m[0].length, citations);
-    const local = citations.filter(r => r.start >= start && r.end <= end);
-    const dates = [...text.slice(start, end).matchAll(/\b(ply|move) (\d+)\b/gi)];
+    const capture = citedEvent(text, start, end, citations, history);
     const victim = side(m[1], voss), piece = type(m[3]), square = m[4];
     const taken = history.filter(x => x.color === other(victim) && x.captured === piece);
     const ordinal = numOf(m[2]);
-
-    // A SAN resolves a specific event. Its dates and any other citations
-    // must agree, even when the SAN alone would have been sufficient.
-    const ply = dates.find(d => /^ply$/i.test(d[1]));
-    const matches = local.length ? history.filter(x => local.every(({ t, move }) =>
-      (t.numbered ? move === x : norm(t.token) === x.san) &&
-      (!/[+#]$/.test(t.token) || x.label.endsWith(t.token.at(-1))))) : [];
-    let event;
-    if (local.length) event = matches.length === 1 ? matches[0] : matches.find(x => x.ply === +ply?.[2]);
-    else if (ply) event = history.find(x => x.ply === +ply[2]);
-    else if (square) {
-      const onSquare = history.filter(x => to(x) === square && x.captured === piece);
-      event = onSquare.length === 1 ? onSquare[0] : h;
-    } else event = h ?? taken.at(-1);
+    let event = capture.event;
+    if (!capture.local.length && !capture.dates.some(d => /^ply$/i.test(d[1]))) {
+      const onSquare = square && history.filter(x => to(x) === square && x.captured === piece && capture.dated(x));
+      event = onSquare?.length === 1 ? onSquare[0] : h ?? taken.at(-1);
+    }
+    if (intro) {
+      const stop = clause + intro[0].indexOf(',');
+      const prior = citedEvent(text, clause, stop, refs.filter(r => r.cited), history);
+      if (prior.begin < stop) {
+        const move = prior.event;
+        const valid = move && prior.dated(move) && (!event || move.ply < event.ply);
+        add(text.slice(prior.begin, stop), move, { ...evidence(valid, valid ? 'recorded ' + move.label
+          : 'the introductory move or date does not precede the capture'), span: [prior.begin, stop] });
+      }
+    }
 
     // In "you lost X and Y" the inherited subject is still the victim.
     // A new verb or named actor can change that role.
     const loss = verb ? /^los/i.test(verb[2]) : continued && previous.loss;
-    const inherit = continued && (!verb || !local.some(r => r.end <= m.index));
+    const inherit = continued && (!verb || !capture.local.some(r => r.end <= m.index));
     const actor = verb?.[1] ? actorColor(verb[1], voss) : inherit ? previous.actor : null;
     previous = { actor, loss };
     const ok = event && taken[ordinal - 1] === event && (!square || to(event) === square) &&
       (!actor || actor === (loss ? victim : event.color)) &&
-      dates.every(d => (/^ply$/i.test(d[1]) ? event.ply : event.num) === +d[2]);
-    const begin = Math.min(m.index, ...local.map(r => r.start), ...dates.map(d => start + d.index),
-      verb ? start + verb.index : m.index);
+      capture.dated(event);
+    const begin = Math.min(capture.begin, verb ? start + verb.index : m.index);
     add(m[0], event, { ...evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
       : 'capture order, date, square or players do not match the recorded move'), span: [begin, end] });
   }
@@ -230,6 +248,41 @@ function turningPoint(text, history, engine, voss, add) {
   }
 }
 
+// A range can precede or follow its predicate. Keep a coordinated
+// quantifier together, and inherit the prior subject only for a bare verb.
+function pickClaim(text, first, last) {
+  const boundary = /[;—]|\b(?:(?<!\beach\s)and|but|while|whereas|yet)\b/gi;
+  const before = text.slice(0, first.start);
+  const join = [...before.matchAll(boundary)].at(-1);
+  const start = join ? join.index + join[0].length : 0;
+  const clause = text.slice(start, last.end) + text.slice(last.end).split(boundary)[0];
+  const best = /\b(?:top|best|first|number one) (?:engine )?(?:choice|pick|move|reply)\b/i.exec(clause);
+  const all = /\b(?:(?:each and )?every (?:single )?(?:time|move|turn)|each (?:time|move|turn)|every one|without exception|all (?:the way|of them)|always)\b/i.test(clause);
+  if (!best || !all || hypothetical(clause.slice(0, best.index))) return;
+  const lead = clause.slice(0, best.index);
+  const predicates = /\b(?:(I|you|white|black) )?(?:(?:always|consistently|then|also) )?(?:found|played|picked|chose|made|hit|selected|went for)\b/gi;
+  const verbs = [...lead.matchAll(predicates)];
+  const verb = verbs.at(-1);
+  const named = verb || /\b(my|your|white's|black's) (?:early )?(?:defen[cs]e|moves?|play|choices?|picks?)\b/i.exec(lead);
+  let actor = named?.[1];
+  if (verb && !actor) {
+    // "You, from X through Y, found ..." still names the subject.
+    const intervening = last.end <= start + verb.index;
+    const prior = intervening
+      ? lead.slice(0, first.start - start).replace(/\bfrom\s*$/i, '') + lead.slice(last.end - start, verb.index)
+      : lead.slice(0, verb.index);
+    actor = /\b(I|you|white|black)\b[,\s]*$/i.exec(prior)?.[1];
+    if (!actor && /^then /i.test(verb[0])) {
+      actor = verbs.findLast(m => m[1])?.[1];
+    }
+    if (!actor && /^(?:and|but|yet)$/i.test(join?.[0])) {
+      const previous = text.slice(0, join.index).split(/[;—]|\b(?:while|whereas)\b/i).at(-1);
+      actor = [...previous.matchAll(predicates)].findLast(m => m[1])?.[1];
+    }
+  }
+  return { start, best, actor, named };
+}
+
 export function historyChecks(text, { history, h, voss, engine, previous, links, refs, stopped, add }) {
   if (!history.length || !voss) return;
   captures(text, history, h, voss, add, refs);
@@ -250,17 +303,11 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
   for (let i = 1; i < numbered.length; i++) {
     const first = numbered[i - 1], last = numbered[i];
     if (!/^\s*(?:to|through|until|[-–])\s*$/i.test(text.slice(first.end, last.start))) continue;
-    const boundary = /[;—]|\b(?:and|but|while|whereas|yet)\b/i;
-    const start = first.start - text.slice(0, first.start).split(boundary).at(-1).length;
-    const clause = text.slice(start, last.end) + text.slice(last.end).split(boundary)[0];
-    const best = /\b(?:top|best|first|number one) (?:engine )?(?:choice|pick|move|reply)\b/i.exec(clause);
-    const all = /\b(?:every (?:single )?(?:time|move|turn)|each (?:time|move|turn)|every one|without exception|all (?:the way|of them)|always)\b/i.test(clause);
-    if (!best || !all || hypothetical(clause.slice(0, best.index))) continue;
+    const claim = pickClaim(text, first, last);
+    if (!claim) continue;
+    const { start, best, named } = claim;
     const a = first.move, b = last.move;
-    const lead = clause.slice(0, best.index);
-    const named = [...lead.matchAll(/\b(I|you|white|black) (?:always |consistently )?(?:found|played|picked|chose|made|hit|selected|went for)\b/gi)].at(-1)
-      || /\b(my|your|white's|black's) (?:early )?(?:defen[cs]e|moves?|play|choices?|picks?)\b/i.exec(lead);
-    const actor = actorColor(named?.[1], voss);
+    const actor = actorColor(claim.actor, voss);
     if (actor && a && actor !== a.color) {
       add(named[0], a, { ...evidence(false, 'the cited moves belong to the other player'),
         span: [start + named.index, start + named.index + named[0].length] });
