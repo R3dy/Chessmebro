@@ -1983,6 +1983,31 @@ for (const side of ['w', 'b']) {
         paired(ctx, [response('You noticed ' + object + ' and')],
           [response('I noticed ' + object + ' and'), response('You never noticed ' + object + ' and')]);
       }
+      // The focused actor, not the object of a shared verb, parried.
+      for (const marker of ['', ' that']) {
+        for (const state of ['pinned', 'busy']) {
+          const prefix = 'You knew' + marker + ' it was ';
+          const shared = actor => response(prefix + actor + ' who kept you ' + state + ' and');
+          paired(ctx, [response(prefix + 'you who kept me ' + state + ' and'),
+            response(prefix + 'me who kept you ' + state + ' but you')],
+            ['me', 'Voss', 'your opponent', 'someone else', 'you and I', 'not you'].map(shared));
+        }
+      }
+      paired(ctx, ['You saw it immediately and', 'You saw it coming early and',
+        'You noticed it right away and', 'You saw the threat in time and',
+        'It was you, not me, who left me trapped and', 'You knew it was me who left you trapped but you spotted and',
+        'I knew it was you who kept me busy and caught me pinned and'].map(response),
+        ['I saw it immediately and', 'You never saw it coming early and',
+          'You saw it happened immediately and', 'You noticed it was Voss who read the plan and',
+          'It was me, not you, who kept you busy and', 'You knew it was you who left me trapped but I spotted and',
+          'It was you who never kept me busy and', 'You saw it was Voss who left you trapped and',
+          'It was your opponent who had you cornered and', 'I kept you busy and left you trapped and',
+          'It was me who spotted it and had you cornered and'].map(response));
+      const focused = response('You knew it was me who kept you pinned and');
+      const timely = response('You saw it coming early and');
+      await surfaces(t, rec, others, 'review', [[focused, ''], [timely, timely]]);
+      const receipt = scrubText(timely, ctx).checks.find(c => c.kind === 'count');
+      assert.equal(timely.slice(...receipt.span), count);
       const cleft = response('You knew it was you who spotted and');
       await surfaces(t, rec, others, 'review', [[cleft, cleft], [cleft.replace('was you', 'was me'), '']]);
       const about = response('You told me about the pin and');

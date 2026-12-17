@@ -100,6 +100,19 @@ function topic(words, perceptionObject) {
   return false;
 }
 
+// Adjuncts modify a complete perception. Strip them only at the right
+// edge, then still require an object or a non-finite action throughout.
+const adjunct = / (?:\w+ly|(?:too |very )?(?:early|late)|right away|in time|from (?:a |\d+ )?(?:miles?|moves?) away)$/;
+function perceptionObject(words) {
+  let text = words.join(' ');
+  while (adjunct.test(text)) text = text.replace(adjunct, '');
+  const [object, action, ...rest] = text.split(' ');
+  if (!recipient.test(object) && object !== 'it') return topic(text.split(' '), true);
+  if (!action) return true;
+  if (!rest.length) return /^(?:\w+ing|happen|trapped|pinned|blocked|cornered|surrounded)$/.test(action);
+  return /^(?:take|capture|move|play|attack)$/.test(action) && topic(rest, false);
+}
+
 function coordinatedVerb(phrase, lead = '') {
   const predicate = phrase.trim().replace(/^['’]ve +/i, '').replace(adverbs, '');
   const [verb, ...rest] = predicate.toLowerCase().split(/ +/);
@@ -115,49 +128,53 @@ function coordinatedVerb(phrase, lead = '') {
   const complement = reportComplement(verb, rest);
   if (complement?.length) {
     if (complement[0] === 'that') return false;
-    if (perception.test(verb) && (recipient.test(complement[0]) || complement[0] === 'it')) {
-      // A perception object may have a state or a bare action. Consume
-      // it completely so a finite clause cannot hide behind a pronoun.
-      if (complement.length === 1) return true;
-      if (complement.length === 2 && /^(?:\w+ing|trapped|pinned|blocked|cornered|surrounded)$/.test(complement[1])) return true;
-      return /^(?:take|capture|move|play|attack)$/.test(complement[1]) && topic(complement.slice(2), false);
-    }
-    return topic(complement, perception.test(verb));
+    return perception.test(verb) ? perceptionObject(complement) : topic(complement, false);
   }
   return true;
 }
+// A relative predicate has a subject already. Elsewhere, a pronoun
+// after a verb is an object unless the verb introduces another clause.
+function subjectBoundary(lead, relative) {
+  if (introducesSubject(lead)) return true;
+  if (relative) return false;
+  const words = lead.trim().toLowerCase().split(/ +/);
+  return !words.some(word => irregularPast.has(word) || /ed$/.test(word)) && words[0] !== 'had';
+}
+
 const denied = /\b(?:not|never)\b|n['’]t\b/i;
 function humanSubject(before) {
-  let clause = before.split(/[.!?;:]/).at(-1).trimEnd();
-  // In a cleft the focused actor governs the relative predicate. Drop
-  // the observer before resolving coordination. Keep an unknown focus
-  // unresolved, while allowing a later explicit subject to take over.
-  const focus = /\bit (?:was|is) ([^,]+?) (who|that)\b/gi;
+  const clause = before.split(/[.!?;:]/).at(-1).trimEnd();
+  // Keep the entire focus (including denial or a joint actor) outside
+  // the relative predicate. Its objects cannot become new subjects.
+  const focus = /\bit (?:was|is) ([^,]+?)(?:, not [^,]+,)? (?:who|that)\b/gi;
   const cleft = [...clause.matchAll(focus)].at(-1);
-  if (cleft) {
-    const actor = /^you$/i.test(cleft[1]) ? cleft[1] : cleft[2];
-    clause = actor + clause.slice(cleft.index + cleft[0].length);
+  const body = cleft ? clause.slice(cleft.index + cleft[0].length) : clause;
+  const boundary = /,|\b(?:and|but|then|while)\b/i;
+  const direct = directSubject.exec(body);
+  if (direct) {
+    const lead = body.slice(0, direct.index);
+    const local = lead.split(boundary);
+    if (!subjectBoundary(local.at(-1), cleft && local.length === 1)) return false;
+    return assertsHuman(lead, direct[1]);
   }
-  const direct = directSubject.exec(clause);
-  if (direct) return assertsHuman(clause.slice(0, direct.index), direct[1]);
+  const humanFocus = !!cleft && /^you$/i.test(cleft[1]);
+  if (cleft && modifiersOnly.test(body)) return humanFocus;
 
-  const parts = clause.split(/,|\b(?:and|but|then|while)\b/i);
+  const parts = body.split(boundary);
   const tail = parts.pop().trim();
   if (!parts.length || (tail && !modifiersOnly.test(' ' + tail))) return false;
-  for (const part of parts.reverse()) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i];
     // Resolve the innermost clause first. Its subject is a boundary,
     // even if we cannot parse its predicate. Never try the observer
     // as a substitute for an unknown or denied embedded response.
     const subjects = [...part.matchAll(/\b(I|you|we|they|he|she)\b/gi)];
     const subject = subjects.at(-1);
-    if (subject) {
-      const start = clause.lastIndexOf(part) + subject.index;
+    const lead = subject && part.slice(0, subject.index);
+    if (subject && subjectBoundary(lead, cleft && i === 0)) {
+      const start = body.lastIndexOf(part) + subject.index;
       const phrase = part.slice(subject.index + subject[0].length);
-      if (!assertsHuman(clause.slice(0, start), subject[1]) || denied.test(phrase)) return false;
-      // Without “that”, require a reporting predicate before a second
-      // subject. A pronoun with an object complement (“caught you
-      // pinned”) is not evidence of a change of subject.
-      const lead = part.slice(0, subject.index);
+      if (!assertsHuman(body.slice(0, start), subject[1]) || denied.test(phrase)) return false;
       if (subjects.length > 1 && !introducesSubject(lead)) return false;
       return coordinatedVerb(phrase, lead);
     }
@@ -165,7 +182,7 @@ function humanSubject(before) {
     if (denied.test(part) ||
       (part.trim() && !modifiersOnly.test(' ' + part.trim()) && !coordinatedVerb(part))) return false;
   }
-  return false;
+  return humanFocus;
 }
 
 function humanDefense(text, m, re) {
