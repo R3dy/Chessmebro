@@ -311,7 +311,14 @@ export function rankSubjects(refs, end = Infinity) {
   for (const r of refs) {
     if (r.end > end) break;
     const gap = r.lead.slice(previous?.end ?? 0);
-    const separate = /\b(?:but(?! also)|whereas|although|yet|however)\b/i.test(gap) ||
+    // Look past any intervening object ("answered a threat of X").
+    // A completed predicate followed by a new list belongs to the
+    // earlier clause. Two predicates recapped by "both" stay together.
+    const predicate = named.length && r.lead.slice(named.at(-1).end);
+    const nextList = predicate && /\b(?:and|then)\s+(?:(?:my|your)\s+)?$/i.test(gap) &&
+      /\b(?:was|were|has|had|did|\w+ed|took|won|met|gave|came|got|dealt)\b/i.test(predicate) &&
+      /^\s*(?:,|and\b|as well as\b|(?:along|together) with\b)/i.test(r.tail);
+    const separate = nextList || /\b(?:but(?! also)|whereas|although|yet|however)\b/i.test(gap) ||
       /\b(?:was played|came (?:first|earlier)|happened earlier)\b/i.test(gap) ||
       /[a-z].*;/i.test(gap);
     if (separate) named.length = 0;

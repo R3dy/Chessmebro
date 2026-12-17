@@ -374,3 +374,16 @@ test('independent play needs no grade but an explicit denial does', () => {
   }
   assert.equal(verifyText('2.Nf3 and 3.d4 were played, unlike 1.e4.', ctx).ok, false);
 });
+
+test('a completed predicate with an intervening threat precedes a separate pair', () => {
+  const ctx = game('e4 c5 Nf3 d6 d4 Nf6', 'w');
+  ctx.engine = { positions: [3,5].map(i => ({ fen: ctx.history[i].fenBefore, top: [ctx.history[i].san] })) };
+  const s = "1...c5 challenged the idea of d4, and 2...d6 and 3...Nf6 were both the engine's top choices.";
+  const r = { strengths: [{ text: s, refs: [{ ply: 4 }, { ply: 6 }] }] };
+  checkReview(r, ctx);
+  assert.equal(r.strengths[0].text, s);
+  assert.equal(verifyText(s, ctx).checked.at(-1).via, 'recorded first choices 2...d6, 3...Nf6');
+  ctx.engine.positions.shift();
+  checkReview(r, ctx);
+  assert.equal(r.strengths[0].text, '');
+});
