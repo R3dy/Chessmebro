@@ -171,4 +171,48 @@ for (const [side, san, dots, start, shift, moves, reversed] of [
       assert.equal(verifyText(legal(b), { ...ctx, history: ctx.history.slice(0, 3) }).ok, false);
     }
   });
+
+  test('a proposed ' + san + ' must replace the named move on the same turn', () => {
+    for (const voss of ['w', 'b']) for (const early of [true, false]) {
+      const ctx = position(early ? start : shift, early ? moves : reversed, voss);
+      const [who, wrong] = side === voss ? ['I', 'you'] : ['you', 'I'];
+      const sparse = ctx.history.map((h, i) => ({ ...h, fenBefore: i ? null : h.fenBefore, fenAfter: null }));
+      for (const ply of [2, 4]) for (const replaced of [2, 4]) {
+        const turn = ctx.history[ply - 1], actual = ctx.history[replaced - 1];
+        const a = turn.num + dots + san, b = actual.label;
+        const same = ply === replaced, loose = early === (ply === 2);
+        const offer = who + ' could have played ' + a;
+        for (const [line, ok] of [
+          [offer + ' instead of ' + b, same],
+          ['Instead of ' + b + ', ' + offer, same],
+          [offer + ' rather than ' + actual.san, same],
+          [offer + ' — instead  of the actual ' + b, same],
+          [offer + ' but played ' + b + ' instead', same],
+          [offer + ' instead of what ' + who + ' played, ' + b, same],
+          [offer + ' instead of playing ' + b + ' for a free pawn', same && loose],
+          [who + ' played ' + b + ' instead of ' + a, same],
+          [offer + ', but ' + who + ' chose ' + b + ' instead', same],
+          [offer + ' when ' + wrong + ' played ' + b, false],
+          ['When ' + who + ' played ' + b + ', ' + who + ' missed a free pawn with ' + a, same && loose],
+          ['On move ' + turn.num + ', instead of ' + b + ', ' + san + ' was available', same],
+          [who + ' could have played ' + san + ' instead of ' + b + ' on ply ' + ply, same],
+          [a.replace(dots, dots + ' ') + ' was available instead of ' + b.replace(dots, dots + ' '), same],
+          [offer + ' instead of ' + turn.num + dots + (side === 'w' ? 'Nh3' : 'Nh6'), false],
+          [offer + ' instead of ' + turn.num + dots + 'Ke5', false],
+          [offer + ' for a free pawn, and ' + who + ' played ' + b, loose],
+        ]) {
+          const text = line + '.';
+          const r = verifyText(text, ctx);
+          assert.equal(r.ok, ok, text + JSON.stringify(r.checked));
+          assert.equal(verifyText(text, { ...ctx, history: sparse }).ok, ok, text);
+          for (const c of r.checked) assert.ok(locateRanges(text, c).length, c.token);
+          if (ok) assert.ok(r.checked.some(c => c.origin === turn.fenBefore), text);
+          const review = { summary: text, keyMoments: [ply, 6 - ply].map(ply => ({ ply, comment: text })) };
+          checkReview(review, ctx);
+          assert.equal(review.summary, ok ? text : '', text);
+          assert.deepEqual(review.keyMoments.map(m => m.comment), [ok ? text : '', ''], text);
+        }
+      }
+    }
+  });
 }
