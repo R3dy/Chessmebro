@@ -16,6 +16,7 @@
 // A form that is not recognised is not a claim here and passes; a recognised claim that the board or record
 // contradicts is a failed check (the sentence is withheld). Present-tense board claims are checked in the position
 // now (the last context position and positions after a move the sentence names).
+import { consequenceChecks } from './verify-consequences.js';
 import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { extractSanTokens } from './chess/motifs.js';
@@ -200,7 +201,7 @@ function historyChecks(text, voss, history, board) {
 const moverType = (h) => /^O-O/.test(h.san) ? 'k' : /^[KQRBN]/.test(h.san) ? h.san[0].toLowerCase() : 'p';
 // Resolve each side of a contrast independently. A game reference can
 // introduce a clause ("in game five, after ...") or follow its claim.
-function currentClauses(text, past) {
+export function currentClauses(text, past) {
   const facts = past?.callbacks || { games: [] };
   // Preserve offsets for checks that also use the original noun phrases.
   return text.replace(/[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while|yet|now|this game|today|tonight)\b)/gi,
@@ -344,17 +345,6 @@ function turnChecks(text, voss, history, pos, fens, previous) {
     const from = last.uci.slice(0, 2), to = last.uci.slice(2, 4);
     const hits = (b, sq) => attackersOf(b, sq, color).some(s => b[s].type === type);
     add(m, last.san.toLowerCase() === m[1].toLowerCase() && last.color !== color && hits(pos.before, from) && !hits(pos.after, to));
-  }
-  for (const m of text.matchAll(/\b(?:kill(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|block(?:s|ed|ing)?|shuts? down|rules? out)\s+(my|your|our)\s+([a-h][1-8])\s+(?:push|advance)\b/gi)) {
-    if (!pos.before || /(?:not|n't)\s+$/i.test(text.slice(0, m.index))) continue;
-    const color = ownerColor(m[1], voss), to = m[2].toLowerCase();
-    const canPush = (fen) => {
-      const fields = fen.split(' ');
-      fields[1] = color;
-      fields[3] = '-';
-      return new Chess(fields.join(' ')).moves({ verbose: true, piece: 'p' }).some(h => h.to === to && !h.captured);
-    };
-    if (color) add(m, canPush(fens[0]) && !canPush(fens.at(-1)));
   }
   tradeChecks(text, history, voss, pos, fens, add);
   for (const m of text.matchAll(new RegExp(`\\b(?:(my|your|our)\\s+)?${PN}'s\\s+(${OW})\\s+(?:trip|journey|outing|move|hop)\\b`, 'gi'))) {
@@ -776,25 +766,6 @@ function attackerChecks(text, voss, pos) {
   return out;
 }
 
-// ---- stopped checks ---------------------------------------------------------------------------
-function stoppedChecks(text, voss, fens) {
-  const out = [];
-  const RE = /\b(?:shut(?:s|ting)?\s+down|stop(?:s|ped|ping)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|prevent(?:s|ed|ing)?|took\s+away|rul(?:e|ed|es)\s+out|cut\s+off|parried|defused|neutrali[sz]ed)\s+(my|your|the|his|that)\s+(\S+?)\s+check\b/gi;
-  for (const m of text.matchAll(RE)) {
-    const san = m[2].replace(/[+#]$/, '');
-    if (!/^(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x?[a-h]?[1-8](?:=[QRBN])?|O-O(?:-O)?)$/.test(san)) continue;
-    const owner = ownerColor(m[1], voss);
-    const last = fens[fens.length - 1];
-    const variants = [last];
-    try { const p = last.split(' '); p[1] = other(p[1]); p[3] = '-'; new Chess(p.join(' ')); variants.push(p.join(' ')); } catch {}
-    const stillOn = variants.some((f) => {
-      try { const c = new Chess(f); if (owner && c.turn() !== owner) return false; const mv = c.move(san); return /[+#]/.test(mv.san); } catch { return false; }
-    });
-    out.push({ token: m[0], ok: !stillOn, via: stillOn ? null : 'move no longer a check' });
-  }
-  return out;
-}
-
 // ---- captures ("you handed me a queen", "I won your knight", "a pawn walked up and ate it") ---------------
 // Issue #38: Voss claimed pieces he never took. In this game the record says whether the piece a cited move put on a
 // square was taken there by Voss before it moved again; for an earlier game the evidence text says "I took it" or
@@ -1137,7 +1108,7 @@ export function verifyClaims(sentence, { previous = '', fens = [], lines = [], h
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
-    ...stoppedChecks(text, voss, fens),
+    ...consequenceChecks(current, { history, fens, voss }),
     ...pastGameChecks(text, voss, past),
     ...captureChecks(text, voss, history, past, pos),
     ...frozenChecks(text, voss, pos, fens),

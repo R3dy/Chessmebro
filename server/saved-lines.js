@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
 import { answerBoards, buildHistory, verifyText, recordSentence, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { checkCurrentReview } from './verify-current-review.js';
 import { callbackFacts } from './callbacks.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 
@@ -123,6 +124,7 @@ export function reverifyLine(e, ctx) {
 // the number of lines that changed (0 when the record was already checked by this verifier).
 export function reverifyRecord(rec, opts = {}) {
   if (!rec || rec.verifiedWith === VERIFIER_STAMP) return 0;
+  checkCurrentReview(rec.review, rec);
   let changed = 0;
   for (const e of rec.transcript || []) {
     if (e.speaker !== 'ai' || !e.verification) continue;

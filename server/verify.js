@@ -22,7 +22,12 @@ function standsOn(fen, token, color = null) {
 // The game so far, one entry per move. `uci` lets history claims about a piece ("it has not moved since move one")
 // be checked against where pieces actually went.
 export function buildHistory(rec) {
-  return rec.moves.map((m) => ({ label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
+  // Lite turn requests keep aiThreats, but omit older aiThreatBefore copies.
+  const threats = new Map((rec.aiThreats || []).filter(t => !t.check).map(t => [t.ply + 1, t.san]));
+  const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
+  return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
+    bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
+    label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
 }
 // The piece type a recorded move captured ('p', 'n', ...), or null; read from the position before it.
@@ -35,7 +40,7 @@ function capturedBy(m) {
 
 // past: moves actually played in earlier games ({ labels, sans } sets, from playedRefs) plus the evidence text.
 // words that make a move of the side not to move a threat that was stopped, not a move to be played now
-const THREAT_CTX = /\b(?:dodg\w*|avoid\w*|stop\w*|prevent\w*|off\s+the\s+table|parr\w*|kill\w*|rul\w+\s+out|took\s+away|shut\w*|block\w*|defus\w*|neutrali\w*|no\s+longer|threat\w*|sidestep\w*|swerv\w*)\b/i;
+const THREAT_CTX = /\b(?:deal(?:s|ing)? with|dealt with|handl\w*|answer\w*|dies|dead|dodg\w*|avoid\w*|stop\w*|prevent\w*|off\s+the\s+table|parr\w*|kill\w*|rul\w+\s+out|took\s+away|shut\w*|block\w*|defus\w*|neutrali\w*|no\s+longer|threat\w*|sidestep\w*|swerv\w*)\b/i;
 // "B3, a quiet luft", "Fxg3, the move I was dreading": a pawn move written with a capital at the start of a sentence.
 // A capital that is no piece letter (A, C-H), or B before a bare rank ("B3" is no bishop move), is read as the pawn
 // move. The text is lower-cased there (same length, so spans still match) and the token is checked as a move.

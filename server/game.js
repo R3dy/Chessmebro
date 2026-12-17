@@ -19,6 +19,7 @@ import { usedCallbackPhrases, callbackVoiceText, introVoiceText, resultsText } f
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 import * as P from './prompts.js';
 import { selfTalk } from './self-talk.js';
+import { checkCurrentReview } from './verify-current-review.js';
 import { reverifyRecord, reviewEngine, VERIFIER_STAMP } from './saved-lines.js';
 import { applyStrength, normalizeStrength, strengthOf } from './strength.js';
 import { describeCheck, probeThreat, safetyCheck, moveFeedback, SEARCH } from './coach.js';
@@ -1121,7 +1122,8 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
     const valid = new Set(r.moves.map((m) => m.ply));
     const byPly = Object.fromEntries(r.moves.map((m) => [m.ply, m]));
     const fix = (plies) => (plies || []).filter((p) => valid.has(p)).map((p) => ({ ply: p, label: byPly[p].label, fenBefore: byPly[p].fenBefore }));
-    const v = out.data;
+    const v = structuredClone(out.data);
+    checkCurrentReview(v, r);
     const review = {
       headline: v.headline, summary: v.summary, spoken: v.spoken,
       keyMoments: (v.key_moments || []).filter((k) => valid.has(k.ply)).map((k) => ({ ...k, label: byPly[k.ply].label })),
