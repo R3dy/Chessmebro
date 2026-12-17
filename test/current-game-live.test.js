@@ -361,6 +361,51 @@ for (const [human, score, actual, push, capture, reply, uci, gain, loss, before,
     });
   });
 
+  test(human + ' named reply identifies the move before the earlier decision', async t => {
+    const { g } = await live('move', 'Your move.', false, score, human, actual);
+    const fen = g.fen;
+    g.pushMove(g.chess.move(push), 'human', fen);
+    t.mock.method(engines.helper, 'analyze', async () => ({
+      lines: [{ pv: [uci, reply === 'Bxg2' ? 'f1g2' : 'f8g7'], score: { cp: 0 } }],
+    }));
+    const numbered = (human === 'w' ? '3...' : '5.') + capture;
+    const starts = [`If I had played ${numbered}`, `After ${numbered}`, `If I had played ${capture}`];
+    const valid = [], invalid = [];
+    for (const start of starts) {
+      for (const target of ['', ' in reply to your knight move']) {
+        valid.push(`${start}${target}, I would be up ${gain}.`);
+        invalid.push(`${start}${target}, you would be up ${loss}.`);
+      }
+      for (const target of ['your pawn move', 'my knight move', 'your knight capture']) {
+        invalid.push(`${start} in response to ${target}, I would be up ${gain}.`);
+      }
+    }
+    const { end, assigned, receipts, entry } = await verifyLive(g, 'answer', [...valid, ...invalid].join(' '), false, 'Why not ' + capture + '?');
+    assert.deepEqual(entry.engineChecks[0].sans, [capture, reply]);
+    assert.equal(end.text, valid.join(' '));
+    assert.equal(end.verification.removed.length, invalid.length);
+    receipts.forEach((html, i) => {
+      assert.equal(assigned.shown[i].find(c => c.origin).origin, g.rec.decisions.at(-1).fenBefore);
+      assert.deepEqual(assigned.shown[i].find(c => c.variation).variation.moves, [capture]);
+      assert.ok(html.includes('position after ' + before));
+      assert.ok(html.includes('Material after ' + capture + ':'));
+      assert.match(html, branch);
+    });
+    for (const checks of assigned.withheld) assert.ok(checks.some(c => !c.ok));
+  });
+
+  test(human + ' tense selects between two recorded knight moves', async () => {
+    const { g } = await live('move', 'Your move.', false, score, human, actual);
+    play(g, human === 'w' ? 'Nb5' : 'Nb4');
+    const suffix = `in reply to your knight move, I would be up ${gain}.`;
+    const text = `If I had played ${capture} ${suffix} If I play ${capture} now ${suffix}`;
+    const { end, assigned, receipts } = await verifyLive(g, 'answer', text, false, 'What would happen?');
+    assert.equal(end.text, text);
+    assert.deepEqual(assigned.shown.map(row => row.find(c => c.origin).origin), [g.rec.decisions.at(-1).fenBefore, g.fen]);
+    assert.ok(receipts[0].includes('position after ' + before));
+    assert.ok(receipts[1].includes('position after ' + g.rec.moves.at(-1).label));
+  });
+
   test(human + ' historical capture uses its own material balance and receipt', async t => {
     const { g } = await live('move', 'Your move.', false, score, human, actual);
     const fen = g.fen;

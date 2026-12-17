@@ -79,7 +79,7 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
-  const branches = answer ? answerVariations(text, answer, voss, past?.callbacks) : [];
+  const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
@@ -564,6 +564,15 @@ function matchesTarget(target, move, role) {
     && (!target.capture || move.san.includes('x'));
 }
 
+// A decision FEN names the turn about to be played. The preceding
+// move is White's on the same number or Black's on the previous one.
+function moveBeforeDecision(fen, history) {
+  const [, side, , , , number] = fen.split(' ');
+  const color = side === 'b' ? 'w' : 'b';
+  const num = side === 'b' ? +number : +number - 1;
+  return history.find(move => move.num === num && move.color === color);
+}
+
 function replyCues(gap, suffix, side, voss) {
   const before = BEFORE_REPLY.exec(gap), after = AFTER_REPLY.exec(suffix);
   const by = /^\s+by\s+(me|you|white|black)\b/i.exec(suffix.slice(after?.[0].length || 0));
@@ -624,7 +633,7 @@ function continuesLine(previous, token, clause, lead, dates) {
 // Split a conjunction introducing a game reference without breaking
 // "and you played ..." or changing offsets used by the receipt.
 const GAME_JOIN = new RegExp(`\\band\\s+(?=(?:(?:back\\s+)?in|during)?\\s*(?:${REF_RE.source}))`, 'gi');
-function answerVariations(text, answer, voss, callbacks = { games: [] }) {
+function answerVariations(text, answer, voss, history, callbacks = { games: [] }) {
   const branches = [];
   // Keep commas inside a sequence ("After Qxg2, Bxg2, ...").
   const clauses = /[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while)\b|,\s*(?=now\b|currently\b|today\b)|\b(?:and|or)\s+(?=now\b|currently\b|today\b|after\b|if\b))/gi;
@@ -672,16 +681,21 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     // continue an adjacent line when the wording explicitly links them.
     const preceding = prior?.end === part.index && prior.steps.at(-1);
     const first = tokens[0];
+    const fitsTime = fen => fen && (!now || fen === answer.current) && (!past || fen === answer.decision);
     let continuation, origins;
     if (first.target) {
       // A named target limits us to boards immediately after that move.
-      // If neither or both fit, the reference cannot certify a balance.
+      // Require exactly one match. An undated reply still refers to the
+      // current game position or the preceding variation.
       const recorded = last && { color: last[2] ? 'b' : 'w', san: last[3] };
+      const historical = answer.decision && (past || first.turn || dates.length)
+        && moveBeforeDecision(answer.decision, history);
       const matches = [
+        { move: historical, role: 'record', fen: answer.decision },
         { move: recorded, role: 'record', fen: answer.current },
         { move: preceding, role: 'variation', fen: preceding?.fen },
       ].filter(({ move, role, fen }) => {
-        if (!fen || !matchesTarget(first.target, move, role)) return false;
+        if (!fitsTime(fen) || !matchesTarget(first.target, move, role)) return false;
         const [, color, , , , number] = fen.split(' ');
         return (!first.side || first.side === color) && dates.every(n => n === +number)
           && (!first.turn || (first.turn.color === color && first.turn.number === +number));
@@ -693,7 +707,7 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
       origins = continuation ? [preceding.fen] : [answer.current, answer.decision];
     }
     for (const origin of origins) {
-      if (!origin || (now && origin !== answer.current) || (past && origin !== answer.decision)) continue;
+      if (!fitsTime(origin)) continue;
       const board = new Chess(origin);
       if (dates.some(n => n !== board.moveNumber())) continue;
       const steps = [];
@@ -740,7 +754,7 @@ function variationAt(branches, at) {
   return { origin: prefix[0].origin, moves: prefix.map(step => step.san), fen: prefix.at(-1).fen };
 }
 
-export function verifyMaterial(text, { fens = [], lines = [], voss = null, answer = null, branches = answer ? answerVariations(text, answer, voss) : [] } = {}) {
+export function verifyMaterial(text, { fens = [], lines = [], voss = null, answer = null, history = [], branches = answer ? answerVariations(text, answer, voss, history) : [] } = {}) {
   const checked = [], bad = [];
   if (!voss || !fens.length) return { checked, bad };
   const claims = materialClaims(text);
