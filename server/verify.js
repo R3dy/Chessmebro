@@ -69,7 +69,7 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { readResults, previous = '', review = false, reviewTurn, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { readResults, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -92,7 +92,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // A named free capture has one board, actor and date for both the
   // move receipt and the material check. Other move tokens stay independent.
   const offers = new Map();
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject,
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, current: /x[a-h][1-8]/.test(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));

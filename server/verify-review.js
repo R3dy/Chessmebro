@@ -22,6 +22,7 @@ export function checkReview(review, ctx) {
   function clean(item, key) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
+    const links = ply == null ? item.refs : [{ ply }];
     const linked = ply == null ? null : history.find(m => m.ply === ply);
     let subject = linked;
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
@@ -34,7 +35,7 @@ export function checkReview(review, ctx) {
       const resolved = moveReferences(current, history, voss);
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject }).ok) continue;
+        if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;
       } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
         engine: ctx.engine, links: item.refs, written: true, positions, resolved }).some(c => !c.ok)) {
         continue;
@@ -42,7 +43,7 @@ export function checkReview(review, ctx) {
       // Only proposed captures have a specific move to replay here.
       // A general material claim cannot be checked on the final board.
       if (/x[a-h][1-8]/.test(current) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, links: ply == null ? item.refs : [{ ply }], proposalsOnly: true,
+        history, voss, subject: linked ?? subject, links, proposalsOnly: true,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);

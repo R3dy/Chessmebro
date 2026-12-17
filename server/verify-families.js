@@ -109,7 +109,7 @@ function captures(history) {
 function offeredCapture(text, tokens, claim, links) {
   const before = tokens.findLast(t => t.index < claim.index);
   // A trailing gain can describe the proposal across its replacement.
-  const proposed = before && [...links].find(([t, r]) => r.actual === before && t.index < before.index)?.[0];
+  const proposed = before && [...links].find(([t, r]) => r.otherMove === before && t.index < before.index)?.[0];
   if (proposed || before?.token.includes('x')) {
     const gap = text.slice(before.index + before.token.length, claim.index);
     const rest = gap.replace(OFFER_DATE, '').replace(AVAIL_AFTER, '');
@@ -131,6 +131,15 @@ const tokenStart = t => t.index + t.token.length - t.raw.length;
 const PLAYED_MOVE = /\b(I|you|white|black)\s+(?:(?:actually|instead)\s+)?(?:played|chose|went for)\s+$/i;
 const REPLACED = /\b(?:instead\s+of|rather\s+than|in\s+place\s+of)\s+(?:what\s+)?(?:(my|your|I|you|white(?:'s)?|black(?:'s)?)\s+)?(?:actually\s+)?(?:(?:played|playing|chose|choosing|went for|going for),?\s+)?(?:the\s+(?:actual\s+)?)?$/i;
 const WHEN_PLAYED = /\b(?:when|where)\s+(I|you|white|black)\s+(?:actually\s+)?(?:played|chose|went for)\s+$/i;
+// "Instead of" can name a choice still available, or the move made in
+// the game. Decide which before looking for a match in the recorded score.
+const MISSED = /\b(?:missed|had|was|were|won|(?:could|should|would)(?:'ve| have))\b/i;
+const CURRENT = /\b(?:now|can|is|have|has|wins|available)\b/i;
+function liveChoice(clause) {
+  return !MISSED.test(clause) && !/\b(?:played|chose|went for)\b/i.test(clause) &&
+    (CURRENT.test(clause) || /\b(?:play|choose)\b/i.test(clause));
+}
+
 function replacements(text, tokens) {
   const links = new Map();
   for (let i = 1; i < tokens.length; i++) {
@@ -141,10 +150,22 @@ function replacements(text, tokens) {
     const first = REPLACED.exec(lead) ?? WHEN_PLAYED.exec(lead);
     const second = REPLACED.exec(gap) ?? WHEN_PLAYED.exec(gap);
     const played = PLAYED_MOVE.exec(lead);
-    const add = (proposal, actual, actor, temporal = false) => {
-      if (proposal.token.includes('x')) links.set(proposal, { actual, actor, temporal });
+    const add = (proposal, otherMove, actor, temporal = false) => {
+      // A third move may be a historical aside, even with just a comma
+      // before "now". Its tense and actor do not belong to this pair.
+      const previous = tokens[i - 2], next = tokens[i + 1];
+      const from = previous ? previous.index + previous.token.length : 0;
+      const until = next ? tokenStart(next) : text.length;
+      const clause = captureClause(text, a, { otherMove: b, from, until });
+      const live = !temporal && liveChoice(clause);
+      // A current choice is symmetric ("Nf3 instead of exf6"). Keep the
+      // capture as the key for the gain calculation in either order.
+      if (live && !proposal.token.includes('x')) [proposal, otherMove] = [otherMove, proposal];
+      if (proposal.token.includes('x')) links.set(proposal, { otherMove, actor, temporal, live, clause });
     };
-    if (second && !OFFER_BREAK.test(gap.slice(0, second.index).replace(/[—–]\s*$/, ''))) {
+    if (/^\s+or\s+$/i.test(gap) && liveChoice(lead.split(OFFER_BREAK).at(-1))) {
+      add(a, b);
+    } else if (second && !OFFER_BREAK.test(gap.slice(0, second.index).replace(/[—–]\s*$/, ''))) {
       if (played && !WHEN_PLAYED.test(gap)) add(b, a, played[1]);
       else add(a, b, second[1], WHEN_PLAYED.test(gap));
     } else if (first && !OFFER_BREAK.test(gap.replace(/^\s*[—–]/, ''))) {
@@ -158,11 +179,12 @@ function replacements(text, tokens) {
   return links;
 }
 
-function captureClause(text, t, { actual = t } = {}, claim) {
-  const start = Math.min(tokenStart(t), tokenStart(actual), claim?.index ?? t.index);
-  const end = Math.max(t.index + t.token.length, actual.index + actual.token.length, claim ? claim.index + claim[0].length : 0);
-  return text.slice(0, start).split(OFFER_BREAK).at(-1) + text.slice(start, end) +
-    text.slice(end).split(OFFER_BREAK)[0];
+function captureClause(text, t, { otherMove = t, claim, from = 0, until = text.length } = {}) {
+  const start = Math.min(tokenStart(t), tokenStart(otherMove), claim?.index ?? t.index);
+  const end = Math.max(t.index + t.token.length, otherMove.index + otherMove.token.length, claim ? claim.index + claim[0].length : 0);
+  const lead = text.slice(from, start).split(OFFER_BREAK).at(-1);
+  const tail = text.slice(end, until).split(OFFER_BREAK)[0];
+  return lead + text.slice(start, end) + (until < text.length ? tail.split(',')[0] : tail);
 }
 
 // Select the opportunity before looking at material. A missed move
@@ -170,17 +192,18 @@ function captureClause(text, t, { actual = t } = {}, claim) {
 function resolveCapture(t, clause, ctx, recipient, replacement) {
   const { history = [], subject, fens = [], voss } = ctx;
 
-  const actual = replacement?.actual;
-  const sanDates = [t, actual].map(move => /^(\d+)\.(\.\.)?/.exec(move?.raw)).filter(Boolean);
+  const { otherMove, live } = replacement ?? {};
+  const actual = live ? null : otherMove;
+  const sanDates = [t, otherMove].map(move => /^(\d+)\.(\.\.)?/.exec(move?.raw)).filter(Boolean);
   const dates = [...clause.matchAll(OFFER_DATE)];
   const actors = [recipient, owner(replacement?.actor, voss), ...Array.from(clause.matchAll(
-    /\b(I|you|white|black)\s+(?:(?:just|also|still|now)\s+)?(?:missed|had|have|has|can(?:\s+still)?\s+play|could(?:'ve| have) played|should(?:'ve| have) played)\b/gi
+    /\b(I|you|white|black)\s+(?:(?:just|also|still|now)\s+)?(?:missed|had|have|has|(?:can|could|should)(?:\s+(?:still|now))?\s+(?:play|choose)|could(?:'ve| have) played|should(?:'ve| have) played)\b/gi
   ), m => owner(m[1], voss))];
   const possessive = /\b(my|your|white's|black's)\s+$/i.exec(clause.slice(0, clause.indexOf(t.raw)));
   if (possessive) actors.push(owner(possessive[1], voss));
 
-  const past = actual || /\b(?:missed|had|was|were|won|(?:could|should|would)(?:'ve| have))\b/i.test(clause);
-  const present = /\b(?:now|can|is|have|has|wins|available)\b/i.test(clause);
+  const past = actual || MISSED.test(clause);
+  const present = live || CURRENT.test(clause);
   // A field link fixes its turn. A previously mentioned move is only
   // a fallback for an undated alternative, never a veto on a new date.
   const dated = actual || sanDates.length || dates.some(([, prep]) => !/^by$/i.test(prep));
@@ -196,21 +219,27 @@ function resolveCapture(t, clause, ctx, recipient, replacement) {
     }
   }
   const candidates = [];
-  if (!past) candidates.push({ turn: anchor, after: true });
+  if (live) {
+    // A previous sentence may have cited a different turn. Only an
+    // explicit field link can move a live comparison off the active board.
+    const turns = ctx.links?.length
+      ? history.filter(h => ctx.links.some(ref => ref.ply === h.ply)) : [history.at(-1)];
+    for (const turn of turns) candidates.push({ turn, after: true });
+  } else if (!past) candidates.push({ turn: anchor, after: true });
   if (past || !present) {
     const turns = dated ? history.filter(h => !mismatch(h.num, h.color, h.ply)) : [anchor];
     for (const turn of turns) candidates.push({ turn, after: false });
   }
   let found;
   for (const { turn, after } of candidates) {
-    if (ctx.links?.length && !ctx.links.some(ref => ref.ply === turn?.ply)) continue;
+    if (!live && ctx.links?.length && !ctx.links.some(ref => ref.ply === turn?.ply)) continue;
     if (actual && norm(actual.token) !== norm(turn.san)) continue;
     const i = history.indexOf(turn);
     const index = i + Number(after);
     let fen = after ? turn?.fenAfter ?? history[i + 1]?.fenBefore : turn?.fenBefore ?? history[i - 1]?.fenAfter;
-    if (!fen && !subject && turn === history.at(-1))
+    if (!fen && (live || !subject) && turn === history.at(-1))
       fen = after ? fens.at(-1) : fens.length > 1 ? fens[0] : undefined;
-    let board, move, num;
+    let board, move, num, choice;
     try {
       if (!fen && i >= 0) fen = replay(history, history[0].fenBefore ?? START)[index];
       if (!fen) continue;
@@ -218,11 +247,12 @@ function resolveCapture(t, clause, ctx, recipient, replacement) {
       num = board.moveNumber();
       if (turn && (board.turn() !== (after ? other(turn.color) : turn.color) ||
           num !== turn.num + Number(after && turn.color === 'b'))) continue;
-      if (actual) {
-        const played = new Chess(fen).move(actual.token);
-        if (norm(played.san) !== norm(actual.token) || norm(played.san) === norm(t.token) ||
-            (/[+#]$/.test(actual.token) && !played.san.endsWith(actual.token.at(-1))) ||
-            (turn.uci && turn.uci !== played.lan) || (turn.fenAfter && turn.fenAfter !== played.after)) continue;
+      if (otherMove) {
+        choice = new Chess(fen).move(otherMove.token);
+        if (norm(choice.san) !== norm(otherMove.token) || norm(choice.san) === norm(t.token) ||
+            (/[+#]$/.test(otherMove.token) && !choice.san.endsWith(otherMove.token.at(-1)))) continue;
+        if (actual && ((turn.uci && turn.uci !== choice.lan) ||
+            (turn.fenAfter && turn.fenAfter !== choice.after))) continue;
       }
       move = board.move(t.token);
     } catch { continue; }
@@ -230,10 +260,13 @@ function resolveCapture(t, clause, ctx, recipient, replacement) {
         (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1)))) continue;
     const ply = turn?.ply != null ? turn.ply + Number(after) : 2 * num - Number(move.color === 'w');
     const why = mismatch(num, move.color, ply);
-    if (why) return { why };
+    if (why) {
+      if (live && candidates.length > 1) continue;
+      return { why };
+    }
     if (found) return { why: 'ambiguous turn for the proposed capture' };
-    found = { board, move, origin: dated ? move.before : undefined };
-    if (!dated || after) break;
+    found = { board, move, origin: dated || live ? move.before : undefined, choice: live && choice };
+    if (!live && (!dated || after)) break;
   }
   return found ?? { why: 'no such capture on this turn' };
 }
@@ -261,11 +294,20 @@ export function freeChecks(text, ctx) {
   if (!voss) return out;
   const tokens = /x[a-h][1-8]/.test(current) ? extractSanTokens(current) : [];
   const links = replacements(current, tokens);
+  function checkOffer(t, clause, recipient) {
+    const link = links.get(t);
+    const offer = resolveCapture(t, clause, ctx, recipient, link);
+    offers.set(t.index, offer);
+    if (link?.live) {
+      offers.set(link.otherMove.index, { move: offer.choice, origin: offer.origin, why: offer.why });
+    }
+    return offer;
+  }
   const human = other(voss);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
     if (negatedBefore(text, m.index)) continue;
     const candidate = offeredCapture(current, tokens, m, links);
-    const clause = candidate && captureClause(current, candidate, links.get(candidate), m);
+    const clause = candidate && (links.get(candidate)?.clause ?? captureClause(current, candidate, { claim: m }));
     const proposal = clause && !EARLIER_GAME.test(clause) && current[m.index] !== ' ' && candidate;
     if (!proposal && (proposalsOnly || hypothetical(text, m.index))) continue;
     if (/\b(?:almost|nearly|wanted|tried|trying|hoping|offer(?:ed|ing)?|looks?\s+like|thought)\b[^,;.]{0,25}$/i.test(text.slice(Math.max(0, m.index - 30), m.index))) continue;
@@ -283,8 +325,7 @@ export function freeChecks(text, ctx) {
     const by = deadline.exec(cl.text) || new RegExp(`${deadline.source}\\s*,\\s*$`, 'i').exec(text.slice(0, cl.start));
     const limit = by && numOf(by[1]);
     if (proposal) {
-      const offer = resolveCapture(proposal, clause, ctx, owner(recipient, voss), links.get(proposal));
-      offers.set(proposal.index, offer);
+      const offer = checkOffer(proposal, clause, owner(recipient, voss));
       const verdict = captureGain(offer, type);
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...verdict });
       continue;
@@ -356,10 +397,9 @@ export function freeChecks(text, ctx) {
     const link = links.get(t);
     if ((!link || link.temporal) && !/\b(?:can play|(?:could|should)(?:'ve| have) played)\s+$/i.test(current.slice(0, start).replace(OFFER_DATE, '')) &&
         !/^\s+(?:is|was) (?:available|sitting (?:right )?there)\b/i.test(current.slice(end))) continue;
-    const clause = captureClause(current, t, link);
+    const clause = link?.clause ?? captureClause(current, t);
     if (EARLIER_GAME.test(clause)) continue;
-    const offer = resolveCapture(t, clause, ctx, null, link);
-    offers.set(t.index, offer);
+    const offer = checkOffer(t, clause);
     if (proposalsOnly && !offer.move) out.push({ token: t.raw, ok: false, why: offer.why });
   }
   return out;

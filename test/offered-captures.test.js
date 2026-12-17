@@ -216,3 +216,62 @@ for (const [side, san, dots, start, shift, moves, reversed] of [
     }
   });
 }
+
+// The knight returns to its home square. Both choices are legal again,
+// but the opposing knight now covers the pawn. It then moves away again.
+for (const [side, fen, score, capture, knight, dots] of [
+  ['w', '4k3/5p2/7n/4P3/8/8/8/2B1K1N1 b - - 0 6', 'f6 Nf3 Ng8 Ng1 Kd8 Nf3 Nh6 Ng1 Ke8', 'exf6', 'Nf3', '.'],
+  ['b', '2b1k1n1/8/8/8/4p3/7N/5P2/4K3 w - - 0 7', 'f3 Nf6 Ng1 Ng8 Kd1 Nf6 Nh3 Ng8 Ke1', 'exf3', 'Nf6', '...'],
+]) {
+  test('live choices use one board even when ' + knight + ' was played earlier', () => {
+    for (const voss of ['w', 'b']) {
+      const [who, wrong, beneficiary] = side === voss ? ['I', 'You', 'me'] : ['You', 'I', 'you'];
+      const can = who + ' can play ';
+      const choice = capture + ' instead of ' + knight;
+      const gain = 'Now ' + capture + ' wins a free pawn for ' + beneficiary + ' instead of ' + knight + '.';
+      const past = who + ' could have played 7' + dots + capture + ' for a free pawn instead of 7' + dots + knight + '.';
+      for (const ply of [1, 5, 9]) {
+        const ctx = position(fen, score.split(' ').slice(0, ply).join(' '), voss);
+        const loose = ply !== 5;
+        const label = (7 + (ply - 1) / 2) + dots;
+        const origin = ctx.history.at(-1).fenAfter;
+        for (const [text, ok] of [
+          [can + choice + '.', true],
+          [can + knight + ' instead of ' + capture + '.', true],
+          [can + capture + ' or ' + knight + '.', true],
+          [can + label + capture + ' rather than ' + label + ' ' + knight + '.', true],
+          ['Instead of ' + knight + ', ' + can + capture + '.', true],
+          [gain, loose],
+          ['Instead of ' + knight + ', ' + capture + ' is a free pawn for ' + beneficiary + '.', loose],
+          [can + choice + ' for a free pawn.', loose],
+          [can + capture + ' instead of Qh8.', false],
+          [can + 'Qh8 instead of ' + capture + '.', false],
+          [can + capture + ' instead of ' + knight + '+.', false],
+          [wrong + ' can play ' + choice + '.', false],
+          [can + '7' + dots + capture + ' instead of ' + knight + '.', ply === 1],
+          [can + label + capture + ' instead of 9' + dots + knight + '.', ply === 5],
+          [can + choice + ' on ply 6.', ply === 5],
+        ]) {
+          const result = verifyText(text, ctx);
+          assert.equal(result.ok, ok, text + JSON.stringify(result.checked));
+          if (ok) assert.deepEqual(result.checked.filter(c => c.via === 'legal').map(c => c.origin), [origin, origin], text);
+          for (const c of result.checked) assert.ok(locateRanges(text, c).length, c.token);
+          const review = { summary: text, keyMoments: [{ ply, comment: text }] };
+          checkReview(review, ctx);
+          assert.equal(review.summary, ok ? text : '', text);
+          assert.equal(review.keyMoments[0].comment, review.summary, text);
+        }
+        assert.equal(verifyText(past, ctx).ok, ply !== 1);
+        if (ply === 5) {
+          const aside = who + ' played 7' + dots + knight + ', now ';
+          assert.equal(verifyText(aside + gain.slice(4), ctx).ok, false);
+          assert.equal(verifyText(aside + can + label + choice + '.', ctx).ok, true);
+          const review = { summary: past + ' ' + gain, strengths: [1, 5].map(ply => ({ refs: [{ ply }], text: gain })) };
+          checkReview(review, ctx);
+          assert.equal(review.summary, past);
+          assert.deepEqual(review.strengths.map(s => s.text), [gain, '']);
+        }
+      }
+    }
+  });
+}
