@@ -15,8 +15,9 @@ hooks.deregister();
 function play(score, startFen) {
   const board = new Chess(startFen);
   const moves = score.split(' ').map((token, i) => {
+    const number = board.moveNumber();
     const m = board.move(token);
-    return { ply: i + 1, color: m.color, fenBefore: m.before, fenAfter: m.after, san: m.san, uci: m.lan, label: Math.ceil((i + 1) / 2) + (m.color === 'w' ? '.' : '...') + m.san };
+    return { ply: i + 1, color: m.color, fenBefore: m.before, fenAfter: m.after, san: m.san, uci: m.lan, label: number + (m.color === 'w' ? '.' : '...') + m.san };
   });
   return { game: { startFen }, moves, humanMoves: {}, fen: board.fen() };
 }
@@ -49,6 +50,49 @@ function verifiedReceipt(state, text, aiColor) {
   assert.equal(live.html.match(/class="rc-claim"/g).length, verification.checks.length);
   return { ...live, checks: verification.checks };
 }
+
+// Start at a nonstandard move number so the renderer has to use the FEN,
+// including the increment after Black's move, rather than counting plies.
+for (const [color, fen, score, dated, wrongSide] of [
+  ['b', '7k/4q3/8/8/5R2/8/8/K4R2 w - - 0 29', 'R4f3 Qe4 Kb2', '29...Qe4', '29.Qe4'],
+  ['w', 'k4r2/8/8/5r2/8/8/4Q3/7K b - - 0 28', 'R5f6 Qe5 Kb7', '29.Qe5', '29...Qe5'],
+]) {
+  test(dated + ' keeps its history and scoped reply separate across spacing, repetition and reload', () => {
+    const state = play(score, fen);
+    const [anchor, reply] = state.moves;
+    const lead = 'After ' + anchor.label + ' my reply is ';
+    for (const token of [dated, dated.replace('Q', ' Q'), reply.san]) {
+      for (const tail of ['', ', and ' + dated + ' was played']) {
+        const text = lead + token + tail + '.';
+        const { boards, html, checks } = verifiedReceipt(state, text, color);
+        const historyCount = Number(token !== reply.san) + Number(!!tail);
+        assert.equal(checks.length, 2 + historyCount);
+        assert.equal(html.split('<b>' + dated + '</b>').length - 1, historyCount);
+        assert.deepEqual(boards, [{ fen: anchor.fenAfter, san: reply.san }]);
+        assert.equal(new Chess(boards[0].fen).move(reply.san).after, reply.fenAfter);
+        assert.ok(html.includes((color === 'w' ? 'White' : 'Black') + ' can play this reply'));
+        assert.doesNotMatch(html, /reliable position|named, but not tested/);
+      }
+    }
+
+    // Even a saved passing record cannot justify illustrating an inconsistent turn.
+    const { checks } = verifiedReceipt(state, lead + dated + '.', color);
+    for (const token of [wrongSide, dated.replace('29', '30')]) {
+      const stale = { ...checks.at(-1), token, span: [lead.length, lead.length + token.length] };
+      const { boards, html } = render(state, lead + token + '.', [checks[0], stale]);
+      assert.deepEqual(boards, []);
+      assert.match(html, /does not identify a reliable position/);
+    }
+  });
+}
+
+test('a real later repeat does not validate an earlier proposal with the wrong date', () => {
+  const state = play('e4 e5 Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 a3');
+  const { boards, html } = verifiedReceipt(state, 'After 2.Nf3 my reply is 4...Nf6.', 'b');
+  assert.match(html, /<b>4\.\.\.Nf6<\/b>/);
+  assert.match(html, /does not identify a reliable position/);
+  assert.deepEqual(boards, []);
+});
 
 for (const [color, score, ply, token, later] of [
   ['b', 'e4 d5 e5 d4 e6 Nf6 a3', 3, 'Nf6', '3...Nf6'],

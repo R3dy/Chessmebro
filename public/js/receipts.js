@@ -70,7 +70,21 @@ function material(fen) {
 }
 const squares = (t) => [...new Set(String(t).match(/[a-h][1-8]/g) || [])];
 
-// The verifier omits a separate SAN check for a scoped proposal, but keeps
+const MOVE_PREFIX = /^(\d+)\.(\.\.)?\s*/;
+const moveName = token => norm(token.replace(MOVE_PREFIX, ''));
+
+// A numbered proposal also has its own history or line check. Its date
+// must agree with the reply board, even if that SAN was played again.
+function replyFits(fen, token, san) {
+  const date = token.match(MOVE_PREFIX);
+  if (date) {
+    const [, turn, , , , number] = fen.split(' ');
+    if (Number(number) !== Number(date[1]) || turn !== (date[2] ? 'b' : 'w')) return false;
+  }
+  return legalIn(fen, san);
+}
+
+// The verifier omits a separate SAN check for a bare proposal, but keeps
 // both checks for a longer phrase like "shut down my Qe4". Reserve exact
 // spans before assigning unspanned move names in speech order.
 function moveReferences(sentence, checks, moves, ctx, S, R) {
@@ -83,13 +97,12 @@ function moveReferences(sentence, checks, moves, ctx, S, R) {
   if (!replies.length && R.kind !== 'reaction') return refs;
   bindMoveChecks(sentence, checks, moves, replies);
   for (const { token, start, end, check, ambiguous, replies: candidates } of moves) {
-    if (/^\d+\./.test(token)) continue;
-    const san = norm(token);
+    const san = moveName(token);
     if (ambiguous || candidates.length) {
       const [reply] = candidates;
       const fen = ctx.fens[reply?.ply];
       if (ambiguous || candidates.length !== 1 || !Number.isInteger(reply.ply) || reply.ply < 1 || reply.ply > R.ply ||
-          !fen || !legalIn(fen, san)) {
+          !fen || !replyFits(fen, token, san)) {
         if (check) refs.set(check, { text: unavailable.text, via: 'move name' });
         continue;
       }
@@ -129,7 +142,8 @@ function bindMoveChecks(sentence, checks, moves, replies) {
     m.replies = scoped.filter(c => replies.includes(c));
   }
   for (const c of checks) {
-    if (!c.ok || c.span || !['legal', 'history', 'line', 'piece stands there', 'earlier game record'].includes(c.via)) continue;
+    if (!c.ok || c.span || MOVE_PREFIX.test(c.token)) continue;
+    if (!['legal', 'history', 'line', 'piece stands there', 'earlier game record'].includes(c.via)) continue;
     const m = moves.find(x => !x.reserved && !x.check && x.token === c.token);
     if (m) m.check = c;
   }
@@ -154,7 +168,7 @@ function bindMoveChecks(sentence, checks, moves, replies) {
 // Where the evidence for one check can be found again in the browser's records.
 function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
-  const san = norm(String(c.token).replace(/^\d+\.(\.\.)?\s*/, ''));
+  const san = moveName(String(c.token));
   if (!c.ok) {
     if (kind === 'callback') return 'Does not match the record of your earlier games.';
     return kind === 'move' ? `Not legal in ${ctx.positions.map((p) => p.name).join(' or ')}, not in any engine line he was given, and not a move played in this game.`
@@ -174,8 +188,8 @@ function evidence(c, ctx, S, R) {
   if (c.via === 'history') {
     // a numbered token ("10.e5", "17...Bd7") is checked against that exact move number and colour; a bare one
     // ("e5") against any move with that name, so list every such move rather than guess which he meant
-    const numbered = /^\d+\./.test(String(c.token));
-    const ms = numbered ? S.moves.filter((x) => norm(x.label) === norm(c.token)) : S.moves.filter((x) => norm(x.san) === san);
+    const label = MOVE_PREFIX.test(c.token) && norm(c.token.replace(/\s/g, ''));
+    const ms = S.moves.filter(x => label ? norm(x.label) === label : norm(x.san) === san);
     return ms.length ? `A move played in this game: ${ms.map((m) => `<b>${esc(m.label)}</b>`).join(', ')}.` : 'A move played in this game.';
   }
   if (c.via === 'earlier game record') return 'A move from the recorded evidence of your earlier games (the scouting notes).';
@@ -250,11 +264,11 @@ export function receiptHtml(R, idx, S, boardSpec) {
     { fen: decision.fenBefore, name: posName(S, decision.ply - 1) }] } : ctx;
   const failed = checks.filter((c) => !c.ok);
   // what was NOT checked: clauses that sound like claims, and move-like words the checker did not test
-  const tested = new Set(checks.map((c) => norm(String(c.token).split(':')[0].replace(/^\d+\.(\.\.)?/, ''))));
-  const moves = [...sentence.matchAll(/(?<![\w.])(?:\d+\.(?:\.\.)?)?(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?)[+#]?(?![\w])/g)]
+  const tested = new Set(checks.map((c) => moveName(String(c.token).split(':')[0])));
+  const moves = [...sentence.matchAll(/(?<![\w.])(?:\d+\.(?:\.\.)?\s?)?(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?)[+#]?(?![\w])/g)]
     .map(({ 0: token, index: start }) => ({ token, start, end: start + token.length }));
   const skipped = [...new Set(moves.map(m => m.token)
-    .filter((t) => !tested.has(norm(t.replace(/^\d+\.(\.\.)?/, '')))))];
+    .filter((t) => !tested.has(moveName(t))))];
   // the server's own unchecked list merged with the clause detection, so the receipt never disagrees with the verifier
   const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence, idx));
   const what = (n, kind) => `${n} ${kind}${n > 1 ? 's' : ''}`;
