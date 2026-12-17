@@ -5,7 +5,7 @@
 // checked unless a server check says so.
 import { Chess } from '/vendor/chess.js/chess.js';
 import { esc } from './views.js';
-import { repairCaptureReceipts, norm, locate, claimKind, assignChecks, tally, notChecked, serverUnchecked } from './receipt-checks.js';
+import { repairCaptureReceipts, norm, claimKind, assignChecks, tally, notChecked, serverUnchecked } from './receipt-checks.js';
 
 export { splitSentences, tally } from './receipt-checks.js';
 
@@ -70,43 +70,41 @@ function material(fen) {
 }
 const squares = (t) => [...new Set(String(t).match(/[a-h][1-8]/g) || [])];
 
-// A server check can establish that a move name exists elsewhere. For an
-// illustration, use the turn of the specific reply or threat in this clause.
-// Keep the original checks intact, including separate checks of the same words.
-function moveReferences(sentence, checks, ctx, S, R) {
+// The verifier omits a separate SAN check for a scoped proposal, but keeps
+// both checks for a longer phrase like "shut down my Qe4". Reserve exact
+// spans before assigning unspanned move names in speech order.
+function moveReferences(sentence, checks, moves, ctx, S, R) {
   const refs = new Map();
-  // Older checks have no span. Consume each repeated token in speech order.
-  const offsets = new Map();
-  function occurrence(c) {
-    const offset = c.span ? 0 : offsets.get(c.token) || 0;
-    const range = locate(sentence.slice(offset), c);
-    if (!range) return null;
-    const span = range.map(i => i + offset);
-    offsets.set(c.token, span[1]);
-    return span;
-  }
-  const replies = checks.filter(c => c.ok && c.kind === 'consequence' && c.ply &&
-    /^(?:legal reply |reply no longer (?:mates|checks))/.test(c.via)).map(check => ({ check, span: occurrence(check) }));
-  const threat = R.kind === 'reaction' && S.humanMoves?.[R.ply]?.humanThreat;
-  if (!replies.length && !threat) return refs;
-  offsets.clear();
-  for (const c of checks) {
-    if (!c.ok || !['legal', 'history', 'line'].includes(c.via) || /^\d+\./.test(c.token)) continue;
-    const range = occurrence(c);
-    if (!range || c.origin) continue;
-    const [start, end] = range;
-    const san = norm(c.token);
-    const reply = replies.find(({ span }) => span && span[0] <= start && end <= span[1])?.check;
-    if (reply) {
-      const fen = ctx.fens[reply.ply];
-      if (!fen || !legalIn(fen, san)) continue;
+  const replies = checks.filter(c => c.ok && c.kind === 'consequence' &&
+    /^(?:legal reply |reply no longer (?:mates|checks))/.test(c.via));
+  const unavailable = { kind: 'consequence', text: 'The saved evidence does not identify a reliable position for this reply.' };
+  for (const c of replies) refs.set(c, unavailable);
+
+  if (!replies.length && R.kind !== 'reaction') return refs;
+  bindMoveChecks(sentence, checks, moves, replies);
+  for (const { token, start, end, check, ambiguous, replies: candidates } of moves) {
+    if (/^\d+\./.test(token)) continue;
+    const san = norm(token);
+    if (ambiguous || candidates.length) {
+      const [reply] = candidates;
+      const fen = ctx.fens[reply?.ply];
+      if (ambiguous || candidates.length !== 1 || !Number.isInteger(reply.ply) || reply.ply < 1 || reply.ply > R.ply ||
+          !fen || !legalIn(fen, san)) {
+        if (check) refs.set(check, { text: unavailable.text, via: 'move name' });
+        continue;
+      }
       const side = new Chess(fen).turn() === 'w' ? 'White' : 'Black';
       const position = esc(posName(S, reply.ply));
-      refs.set(c, { via: 'legal reply', text: `${side} can play this reply in ${position}.`, board: { fen, san } });
-      refs.set(reply, { kind: 'consequence', text: `Checked in ${position}, with ${side} to move.` });
-    } else if (c.via === 'legal' && threat && norm(threat.san) === san && ctx.fens[R.ply] &&
+      const text = `${side} can play this reply in ${position}.`;
+      refs.set(reply, { kind: 'consequence', board: { fen, san },
+        text: check ? `Checked in ${position}, with ${side} to move.` : text });
+      if (check) refs.set(check, { via: 'legal reply', text });
+    } else if (check?.via === 'legal' && !check.origin && R.kind === 'reaction' &&
         (/^\s+(?:(?:check)?mate\s+)?(?:looms|is coming|is threatened|is the threat)\b/i.test(sentence.slice(end)) ||
          /\b(?:threatens?|threatening|threat of)\s+$/i.test(sentence.slice(0, start)))) {
+      refs.set(check, { text: 'The move name was checked, but the saved position cannot confirm this threat.' });
+      const threat = S.humanMoves?.[R.ply]?.humanThreat;
+      if (!threat || norm(threat.san) !== san || !ctx.fens[R.ply]) continue;
       // Mirror the engine's hypothetical pass. Never pass out of check
       // or let an en passant right survive the skipped turn.
       const after = new Chess(ctx.fens[R.ply]);
@@ -117,11 +115,40 @@ function moveReferences(sentence, checks, ctx, S, R) {
       const fen = parts.join(' ');
       if (!legalIn(fen, san)) continue;
       const side = parts[1] === 'w' ? 'White' : 'Black';
-      refs.set(c, { via: 'legal move', board: { fen, san },
+      refs.set(check, { via: 'legal move', board: { fen, san },
         text: `Threat illustration in ${esc(posName(S, R.ply))}, assuming a pass so ${side} can move again. The move-name check does not verify mate.` });
     }
   }
   return refs;
+}
+
+function bindMoveChecks(sentence, checks, moves, replies) {
+  for (const m of moves) {
+    const scoped = checks.filter(c => c.span?.[0] === m.start && c.span[1] === m.end && c.token === m.token);
+    m.reserved = scoped.length > 0;
+    m.replies = scoped.filter(c => replies.includes(c));
+  }
+  for (const c of checks) {
+    if (!c.ok || c.span || !['legal', 'history', 'line', 'piece stands there', 'earlier game record'].includes(c.via)) continue;
+    const m = moves.find(x => !x.reserved && !x.check && x.token === c.token);
+    if (m) m.check = c;
+  }
+
+  // Only literal, unambiguous phrases can supply a turn. Fuzzy matching
+  // by square could silently attach a conflicting check to later history.
+  const phrases = replies.filter(c => !c.span && c.token && /\s/.test(c.token));
+  for (const token of new Set(phrases.map(c => c.token))) {
+    const group = phrases.filter(c => c.token === token);
+    const starts = [];
+    for (let i = sentence.indexOf(token); i >= 0; i = sentence.indexOf(token, i + token.length)) starts.push(i);
+    const ambiguous = starts.length !== group.length;
+    starts.forEach((start, i) => {
+      const inside = moves.filter(m => m.start >= start && m.end <= start + token.length);
+      if (inside.length !== 1 || inside[0].reserved) return;
+      if (ambiguous) inside[0].ambiguous = true;
+      else inside[0].replies.push(group[i]);
+    });
+  }
 }
 
 // Where the evidence for one check can be found again in the browser's records.
@@ -224,12 +251,14 @@ export function receiptHtml(R, idx, S, boardSpec) {
   const failed = checks.filter((c) => !c.ok);
   // what was NOT checked: clauses that sound like claims, and move-like words the checker did not test
   const tested = new Set(checks.map((c) => norm(String(c.token).split(':')[0].replace(/^\d+\.(\.\.)?/, ''))));
-  const skipped = [...new Set((sentence.match(/(?<![\w.])(?:\d+\.(?:\.\.)?)?(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?)[+#]?(?![\w])/g) || [])
+  const moves = [...sentence.matchAll(/(?<![\w.])(?:\d+\.(?:\.\.)?)?(?:O-O(?:-O)?|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?)[+#]?(?![\w])/g)]
+    .map(({ 0: token, index: start }) => ({ token, start, end: start + token.length }));
+  const skipped = [...new Set(moves.map(m => m.token)
     .filter((t) => !tested.has(norm(t.replace(/^\d+\.(\.\.)?/, '')))))];
   // the server's own unchecked list merged with the clause detection, so the receipt never disagrees with the verifier
   const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence, idx));
   const what = (n, kind) => `${n} ${kind}${n > 1 ? 's' : ''}`;
-  const refs = moveReferences(sentence, checks, moveCtx, S, R);
+  const refs = moveReferences(sentence, checks, moves, moveCtx, S, R);
   const displayKind = c => refs.get(c)?.kind || claimKind(c);
   const counts = Object.entries(checks.reduce((m, c) => { const k = displayKind(c); m[k] = (m[k] || 0) + 1; return m; }, {}))
     .map(([k, n]) => what(n, { consequence: 'consequence', move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
@@ -246,7 +275,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
     const context = claimKind(c) === 'move' ? moveCtx : ctx;
     const ev = refs.get(c) || evidence(c, context, S, R);
     let text = typeof ev === 'string' ? ev : ev.text;
-    if (c.ok && claimKind(c) === 'move') text += ' <span class="note">This only shows the move exists; what he says about it is not checked.</span>';
+    if (c.ok && displayKind(c) === 'move') text += ' <span class="note">This only shows the move exists; what he says about it is not checked.</span>';
     if (!board && typeof ev === 'object' && ev.board) board = boardSpec(ev.board);
     return `<li class="rc-claim"><div class="rc-line"><span class="pill ${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓ checked' : '✕ failed'}</span>
       <span class="rc-kind">${KIND_LABEL[displayKind(c)]}</span> <b class="mono">${esc(c.token)}</b>${c.via ? ` <span class="note">via ${esc(ev.via || VIA_LABEL[c.via] || c.via)}</span>` : ''}</div>
