@@ -219,10 +219,14 @@ test('rank subjects exclude dated context and links cannot replace conflicting a
     assert.equal(cleaned(line, [1,2,3,5]), line);
     assert.equal(cleaned(line, [1,5]), '');
   }
+  const recap = "After 1...d5, 2.Nf3 developed a knight and 3.g3 prepared Bg2; both were the engine's top choice.";
+  assert.equal(cleaned(recap), recap);
+  assert.equal(cleaned(recap, [1,5]), '');
   const context = '1.d4 and 1...d5 were played.';
   const rank = ' were the engine’s top choice.';
   assert.equal(cleaned(context + ' Both' + rank), context);
   assert.equal(cleaned('Both' + rank), '2.Nf3 and 3.g3' + rank);
   ctx.engine.positions.pop();
+  assert.equal(cleaned(recap), '');
   assert.equal(cleaned('After 1.d4, 2.Nf3 and 3.g3 were both top choices.'), '');
 });

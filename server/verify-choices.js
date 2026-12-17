@@ -321,15 +321,20 @@ export function choiceChecks(text, context) {
         if (group) {
           // Walk just the coordinated subject, not earlier dated context.
           const prior = refs.filter(r => r.t.numbered && r.end <= m.index);
+          // "A escaped and B defended; both were ..." coordinates two
+          // clauses. Each subject can have a predicate before the rank.
+          const recap = /\b(?:both|all) were (?:the )?$/i.test(lead);
           const named = prior.slice(-1);
           for (let i = prior.length - 2; i >= 0; i--) {
             const r = prior[i], gap = text.slice(r.end, named[0].start);
-            if (!/^\s*(?:,\s*(?:and\s+)?|and\s+)(?:(?:my|your) )?$/i.test(gap) ||
-                /\b(?:after|before|since|following)\s+$/i.test(r.lead)) break;
+            const joined = /^\s*(?:,\s*(?:and\s+)?|and\s+)(?:(?:my|your) )?$/i.test(gap) ||
+              recap && /^[^;!?]*\band\s+(?:(?:my|your) )?$/i.test(gap);
+            if (!joined || /\b(?:after|before|since|following)\s+$/i.test(r.lead)) break;
             named.unshift(r);
           }
           const distinct = new Set(named.map(r => r.move?.ply));
-          if (named.length < 2 || /\bwere both\b/i.test(lead.slice(named.at(-1).end)) && named.length !== 2 ||
+          const pair = /\b(?:were both|both were) (?:the )?$/i.test(lead);
+          if (named.length < 2 || pair && named.length !== 2 ||
               distinct.size !== named.length || /\blast\b/i.test(m[0])) {
             put(m, null, false, 'no distinct dated subjects for this comparison');
             continue;
