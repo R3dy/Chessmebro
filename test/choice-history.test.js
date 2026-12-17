@@ -395,3 +395,88 @@ for (const [line, played, other] of [
     });
   }
 }
+
+for (const [line, other] of [
+  ['e4 e6', 'e5'],
+  ['e4 e5 Nf3 Nc6 Nh4', 'd4'],
+  ['e4 b5 Nf3 b4 e5 Nf6 d4 Nd5 Be2 Nb6 h3 Nc4', 'b3'],
+]) {
+  for (const seat of ['w', 'b']) {
+    test('dates and relative actions stay with their own move against ' + other + ' as ' + seat, () => {
+      const ctx = game(line, seat), h = ctx.history.at(-1);
+      const actor = h.color === seat ? 'I' : 'you', wrong = actor === 'I' ? 'you' : 'I';
+      const rank = "the engine's top choice";
+      const grade = { fen: h.fenBefore };
+      ctx.engine = { positions: [grade] };
+      for (const [first, second] of [[other, h.san], [h.san, other]]) {
+        grade.top = [first, second];
+        const played = h.san === first;
+        const implicit = actor + (played ? ' did not miss ' : ' missed ') + rank;
+        const explicit = first + ' was ' + rank;
+        const when = ' when ' + actor + ' played ' + h.san;
+        for (const claim of [implicit, explicit]) {
+          pair(ctx, claim + when + ' on move ' + h.num + '.', claim + when + ' on move ' + (h.num + 1) + '.');
+          pair(ctx, claim + when + ' at ply ' + h.ply + '.', claim + when + ' at ply ' + (h.ply + 1) + '.');
+          const prefix = 'When ' + actor + ' played ' + h.san + ' at ply ';
+          pair(ctx, prefix + h.ply + ', ' + claim + '.', prefix + (h.ply + 1) + ', ' + claim + '.');
+          const good = claim + when + '.';
+          pair(ctx, good, claim + ' when ' + wrong + ' played ' + h.san + '.');
+          const review = { keyMoments: [{ ply: h.ply - 1, comment: claim + when + ' at ply ' + h.ply + '.' }] };
+          checkReview(review, ctx);
+          assert.equal(review.keyMoments[0].comment, '');
+        }
+        for (const join of [' instead of ', ' rather than ']) {
+          const verbs = played ? ['played', 'did not play', 'did not miss', 'missed']
+            : ['did not play', 'played', 'missed', 'did not miss'];
+          const relative = verb => ', which ' + actor + ' ' + verb;
+          for (const [yes, no] of [verbs.slice(0, 2), verbs.slice(2)]) {
+            for (const subject of [explicit, 'The engine’s top choice was ' + first]) {
+              const contrast = subject + join + second;
+              const text = contrast + relative(no) + '.';
+              pair(ctx, text, contrast + relative(yes) + '.');
+              const evidence = verifyText(text, ctx).checked.find(c => c.origin);
+              assert.equal(evidence?.token, first);
+              assert.equal(evidence.origin, h.fenBefore);
+            }
+            const suffix = ', was ' + rank + join + second + '.';
+            pair(ctx, first + relative(yes) + suffix, first + relative(no) + suffix);
+          }
+          const comparison = explicit + join + second;
+          pair(ctx, comparison + relative(verbs[1]) + ' at ply ' + h.ply + '.',
+            comparison + relative(verbs[1]) + ' at ply ' + (h.ply + 1) + '.');
+          assert.equal(verifyText(comparison + ', which ' + wrong + ' ' + verbs[1] + '.', ctx).ok, false);
+          assert.equal(verifyText(comparison + ', and ' + actor + ' played it.', ctx).ok, false);
+          grade.top = [];
+          assert.equal(verifyText(comparison + relative(verbs[1]) + '.', ctx).ok, false);
+          assert.equal(verifyText(implicit + when + '.', ctx).ok, false);
+          grade.top = [first, second];
+        }
+      }
+    });
+  }
+}
+
+test('a later date does not belong to the earlier played action', () => {
+  const ctx = game('e4 e6 d4 d5', 'w');
+  const h = ctx.history[1];
+  ctx.engine = { positions: [{ fen: h.fenBefore, top: ['e5'] }] };
+  for (const date of [1, 2]) {
+    const text = "e5 was the engine’s top choice when you played e6 on move " + date + ', and I played 2.d4.';
+    const v = verifyText(text, ctx);
+    assert.equal(v.ok, date === 1, JSON.stringify(v.checked));
+    if (v.ok) assert.equal(v.checked.find(c => c.token.includes('choice')).ply, 2);
+  }
+});
+
+test('both sides of a comparison can carry a dated relative', () => {
+  const ctx = game('e4 e6', 'w');
+  ctx.engine = { positions: [{ fen: ctx.history[1].fenBefore, top: ['e5'] }] };
+  const rank = "the engine's top choice";
+  const top = 'The engine’s top choice was e5, which you missed, rather than e6, which you ';
+  pair(ctx, top + 'played.', top + 'did not play.');
+  pair(ctx, 'e5, not e6, which you played, was ' + rank + '.',
+    'e5, not e6, which you missed, was ' + rank + '.');
+  const when = 'e5 was ' + rank + ' when you played ';
+  pair(ctx, when + '1...e6 on move 1.', when + '2...e6 on move 1.');
+  pair(ctx, when + 'e6.', 'e5 was ' + rank + ' when you did not play e6.');
+});
