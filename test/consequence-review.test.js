@@ -1004,6 +1004,12 @@ test('local receipts for dated losses, range predicates and immediate reply date
     }
     const change = ['You lost ' + x, 'I took ' + y];
     check(game, change.join(' and ') + '.', both, change);
+    for (const actor of ['I', 'you']) {
+      const parts = [change[0], actor + ' then took ' + y];
+      check(game, parts.join(' and ') + '.', [[1, true], [3, actor === 'I']], parts);
+    }
+    const conflict = 'At ply 1, you lost ' + x + ' to ' + a + ' at ply 3';
+    check(game, conflict + '.', [[1, false]], [conflict.slice(3)]);
     const range = record('d4 d5 Bf4 Bf5 Nc3 Nc6', undefined, color, 2);
     range.humanMoves = range.moves.filter(m => m.color !== color).map(m => ({ ...m, bestSan: m.san, cpLoss: 0, tags: [] }));
     const [from, , to] = range.humanMoves;

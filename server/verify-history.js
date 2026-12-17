@@ -43,7 +43,8 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
   const citations = refs.filter(r => r.cited && (r.t.numbered || !r.t.bareSquare && /x/.test(r.t.token)));
   for (const m of text.matchAll(ordinals)) {
     const gap = text.slice(end, m.index);
-    const join = [...gap.matchAll(/[;—]|\b(?:and|then|but|while|whereas)\b/gi)].at(-1);
+    // In "I then took", then modifies the verb, not the clause boundary.
+    const join = [...gap.matchAll(/[;—]|\b(?:and|but|while|whereas|(?<!\b(?:I|you|white|black) )then)\b/gi)].at(-1);
     const start = end + (join ? join.index + join[0].length : 0);
     const lead = text.slice(start, m.index);
     if (hypothetical(lead)) continue;
