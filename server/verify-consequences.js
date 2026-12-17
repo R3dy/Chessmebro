@@ -304,7 +304,13 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, engine, previous, links, written = false,
-  positions = boardEvidence(), resolved = moveReferences(text, history, voss) }) {
+  positions = boardEvidence(), resolved }) {
+  // Some older records supply the final board separately. Complete the
+  // turn before resolving references so paths still find it in history.
+  if (!written && history.length && !history.at(-1).fenAfter && fens.length >= 2) {
+    history = history.with(-1, { ...history.at(-1), fenBefore: fens[0], fenAfter: fens.at(-1) });
+  }
+  resolved ??= moveReferences(text, history, voss);
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const at = ply => history.find(h => h.ply === ply);
@@ -312,8 +318,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
-  if (!written && firstPly == null && fens.length >= 2 && !h?.fenAfter) {
-    h = { ...h, fenBefore: fens[0], fenAfter: fens.at(-1) };
+  if (!written && firstPly == null && fens.length >= 2 && !h) {
+    h = { fenBefore: fens[0], fenAfter: fens.at(-1) };
   }
   // No review has been generated at game over. A concrete promise about
   // its contents cannot be substantiated, even if the named move happened.
