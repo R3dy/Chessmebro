@@ -9,7 +9,7 @@ import { verifyClaims } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { familyChecks, alternativeMove } from './verify-families.js';
-import { NW, OW } from './numwords.js';
+import { NW, OW, numOf } from './numwords.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
 
@@ -53,11 +53,21 @@ function ownerOf(text, at, voss) {
   return !m ? null : /your/i.test(m[1]) ? (voss === 'w' ? 'b' : 'w') : voss;
 }
 
-export function verifyText(text0, { fens = [], lines = [], history = [], past = null, voss = null, engine = null }) {
+// An answer can discuss alternatives at the last decision, even several
+// plies later. Only the actual last move supplies a before/after pair.
+export function answerBoards(current, lastMove, decision) {
+  return {
+    fens: [lastMove?.fenBefore, current].filter(Boolean),
+    moveFens: [decision?.fenBefore, current].filter(Boolean),
+    answer: { current, decision: decision?.fenBefore, last: lastMove?.label },
+  };
+}
+
+export function verifyText(text0, { previous = '', fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const legal = new Set(), threat = new Set();
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
-  for (const f of fens) {
+  for (const f of moveFens) {
     try { const c = new Chess(f); for (const m of c.moves({ verbose: true })) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
     // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
     try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves({ verbose: true })) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
@@ -65,15 +75,25 @@ export function verifyText(text0, { fens = [], lines = [], history = [], past = 
   const inLines = new Set(lines.flat().map(norm));
   // who plays each line move, where the line replays from a context position
   const lineBy = { w: new Set(), b: new Set() };
-  for (const f of fens) for (const line of lines) {
+  for (const f of moveFens) for (const line of lines) {
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
+  const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
+  const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
+    const step = steps.get(t.index);
+    if (step) {
+      const ok = !!step.origin;
+      const end = t.index + t.token.length;
+      checked.push({ token: t.raw, span: [end - t.raw.length, end], origin: step.origin, ok, via: ok ? 'legal' : null });
+      if (!ok) bad.push(t.raw);
+      continue;
+    }
     if (t.numbered) {
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
@@ -102,24 +122,24 @@ export function verifyText(text0, { fens = [], lines = [], history = [], past = 
       const ownLegal = legalBy[own].has(san);
       const ownLine = lineBy[own].has(san) || (inLines.has(san) && !lineBy.w.has(san) && !lineBy.b.has(san));
       const ownHist = history.some((h) => h.san === san && h.color === own);
-      const ownHere = /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token, own));
+      const ownHere = /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token, own));
       const ok = ownLegal || ownLine || ownHist || inPast || ownHere;
       checked.push({ token: shown, ok, via: ownLegal ? 'legal' : ownLine ? 'line' : ownHist ? 'history' : inPast ? 'earlier game record' : ownHere ? 'piece stands there' : null, ...(ok ? {} : { why: `not a move of ${own === voss ? 'Voss' : "the player"}'s side` }) });
       if (!ok) bad.push(shown);
       continue;
     }
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
-    const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && fens.some((f) => standsOn(f, t.token));
+    const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token));
     const isThreat = !legal.has(san) && threat.has(san) && THREAT_CTX.test(text);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
     checked.push({ token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
   }
-  const mat = verifyMaterial(text, { fens, lines, voss });
+  const mat = verifyMaterial(text, { fens, lines, voss, answer, branches });
   checked.push(...mat.checked); bad.push(...mat.bad);
-  const rel = verifyRelations(text, { fens, lines, voss });
+  const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  const more = verifyClaims(text, { fens, lines, history, past, voss });
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
@@ -189,6 +209,7 @@ function earlierDetailGuard(text0, checked, past) {
 // Claim words that no check covered (issue #34): the receipts must not call a sentence "all passed" when its
 // attack, pin, material, best-move or evaluation claim was never parsed. Each is { text, kind, why? }.
 const CLAIM_WORDS = [
+  ['elapsed moves', /\bmoves?\s+later\b/gi],
   ['attack', /\b(?:attack(?:s|ed|ing)?|hit(?:s|ting)?|eye(?:s|ing)?|star(?:e|es|ing)\s+(?:at|down|right\s+back)|look(?:s|ing)?\s+at|aim(?:s|ing)?\s+at|target(?:s|ing)?|threat(?:en|ens|ening)?)\b/gi],
   ['defence', /\b(?:defend(?:s|ed|ing)?|guard(?:s|ed|ing)?|protect(?:s|ed|ing)?|cover(?:s|ed|ing)?|backup|undefended|unprotected)\b/gi],
   ['pin / fork / skewer', /\b(?:pin(?:s|ned|ning)?|fork(?:s|ed|ing)?|skewer(?:s|ed|ing)?|discovered)\b/gi],
@@ -249,13 +270,22 @@ export function splitSentences(text) {
   return out.filter(Boolean);
 }
 
+// Index every check by the sentence that produced it, including passing
+// subclaims of a withheld sentence. Spans are local to that sentence.
+export function recordSentence({ checks, removed, unchecked }, sentence, shownIndex, result, rechecked = false) {
+  const origin = result.ok ? { shownIndex } : { removedIndex: removed.length };
+  for (const check of result.checked) checks.push({ ...check, ...origin });
+  if (!result.ok) removed.push({ sentence, bad: result.bad, ...(rechecked ? { rechecked: true } : {}) });
+  else if (result.unchecked.length) unchecked.push({ sentence, shownIndex, claims: result.unchecked });
+  return result.ok;
+}
+
 // Remove sentences that contain unverifiable move claims.
 export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
   for (const s of splitSentences(text)) {
-    const v = verifyText(s, ctx);
-    checks.push(...v.checked);
-    if (v.ok) { kept.push(s); if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked }); } else removed.push({ sentence: s, bad: v.bad });
+    const v = verifyText(s, { ...ctx, previous: kept.at(-1) });
+    if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };
 }
@@ -411,11 +441,14 @@ function subjects(text) {
 // Clause-level claims: [{ claim, side: 'voss'|'human'|'w'|'b'|null, sign: +1|-1, negated, future, extra }]
 export function materialClaims(sentence) {
   // vocatives ("my friend") address the listener; they are not the subject of a claim
-  const text = String(sentence).replace(/[’]/g, "'").replace(/\bmy\s+(?:friend|dear|man|boy|guy|pal)\b/gi, '');
+  const text = String(sentence).replace(/[’]/g, "'").replace(/\bmy\s+(?:friend|dear|man|boy|guy|pal)\b/gi, m => ' '.repeat(m.length));
   const sentSubj = [...new Set(subjects(text).map((s) => s.who))];
   const claims = [];
+  let offset = 0;
   for (const clause of text.split(/\s*(?:[,;:()—–]|\s-\s|\bbut\b|\bwhile\b|\bwhereas\b|\bbecause\b|\bso\b)\s*/i)) {
     if (!clause) continue;
+    const start = text.indexOf(clause, offset);
+    offset = start + clause.length;
     // "when you're a piece up, trade": a generic "you", not a claim about this board
     // ("when you're two pawns up like this" is about this board after all)
     if (/^(?:when|whenever)\s+(?:you're|you\s+are|youre)\b/i.test(clause) && !/\b(?:like\s+this|right\s+now|here|in\s+this\s+position|at\s+the\s+moment)\b/i.test(clause)) continue;
@@ -438,13 +471,14 @@ export function materialClaims(sentence) {
         // "an extra pawn in my pocket": the owner named right after the amount (#75: "your center" came before it)
         const pocket = spec.extra ? /^\s+(?:in|up|on)\s+(my|our|your)\b/i.exec(clause.slice(m.index + m[0].length)) : null;
         const side = pocket ? (/^your$/i.test(pocket[1]) ? 'human' : 'voss') : before.length ? before[before.length - 1].who : after.length ? after[0].who : sentSubj.length === 1 ? sentSubj[0] : null;
-        claims.push({ phrase: m[0].trim(), ...amt, side, sign: /up|ahead/.test(dirWord) ? 1 : -1, negated: negBefore(at), future, extra: !!spec.extra, noun: spec.extra ? m[spec.amt].toLowerCase().replace(/s$|'s$|s'$/, '') : null, count: spec.extra ? (NUMS[(m[1] || 'a').toLowerCase()] ?? Number(m[1])) : null });
+        const phrase = m[0].trim(), index = start + m.index + m[0].indexOf(phrase);
+        claims.push({ span: [index, index + phrase.length], phrase, ...amt, side, sign: /up|ahead/.test(dirWord) ? 1 : -1, negated: negBefore(at), future, extra: !!spec.extra, noun: spec.extra ? m[spec.amt].toLowerCase().replace(/s$|'s$|s'$/, '') : null, count: spec.extra ? (NUMS[(m[1] || 'a').toLowerCase()] ?? Number(m[1])) : null });
       }
     }
   }
   // the same words can match two patterns; keep one claim per phrase position
   const seen = new Set();
-  return claims.filter((c) => { const k = c.text + c.side + c.sign; if (seen.has(k)) return false; seen.add(k); return true; });
+  return claims.filter((c) => { const k = c.span.join('-'); if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
 function claimHolds(c, mat, voss) {
@@ -479,19 +513,267 @@ function linePositions(fens, lines) {
   return out;
 }
 
-export function verifyMaterial(text, { fens = [], lines = [], voss = null } = {}) {
+// A hypothetical is local to its clause. Keep the offset of each move
+// because identical SAN can refer to different turns in the same answer.
+const MOVE_DATE = new RegExp(`\\bmove\\s+(${NW})|\\b(${OW})\\s+move\\b`, 'gi');
+
+// Recognize the action independently of its actor. A modifier or a phrase
+// such as "decide to" can separate them, and the object can have a
+// different owner ("you replied to my capture with ...").
+const MOVE_ACTION = /\b(?:play(?:s|ed)?|mov(?:e|es|ed)|push(?:es|ed)?|go|goes|went|cho(?:ose|oses|se)|opt(?:s|ed)?\s+for|repl(?:y|ies|ied)|answer(?:s|ed)?|respond(?:s|ed)?|counter(?:s|ed)?|(?:re)?captur(?:e|es|ed)|take|takes|took)\b/gi;
+const MOVE_ACTOR = /\b(?:I|we|you|white|black)\b(?!['’]s)|\b(?:my|our|your|white['’]s|black['’]s)\s+(?:pawn|knight|bishop|rook|queen|king)\b/gi;
+function actorColor(text, voss) {
+  const actor = text && subjects(text)[0]?.who;
+  return actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w') : actor;
+}
+
+function moveAction(gap, voss) {
+  const verb = [...gap.matchAll(MOVE_ACTION)].findLast(m =>
+    !/\b(?:a|the|my|our|your|their|his|her|white['’]s|black['’]s)\s+$/i.test(gap.slice(0, m.index)));
+  const prefix = verb ? gap.slice(0, verb.index) : '';
+  // Prefer the acting pronoun over a possessive noun in a modifier
+  // ("you, after considering my queen, decide to play ...").
+  const local = prefix.replace(/,[^,]+,/g, ' ').split(/[,;]|\b(?:and|before)\b/i).at(-1);
+  const candidates = [...local.matchAll(MOVE_ACTOR)].filter(m =>
+    !/\b(?:of|to|at|for|on|with|despite|against|from|over|under|by)\s+$/i.test(local.slice(0, m.index)));
+  const subject = candidates.findLast(m => !/\s/.test(m[0])) || candidates.at(-1);
+  const side = actorColor(subject?.[0], voss) || ownerOf(gap, gap.length, voss);
+  return { side, verb, tail: verb && gap.slice(verb.index + verb[0].length) };
+}
+
+// Attach reply language to this occurrence only. In particular the owner
+// in "as your reply" is distinct from the subject of the following balance.
+const REPLY_NOUN = String.raw`(?:(my|our|your|white['’]s|black['’]s|the|a)\s+)?(?:reply|response|recapture|answer)\b`;
+const BEFORE_REPLY = new RegExp(String.raw`\b${REPLY_NOUN}(?:\s+(?:of|with|is))?\s*$`, 'i');
+const AFTER_REPLY = new RegExp(String.raw`^\s+(?:as|in)\s+${REPLY_NOUN}`, 'i');
+
+// The owner in "my reply to your last move" describes the actor before
+// "to" and the referenced move after it. Keep the latter out of moveAction.
+const REPLY_TARGET = /\b(repl(?:y|ies|ied)|respond(?:s|ed)?|response|answer)\s+(to\s+(?:(my|our|your|white['’]s|black['’]s|the|that)\s+)?(?:(last|previous|actual|recorded|proposed|hypothetical)\s+)?(?:(pawn|knight|bishop|rook|queen|king)\s+)?(move|capture|recapture))\b/i;
+
+function replyTarget(m, voss) {
+  if (!m) return null;
+  const role = !m[4] ? null : /proposed|hypothetical/i.test(m[4]) ? 'variation' : 'record';
+  return { role, color: actorColor(m[3], voss), piece: PIECE_TYPE[m[5]?.toLowerCase()], capture: /capture/i.test(m[6]) };
+}
+
+function matchesTarget(target, move, role) {
+  if (!move?.san || (target.role && target.role !== role)) return false;
+  const piece = /^O-O/.test(move.san) ? 'k' : /^[KQRBN]/.test(move.san) ? move.san[0].toLowerCase() : 'p';
+  return (!target.color || target.color === move.color) && (!target.piece || target.piece === piece)
+    && (!target.capture || move.san.includes('x'));
+}
+
+// A decision FEN names the turn about to be played. The preceding
+// move is White's on the same number or Black's on the previous one.
+function moveBeforeDecision(fen, history) {
+  const [, side, , , , number] = fen.split(' ');
+  const color = side === 'b' ? 'w' : 'b';
+  const num = side === 'b' ? +number : +number - 1;
+  return history.find(move => move.num === num && move.color === color);
+}
+
+function replyCues(gap, suffix, side, voss) {
+  const before = BEFORE_REPLY.exec(gap), after = AFTER_REPLY.exec(suffix);
+  const by = /^\s+by\s+(me|you|white|black)\b/i.exec(suffix.slice(after?.[0].length || 0));
+  const owners = new Set([side, actorColor(before?.[1], voss), actorColor(after?.[1], voss),
+    actorColor(by?.[1], voss)].filter(Boolean));
+  return {
+    reply: !!(before || after || /\b(?:recaptur\w*|repl(?:y|ies|ied)|(?:take|took) back)\b/i.test(gap)),
+    side: owners.values().next().value,
+    conflict: owners.size > 1,
+  };
+}
+
+function variationMoves(condition, voss) {
+  const moves = [];
+  let from = 0;
+  for (const token of extractSanTokens(condition)) {
+    const prev = moves.at(-1);
+    const rawGap = condition.slice(from, token.index + token.token.length - token.raw.length);
+    const suffix = condition.slice(token.index + token.token.length);
+    const before = REPLY_TARGET.exec(rawGap);
+    const marker = AFTER_REPLY.exec(suffix);
+    const match = marker && REPLY_TARGET.exec(suffix);
+    const after = match && match.index < marker[0].length ? match : null;
+    const gap = before ? rawGap.replace(before[0], before[1]) : rawGap;
+    const { side, verb, tail } = moveAction(gap, voss);
+    if (token.bareSquare && !token.numbered) {
+      // "with e4 occupied" describes the board. "choose e4" names
+      // a move even if the actor is implicit or the push is illegal.
+      const adjacent = prev && /^[\s,]*(?:and\s+)?(?:then\s+)?$/i.test(gap);
+      const introduced = /\b(?:after|if|once|when|followed by)\s+$/i.test(gap)
+        || (verb && /^(?:\s+|\s+[^,;]*?\bwith\s+)$/i.test(tail));
+      if (!adjacent && !introduced && !BEFORE_REPLY.test(gap)) continue;
+    }
+    const label = /^(\d+)\.(\.\.)?/.exec(token.raw);
+    const cues = replyCues(gap, suffix, side, voss);
+    const target = replyTarget(before || after, voss);
+    if (before && after) cues.conflict = true;
+    // A trailing reference belongs to this move alone.
+    from = token.index + token.token.length + (after ? after.index + after[0].length : 0);
+    moves.push({ ...token, ...cues, target, turn: label && { number: +label[1], color: label[2] ? 'b' : 'w' } });
+  }
+  return moves;
+}
+
+// A capture on the previous target is only a fallback clue. A numbered
+// turn or stated actor can identify two different moves from one board.
+function continuesLine(previous, token, clause, lead, dates) {
+  if (!previous?.fen || !/^after\b/i.test(lead)) return false;
+  const [, color, , , , number] = previous.fen.split(' ');
+  if (token.turn) return token.turn.color === color && token.turn.number === +number;
+  if (dates.some(n => n !== +number)) return false;
+  if (token.reply) return true;
+  if (token.side) return token.side === color;
+  if (/^\s*(?:whereas|while|or|alternatively)\b/i.test(clause) || /\binstead\b/i.test(clause)) return false;
+  return /x([a-h][1-8])/.exec(token.token)?.[1] === previous.to;
+}
+
+// Split a conjunction introducing a game reference without breaking
+// "and you played ..." or changing offsets used by the receipt.
+const GAME_JOIN = new RegExp(`\\band\\s+(?=(?:(?:back\\s+)?in|during)?\\s*(?:${REF_RE.source}))`, 'gi');
+function answerVariations(text, answer, voss, history, callbacks = { games: [] }) {
+  const branches = [];
+  // Keep commas inside a sequence ("After Qxg2, Bxg2, ...").
+  const clauses = /[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while)\b|,\s*(?=now\b|currently\b|today\b)|\b(?:and|or)\s+(?=now\b|currently\b|today\b|after\b|if\b))/gi;
+  const scoped = text.replace(GAME_JOIN, join => ';' + ' '.repeat(join.length - 1));
+  for (const part of scoped.matchAll(clauses)) {
+    const clause = part[0];
+    const intro = /\b(?:after|if|once|when)\b/i.exec(clause);
+    if (!intro) continue;
+    // Resolve references per clause so a callback cannot consume a
+    // separate hypothetical about this game in the same sentence.
+    if ([...clause.matchAll(REF_RE)].some(m => {
+      const ref = resolveRef(m[0], callbacks, text);
+      return ref && !ref.current;
+    })) continue;
+    // A recollection ("when 1.e4 was played") belongs to the history
+    // verifier, even when neither available position permits that move.
+    if (!/\b(?:if|would|could|will|might|instead|now|currently|today)\b/i.test(clause)
+        && !materialClaims(clause).length) continue;
+    const tokens = variationMoves(clause.slice(intro.index), voss);
+    if (!tokens.length) continue;
+    const lead = clause.slice(intro.index, intro.index + tokens[0].index);
+    const start = part.index + intro.index;
+    const prior = branches.at(-1);
+    const branch = { start, end: part.index + clause.length, steps: [] };
+    branches.push(branch);
+    // "Play Nf6 now" dates the move. "I am now down two" dates
+    // the resulting balance, which can follow the recorded last move.
+    const end = intro.index + tokens[0].index + tokens[0].token.length;
+    const now = /\b(?:now|currently|today|this turn)\b/i.test(clause.slice(0, end))
+      || /^\s+(?:now|currently|today|this turn)\b/i.test(clause.slice(end));
+    const comparing = prior?.end === part.index && /\b(?:but|whereas|while|or|alternatively)\b/i.test(clause.slice(0, intro.index));
+    const past = /\bhad\b/i.test(lead) || /\b(?:would have|back then)\b/i.test(clause)
+      || (!comparing && /\binstead\b/i.test(clause));
+    const dates = [...clause.matchAll(MOVE_DATE)].map(m => numOf(m[1] || m[2]));
+    const side = tokens[0].side;
+    // An actual last move already produced the current board.
+    const last = /^(\d+)\.(\.\.)?(.+)$/.exec(answer.last || '');
+    if (last && !tokens[0].target && !tokens[0].conflict && !now && !past && /^after\b/i.test(lead) && tokens.length === 1
+        && (!side || side === (last[2] ? 'b' : 'w')) && dates.every(n => n === +last[1])
+        && norm(tokens[0].raw.replace(/\s/g, '')) === norm(tokens[0].numbered ? answer.last : last[3])) {
+      branch.recorded = answer.current;
+      continue;
+    }
+    // A reply may introduce a second balance across a contrast. Only
+    // continue an adjacent line when the wording explicitly links them.
+    const preceding = prior?.end === part.index && prior.steps.at(-1);
+    const first = tokens[0];
+    const fitsTime = fen => fen && (!now || fen === answer.current) && (!past || fen === answer.decision);
+    let continuation, origins;
+    if (first.target) {
+      // A named target limits us to boards immediately after that move.
+      // Require exactly one match. An undated reply still refers to the
+      // current game position or the preceding variation.
+      const recorded = last && { color: last[2] ? 'b' : 'w', san: last[3] };
+      const historical = answer.decision && (past || first.turn || dates.length)
+        && moveBeforeDecision(answer.decision, history);
+      const matches = [
+        { move: historical, role: 'record', fen: answer.decision },
+        { move: recorded, role: 'record', fen: answer.current },
+        { move: preceding, role: 'variation', fen: preceding?.fen },
+      ].filter(({ move, role, fen }) => {
+        if (!fitsTime(fen) || !matchesTarget(first.target, move, role)) return false;
+        const [, color, , , , number] = fen.split(' ');
+        return (!first.side || first.side === color) && dates.every(n => n === +number)
+          && (!first.turn || (first.turn.color === color && first.turn.number === +number));
+      });
+      continuation = matches.length === 1 && matches[0].role === 'variation';
+      origins = matches.length === 1 ? [matches[0].fen] : [];
+    } else {
+      continuation = !now && !past && continuesLine(preceding, first, clause, lead, dates);
+      origins = continuation ? [preceding.fen] : [answer.current, answer.decision];
+    }
+    for (const origin of origins) {
+      if (!fitsTime(origin)) continue;
+      const board = new Chess(origin);
+      if (dates.some(n => n !== board.moveNumber())) continue;
+      const steps = [];
+      for (const t of tokens) {
+        if (steps.length && t.target && !matchesTarget(t.target, steps.at(-1), 'variation')) break;
+        if (t.conflict || (t.side && board.turn() !== t.side)) break;
+        if (t.turn && (t.turn.number !== board.moveNumber() || t.turn.color !== board.turn())) break;
+        const before = board.fen();
+        const index = start + t.index;
+        try {
+          const move = board.move(t.token, { strict: true });
+          steps.push({ index, end: index + t.token.length, origin: before, san: move.san, color: move.color, to: move.to, fen: board.fen() });
+        } catch { break; }
+      }
+      // The first legal move fixes the origin. A later illegal reply
+      // must not select a different starting board for earlier claims.
+      if (!steps.length) continue;
+      branch.steps = steps;
+      break;
+    }
+    // Keep proven prefixes. A failed step invalidates all subsequent
+    // positions, including material claims that follow the failed move.
+    for (const t of tokens.slice(branch.steps.length)) {
+      const index = start + t.index;
+      branch.steps.push({ index, end: index + t.token.length, origin: null });
+    }
+    if (continuation) {
+      prior.steps.push(...branch.steps);
+      prior.end = branch.end;
+      branches.pop();
+    }
+  }
+  return branches;
+}
+
+// Each move and claim uses offsets in the original sentence. A later
+// reply still needs to be legal, but it cannot change an earlier balance.
+function variationAt(branches, at) {
+  const branch = branches.find(b => b.start <= at && at < b.end);
+  if (!branch) return null;
+  if (branch.recorded) return { fen: branch.recorded };
+  const prefix = branch.steps.filter(step => step.end <= at);
+  if (!prefix.at(-1)?.fen) return { fen: null };
+  return { origin: prefix[0].origin, moves: prefix.map(step => step.san), fen: prefix.at(-1).fen };
+}
+
+export function verifyMaterial(text, { fens = [], lines = [], voss = null, answer = null, history = [], branches = answer ? answerVariations(text, answer, voss, history) : [] } = {}) {
   const checked = [], bad = [];
   if (!voss || !fens.length) return { checked, bad };
   const claims = materialClaims(text);
   if (!claims.length) return { checked, bad };
-  const now = fens.map(fenMaterial);
+  const boards = answer ? [answer.current] : fens;
+  const now = boards.map(fenMaterial);
   let later = null;
   for (const c of claims) {
+    const variation = variationAt(branches, c.span[0]);
     // present-tense claims are checked against the current positions; a future or conditional claim
     // ("after Nxe5 I'll be a piece up") may also match a position along a verified line
-    let ok = now.some((m) => claimHolds(c, m, voss));
-    if (!ok && c.future) { later ??= linePositions(fens, lines).map(fenMaterial); ok = later.some((m) => claimHolds(c, m, voss)); }
-    checked.push({ token: c.phrase, ok, via: ok ? 'material on the board' : null });
+    const holds = m => claimHolds(c, m, voss);
+    let ok = variation ? !!variation.fen && holds(fenMaterial(variation.fen)) : now.some(holds);
+    if (!ok && !variation && c.future) {
+      later ??= linePositions(boards, lines).map(fenMaterial);
+      ok = later.some(holds);
+    }
+    checked.push({ token: c.phrase, span: c.span, ok, via: ok ? 'material on the board' : null,
+      ...(ok && variation?.moves?.length && { variation }) });
     if (!ok) bad.push(c.phrase);
   }
   return { checked, bad };

@@ -217,7 +217,7 @@ function positionTab(d) {
 }
 
 function verifyTab(d, S) {
-  const checks = d.verification || [];
+  const checks = (d.verification || []).filter(c => c.removedIndex == null || !c.ok);
   const removed = [];
   for (const el of S.transcript || []) for (const r of el.verification?.removed || []) removed.push(r);
   return `

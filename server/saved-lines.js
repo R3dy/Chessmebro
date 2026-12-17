@@ -11,7 +11,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
-import { buildHistory, verifyText, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { answerBoards, buildHistory, verifyText, recordSentence, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
 import { callbackFacts } from './callbacks.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 
@@ -69,7 +69,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const decs = rec.decisions.filter((d) => d.ply <= e.ply).slice(-3);
       const lines = (e.engineChecks || []).map((c) => c.sans || []).concat(decs.flatMap((d) => (d.candidates || []).map((c) => sansOfLine(c.line))));
       const lastHuman = [...rec.humanMoves].reverse().find((h) => h.ply <= e.ply) || null;
-      return { fens: [fenAt(e.ply), lastDec?.fenBefore].filter(Boolean), lines, history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText),
+      return { ...answerBoards(fenAt(e.ply), byPly.get(e.ply), lastDec), lines, history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText),
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(lastHuman)].filter(Boolean), evalVoss: null, subject: null } };
     }
     case 'review':
@@ -98,17 +98,19 @@ export function reviewEngine(r) {
 export function reverifyLine(e, ctx) {
   const old = e.verification || { checks: [], removed: [], unchecked: [] };
   const removed = [...(old.removed || [])];
-  const removedSet = new Set(removed.map((r) => r.sentence));
-  // checks recorded for sentences that were already withheld: kept as they are (the failing ones are what withheld them)
-  const keptChecks = (old.checks || []).filter((c) => !c.ok && removed.some((r) => (r.bad || []).includes(c.token)));
+  // Existing withheld sentences retain their indices. Older records only
+  // identify the failing tokens, so never infer a passing check's owner.
+  const keptChecks = (old.checks || []).filter(c => c.removedIndex != null
+    ? !!removed[c.removedIndex] : !c.ok && removed.some(r => (r.bad || []).includes(c.token)));
+  // Only legacy records need text-based exclusion. With provenance the
+  // same words can be true after one anchor and false after another.
+  const legacyRemoved = new Set((old.checks || []).some(c => c.removedIndex != null)
+    ? [] : removed.map(r => r.sentence));
   const checks = [], unchecked = [], spoken = [];
   for (const s of splitSentences(e.text || '')) {
-    if (removedSet.has(s)) continue;
-    const v = verifyText(s, ctx);
-    checks.push(...v.checked);
-    if (!v.ok) { removed.push({ sentence: s, bad: v.bad, rechecked: true }); continue; }
-    if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
-    spoken.push(s);
+    if (legacyRemoved.has(s)) continue;
+    const v = verifyText(s, { ...ctx, previous: spoken.at(-1) });
+    if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const verification = { checks: [...checks, ...keptChecks], removed, unchecked };
   const text = spoken.join(' ').trim();

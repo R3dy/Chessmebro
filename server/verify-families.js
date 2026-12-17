@@ -112,12 +112,21 @@ function freeChecks(text, { voss, history = [], past, fens = [] }) {
     const type = (m[1] || '').toLowerCase() || null;
     const cl = clauseAt(text, m.index, m.index + m[0].length);
     // whose piece went for free: mine ("I gave you a free pawn") or the player's (the usual)
-    const taker = /\b(?:I|I've|I\s+have)\s+(?:just\s+)?(?:gave|give|handed|hand|gifted|donated|left|hung|dropped)\b/i.test(cl.text) || /\byou\s+(?:just\s+)?(?:got|grabbed|took|won|ate|collected|pocketed)\b/i.test(cl.text) ? human : voss;
+    const deadline = new RegExp(`\\bby\\s+move\\s+(${NW})`, 'i');
+    const tail = text.slice(m.index + m[0].length, cl.end).replace(deadline, '');
+    const recipient = /^\s+for\s+(me|you|us|white|black)\b/i.exec(tail)?.[1]
+      || /\b(?:got|gave|handed|won|gifted)\s+(me|you|us|white|black)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1]
+      || /\b(I|you|white|black)\s+(?:just\s+)?(?:gets?|got|grabs?|grabbed|takes?|took|wins?|won|ate|collects?|collected|pockets?|pocketed)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1];
+    const givenAway = /\b(?:I|I've|I\s+have)\s+(?:just\s+)?(?:gave|give|handed|hand|gifted|donated|left|hung|dropped)\b/i.test(cl.text)
+      || /\byou\s+(?:just\s+)?(?:got|grabbed|took|won|ate|collected|pocketed)\b/i.test(cl.text);
+    const taker = recipient ? owner(recipient, voss) || voss : givenAway ? human : voss;
     const labels = extractSanTokens(cl.text).filter((t) => t.numbered).map((t) => {
       const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
       return { raw: t.raw, num: Number(mm[1]), color: mm[2] ? 'b' : 'w', san: norm(t.token), key: `${mm[1]}${mm[2] ? '...' : '.'}${norm(t.token)}` };
     });
     const verdicts = [];
+    const by = deadline.exec(cl.text) || new RegExp(`${deadline.source}\\s*,\\s*$`, 'i').exec(text.slice(0, cl.start));
+    const limit = by && numOf(by[1]);
     const caps = captures(history);
     const hfens = replay(history);
     // a cited move: the capture it made (mine) or the capture that answered it (theirs)
@@ -136,8 +145,8 @@ function freeChecks(text, { voss, history = [], past, fens = [] }) {
           }
         }
         cap ||= caps.find((c) => c.i === i + 1 && c.color === taker);
-        if (!cap) { verdicts.push(i === history.length - 1 ? presentHang(hfens.at(-1), type, taker) : false); continue; }
-        verdicts.push(typeOk(type, cap.captured, cap.mover) && capFree(cap, history[cap.i + 1]?.san || null, cap.after));
+        if (!cap) { verdicts.push(!by && i === history.length - 1 ? presentHang(hfens.at(-1), type, taker) : false); continue; }
+        verdicts.push((!by || history[cap.i].num <= limit) && typeOk(type, cap.captured, cap.mover) && capFree(cap, history[cap.i + 1]?.san || null, cap.after));
         continue;
       }
       if (!past?.callbacks) continue;
@@ -150,12 +159,18 @@ function freeChecks(text, { voss, history = [], past, fens = [] }) {
         const games = namedGames(past?.callbacks, cl.text, text) || namedGames(past?.callbacks, text, text) || [];
         verdicts.push(games.length ? games.some((g) => [...g.moves.values()].some((mv) => earlierFree(g, mv, type, taker, true))) : false);
       } else if (history.length) {
-        const last = caps.find((c) => c.i === history.length - 1);
-        // just taken: nothing can win it back; not yet taken: it hangs for its full value now
-        const now = last && last.color === taker ? typeOk(type, last.captured, last.mover) && capFree(last, null, last.after) : presentHang(fens[fens.length - 1] || hfens.at(-1), type, taker);
-        // "you handed me a free knight earlier": a capture this game that was not taken back
-        const before = PAST_VERB.test(cl.text) && caps.some((c) => c.color === taker && typeOk(type, c.captured, c.mover) && capFree(c, history[c.i + 1]?.san || null, c.after));
-        verdicts.push(!!(now || before));
+        // A deadline binds the capture, even in a review with no past-tense verb.
+        if (by) {
+          verdicts.push(caps.some(c => c.color === taker && history[c.i].num <= limit && typeOk(type, c.captured, c.mover)
+            && capFree(c, history[c.i + 1]?.san, c.after)));
+        } else {
+          const last = caps.find((c) => c.i === history.length - 1);
+          // just taken: nothing can win it back; not yet taken: it hangs for its full value now
+          const now = last && last.color === taker ? typeOk(type, last.captured, last.mover) && capFree(last, null, last.after) : presentHang(fens[fens.length - 1] || hfens.at(-1), type, taker);
+          // "you handed me a free knight earlier": a capture this game that was not taken back
+          const before = PAST_VERB.test(cl.text) && caps.some((c) => c.color === taker && typeOk(type, c.captured, c.mover) && capFree(c, history[c.i + 1]?.san || null, c.after));
+          verdicts.push(!!(now || before));
+        }
       } else if (fens.length) verdicts.push(presentHang(fens[fens.length - 1], type, taker));
     }
     if (!verdicts.length) continue;
