@@ -1194,10 +1194,16 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       '## THE QUESTION', `"${q}"`,
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
+    // A resignation can occur while the answer streams, without advancing
+    // the ply. Save what the prompt and verifier knew at generation time.
+    const resultKnown = r.status === 'over';
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
       verifyCtx: { ...answerBoards(this.fen, r.moves.at(-1), lastDec), lines, history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(r.humanMoves.at(-1))].filter(Boolean), evalVoss: null, subject: null } } });
-    if (res?.entry) res.entry.engineChecks = checks;
+    if (res?.entry) {
+      res.entry.engineChecks = checks;
+      res.entry.resultKnown = resultKnown;
+    }
     this.save();
   }
 

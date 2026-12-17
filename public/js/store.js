@@ -161,7 +161,7 @@ export function get(id) {
 // put back from the browser's copy when the server's updated record comes back.
 const DECISION_KEEP = ['ply', 'at', 'label', 'san', 'fenBefore', 'evalCp', 'evalMate', 'engineDepth', 'engineBest', 'deviatedFromEngine', 'strength', 'lesson', 'complete', 'error'];
 const HUMAN_KEEP = ['ply', 'at', 'san', 'uci', 'label', 'fenBefore', 'fenAfter', 'phase', 'classification', 'cpLoss', 'wcLoss', 'isBest', 'onlyMoveGap', 'bestSan', 'bestLine', 'bestLineSans', 'bestCpHuman', 'playedCpHuman', 'refined', 'tags'];
-const LINE_KEEP = ['id', 'at', 'speaker', 'kind', 'ply', 'text', 'withheld', 'category'];
+const LINE_KEEP = ['id', 'at', 'speaker', 'kind', 'ply', 'text', 'withheld', 'category', 'resultKnown'];
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => k in o).map((k) => [k, o[k]]));
 
 // The copy of the current game a request carries (issue 5 of Arbiter 8586496: about 300 KB by move 30, sent twice

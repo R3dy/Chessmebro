@@ -1114,3 +1114,112 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     }
   });
 }
+
+const browserStore = await import('../public/js/store.js');
+for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
+  const label = format + ' human ' + side + ' ';
+  const prior = gs => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const wins = Array.from({ length: 6 }, (_, i) => ({ ...game(i + 1, side, 'f3 e5 g4 Qh4#'), termination: 'checkmate' }));
+  const winner = side === 'w' ? 'I' : 'you', loser = side === 'w' ? 'you' : 'I';
+
+  test(label + 'past win totals still count before a conjunction, while genuine goals get no receipt', async t => {
+    const goal = 'One more win and I get bragging rights.';
+    const future = 'I need one more win.';
+    const pairs = [[goal, goal, true], [future, future, true]];
+    for (const n of ['six', 'seven']) {
+      for (const verb of ['racked up', 'picked up', 'banked']) {
+        pairs.push([winner + ' ' + verb + ' ' + n + ' more wins and ' + loser + ' have none.', '']);
+      }
+    }
+    const rec = wins.at(-1), others = prior(wins.slice(0, -1));
+    await surfaces(t, rec, others, 'review', pairs);
+    const exact = winner + ' picked up five more wins and ' + loser + ' have none.';
+    await surfaces(t, wins[4], prior(wins.slice(0, 4)), 'review', [[exact, exact], [exact.replace('five', 'four'), '']]);
+  });
+
+  test(label + 'square and relative pronoun belong to the material object, not the result', async t => {
+    const rec = { ...game(2, side, 'd4 h6 Bg5 hxg5 e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#'), result: '1-0', termination: 'checkmate' };
+    // White lost a bishop and won the game.
+    const claims = ['', ' that', ' which'].map(link => 'Remember the bishop on g5' + link + ' ' + loser + ' lost this game.');
+    claims.push('The bishop on g5 ' + winner + ' won this game did not save me.');
+    const result = loser + ' won this game.';
+    await surfaces(t, rec, prior(wins.slice(0, 1)), 'review', [
+      ...claims.map(s => [s, s, true]), [result, result], [result.replace('won', 'lost'), ''],
+    ]);
+  });
+
+  test(label + 'date-first and subject-first results check the winner and method after a rewrite', async t => {
+    const rec = wins.at(-1), others = prior(wins.slice(0, -1));
+    const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const replacement = (side === 'w' ? 'My' : 'Your') + ' winning streak continues';
+    const pairs = [];
+    for (const claim of [winner + ' won this game by checkmate', 'this game ' + winner + ' won by checkmate']) {
+      const input = lead + ', and ' + claim + '.', expected = replacement + ', and ' + claim + '.';
+      const { shown } = assignChecks([expected], scrubText(input, ctx));
+      assert.ok(shown[0].some(c => c.ok && expected.slice(...locate(expected, c)) === claim));
+      pairs.push([input, expected], [input.replace(winner + ' won', loser + ' won'), ''], [input.replace('checkmate', 'resignation'), '']);
+    }
+    await surfaces(t, rec, others, 'review', pairs);
+  });
+
+  test(label + 'answers remember when a same-ply resignation was known across storage and reload', async t => {
+    const oldWindow = globalThis.window, values = new Map();
+    globalThis.window = { localStorage: { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) } };
+    t.after(() => { if (oldWindow === undefined) delete globalThis.window; else globalThis.window = oldWindow; });
+    let answer;
+    t.mock.method(deps, 'llmStream', async (_, opts, { onText }) => { onText(answer); return { text: answer, meta: {} }; });
+    const others = prior(wins);
+    const entries = r => r.transcript.filter(e => e.kind === 'answer');
+    for (const aiResigned of [true, false]) {
+      values.clear();
+      const rec = { ...game(7, side, 'e4 e5'), status: 'active', termination: null, result: null, objectives: [] };
+      const result = (aiResigned ? 'You' : 'I') + ' won this game.';
+      const games = new Map(others.map(g => [g.id, g]));
+      const parts = [];
+      await runWithContext({ games, saved: new Set() }, async () => {
+        const g = new Game(rec);
+        const ask = () => g.ask('What happened?', e => { if (e.type === 'speech_part') parts.push(e.text); });
+        answer = result;
+        await ask();
+        Object.assign(g.rec, { status: 'over', termination: aiResigned ? 'resignation (AI)' : 'resignation',
+          result: (aiResigned ? side : rec.aiColor) === 'w' ? '1-0' : '0-1' });
+        await ask();
+      });
+      assert.deepEqual(parts, [result]);
+      browserStore.put(games.get(rec.id));
+      const lite = JSON.parse(JSON.stringify(browserStore.forRequest(browserStore.get(rec.id), 'turn')));
+      assert.deepEqual(entries(lite).map(e => e.resultKnown), [false, true]);
+      browserStore.put(lite);
+      const saved = browserStore.get(rec.id);
+      const snapshot = structuredClone(entries(saved));
+      assert.deepEqual(snapshot.map(e => e.text), ['', result]);
+      for (let pass = 0; pass < 2; pass++) {
+        delete saved.verifiedWith;
+        reverifyRecord(saved, { others });
+        assert.deepEqual(entries(saved), snapshot);
+      }
+      // Recheck unverified text too, so a previously withheld sentence
+      // cannot mask a result leaking into the earlier answer.
+      for (const legacy of [null, 'marked', 'unknown']) {
+        const copy = structuredClone(saved);
+        for (const e of entries(copy)) {
+          e.text = result;
+          e.verification = {};
+          delete e.withheld;
+          if (legacy) delete e.resultKnown;
+        }
+        if (legacy === 'marked') copy.transcript.splice(2, 0, { kind: 'gameover', speaker: 'ai', ply: 2, text: 'Well played.' });
+        delete copy.verifiedWith;
+        reverifyRecord(copy, { others });
+        if (legacy === 'unknown') {
+          assert.deepEqual(entries(copy).map(e => e.text), ['', '']);
+          continue;
+        }
+        assert.deepEqual(entries(copy).map(e => e.text), ['', result]);
+        const check = entries(copy)[1].verification.checks.find(c => c.kind === 'which game');
+        assert.equal(result.slice(...locate(result, check)), result.slice(0, -1));
+      }
+    }
+  });
+}

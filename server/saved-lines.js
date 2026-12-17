@@ -33,6 +33,19 @@ export const VERIFIER_STAMP = (() => {
 
 const sansOfLine = (line) => String(line || '').replace(/\d+\.(\.\.)?/g, ' ').split(/\s+/).filter(Boolean);
 
+// Old answers have no result flag. A postgame line before the question
+// establishes the order even if both answers were made at the same ply.
+// Without such evidence only a terminal board can establish the result.
+function answerAfterEnd(rec, entry) {
+  if (entry.resultKnown != null) return entry.resultKnown === true;
+  const transcript = rec.transcript || [];
+  const index = transcript.indexOf(entry);
+  if (index < 0) return false;
+  const question = transcript.slice(0, index).findLastIndex(e => e.kind === 'question');
+  return transcript.slice(0, question < 0 ? index : question).some(e =>
+    e.ply === entry.ply && ['resign', 'gameover', 'review'].includes(e.kind));
+}
+
 // The context a saved line was checked against when it was spoken (mirrors the Game.speak callers in game.js).
 // `others` are the other recorded games; `profileText` the profile summary Voss had for this game.
 export function lineContext(rec, e, { others = [], profileText = '', tendencyText = () => '' } = {}) {
@@ -71,7 +84,8 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const decs = rec.decisions.filter((d) => d.ply <= e.ply).slice(-3);
       const lines = (e.engineChecks || []).map((c) => c.sans || []).concat(decs.flatMap((d) => (d.candidates || []).map((c) => sansOfLine(c.line))));
       const lastHuman = [...rec.humanMoves].reverse().find((h) => h.ply <= e.ply) || null;
-      return { ...answerBoards(fenAt(e.ply), byPly.get(e.ply), lastDec), lines, history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText),
+      const facts = over && answerAfterEnd(rec, e) ? cb() : cb({ ply: e.ply + 1 });
+      return { ...answerBoards(fenAt(e.ply), byPly.get(e.ply), lastDec), lines, history, voss, past: pastWith(facts, earlier, profileText),
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(lastHuman)].filter(Boolean), evalVoss: null, subject: null } };
     }
     case 'review':

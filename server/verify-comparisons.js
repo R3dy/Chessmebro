@@ -330,8 +330,11 @@ const resultDate = /this game|(?:the )?game before last|(?:(?:our|the) )?(?:last
 const resultVerb = /won|lost|drew|beat (?:me|you)/;
 // In "the pieces you lost this game", the object of "lost" is the
 // material. The date alone does not turn that into a result.
-const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:that|which))?/;
-const gameResult = new RegExp(String.raw`\b(?:(?<!\b${materialObject.source} )(I|you) (${resultVerb.source}) (${resultDate.source})|(${resultDate.source}),? (I|you) (${resultVerb.source})(?=[,.!?;]|$| (?:and|but|too)\b)|(${resultDate.source}) was a draw)\b`, 'i');
+const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:on|at|from) [a-h][1-8])?(?:,? (?:that|which))?/;
+const resultMethod = /by (?:checkmate|mate|resignation)/;
+const subjectFirst = String.raw`(?<!\b${materialObject.source} )(I|you) (${resultVerb.source}) (${resultDate.source})`;
+const dateFirst = String.raw`(${resultDate.source}),? (I|you) (${resultVerb.source})(?=[,.!?;]|$| (?:and|but|too|${resultMethod.source})\b)`;
+const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${resultDate.source}) was a draw)(?: (${resultMethod.source}))?\b`, 'i');
 
 // Only the local goal or conditional is prospective. A second, historical
 // count in the same sentence must still pass the usual evidence and cap.
@@ -339,8 +342,11 @@ function prospective(text, match) {
   const before = text.slice(0, match.index), after = text.slice(match.index + match[0].length);
   if (/\b(?:need|needs|want|wants|aim for|aiming for|hoping for|would like|going for|if (?:I|you) get) (?:just )?$/i.test(before)) return true;
   if (/^ (?:would|will|could|might|should|away|to go)\b/i.test(after)) return true;
-  return /\bmore wins?\b/i.test(match[0]) && /^,? and (?:I|you|we)\b/i.test(after)
-    && !/\b(?:had|have|got|earned|recorded|scored|took) $/i.test(before);
+  // "One more win and I get ..." introduces a condition. A conjunction
+  // following a past total ("I picked up ... and you ...") does not.
+  return /\bmore wins?\b/i.test(match[0])
+    && /(?:^|[,;:]\s*|\b(?:and|but) )(?:just )?$/i.test(before)
+    && /^,? and (?:I|you|we)(?:['’]ll| (?:will|can|get|win|take|earn|have to|become)\b)/i.test(after);
 }
 
 export function mentionsResults(text) {
@@ -431,7 +437,7 @@ function resultClaims(text, snapshot) {
     if (re === score && prospective(text, m)) continue;
     const n = numOf(re === perfect ? m[1] : m[2]);
     const total = numOf(re === perfect ? m[2] : m[1]);
-    const prefix = /\b(I|you|my|your)(?:['’]m|['’]re|['’]ve| am| are| have| had| got)? $/i.exec(text.slice(0, m.index));
+    const prefix = /\b(I|you|my|your)(?:['’]m|['’]re|['’]ve| am| are| have| had| got)?(?: already)?(?: (?:racked up|picked up|banked|earned|recorded|scored|collected))? $/i.exec(text.slice(0, m.index));
     const human = m[3] ? /^you$/i.test(m[3]) : /^you/i.test(prefix?.[1]);
     const { list } = snapshot;
     const count = list.filter(x => x.human === human).length;
@@ -472,7 +478,9 @@ export function resultChecks(text, facts, history, review, readResults) {
     const winner = verb === 'drew' ? null : verb === 'lost' ? !human : human;
     const valid = !verb.startsWith('beat ') || verb === (human ? 'beat me' : 'beat you');
     const game = ago ? snapshot.list.find(x => x.ago === ago) : snapshot.current;
-    const check = receipt(m, valid && game?.human === winner, 'which game');
+    const method = m[8];
+    const matchesMethod = !method || (winner !== null && game?.mate === /mate$/i.test(method));
+    const check = receipt(m, valid && matchesMethod && game?.human === winner, 'which game');
     if (!ago && check.ok) check.via = 'result of this game';
     out.push(check);
   }
