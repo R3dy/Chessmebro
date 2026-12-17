@@ -1,0 +1,120 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import { buildHistory, scrubText, verifyText } from '../server/verify.js';
+import { checkReview } from '../server/verify-review.js';
+
+function game(score, voss, fen) {
+  const board = new Chess(fen);
+  const moves = score.split(' ').map((san, i) => {
+    const num = board.moveNumber(), m = board.move(san);
+    return { ...m, ply: i + 1, label: num + (m.color === 'w' ? '.' : '...') + m.san,
+      fenBefore: m.before, fenAfter: m.after, uci: m.lan };
+  });
+  const history = buildHistory({ moves });
+  return { history, voss, fens: [moves.at(-1).before, board.fen()] };
+}
+
+function pair(ctx, yes, no) {
+  for (const [s, ok] of [[yes, true], [no, false]]) {
+    const v = verifyText(s, ctx);
+    assert.equal(v.ok, ok, s + JSON.stringify(v.checked));
+    assert.ok(v.checked.some(c => c.ok === ok && c.span && s.slice(...c.span) === c.token), s);
+    const review = { keyMoments: [{ ply: ctx.history.at(-1).ply, comment: s }] };
+    checkReview(review, ctx);
+    assert.equal(review.keyMoments[0].comment, ok ? s : '', s);
+  }
+}
+
+for (const voice of ['w', 'b']) {
+  const white = voice === 'w' ? 'my' : 'your';
+  const black = voice === 'b' ? 'my' : 'your';
+  test('same type does not mean same captor, voice ' + voice, () => {
+    const separate = game('Nxa3 Kd7 Nxh3', voice, '4k3/8/8/8/8/r6r/8/1N2K1N1 w - - 0 1');
+    const single = game('Nxa3 Kd7 Nxb5', voice, '4k3/8/8/1r6/8/r7/8/1N2K1N1 w - - 0 1');
+    const event = (who, to) => who + ' took ' + black + ' rooks on a3 and ' + to + '.';
+    pair(separate, event('Two different knights', 'h3'), event('The same knight', 'h3'));
+    pair(single, event('The same knight', 'b5'), event('Two different knights', 'b5'));
+    pair(single, 'Both of ' + black + ' rooks collected by the knight.',
+      'Both of ' + white + ' rooks collected by the knight.');
+  });
+
+  test('promoted pawn must have made the earlier capture, voice ' + voice, () => {
+    const single = game('dxc3 Kd1 cxb2 Kd2 b1=Q', voice, '4k3/8/8/8/3p4/2N5/1R6/4K3 b - - 0 1');
+    const separate = game('dxc3 Kd1 axb2 Ke2 b1=Q', voice, '4k3/8/8/8/3p4/p1N5/1R6/4K3 b - - 0 1');
+    const trip = piece => 'After taking ' + white + ' ' + piece + ', it became a queen on b1.';
+    pair(single, trip('knight on c3'), trip('bishop on c3'));
+    pair(separate, trip('rook on b2'), trip('knight on c3'));
+    const took = () => white + ' knight on c3 and ' + white + ' rook on b2.';
+    pair(separate, 'Two different pawns captured ' + took(), 'One pawn captured ' + took());
+  });
+
+  test('obstruction, diagonals and files on the resulting board, voice ' + voice, () => {
+    const pos = game('Nc3 Nc6 d4 g6 Qd2', voice);
+    const line = white + ' queen on d2 guards d4 and eyes ';
+    pair(pos, line + 'e3.', line + 'b4.');
+    pair(pos, 'The d-file is closed.', 'The d-file is open.');
+    const pressure = sq => white + ' d-pawn is breathing on ' + black + ' ' + sq + ' knight.';
+    pair(game('d4 Nf6 e3 Ne4 Nf3 Nc5', voice), pressure('c5'), pressure('c6'));
+    assert.equal(verifyText(pressure('c6'), pos).ok, false);
+    const knight = black + ' knight on c6 ';
+    pair(pos, knight + 'can move to b4.', knight + 'cannot move to b4.');
+  });
+
+  test('legal interposition versus forced king movement, voice ' + voice, () => {
+    const rook = game('Rd1+', voice, 'k2r4/8/8/8/8/7B/8/6K1 b - - 0 1');
+    pair(rook, (voice === 'w' ? 'I' : 'You') + ' can block the check with Bf1.', 'Only king moves are legal.');
+    const bare = game('Rd1+', voice, 'k2r4/8/8/8/8/8/8/6K1 b - - 0 1');
+    pair(bare, 'Only king moves are legal.', black + ' king has to move.');
+  });
+}
+
+test('recorded first, near and last are different assertions', () => {
+  const ctx = game('d4 d5 c4 e6', 'w'), turn = ctx.history.at(-1);
+  ctx.engine = { positions: [{ fen: turn.fenBefore, top: ['c6', 'e6'] }] };
+  pair(ctx, 'The engine wanted 2...c6.', 'The engine wanted 2...e6.');
+  Object.assign(turn, { bestCpHuman: -20, playedCpHuman: -22 });
+  const near = "2...e6 was within a whisker of the engine's top choice.";
+  pair(ctx, near, "2...e6 was the engine's last choice.");
+  for (const score of [-70, undefined]) {
+    turn.playedCpHuman = score;
+    assert.equal(verifyText(near, ctx).ok, false);
+  }
+  ctx.engine.positions[0].top.reverse();
+  pair(ctx, 'The engine wanted 2...e6.', 'The engine wanted 2...c6.');
+});
+
+test('linked follow-up and group ranks use independent positions', () => {
+  const ctx = game('e4 d5 e5', 'b'), [a,,b] = ctx.history;
+  ctx.engine = { positions: [a,b].map(h => ({ fen: h.fenBefore, top: [h.san] })) };
+  const rank = "the engine's top choice.";
+  const text = "2.e5 was the engine's top choice, the follow-up to 1.e4.";
+  pair(ctx, text, text.replace('top', 'last'));
+  function review(text, refs) {
+    const r = { strengths: [{ text, refs: refs.map(ply => ({ ply })) }] };
+    checkReview(r, ctx);
+    return r.strengths[0].text;
+  }
+  assert.equal(review(text, [1]), '');
+  const praise = '2.e5 was the only strong option, and you found it.';
+  assert.equal(review(praise, [3]), "2.e5 was the engine's top choice, and you found it.");
+  assert.equal(review(praise.replace('you', 'I'), [3]), '');
+  assert.equal(review('Both were ' + rank, [1,3]), '1.e4 and 2.e5 were ' + rank);
+  ctx.engine.positions.shift();
+  assert.equal(review('Both were ' + rank, [1,3]), '');
+  assert.equal(review(text, [3]), text);
+});
+
+test('next-turn plan has no evidence from an earlier board', () => {
+  const ctx = game('e4 e5 Nf3', 'w');
+  const result = verifyText('Next up, Nc3, then castle.', ctx);
+  assert.equal(result.ok, true);
+  assert.ok(result.unchecked.some(u => u.text === 'Nc3'));
+  assert.ok(!result.checked.some(c => c.origin));
+});
+
+test('a material surplus can be narrower than a surplus of a named type', () => {
+  const ctx = game('Nc3', 'w', '4k1n1/8/8/8/8/8/8/1NB1K3 w - - 0 1');
+  const text = 'That puts me ahead on material, so let the extra knight shine.';
+  assert.equal(scrubText(text, ctx).text, text.replace('knight', 'piece'));
+});

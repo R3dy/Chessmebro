@@ -29,7 +29,18 @@ export function checkReview(review, ctx) {
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
     for (const raw of sentences) {
-      const sentence = phraseStreak(raw, ctx);
+      // A cut earlier sentence may have supplied the antecedents. Restore
+      // explicit names from the two links, then check both recorded ranks.
+      const labels = links?.map(l => history.find(h => h.ply === l.ply)?.label);
+      const named = labels?.length === 2 && labels.every(Boolean)
+        ? raw.replace(/^Both(?= were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$)/i, labels.join(' and '))
+        : raw;
+      // A recorded first place can support praise for finding a move,
+      // even when the engine did not evaluate every alternative.
+      const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
+      const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
+        ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
+      const sentence = phraseStreak(narrower, ctx);
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);

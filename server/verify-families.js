@@ -495,6 +495,7 @@ function materialWordChecks(text, { fens = [], voss, engine }) {
     out.push({ token: m[0], ok, via: ok ? 'material on the board' : null, span: [m.index, m.index + m[0].length] });
   }
   for (const m of text.matchAll(LEVEL_POS)) {
+    if (out.some(c => c.via !== 'engine evaluation' && c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     if (hypothetical(text, m.index)) continue;
     // "an even game" about the whole game, "a level ending" ahead: still about the position now
     const neg = negatedBefore(text, m.index);

@@ -97,10 +97,17 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
-  const checked = [], bad = [];
+  const checked = [], bad = [], plans = [];
   const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
+    // A plan for a later turn cannot be illustrated from the board
+    // before the move just made. Leave it unverified until a reply exists.
+    if (!t.numbered && /\bnext up,?\s*$/i.test(text.slice(0, t.index)) &&
+        voss && history.at(-1)?.color === voss && !t.bareSquare) {
+      plans.push({ text: t.raw, kind: 'future plan' });
+      continue;
+    }
     const san = norm(t.token);
     const step = steps.get(t.index);
     if (step) {
@@ -172,7 +179,11 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   }
   const mat = verifyMaterial(text, { fens, lines, voss, answer, branches });
   checked.push(...mat.checked); bad.push(...mat.bad);
-  const rel = verifyRelations(text, { fens: moveFens, lines, voss });
+  // Resolve a coordinated subject once. Reading the second piece in
+  // isolation would discard its owner and could bind it to a later move.
+  const relations = text.replace(/\b(?:my|your) (?:queen|rook|bishop|knight|pawn) and (?:(?:my|your) )?(?:[a-h][1-8] )?(?:queen|rook|bishop|knight|pawn) both (?:attack|hit|guard|defend) /gi,
+    (words, index) => more.checked.some(c => c.span?.[0] === index && c.token.startsWith(words)) ? ' '.repeat(words.length) : words);
+  const rel = verifyRelations(relations, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
   // The receipt illustrates the first eligible move. Prefer the option
   // with the verified rank position over another SAN in the same sentence
@@ -192,7 +203,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const eng = verifyEngineClaims(text, { engine, voss, checks: more.checked });
   checked.push(...eng.checked); bad.push(...eng.bad);
   for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
-  return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, eng.unchecked) };
+  return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, [...plans, ...(eng.unchecked ?? [])]) };
 }
 
 // Item 3 of #84: a clause about an earlier game that names a move, a square, a piece or a count needs a check that read

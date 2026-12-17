@@ -1,3 +1,4 @@
+import { positionFacts } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
 import { actorColor, historyChecks, boardClaims } from './verify-history.js';
@@ -111,6 +112,20 @@ function counterplay(h, before, reply, lines) {
   const ep = answers.find(m => m.isEnPassant() && m.from === moved && !losesMaterial(m));
   if (ep && !allowsMate(ep)) return ep.san + ' removes the advancing pawn en passant';
 
+  // A recorded knight fork needs two major targets. A new equal
+  // exchange on the fork square or evacuation of one target defeats it.
+  if (reply.piece === 'n' && !reply.captured && !/[+#]/.test(reply.san)) {
+    const targets = (b, sq) => b.board().flat().filter(p => p?.color === h.color &&
+      /[qr]/.test(p.type) && b.attackers(p.square, reply.color).includes(sq));
+    const prior = targets(new Chess(before.after), before.to);
+    if (prior.length >= 2) {
+      const hit = answers.find(m => m.from === moved && m.to === reply.to && m.captured &&
+        VALUES[m.piece] <= VALUES[reply.piece] && !allowsMate(m));
+      if (hit && !new Chess(before.after).attackers(before.to, h.color).includes(h.uci.slice(0, 2))) return reply.san + ' met by ' + hit.san;
+      if (targets(board, reply.to).length < 2 && prior.some(p => p.square === h.uci.slice(0, 2)) &&
+          !board.isAttacked(moved, reply.color)) return 'the major-piece fork no longer exists';
+    }
+  }
   const capture = preparedCapture(h, before, reply, answers);
   if (capture) return capture;
   for (const line of lines) {
@@ -405,8 +420,14 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
       span: [m.index, m.index + m[0].length] });
   }
-  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish)\b/i.test(text)) {
+  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices)\b/i.test(text)) {
     choiceChecks(text, { history, refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
+  }
+  for (const m of text.matchAll(/\b(?:shut|shuts|shutting) (my|your) (knight|bishop|rook|king|queen|pawn) out of ([a-h][1-8])\b/gi)) {
+    const before = h?.fenBefore && nullMoveFen(h.fenBefore);
+    const routes = before && positions.legal(before, types[m[2].toLowerCase()]).filter(r => r.to === m[3] && r.color === owner(m[1], voss));
+    const ok = routes?.length && routes.every(r => stopped(h, r.san, r.color).ok);
+    add(m[0], h, { ...result(!!ok, ok ? 'entry prevented' : 'no verified restriction'), span: [m.index, m.index + m[0].length] });
   }
   // An explicit two-ply line needs its own board for the recapture.
   for (let i = 1; i < resolved.refs.length; i++) {
@@ -471,6 +492,25 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const dead = DEAD.exec(tail);
     if (stop && /next $/i.test(lead.slice(0, stop.index))) continue;
     if (dead && t.bareSquare && !dead[1] && !/[+#]/.test(t.token)) continue;
+    if (stop && t.bareSquare && /^ (?:knight|bishop|rook|queen|pawn)\b/i.test(tail)) {
+      const name = tail.trim().split(/\W/)[0].toLowerCase(), side = owner(stop[1], voss);
+      const from = h?.uci?.slice(0, 2), to = h?.uci?.slice(2, 4);
+      const old = h?.fenBefore && positions.board(h.fenBefore);
+      const ok = old && from && h.fenAfter && side !== h.color && old.get(t.token)?.type === types[name] &&
+        old.attackers(from, other(h.color)).includes(t.token) &&
+        !positions.board(h.fenAfter).attackers(to, other(h.color)).includes(t.token);
+      add(stop[0] + t.raw + ' ' + name, h, result(!!ok, 'attack by the piece on ' + t.token));
+      continue;
+    }
+    const saved = /\bsaved (my|your) (knight|rook|bishop|queen|pawn) from $/i.exec(lead);
+    if (saved && h?.fenBefore && h.uci) {
+      const target = positions.board(h.fenBefore).get(h.uci.slice(0, 2));
+      const hit = moveAt(nullMoveFen(h.fenBefore), t.token);
+      const ok = target?.type === types[saved[2].toLowerCase()] && target.color === owner(saved[1], voss) && hit?.captured &&
+        hit.to === h.uci.slice(0, 2) && !positions.board(h.fenAfter).isAttacked(h.uci.slice(2, 4), hit.color);
+      add(t.raw, h, { ...result(!!ok, ok ? 'capture avoided' : 'no such escape'), span: [start, end] });
+      continue;
+    }
     if (stop || dead) {
       if (written && !h) continue;
       const prefix = stop || /\b(my|your|our)\s+$/i.exec(lead);
@@ -525,6 +565,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // linked field's board remains the reference for "now" and "just".
   const present = linked ?? history.at(-1);
   const current = written && subject && !/\b(?:now|just)\b/i.test(text) ? subject : present;
+  positionFacts(text, written ? linked ?? h : current, voss, positions, add);
   movementChecks(text, history, current, voss, resolved.refs, add);
   identityChecks(text, history, h, voss, add, positions.board, resolved.refs, linked ?? current);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);

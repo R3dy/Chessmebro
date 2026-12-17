@@ -3,7 +3,7 @@
 import { other } from './chess/board.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
-const rank = /\b(?:engine|computer|stockfish)['’]s (?:first|top) (?:choice|move|pick)\b/gi;
+const rank = /\b(?:(?:first|top|last) choices|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choice|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
 const norm = s => s?.replace(/[+#!?]/g, '');
 const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;
 
@@ -120,7 +120,10 @@ function rankParts(m, source, refs) {
   const start = when?.front ? when.to + 1 : clauseStart;
   const left = text.slice(start, m.index);
   const prior = refs.filter(r => r.start >= start && r.end <= m.index);
-  const following = refs.filter(r => r.start >= end && r.end <= stop);
+  // "A was first, the follow-up to B" dates the earlier action B
+  // independently. It cannot nominate B as the first choice for A.
+  const aside = /,?\s+(?:the |a )?follow[- ]up to\b/i.exec(right);
+  const following = refs.filter(r => r.start >= end && r.end <= (aside ? end + aside.index : stop));
   const before = prior.at(-1), after = following[0];
   const syntax = (from, to) => text.slice(from, to).replace(rankDate, ' ');
   const between = (a, b) => syntax(a.end, b.start);
@@ -248,7 +251,20 @@ function rankClaim(m, text, context, put) {
     const missed = /^miss/i.test(verb);
     return !current && happened === (missed === negative.test(modifiers));
   });
-  const ok = first !== denied && actionOK &&
+  const near = /\b(?:within a whisker of|close to|nearly|almost|just (?:behind|off)) (?:the )?$/i.test(text.slice(0, m.index));
+  const last = /\blast\b/i.test(m[0]);
+  // The engine records a first choice, not a complete ordering. A
+  // different known first choice alone cannot establish last place.
+  const gap = turn.bestCpHuman - turn.playedCpHuman;
+  const measured = played && Number.isFinite(turn.bestCpHuman) && Number.isFinite(turn.playedCpHuman) &&
+    Math.max(Math.abs(turn.bestCpHuman), Math.abs(turn.playedCpHuman)) < 9000;
+  const verdict = near ? measured && gap >= 0 && gap <= 10 : first;
+  const earlier = refs.find(r => r.start > m.index && /\bfollow[- ]up to\s*$/i.test(r.lead));
+  const follows = !earlier || (!earlier.invalid && earlier.move?.ply < turn.ply &&
+    earlier.move.color === turn.color && earlier.move.san === norm(earlier.t.token));
+  const rankOK = last ? denied && first && board.moves().length > 1 :
+    (!near || measured) && verdict !== denied;
+  const ok = follows && rankOK && actionOK &&
     (!contrast || norm(contrast.t.token) !== norm(top)) &&
     (!replacement || norm(replacement.t.token) !== norm(named));
   if (ref && (!played || contrast || replacement || plays.length)) {
@@ -259,7 +275,8 @@ function rankClaim(m, text, context, put) {
       add(r.t.raw, turn, { ok: true, via: 'history', span: [r.start, r.end] });
     }
   }
-  put(m, turn, ok, turn.label + ', recorded first choice ' + top);
+  put(m, turn, ok, last && !ok ? 'last place is not established by the recorded candidates' :
+    turn.label + ', recorded first choice ' + top + (near && measured ? ', difference ' + gap + ' cp' : ''));
 }
 
 export function choiceChecks(text, context) {
@@ -275,6 +292,24 @@ export function choiceChecks(text, context) {
       if (/\b(?:look for|whether|what is|don't assume that's|(?:try to |need to |should )find) (?:the |your |my )?$/i.test(lead) ||
           /^find (?:the |your )?$/i.test(lead) || /\?$/.test(text)) continue;
       if (re === rank) {
+        const group = /\b(?:were (?:both |all )?|each was )(?:the )?$/i.test(lead);
+        if (!group && /choices$/i.test(m[0])) continue;
+        if (group) {
+          const named = refs.filter(r => r.t.numbered && r.end <= m.index);
+          const distinct = new Set(named.map(r => r.move?.ply));
+          if (named.length < 2 || distinct.size !== named.length || /\blast\b/i.test(m[0])) {
+            put(m, null, false, 'no distinct dated subjects for this comparison');
+            continue;
+          }
+          for (const r of named) {
+            const h = r.move;
+            const top = h && context.engine?.positions?.find(p => p.fen === h.fenBefore)?.top?.[0];
+            const ok = top && !r.invalid && norm(top) === h.san && norm(r.t.token) === h.san && hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
+              (!links?.length || links.some(l => l.ply === h.ply));
+            put(m, h, ok, ok ? h.label + ', recorded first choice ' + top : 'no matching rank on this turn');
+          }
+          continue;
+        }
         rankClaim(m, text, context, put);
         continue;
       }

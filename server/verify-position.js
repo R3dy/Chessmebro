@@ -1,0 +1,72 @@
+// Local relations on a single position. Bare square names describe
+// destinations here, not extra moves that can open a blocked line.
+import { other } from './chess/board.js';
+
+const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', pawn: 'p', king: 'k' };
+
+export function positionFacts(text, h, voss, positions, add) {
+  if (!h?.fenAfter || !voss) return;
+  const color = w => /^you/i.test(w) ? other(voss) : voss;
+  const board = () => positions.board(h.fenAfter);
+  const is = (p, name, side) => p?.type === types[name.toLowerCase()] && p.color === side;
+  const has = (sq, name, side) => is(board().get(sq), name, side);
+  const attacks = (name, side, sq, from) => board().attackers(sq, side).some(a =>
+    (!from || a === from) && has(a, name, side));
+  function check(m, ok, evidence) {
+    add(m[0], h, { ok: !!ok, span: [m.index, m.index + m[0].length],
+      ...(ok ? { via: evidence } : { why: 'not supported at ' + h.label }) });
+  }
+
+  for (const m of text.matchAll(/\b(my|your) ([a-h])-pawn (?:is )?(?:breathing on|attacks?|hits?|eyes) (my|your) ([a-h][1-8]) (knight|bishop|rook|queen|pawn)\b/gi)) {
+    const side = color(m[1]);
+    check(m, has(m[4], m[5], color(m[3])) && board().attackers(m[4], side).some(s =>
+      s[0] === m[2] && has(s, 'pawn', side)), 'current pawn diagonal');
+  }
+  for (const m of text.matchAll(/\b(my|your) (knight|bishop|queen|rook|pawn|king) on ([a-h][1-8]) (can|cannot|can't) (?:move|go|jump) to ([a-h][1-8])\b/gi)) {
+    const side = color(m[1]);
+    const can = positions.legal(h.fenAfter, types[m[2].toLowerCase()]).some(x => x.from === m[3] && x.to === m[5]);
+    check(m, board().turn() === side && has(m[3], m[2], side) && can === /^can$/i.test(m[4]), 'legal destinations from ' + m[3]);
+  }
+  for (const m of text.matchAll(/\b(?:only king moves are legal|(?:my|your|the) king (?:must move|has to move|moves now))\b/gi)) {
+    const moves = board().moves({ verbose: true });
+    check(m, (!/^(my|your)/i.test(m[0]) || color(m[0]) === board().turn()) &&
+      moves.length && moves.every(x => x.piece === 'k'), 'all legal replies move the king');
+  }
+  for (const m of text.matchAll(/\b(I|you) can (?:block|meet) (my|your|the) check with ([KQBNR]?[a-h][1-8][+#]?)/gi)) {
+    const side = color(m[1]);
+    check(m, board().turn() === side && (m[2] === 'the' || color(m[2]) !== side) && board().isCheck() &&
+      board().moves({ verbose: true }).some(x => x.piece !== 'k' && !x.captured && (x.san === m[3] || x.san.replace(/[+#]$/, '') === m[3])), 'legal interposition');
+  }
+  for (const m of text.matchAll(/\b([a-h])-file(?: is|'s) (open|closed|half-open|semi-open)\b/gi)) {
+    const pawns = board().board().flat().filter(p => p?.type === 'p' && p.square[0] === m[1]);
+    const sides = new Set(pawns.map(p => p.color)).size;
+    check(m, sides === ({ open: 0, closed: 2 }[m[2].toLowerCase()] ?? 1), sides + ' sides with pawns on the file');
+  }
+  for (const m of text.matchAll(/\b(my|your) (knight|bishop|rook|queen|pawn)(?: on ([a-h][1-8]))? (?:is )?(?:breathing on|attacks?|eyes|guards?) (my|your) ([a-h][1-8]) (knight|bishop|rook|queen|pawn)\b/gi)) {
+    check(m, has(m[5], m[6], color(m[4])) && attacks(m[2], color(m[1]), m[5], m[3]), 'attack from the current position');
+  }
+  for (const m of text.matchAll(/\b(my|your|that|the) (queen|rook|bishop|knight)(?: on ([a-h][1-8]))? (?:backs up|guards|attacks|eyes) ([a-h][1-8]) and (?:eyes|attacks|guards|backs up) ([a-h][1-8])\b/gi)) {
+    const named = /^(my|your)$/i.test(m[1]);
+    const from = m[3] || (!named && h.uci?.slice(2, 4)), side = named ? color(m[1]) : h.color;
+    const backed = !/backs up/i.test(m[0].split(' and ')[0]) || board().get(m[4])?.color === side;
+    check(m, backed && board().attackers(m[4], side).some(s => (!from || s === from) && has(s, m[2], side) &&
+      board().attackers(m[5], side).includes(s)), 'both lines from the same piece');
+  }
+  for (const m of text.matchAll(/\b(my|your) (queen|rook|bishop|knight|pawn) and (?:(my|your) )?(?:([a-h][1-8]) )?(queen|rook|bishop|knight|pawn) both (?:attack|hit|guard|defend) (?:([a-h][1-8])|(?:your|my|that|the) (bishop|knight|pawn|rook|queen))\b/gi)) {
+    const side = color(m[1]), second = color(m[3] || m[1]);
+    const square = m[6] || h.uci?.slice(2, 4);
+    const owner = /\b(my|your) \w+$/i.exec(m[0]);
+    check(m, square && (!owner || color(owner[1]) === h.color) && (!m[7] || has(square, m[7], h.color)) && attacks(m[2], side, square) &&
+      attacks(m[5], second, square, m[4]), 'both attackers of ' + square);
+  }
+  for (const m of text.matchAll(/\b(I|you)(?:'ve| have)? got (both|one|two) (bishops?|knights?|rooks?|queens?) and (I|you)(?:'ve| have)? got (one|two|both)\b/gi)) {
+    const count = actor => board().board().flat().filter(p => is(p, m[3].replace(/s$/i, ''), color(actor))).length;
+    check(m, count(m[1]) === (/one/i.test(m[2]) ? 1 : 2) && count(m[4]) === (/one/i.test(m[5]) ? 1 : 2), 'piece counts for both sides');
+  }
+  for (const m of text.matchAll(/\b(?:bold )?(rook|bishop|knight|queen) dodge to ([a-h][1-8])\b/gi)) {
+    const from = h.uci?.slice(0, 2);
+    check(m, from && h.fenBefore && h.uci.slice(2, 4) === m[2] && has(m[2], m[1], h.color) &&
+      positions.board(h.fenBefore).isAttacked(from, other(h.color)) &&
+      !board().moves({ verbose: true }).some(x => x.to === m[2] && x.captured), 'moved out of attack');
+  }
+}
