@@ -1067,6 +1067,8 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
   test(prefix + 'win goals stay prospective and each historical total still needs evidence', async t => {
     const current = wins.at(-1), others = records(wins.slice(0, -1));
     const ctx = lineContext(current, { kind: 'review', ply: 4 }, { others });
+    const material = 'The bishop ' + (white ? 'I' : 'you') + ' lost this game was undefended.';
+    assert.equal(verifyText(material, ctx).checked.some(c => c.kind === 'which game' && /lost this game/i.test(c.token)), false);
     const goals = ['One more win and I get bragging rights.', 'I need one more win.', 'One more win for you would tie it.'];
     const suffix = ', and one more win would make it seven.';
     const text = lead + suffix;

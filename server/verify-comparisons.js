@@ -328,7 +328,10 @@ const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished yo
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
 const resultDate = /this game|(?:the )?game before last|(?:(?:our|the) )?(?:last|previous) (?:game|time)/;
 const resultVerb = /won|lost|drew|beat (?:me|you)/;
-const gameResult = new RegExp(String.raw`\b(?:(I|you) (${resultVerb.source}) (${resultDate.source})|(${resultDate.source}),? (I|you) (${resultVerb.source})(?=[,.!?;]|$| (?:and|but|too)\b)|(${resultDate.source}) was a draw)\b`, 'i');
+// In "the pieces you lost this game", the object of "lost" is the
+// material. The date alone does not turn that into a result.
+const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:that|which))?/;
+const gameResult = new RegExp(String.raw`\b(?:(?<!\b${materialObject.source} )(I|you) (${resultVerb.source}) (${resultDate.source})|(${resultDate.source}),? (I|you) (${resultVerb.source})(?=[,.!?;]|$| (?:and|but|too)\b)|(${resultDate.source}) was a draw)\b`, 'i');
 
 // Only the local goal or conditional is prospective. A second, historical
 // count in the same sentence must still pass the usual evidence and cap.
