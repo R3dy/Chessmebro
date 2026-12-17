@@ -335,8 +335,12 @@ const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
 const resultDate = /this game|(?:the )?game before last|(?:(?:our|the) )?(?:last|previous) (?:game|time)/;
-const resultVerb = /won|lost|drew/;
-const beatOpponent = /beat (?:me|you)/;
+// "Beat someone to X" compares progress toward X. "Drew in a piece"
+// takes an object even when the particle comes before the piece. Resolve
+// these complements before either date order can treat them as results.
+const drawnObject = /(?:me|you|them|(?:my |your |our |the |an? |both )?(?:[a-z-]+ )?(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|kings?|opponents?|defenders?|attackers?))\b/;
+const resultVerb = new RegExp(String.raw`won|lost|drew(?! in ${drawnObject.source})`, 'i');
+const beatOpponent = /beat (?:me|you)(?! to\b)/;
 // In "the pieces you lost this game", the object of "lost" is the
 // material. The date alone does not turn that into a result.
 const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:on|at|from) [a-h][1-8])?(?:,? (?:that|which))?/;
@@ -352,9 +356,9 @@ const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?<subject>I
 // The date can also follow a modifier. Use it to select the game without
 // stretching the receipt across words we did not verify.
 const modifier = String.raw`(?:${manner.source}|${adjunct.source}(?: (?!and\b|but\b|I\b|you\b)[\w'-]+)*?)`;
-const trailingDate = String.raw`(?:,? (?<date>${resultDate.source})|(?=,? ${modifier},? (?<lateDate>${resultDate.source})\b))`;
+const trailingDate = String.raw`(?:,? (?<date>${resultDate.source})|(?=,? ${modifier}(?:,? ${resultMethod.source})?,? (?<lateDate>${resultDate.source})\b))`;
 const subjectFirst = String.raw`(?<!\b${materialObject.source} )(?<actor>I|you) (?<verb>${resultVerb.source}|${beatOpponent.source})(?:,? (?<earlyMethod>${resultMethod.source}))?${trailingDate}`;
-const separatedMethod = new RegExp(String.raw`^,? ${manner.source}(?:,? ${resultDate.source})?,? (${resultMethod.source})\b`, 'i');
+const separatedMethod = new RegExp(String.raw`^,? ${modifier}(?:,? ${resultDate.source})?,? (${resultMethod.source})\b`, 'i');
 const drawnGame = String.raw`(?<drawDate>${resultDate.source}) was a ${drawNoun.source}`;
 const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|${drawnGame})(?:,? (?<method>${resultMethod.source}))?\b`, 'i');
 

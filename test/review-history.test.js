@@ -1339,6 +1339,44 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     await surfaces(t, games[5], others, 'review', following);
   });
 
+  test(label + 'races and drawn-in pieces cannot borrow game results', async t => {
+    // White castles first (ply 7 versus 12), then resigns.
+    const games = Array.from({ length: 6 }, (_, i) => ({
+      ...game(i + 1, side, 'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O d6 d3 Nf6 Nc3 O-O a3 a6'),
+      result: '0-1', termination: side === 'w' ? 'resignation' : 'resignation (AI)',
+    }));
+    const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const others = prior(games.slice(0, 5));
+    const ctx = lineContext(games[5], { kind: 'review', ply: 14 }, { others });
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const streak = (side === 'w' ? 'My' : 'Your') + ' winning streak';
+    const goal = ', and one more win and ' + winner + ' get the trophy, but ';
+    const plain = [], following = [], results = [], mates = [], draws = [];
+    for (const actor of [winner, loser]) {
+      const beat = actor + ' beat ' + (actor === 'I' ? 'you' : 'me');
+      for (const phrase of [beat + ' to castling', beat + ' to the center', actor + ' drew in my queen', actor + ' drew my queen in']) {
+        for (const text of ['This game, ' + phrase + '.', phrase + ' this game.']) {
+          plain.push([text, text, true]);
+          const input = lead + goal + text;
+          const expected = streak + ' continues' + goal + text;
+          assert.deepEqual(scrubText(input, ctx).checks.map(c => c.token), [streak], input);
+          following.push([input, expected]);
+        }
+      }
+      const mixed = beat + ' to castling this game, but ' + winner + ' won this game by ';
+      results.push([mixed + 'resignation.', mixed + 'resignation.'], [mixed + 'mate.', '']);
+      const decisive = beat + ' hands down by mate this game.';
+      mates.push([decisive, actor === winner ? decisive : ''], [beat + ' hands down by resignation this game.', '']);
+      const drawn = actor + ' drew in spite of the attack this game';
+      draws.push([drawn + '.', drawn + '.'], [drawn + ' by stalemate.', '']);
+      mates.push([drawn + '.', '']);
+    }
+    await surfaces(t, games[0], [], 'review', [...plain, ...results]);
+    await surfaces(t, draw, [], 'review', [...plain, ...draws]);
+    await surfaces(t, wins[0], [], 'review', [...plain, ...mates]);
+    await surfaces(t, games[5], others, 'review', following);
+  });
+
   test(label + 'the opponent completes the result before a modifier in either date order', async t => {
     const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
     const ctx = lineContext(wins[0], { kind: 'review', ply: 4 }, { others: [] });
