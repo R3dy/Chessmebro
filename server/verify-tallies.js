@@ -190,17 +190,31 @@ function directObjectEnd(verb, tail) {
   return boardAction.test(verb) ? end : -1;
 }
 
-// A by-phrase needs a plausible actor. Manner (“by mistake”) and
-// means (“by moving the rook”) cannot turn a target into a distance.
+// Read through the noun head before deciding whether “by” introduces
+// an agent. A partitive can contain its own determiner and quantity
+// (“one of my two remaining rooks”). A bare manner or gerund cannot.
+const actorNoun = /^(?:pawns?|knights?|bishops?|rooks?|queens?|kings?|pieces?|players?|opponents?)$/;
 function agentIndex(words) {
   return words.findIndex((word, i) => {
     if (word !== 'by') return false;
     let j = i + 1;
     if (recipient.test(words[j])) return true;
-    if (words[j] === 'both') j++;
-    if (determiner.test(words[j]) || quantity.test(words[j])) j++;
-    while (j < words.length && modifier.test(words[j])) j++;
-    return /^(?:pawns?|knights?|bishops?|rooks?|queens?|kings?|pieces?|players?|opponents?)$/.test(words[j]);
+    if ((quantity.test(words[j]) || /^(?:each|both|either|all|any)$/.test(words[j]))
+      && words[j + 1] === 'of') j += 2;
+    if (/^(?:both|all)$/.test(words[j])) j++;
+    if (determiner.test(words[j])) j++;
+    if (quantity.test(words[j]) || /^(?:either|each)$/.test(words[j])) j++;
+    // Within a marked noun phrase allow descriptive words up to the
+    // first noun. Never scan through another phrase to find an actor.
+    const marked = j > i + 1;
+    for (; j < words.length; j++) {
+      const token = words[j];
+      if (actorNoun.test(token)) return true;
+      if (chessNoun.test(token) || preposition.test(token) || determiner.test(token)
+        || recipient.test(token) || /^(?:and|or|but|that|who|i|we|they|he|she)$/.test(token)) return false;
+      if (!modifier.test(token) && (!marked || !/^[a-z-]+$/.test(token))) return false;
+    }
+    return false;
   });
 }
 
@@ -219,8 +233,11 @@ function measuredState(words, agent, objectCase) {
   if (offset[0] === 'with') return false;
   const anchor = offset.findIndex((word, i) => determiner.test(word) && nounEnd(offset, i) > 0);
   const relation = offset.slice(0, anchor < 0 ? offset.length : anchor);
+  const group = words[agent + 1];
+  const number = determiner.test(group) ? words[agent + 2] : group;
   return relation.includes('of') || relation.includes('from')
-    || words[agent + 1] === 'both' || words.at(-1) === 'alone';
+    || /^(?:both|each|either|all|any)$/.test(group) || quantity.test(number)
+    || words.at(-1) === 'alone';
 }
 
 function complementRole(governor, pronoun, phrase) {
@@ -362,6 +379,10 @@ function humanSubject(before) {
   return humanFocus;
 }
 
+const otherReflexive = String.raw`(?:myself|ourselves|himself|herself|itself|themselves|yourselves)`;
+const reflexiveBefore = new RegExp(String.raw`\b${otherReflexive}${modifiers},? *$`, 'i');
+const reflexiveAfter = new RegExp(String.raw`^${modifiers},? *(?:by +)?${otherReflexive}\b`, 'i');
+
 function humanDefense(text, m, re) {
   const before = text.slice(0, m.index);
   const after = text.slice(m.index + m[0].length).split(/[.!?;:]|\b(?:and|but|while) (?:I|you) \w/i)[0];
@@ -370,6 +391,11 @@ function humanDefense(text, m, re) {
   const activeVoice = re === active || !!m.groups?.subject;
   if (re === active && !humanSubject(before)) return false;
   if (m.groups?.subject && !/^you$/i.test(m.groups.subject)) return false;
+  // Only human grades support this tally. A reflexive can contradict
+  // that subject, but cannot supply a missing one. Scope it to the
+  // defense predicate, not a preceding observer or a later clause.
+  const lead = re === active ? before : m[0].slice(0, m[0].toLowerCase().search(defense));
+  if (reflexiveBefore.test(lead) || reflexiveAfter.test(after)) return false;
   let agent = false;
   for (const by of after.matchAll(/\bby +(\w+)/gi)) {
     const word = by[1];

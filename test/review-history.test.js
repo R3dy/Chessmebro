@@ -2143,6 +2143,33 @@ for (const side of ['w', 'b']) {
         assert.equal(text.slice(...proofs[0].span), count);
         assert.equal(proofs[0].ok, text === defended);
       }
+      // Agent substitutions and word order leave the coordinated
+      // defender unchanged. A reflexive must agree with that defender.
+      for (const agent of ['my two rooks', 'both my rooks', 'both of my rooks', 'one of my rooks',
+        'my remaining rook', 'my two bishops', 'my only remaining rook', 'my active rook',
+        'the enemy queen', 'the two rooks', 'each of my rooks', 'either of my two remaining bishops']) {
+        for (const order of ['one square away by ' + agent, 'by ' + agent + ' one square away']) {
+          const seen = 'You saw me attacked ' + order.replace('my ', 'your ');
+          const seeing = 'I saw you attacked ' + order;
+          const line = (lead, suffix) => lead + ' ' + count + suffix + '.';
+          paired(ctx, [response(seen + ' and'), line(seen + ' and', ' yourself'),
+            line(seeing + ' but you', ' yourself')],
+            [response(seeing + ' and'), line(seeing + ' and', ' myself'),
+              line(seeing + ' and', ' yourself'), line(seen + ' and', ' myself'),
+              line(seen + ' but I', ' yourself'), line(seen + ' and never', ' yourself')]);
+        }
+      }
+      paired(ctx, [response('You yourself'), response('I saw it myself but you')],
+        [response('You myself'), 'You ' + count + ' myself.', 'You ' + count + ' by myself.']);
+      const plural = 'You saw me attacked one square away by your two rooks and ' + count + ' yourself.';
+      const deniedPlural = 'I saw you attacked one square away by my two rooks and ' + count + ' myself.';
+      await surfaces(t, rec, others, 'review', [[plural, plural], [deniedPlural, '']]);
+      for (const text of [plural, deniedPlural]) {
+        const checks = scrubText(text, ctx).checks;
+        assert.equal(checks.length, 1);
+        assert.equal(text.slice(...checks[0].span), count);
+        assert.equal(checks[0].ok, text === plural);
+      }
       // The same participle can describe a person or an action on
       // a target. A manner or a nested location supplies no agent.
       for (const action of ['vacated a square in the center by mistake',
