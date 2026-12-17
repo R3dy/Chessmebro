@@ -418,6 +418,9 @@ for (const [fen, push, free, defended, quiet, prefix, reply] of [
           );
         }
         cases.push(
+          [missed + ', but ' + actual + ' instead' + won, played === free, played],
+          [missed + ', but ' + actual + ' instead' + won + ' on move 8', false],
+          [actual + ' instead of ' + a + won.replace('won', 'would win'), option === free, option],
           ['rather than ' + a + ', ' + who + ' chose ' + b, true],
           ['in place of ' + a + ', ' + who + ' went for ' + b, true],
           ['instead of ' + a + ', ' + actual + ' on move 8', false],

@@ -116,7 +116,10 @@ function offeredMove(text, tokens, claim, links) {
   const before = tokens.findLast(t => t.index < claim.index);
   if (before) {
     const gap = text.slice(before.index + before.token.length, claim.index);
-    const rest = gap.replace(OFFER_DATE, '').replace(AVAIL_AFTER, '');
+    // A trailing "instead" leaves the following relative clause
+    // attached to the move just named ("played B instead, which won").
+    const rest = gap.replace(OFFER_DATE, '').replace(AVAIL_AFTER, '')
+      .replace(/^\s+instead(?=\s*,?\s+which\b)/i, '');
     const pair = [...links].find(([, link]) => link.otherMove === before);
     const [suggested, link] = pair ?? [];
     const played = !pair && !links.has(before) && /\bwhich\s+won\b/i.test(rest)
@@ -147,7 +150,7 @@ function offeredMove(text, tokens, claim, links) {
 
 // A free-material claim may be separated from its SAN by a comma.
 // Contrasts, new subjects and unrelated asides do not date the proposal.
-const OFFER_BREAK = /[;—–]|\b(?:but|yet|whereas|while|and|instead(?!\s+of))\b/i;
+const OFFER_BREAK = /[;—–]|\b(?:but|yet|whereas|while|and|instead(?!\s+of|\s*,?\s+which\b))\b/i;
 const OFFER_DATE = new RegExp('\\b(on|at|by)\\s+(move|ply)\\s+(' + NW + ')\\b', 'gi');
 // In "instead of A, B was available" and "B when you played A", A is
 // the recorded move. Keep it distinct from a second independent proposal.
