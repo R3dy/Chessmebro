@@ -1339,6 +1339,49 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     await surfaces(t, games[5], others, 'review', following);
   });
 
+  test(label + 'a purpose preserves the winner and each nested result owns its method', async t => {
+    const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const resignation = { ...game(1, side, 'e4 e5'), result: '1-0', termination: side === 'b' ? 'resignation' : 'resignation (AI)' };
+    const owner = actor => actor === 'I' ? 'my' : 'your';
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const streak = (side === 'w' ? 'My' : 'Your') + ' winning streak continues';
+    const mates = [], draws = [], following = [], nested = [];
+    const ctx = lineContext(wins[1], { kind: 'review', ply: 4 }, { others: prior([resignation]) });
+    for (const actor of [winner, loser]) {
+      const beat = actor + ' beat ' + (actor === 'I' ? 'you' : 'me');
+      const ok = actor === winner;
+      for (const [predicate, purpose] of [['This game, ' + beat, ' to earn a point.'], [beat, ' to win the match this game.']]) {
+        const text = predicate + purpose;
+        assert.deepEqual(scrubText(text, ctx).checks.map(c => [text.slice(...locate(text, c)), c.ok]), [[predicate, ok]]);
+        mates.push([text, ok ? text : '']);
+        draws.push([text, '']);
+      }
+      const suffix = ', and one more win and ' + winner + ' get the prize, but this game ' + beat + ' to extend the streak.';
+      following.push([lead + suffix, ok ? streak + suffix : '']);
+    }
+    for (const [current, past, currentOK, pastOK] of [
+      [winner + ' won this game', owner(loser) + ' win by resignation last game', true, true],
+      ['This game, ' + winner + ' won', owner(loser) + ' victory last game by resignation', true, true],
+      ['This game, ' + winner + ' won by checkmate', owner(loser) + ' win by mate last game', true, false],
+      ['This game, ' + winner + ' won by resignation', owner(loser) + ' win by resignation last game', false, true],
+      ['This game, ' + loser + ' won', owner(winner) + ' win last game', false, false],
+      ['This game, ' + winner + ' won', 'last game, ' + owner(loser) + ' win by resignation', true, true],
+    ]) {
+      const text = current + ' despite ' + past + '.';
+      const checks = scrubText(text, ctx).checks;
+      assert.deepEqual(checks.map(c => [text.slice(...locate(text, c)), c.ok]), [[current, currentOK], [past, pastOK]], text);
+      nested.push([text, currentOK && pastOK ? text : '']);
+    }
+    const nestedLead = ', and this game ' + winner + ' won after ' + owner(winner) + ' win last game by ';
+    following.push([lead + nestedLead + 'mate.', streak + nestedLead + 'mate.'], [lead + nestedLead + 'resignation.', '']);
+    const repeated = 'This game, ' + winner + ' won in spite of ' + owner(loser) + ' draw by repetition last game.';
+    await surfaces(t, wins[1], prior([draw]), 'review', [[repeated, repeated], [repeated.replace('repetition', 'stalemate'), '']]);
+    await surfaces(t, wins[1], prior([resignation]), 'review', nested);
+    await surfaces(t, wins[0], [], 'review', mates);
+    await surfaces(t, draw, [], 'review', draws);
+    await surfaces(t, wins[5], prior(wins.slice(0, 5)), 'review', following);
+  });
+
   test(label + 'races and drawn-in pieces cannot borrow game results', async t => {
     // White castles first (ply 7 versus 12), then resigns.
     const games = Array.from({ length: 6 }, (_, i) => ({
@@ -1354,7 +1397,7 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     const plain = [], following = [], results = [], mates = [], draws = [];
     for (const actor of [winner, loser]) {
       const beat = actor + ' beat ' + (actor === 'I' ? 'you' : 'me');
-      for (const phrase of [beat + ' to castling', beat + ' to the center', actor + ' drew in my queen', actor + ' drew my queen in']) {
+      for (const phrase of [beat + ' to castling', beat + ' to the center', beat + ' to e4', actor + ' drew in my queen', actor + ' drew my queen in']) {
         for (const text of ['This game, ' + phrase + '.', phrase + ' this game.']) {
           plain.push([text, text, true]);
           const input = lead + goal + text;
