@@ -278,9 +278,10 @@ function predicateClause(tail) {
   const qualified = clause.split(/\b(?:because|though|when|if|which|where|so that|(?<!available )to (?!play\b))\b/i, 1)[0];
   const mover = /\b(?:for|by|with|to)\s+(?:either of\s+)?(?:(?:the|a|an|either|any)\s+)?(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)s?\b/i.exec(qualified)
     ?? /\b(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)\s+(?:destination|move|square)\b/i.exec(phrase);
-  const pieceMove = destination || /\bavailable to\b/i.test(qualified) || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
+  const pieceDestination = destination || /\b(?:un)?available to\b/i.test(qualified);
+  const pieceMove = pieceDestination || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
   const destinationPiece = pieceMove ? mover?.[2].toLowerCase() : undefined;
-  if ((destination || /\bavailable to\b/i.test(qualified)) && !destinationPiece) return { description: true };
+  if (pieceDestination && !destinationPiece) return { description: true };
   const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
   // exclusivity rather than membership in the set of legal moves.

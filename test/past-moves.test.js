@@ -1294,6 +1294,8 @@ test('shortened destination predicates agree with their fully repeated equivalen
       ['a3', illegal, wrong, 'and', 'for', illegal, good, [true, true]],
       ['d3', unavailable, wrong, 'and', 'to', unavailable, good, [true, false]],
       ['a3', unavailable, good, 'and', 'also to', unavailable, wrong, [true, true]],
+      ['a3', 'is unavailable to', wrong, 'and', 'likewise to', 'is unavailable to', good, [true, true]],
+      ['d3', unavailable, wrong, 'yet', 'unavailable to', 'is unavailable to', good, [true, false]],
       ['d3', available, good, 'but', 'not to', unavailable, wrong, [true, true]],
       ['d3', illegal, wrong, 'but', 'not for', 'is a legal destination for', good, [true, true]],
       ['d3', unavailable, wrong, 'but', 'available to', available, good, [true, true]],
