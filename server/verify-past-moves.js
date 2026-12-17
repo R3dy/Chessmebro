@@ -11,7 +11,7 @@ const conditionalVerb = /\bif\s+(I|you)\s+play\s*$/i;
 const proposalVerb = /\b(I|you)\s+(?:can|could)\s+(?:\w+\s+){0,3}(?:play|reply with)\s*$/i;
 const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
 const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally|actually|\w+ly)\s+){0,3}(?:(?:played|chose|tried|moved|went(?: for)?|answered with|replied with|took with|captured with)\s+)?$/i;
-const piece = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
+const piece = { k: 'king', p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
 
 // Read the words adjacent to this occurrence only. A following date can
 // belong to the move ("Ba6 was played last game") or introduce the next
@@ -293,11 +293,13 @@ function predicateClause(tail) {
   const pieceDestination = destination || squareRole || (!player && /\b(?:un)?available to\b/i.test(qualified));
   const pieceMove = pieceDestination || availability || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
   const asPiece = asMove && /\b(bishop|knight|rook|queen|king|pawn)\s+(?:move|push|advance)\s*$/i.exec(role[1]);
+  const via = squareRole && !mover && /\bvia\s+([KQRBN][a-h][1-8])\b/.exec(qualified);
+  const pieceName = via ? piece[via[1][0].toLowerCase()] : undefined;
+  const namedPiece = (mover?.[2] || asPiece?.[1] || pieceName)?.toLowerCase();
   // Unsourced pawn pushes still require pawn SAN. An explicit source
   // must also match the piece on the very same board.
-  const piece = (mover?.[2] || asPiece?.[1])?.toLowerCase();
-  const pawnRoute = !!asPiece && piece === 'pawn' && !mover;
-  const destinationPiece = pieceMove && (!pawnRoute || /\b(?:from\b|(?:on|at)\s+(?!move\b|this\b))/i.test(qualified)) ? piece : undefined;
+  const pawnRoute = !!asPiece && namedPiece === 'pawn' && !mover;
+  const destinationPiece = pieceMove && (!pawnRoute || /\b(?:from\b|(?:on|at)\s+(?!move\b|this\b))/i.test(qualified)) ? namedPiece : undefined;
   if (pieceDestination && !destinationPiece) return { description: true };
   const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
@@ -341,7 +343,7 @@ function predicateClause(tail) {
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
   const length = scope.slice(0, Math.max(verb[0].length + phrase.length,
-    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
+    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, via, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
   const actors = qualifiers.map(m => m[1]);
   if (player?.[1] && /^to\b/i.test(player[0])) actors.push(player[1]);
@@ -350,7 +352,7 @@ function predicateClause(tail) {
   const object = mover ?? player;
   const preposition = object && /^(?:for|to)\s+/i.exec(object[0]);
   const relation = preposition ? qualified.slice(0, object.index + preposition[0].length) : undefined;
-  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, pawnRoute, availability, relation, negativeAdjective, origins, unresolved,
+  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, pawnRoute, viaSan: via?.[1], availability, relation, negativeAdjective, origins, unresolved,
     turns: turns.map(m => Number(m[1])), dated };
 }
 
@@ -368,6 +370,12 @@ export function pastMoves(text, tokens, facts, history) {
   let choosing = false, cursor = 0, described = false;
   for (const t of tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
+    // A route named inside a destination claim ("landing square via
+    // Bd3") belongs to that predicate, never to a separate game.
+    if (start < cursor && moves.at(-1)?.predicates?.some(p => p.viaSan === t.token)) {
+      present.set(start, { qualifier: true });
+      continue;
+    }
     if (t.bareSquare && start < cursor) continue; // an origin inside the previous predicate
     const gap = text.slice(cursor, start);
     const condition = conditionalVerb.test(gap);

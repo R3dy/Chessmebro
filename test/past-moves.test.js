@@ -1409,6 +1409,8 @@ test('pawn actions bind the stated source while square descriptions do not imply
     for (const [square, phrase, expected] of [
       ...cases,
       ['d3', 'is available to White as a landing square', []],
+      ['d3', 'is available to White as a landing square via Bd3', [[undefined, true]]],
+      ['d3', 'is unavailable to White as a landing square via Bd3', [[undefined, false]]],
       ['d3', 'is available to ' + player + ' as a useful central square here', []],
       ['a3', 'is not available to White as an escape square', []],
       ['d3', 'is available to White as a landing square for the bishop on ' + bishop, [[bishop, true]]],
@@ -1429,7 +1431,7 @@ test('pawn actions bind the stated source while square descriptions do not imply
         assert.equal(text.slice(...x.span), square);
         assert.equal(text.slice(...x.annotation.span), phrase.split(' and ')[i]);
         if (!x.why) assert.deepEqual(x.routes, x.source === 'b2' ? [] :
-          [{ san: square === 'd3' ? 'Bd3' : 'a3', from: x.source }]);
+          [{ san: square === 'd3' ? 'Bd3' : 'a3', from: x.source ?? bishop }]);
       }
     }
   }

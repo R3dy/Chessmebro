@@ -148,6 +148,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       continue;
     }
     const live = present.get(tokenStart);
+    if (live?.qualifier) continue;
     const predicted = more.checked.some(c => c.prediction === t.raw);
     const span = scoped.size || live || predicted ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);
@@ -212,6 +213,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
                 // pawn pushes must also match SAN, excluding captures.
                 routes = board.moves({ verbose: true })
                   .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece] &&
+                    (!predicate.viaSan || norm(m.san) === predicate.viaSan) &&
                     (!predicate.pawnRoute || norm(m.san) === t.token) && (!origins.length || origins.includes(m.from)))
                   .map(({ san, from }) => ({ san, from }));
                 legal = routes.length > 0;
