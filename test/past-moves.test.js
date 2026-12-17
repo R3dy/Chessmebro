@@ -492,12 +492,12 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
       }
       const choice = score === b ? 'a3' : 'a6', numberPrefix = score === b ? '9. ' : '7... ';
       for (const tail of ['immediately', 'right now', 'to gain space', 'looks legal here',
-        'before the queen retreats', 'without committing the knight', 'if I want']) {
+        'before the queen retreats', 'without committing the knight', 'if I want', 'is a pawn push']) {
         for (const [token, ok] of [[choice, true], ['e3', false], [numberPrefix + 'e3', false]]) {
           check(actor + ' can play ' + first + ' or ' + token + ' ' + tail, [[first, true], [token, ok]]);
         }
       }
-      for (const tail of ['is still occupied', 'remains a target', 'looks empty', 'is under attack']) {
+      for (const tail of ['is still occupied', 'is your pawn', 'is my knight', 'remains a target', 'looks empty', 'is under attack']) {
         check(actor + ' can play ' + first + ' or e3 ' + tail, [[first, true]]);
       }
       const after = game(score + ' ' + first, number, seat);

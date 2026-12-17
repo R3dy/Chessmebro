@@ -152,7 +152,10 @@ function citation(game, move) {
 function describesSquare(tail) {
   const predicate = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|remains?|looks?|seems?|stays?|becomes?|would be|will be)\s+/i.exec(tail);
   if (!predicate) return false;
-  return /^(?:(?:not|now|still|already|also|an?|the|my|your|\w+ly)\s+)*(?:empty|occupied|vacant|open|undefended|defended|attacked|controlled|protected|weak|target|(?:dark|light|strong|key) square|square|under attack)\b/i.test(tail.slice(predicate[0].length));
+  const complement = tail.slice(predicate[0].length).replace(/^(?:(?:not|now|still|already|also|an?|the|my|your|white's|black's|\w+ly)\s+)+/i, '');
+  // Naming the occupant ("e3 is your pawn") differs from naming a pawn push.
+  if (/^(?:pawn|knight|bishop|rook|queen|king|piece)\b(?!\s+(?:push|move|advance|capture)\b)/i.test(complement)) return true;
+  return /^(?:empty|occupied|vacant|open|undefended|defended|attacked|controlled|protected|target|(?:(?:dark|light|strong|weak|key) )?square|under attack)\b/i.test(complement);
 }
 
 export function pastMoves(text, tokens, facts, history) {
