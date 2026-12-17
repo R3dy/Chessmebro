@@ -1,4 +1,4 @@
-import { mentionsResults, offerCount, phraseStreak } from './verify-comparisons.js';
+import { mentionsResults, repeatedOffer, phraseStreak } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
 // validate the prose attached to an arbitrary earlier ply of this game.
@@ -8,7 +8,7 @@ import { splitSentences, verifyText } from './verify.js';
 function writtenSentence(sentence, ctx) {
   const text = sentence.replace(/’/g, "'");
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], ctx.past.callbacks, text)?.current);
-  if (!named && !offerCount.test(text) && !mentionsResults(text) && !/\b(?:games|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text)) return null;
+  if (!named && !repeatedOffer(text) && !mentionsResults(text) && !/\b(?:games|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text)) return null;
   return verifyText(sentence, ctx);
 }
 

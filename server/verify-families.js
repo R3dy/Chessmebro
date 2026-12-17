@@ -15,7 +15,7 @@ import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
 import { extractSanTokens } from './chess/motifs.js';
-import { offerCount } from './verify-comparisons.js';
+import { repeatedOffer } from './verify-comparisons.js';
 import { verifiedMove } from './verify-record.js';
 import { namedGames } from './verify-callbacks.js';
 import { NW, numOf } from './numwords.js';
@@ -113,7 +113,7 @@ function freeChecks(text, { voss, history = [], past, fens = [] }) {
     if (/\b(?:almost|nearly|wanted|tried|trying|hoping|offer(?:ed|ing)?|looks?\s+like|thought)\b[^,;.]{0,25}$/i.test(text.slice(Math.max(0, m.index - 30), m.index))) continue;
     // A repeated offer needn't have been accepted. The historical
     // exposure check verifies its square, victim and count.
-    if (past?.callbacks && /^free pieces$/i.test(m[0]) && /^ you keep leaving/i.test(text.slice(m.index + m[0].length)) && offerCount.test(text)) continue;
+    if (past?.callbacks && /^free pieces$/i.test(m[0]) && /^ you keep leaving/i.test(text.slice(m.index + m[0].length)) && repeatedOffer(text)) continue;
     const type = (m[1] || '').toLowerCase() || null;
     const cl = clauseAt(text, m.index, m.index + m[0].length);
     // whose piece went for free: mine ("I gave you a free pawn") or the player's (the usual)

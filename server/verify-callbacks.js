@@ -794,9 +794,12 @@ function moveNumberChecks(text, facts, outcomes) {
 function gameNumberChecks(text, facts) {
   // "Game fifteen, and ...", "Round two:": the opener names this game ("Game three's 6.Ba6" names an earlier one)
   const m = text.match(new RegExp(`^\\s*(?:game|round)\\s+(${NW})(?=\\s*(?:[,:;.!—–]|and\\b))`, 'i'));
-  if (!m || !facts.current?.num) return [];
-  const ok = numOf(m[1]) === facts.current.num;
-  return [{ token: m[0].trim(), ok, via: ok ? 'number of this game' : null, span: [m.index, m.index + m[0].length], kind: 'which game' }];
+  const label = m || new RegExp('(?:^|,\\s*)(?:game|round) (' + NW + ')(?=[.!]?$)', 'i').exec(text);
+  if (!label || !facts.current?.num) return [];
+  const ok = numOf(label[1]) === facts.current.num;
+  const token = label[0].replace(/^,?\s*/, '');
+  const end = label.index + label[0].length;
+  return [{ token, ok, via: ok ? 'number of this game' : null, span: [end - token.length, end], kind: 'which game' }];
 }
 
 // ---- any count above five (#84, N2): "Nine games uncastled", "in ten of our eleven games", "in seven straight games",

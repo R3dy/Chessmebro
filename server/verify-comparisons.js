@@ -190,11 +190,18 @@ export function positionChecks(text, games, facts, history) {
   return [receipt({ index: 0, 0: text.slice(0, all ? all.index + all[0].length : text.length) }, ok, all ? 'count' : 'earlier position')];
 }
 
-export const offerCount = new RegExp('\\b(knight|bishop|rook|queen)s? on ([a-h][1-8]) (once|twice|thrice|' + NW + ' times)\\b', 'i');
+const offerCount = new RegExp('\\b(knight|bishop|rook|queen)s? on ([a-h][1-8]) (once|twice|thrice|' + NW + ' times)\\b', 'i');
+// A count in this game can describe the same stationary piece twice.
+// Restrict cross-game deduplication to a historical offer or repeated habit.
+export function repeatedOffer(text) {
+  return /\b(?:keep (?:leaving|offering)|across (?:our )?games|in earlier games|in our games)\b/i.test(text)
+    && offerCount.test(text);
+}
+
 export function exposureChecks(text, facts, games, history) {
   const out = [];
   const all = /\b(?:hung (?:a |your )?(piece|bishop|knight|rook|queen)s?|left (piece|bishop|knight|rook|queen)s? hanging) in every game\b/i.exec(text);
-  const offer = offerCount.exec(text);
+  const offer = (games.length || repeatedOffer(text)) && offerCount.exec(text);
   const echo = /\b(knight|bishop|rook|queen) hung on ([a-h][1-8]).*?the one on ([a-h][1-8])/i.exec(text);
   if (!all && !offer && !echo) return out;
   const h = facts.habits.find(x => x.tag === 'hung_piece');
