@@ -1747,7 +1747,9 @@ for (const side of ['w', 'b']) for (const format of ['full', 'compact']) {
     const text = "Move ten, and I'm collecting on my opening bet: fifth game running, king still uncastled.";
     for (const kind of ['reaction', 'review']) await surfaces(t, current, prior(...earlier), kind,
       [[text, text], [text.replace('fifth', 'fourth'), ''], [text.replace('fifth', 'sixth'), ''], [text.replace('king', 'my king'), '']]);
-    earlier[2] = game(3, side, score(other));
+    const opening = lineContext(current, { kind: side === 'b' ? 'move' : 'reaction', ply: 1 }, { others: prior(...earlier) });
+    paired(opening, ['Four games, zero castles by move ten.'], ['Five games, zero castles by move ten.']);
+    earlier[2] = game(3, side, score(other) + (side === 'b' ? ' Qe7' : ''));
     const fraction = "Three of our four games, you've hit move ten with your king still uncastled.";
     const together = 'Four games together, and in all four your king reached move ten without castling.';
     const castles = 'Four games, one castle by move ten.';

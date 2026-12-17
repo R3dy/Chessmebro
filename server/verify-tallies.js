@@ -50,9 +50,13 @@ function deadlineMatches(re, m, facts, history) {
   const actor = /\b(?:I|my)\b/i.test(m[0]) ? 'aiColor' : 'humanColor';
   const total = numOf(re === fraction ? m[2] : m[1]);
   const n = numOf(re === fraction ? m[1] : m[2]) ?? 0;
-  if (total > COUNT_CAP || total !== facts.games.length + Number(!!history.length) || re === together && n !== total) return false;
+  // The opening move of the next game cannot add a move-ten observation.
+  const current = currentMoves(history, facts.current.startFen);
+  const include = current.filter(move => move.color === facts.current[actor]).length >= 10;
+  if (current.length !== history.length || total > COUNT_CAP || total !== facts.games.length + Number(include)
+    || (re === together && n !== total)) return false;
   const group = facts.games.map(g => [verifiedGame(g), g.rec[actor]]);
-  if (history.length) group.push([currentMoves(history, facts.current.startFen), facts.current[actor]]);
+  if (include) group.push([current, facts.current[actor]]);
   if (group.some(([moves, color]) => !moves || moves.filter(x => x.color === color).length < 10)) return false;
   return group.filter(([moves, color]) => uncastled(moves, color) === (re !== castles)).length === n;
 }
