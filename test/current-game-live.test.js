@@ -322,6 +322,45 @@ for (const [human, score, actual, push, capture, reply, uci, gain, loss, before,
     assert.match(result.html, current);
   });
 
+  test(human + ' historical material follows each move prefix and the subject of the reply', async () => {
+    const { g } = await live('move', 'Your move.', false, score, human, actual);
+    const fen = g.fen;
+    g.pushMove(g.chess.move(push), 'human', fen);
+    const start = `If I had played ${capture}`;
+    const first = `I would be up ${gain}`, second = `you would be up ${loss}`;
+    const lines = [
+      [`${start}, ${first} before you play ${reply}`, [1]],
+      [`${start}, ${first} and then you could play ${reply}`, [1]],
+      [`${start} and you replied to my capture with ${reply}, ${second}`, [2]],
+      [`${start} and you took my queen with ${reply}, ${second}`, [2]],
+      [`${start}, ${first}, then you take my queen with ${reply} and ${second}`, [1, 2]],
+      [`${start} and you played ${reply}, ${second}; if I had played ${capture} alone, ${first}`, [2, 1]],
+      [`${start}, ${first}, but after you recapture with ${reply}, ${second}`, [1, 2]],
+      [`${start}, ${first}, and after ${reply}, ${second}`, [1, 2]],
+    ];
+    const bad = [
+      lines[0][0].replace(first, second), lines[1][0].replace(first, second),
+      lines[2][0].replace('you replied to my', 'I replied to your'),
+      lines[3][0].replace('you took my', 'I took your'),
+      lines[4][0].replace(first, second), lines[4][0].replace(second, first),
+      lines[5][0].replace(first, second), lines[6][0].replace(second, first),
+      lines[7][0].replace(first, second), lines[0][0].replace('before you play', 'before I play'),
+    ];
+    const valid = lines.map(([text]) => text);
+    const { end, receipts, assigned } = await verifyLive(g, 'answer', [...valid, ...bad].join('. ') + '.', false, 'What would happen?');
+    assert.equal(end.text, valid.join('. ') + '.');
+    assert.equal(end.verification.removed.length, bad.length);
+    assert.deepEqual(assigned.withheld.at(-1).find(c => c.variation)?.variation.moves, [capture]);
+    assert.ok(assigned.withheld.at(-1).some(c => c.token === reply && !c.ok));
+    lines.forEach(([, lengths], i) => {
+      const expected = lengths.map(n => [capture, reply].slice(0, n));
+      assert.deepEqual(assigned.shown[i].filter(c => c.variation).map(c => c.variation.moves), expected);
+      const rows = [...receipts[i].matchAll(/Material after ([^:]+): ([^<]+)/g)];
+      assert.deepEqual(rows.map(m => m[1]), expected.map(m => m.join(' ')));
+      rows.forEach((m, j) => assert.match(m[2], lengths[j] === 1 ? branch : current));
+    });
+  });
+
   test(human + ' historical capture uses its own material balance and receipt', async t => {
     const { g } = await live('move', 'Your move.', false, score, human, actual);
     const fen = g.fen;
@@ -434,5 +473,34 @@ for (const [human, score, actual, push, san, uci, number, word, dots, prior, cur
       assert.deepEqual(moves.map(c => c.origin), assigned.shown[0].filter(c => c.variation).map(c => c.variation.origin));
       assert.deepEqual([...html.matchAll(/A legal move in the position after ([\d.]+Nx[ef]\d)/g)].map(m => m[1]), labels);
     }
+  });
+}
+
+for (const [human, score, capture, recapture, occupied, push] of [
+  ['w', 'e4 d5 Nf3 dxe4 d4', 'Qxd4', 'Nxd4', 'e4', 'b3'],
+  ['b', 'a3 e5 d4 Nf6 dxe5 d5', 'Qxd5', 'Nxd5', 'e5', 'b6'],
+]) {
+  test(capture + ' distinguishes descriptive squares from pawn replies', async () => {
+    const g = Game.create({ humanColor: human });
+    play(g, score);
+    const start = `If I play ${capture} now`, first = 'I would be up two points', second = 'you would be up seven points';
+    const valid = [
+      `${start}, ${first}, with ${occupied} occupied by my pawn`,
+      `${start}, with ${occupied} occupied by my pawn, ${first}`,
+      `${start}, ${first} before you play ${recapture}`,
+      `${start} and you answer with ${push}, ${first}`,
+      `${start} and you play ${recapture}, ${second}`,
+    ];
+    const bad = [valid[0].replace('two points', 'one point'), valid[2].replace(first, second),
+      valid[3].replace(push, occupied), valid[3].replace('you answer', 'I answer'), valid[4].replace(second, first)];
+    const { end, assigned, receipts } = await verifyLive(g, 'answer', [...valid, ...bad].join('. ') + '.', false, 'What would happen?');
+    assert.equal(end.text, valid.join('. ') + '.');
+    assert.equal(end.verification.removed.length, bad.length);
+    [[], [], [], [push], [recapture]].forEach((suffix, i) => {
+      const moves = [capture, ...suffix];
+      assert.deepEqual(assigned.shown[i].find(c => c.variation).variation.moves, moves);
+      assert.ok(receipts[i].includes('Material after ' + moves.join(' ') + ':'));
+      assert.ok(!assigned.shown[i].some(c => c.token === occupied && c.origin));
+    });
   });
 }

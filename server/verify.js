@@ -517,22 +517,30 @@ function linePositions(fens, lines) {
 // because identical SAN can refer to different turns in the same answer.
 const MOVE_DATE = new RegExp(`\\bmove\\s+(${NW})|\\b(${OW})\\s+move\\b`, 'gi');
 
-// A reply may follow prose ("and you took back with Bxg2"). Never
-// truncate a line at an unfamiliar connective. Only bare squares need
-// context to distinguish pawn moves from descriptions of the board.
+// The actor precedes the move verb. In "you took my queen with Bxg2"
+// the possessive after the verb names the victim, not the player.
+const MOVE_ACTION = /\b(?:play(?:s|ed)?|mov(?:e|es|ed)|push(?:es|ed)?|go|goes|went|cho(?:ose|oses|se)|repl(?:y|ies|ied)|answer(?:s|ed)?|respond(?:s|ed)?|counter(?:s|ed)?|(?:re)?captur(?:e|es|ed)|take|takes|took)\b/i;
+const MOVE_SUBJECT = new RegExp(
+  String.raw`\b(I|we|you|white|black|(?:my|our|your|white's|black's)\s+(?:pawn|knight|bishop|rook|queen|king))\s+(?:(?:had|have|could|would|will|can|might|then|now|just|instead|immediately)\s+)*${MOVE_ACTION.source}`, 'gi');
 function variationMoves(condition, voss) {
   const moves = [];
   for (const token of extractSanTokens(condition)) {
     const prev = moves.at(-1);
     const from = prev ? prev.index + prev.token.length : 0;
     const gap = condition.slice(from, token.index + token.token.length - token.raw.length);
+    const action = [...gap.matchAll(MOVE_SUBJECT)].at(-1);
     if (token.bareSquare && !token.numbered) {
+      // "with e4 occupied" describes the board. A bare square after
+      // "with" needs a reply verb, as in "you answer with e4".
       const adjacent = prev && /^[\s,]*(?:and\s+)?(?:then\s+)?$/i.test(gap);
-      const introduced = /\b(?:after|if|once|when|play|plays|played|push|pushes|pushed|go|went|choose|chose|with|followed by)\s+$/i.test(gap);
+      const introduced = /\b(?:after|if|once|when|followed by)\s+$/i.test(gap)
+        || (action && /^(?:\s+|\s+.*?\bwith\s+)$/i.test(gap.slice(action.index + action[0].length)))
+        || /\b(?:play|push|reply with|respond with|answer with)\s+$/i.test(gap);
       if (!adjacent && !introduced) continue;
     }
-    const actor = subjects(gap).at(-1)?.who;
-    const side = actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w') : actor;
+    const actor = action && subjects(action[1])[0]?.who;
+    const side = actor === 'voss' ? voss : actor === 'human' ? (voss === 'w' ? 'b' : 'w')
+      : actor || ownerOf(gap, gap.length, voss);
     moves.push({ ...token, side });
   }
   return moves;
@@ -564,11 +572,12 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     if (!tokens.length) continue;
     const lead = clause.slice(intro.index, intro.index + tokens[0].index);
     const start = part.index + intro.index;
-    const branch = { start, end: part.index + clause.length, steps: [], variation: { fen: null } };
+    const prior = branches.at(-1);
+    const branch = { start, end: part.index + clause.length, steps: [] };
     branches.push(branch);
     // "Play Nf6 now" dates the move. "I am now down two" dates
     // the resulting balance, which can follow the recorded last move.
-    const end = intro.index + tokens.at(-1).index + tokens.at(-1).token.length;
+    const end = intro.index + tokens[0].index + tokens[0].token.length;
     const now = /\b(?:now|currently|today|this turn)\b/i.test(clause.slice(0, end))
       || /^\s+(?:now|currently|today|this turn)\b/i.test(clause.slice(end));
     const past = /\bhad\b/i.test(lead) || /\b(?:instead|would have|back then)\b/i.test(clause);
@@ -579,32 +588,63 @@ function answerVariations(text, answer, voss, callbacks = { games: [] }) {
     if (last && !now && !past && /^after\b/i.test(lead) && tokens.length === 1
         && (!side || side === (last[2] ? 'b' : 'w')) && dates.every(n => n === +last[1])
         && norm(tokens[0].raw.replace(/\s/g, '')) === norm(tokens[0].numbered ? answer.last : last[3])) {
-      branch.variation = { fen: answer.current };
+      branch.recorded = answer.current;
       continue;
     }
-    // Time, owner and every stated move label must agree. Current-first
-    // ordering only breaks a tie between otherwise admissible positions.
-    for (const origin of [answer.current, answer.decision]) {
+    // A reply may introduce a second balance across a contrast. Only
+    // continue an adjacent line when the wording explicitly links them.
+    const preceding = prior?.steps.at(-1);
+    const target = /x([a-h][1-8])/.exec(tokens[0].token)?.[1];
+    const continuation = preceding?.fen && prior.end === part.index && /^after\b/i.test(lead)
+      && !now && !past && ((target && preceding.to === target)
+        || /\b(?:recaptur\w*|repl(?:y|ies|ied)|(?:take|took) back)\b/i.test(lead));
+    const origins = continuation ? [preceding.fen] : [answer.current, answer.decision];
+    for (const origin of origins) {
       if (!origin || (now && origin !== answer.current) || (past && origin !== answer.decision)) continue;
       const board = new Chess(origin);
       if (dates.some(n => n !== board.moveNumber())) continue;
-      const steps = [], moves = [];
+      const steps = [];
       for (const t of tokens) {
         if (t.side && board.turn() !== t.side) break;
         const label = /^(\d+)\.(\.\.)?/.exec(t.raw);
         if (label && (+label[1] !== board.moveNumber() || (label[2] ? 'b' : 'w') !== board.turn())) break;
         const before = board.fen();
-        try { moves.push(board.move(t.token, { strict: true }).san); } catch { break; }
-        steps.push({ index: start + t.index, origin: before });
+        const index = start + t.index;
+        try {
+          const move = board.move(t.token, { strict: true });
+          steps.push({ index, end: index + t.token.length, origin: before, san: move.san, to: move.to, fen: board.fen() });
+        } catch { break; }
       }
-      if (moves.length !== tokens.length) continue;
+      // The first legal move fixes the origin. A later illegal reply
+      // must not select a different starting board for earlier claims.
+      if (!steps.length) continue;
       branch.steps = steps;
-      branch.variation = { origin, moves, fen: board.fen() };
       break;
     }
-    if (!branch.variation.fen) branch.steps = tokens.map(t => ({ index: start + t.index, origin: null }));
+    // Keep proven prefixes. A failed step invalidates all subsequent
+    // positions, including material claims that follow the failed move.
+    for (const t of tokens.slice(branch.steps.length)) {
+      const index = start + t.index;
+      branch.steps.push({ index, end: index + t.token.length, origin: null });
+    }
+    if (continuation) {
+      prior.steps.push(...branch.steps);
+      prior.end = branch.end;
+      branches.pop();
+    }
   }
   return branches;
+}
+
+// Each move and claim uses offsets in the original sentence. A later
+// reply still needs to be legal, but it cannot change an earlier balance.
+function variationAt(branches, at) {
+  const branch = branches.find(b => b.start <= at && at < b.end);
+  if (!branch) return null;
+  if (branch.recorded) return { fen: branch.recorded };
+  const prefix = branch.steps.filter(step => step.end <= at);
+  if (!prefix.at(-1)?.fen) return { fen: null };
+  return { origin: prefix[0].origin, moves: prefix.map(step => step.san), fen: prefix.at(-1).fen };
 }
 
 export function verifyMaterial(text, { fens = [], lines = [], voss = null, answer = null, branches = answer ? answerVariations(text, answer, voss) : [] } = {}) {
@@ -616,7 +656,7 @@ export function verifyMaterial(text, { fens = [], lines = [], voss = null, answe
   const now = boards.map(fenMaterial);
   let later = null;
   for (const c of claims) {
-    const variation = branches.find(b => b.start <= c.span[0] && c.span[0] < b.end)?.variation;
+    const variation = variationAt(branches, c.span[0]);
     // present-tense claims are checked against the current positions; a future or conditional claim
     // ("after Nxe5 I'll be a piece up") may also match a position along a verified line
     const holds = m => claimHolds(c, m, voss);
