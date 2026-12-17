@@ -230,3 +230,63 @@ test('rank subjects exclude dated context and links cannot replace conflicting a
   assert.equal(cleaned(recap), '');
   assert.equal(cleaned('After 1.d4, 2.Nf3 and 3.g3 were both top choices.'), '');
 });
+
+for (const voice of ['w', 'b']) {
+  test('all needs every grade and Both inherits the subjects without their preface, ' + voice, () => {
+    const ctx = game('e4 c5 Nf3 d6 d4 Nf6', voice);
+    function written(text, plies) {
+      const review = { strengths: [{ text, refs: plies.map(ply => ({ ply })) }] };
+      checkReview(review, ctx);
+      return review.strengths[0].text;
+    }
+    for (const plies of [[1,3,5], [2,4,6]]) {
+      const moves = plies.map(p => ctx.history[p - 1]);
+      const [first, second, third] = moves.map(h => h.label);
+      const pair = second + ' and ' + third;
+      const links = plies.slice(1);
+      const actor = moves[0].color === voice ? 'my' : 'your';
+      const grades = moves.map(h => ({ fen: h.fenBefore, top: [h.san] }));
+      for (const join of [', then ', ' as well as ', ' followed by ', ', plus ']) {
+        const line = first + join + pair + ' were all top choices.';
+        for (const top of [[], [moves[0].color === 'w' ? 'e3' : 'e5'], [moves[0].san]]) {
+          ctx.engine = { positions: [{ ...grades[0], top }, ...grades.slice(1)] };
+          const ok = top[0] === moves[0].san;
+          const v = verifyText(line, ctx);
+          assert.equal(v.ok, ok, line);
+          const rank = v.checked.find(c => c.token === 'top choices');
+          assert.equal(rank.ok, ok);
+          assert.equal(line.slice(...rank.span), rank.token);
+          if (ok) assert.equal(rank.via, 'recorded first choices ' + [first, second, third].join(', '));
+          assert.equal(written(line, plies), ok ? line : '');
+          assert.equal(written(line, links), '');
+        }
+      }
+      ctx.engine = { positions: grades.slice(1) };
+      const rank = ' were the engine’s top choice.';
+      for (const preface of ['After ' + actor + ' ' + first, 'Following ' + first, 'After 1.e4 and 1...c5']) {
+        const subject = preface + ', ' + pair;
+        const recap = subject + ' were played.';
+        assert.equal(written(subject + rank, links), subject + rank);
+        assert.equal(written(recap + ' Both' + rank, links), recap + ' ' + pair + rank);
+      }
+      for (const bad of [first + ' and ' + third, 'e4 and c5', pair + '+', (actor === 'my' ? 'your ' : 'my ') + pair]) {
+        assert.ok(!written(bad + ' were played. Good effort. Both' + rank, links).includes(rank));
+      }
+    }
+  });
+
+  test('just collected requires the latest victim even if the same knight moved again, ' + voice, () => {
+    for (const [fen, score, quiet, side] of [
+      ['1n2k1n1/8/R7/8/1R6/8/8/4K3 b - - 0 1', 'Nxa6 Kd2 Nxb4', ' Ke3 Na6', 'w'],
+      ['4k3/8/8/1r6/8/r7/8/1N2K1N1 w - - 0 1', 'Nxa3 Kd7 Nxb5', ' Ke6 Na3', 'b'],
+    ]) {
+      const who = side === voice ? 'my' : 'your';
+      const now = 'Both of ' + who + ' rooks just taken by the knight.';
+      pair(game(score, voice, fen), now, now.replace('rooks', 'bishops'));
+      pair(game(score + quiet, voice, fen), now.replace('just ', ''), now);
+    }
+    const pawn = game('Nxa6 Kd2 Nxb4 Ke3 Nxc2+', voice, '1n2k1n1/8/R7/8/1R6/8/2P5/4K3 b - - 0 1');
+    const recap = 'Both ' + (voice === 'w' ? 'my' : 'your') + ' rooks collected by the knight.';
+    pair(pawn, recap, recap.replace('collected', 'just collected'));
+  });
+}

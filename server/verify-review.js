@@ -1,3 +1,4 @@
+import { matchesRankSubject, rankSubjects } from './verify-choices.js';
 import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
@@ -34,10 +35,12 @@ export function checkReview(review, ctx) {
       // explicit names from the two links, then check both recorded ranks.
       let named = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
-        const labels = links?.map(l => history.find(h => h.ply === l.ply)?.label);
+        const moves = links?.map(l => history.find(h => h.ply === l.ply));
+        const labels = moves?.map(h => h?.label);
         if (labels?.length !== 2 || !labels.every(Boolean) || labels[0] === labels[1]) continue;
         if (antecedents.length && (antecedents.length !== 2 ||
-            !labels.every(label => antecedents.some(r => !r.invalid && r.move?.label === label)))) continue;
+            !moves.some((h, i) => matchesRankSubject(antecedents[0], h, voss) &&
+              matchesRankSubject(antecedents[1], moves[1 - i], voss)))) continue;
         named = raw.replace(/^Both/i, labels.join(' and '));
       }
       // A recorded first place can support praise for finding a move,
@@ -49,7 +52,11 @@ export function checkReview(review, ctx) {
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
-      antecedents = resolved.refs.filter(r => r.t.numbered);
+      // Keep explicit subjects across short asides, even if the sentence
+      // was cut. Links may supply dates, never substitute different moves.
+      const subjects = rankSubjects(resolved.refs);
+      if (subjects.length) antecedents = subjects;
+
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;

@@ -302,6 +302,34 @@ function rankClaim(m, text, context, put) {
     turn.label + ', recorded first choice ' + top + (near && measured ? ', difference ' + gap + ' cp' : ''));
 }
 
+// Start with the whole list. A join such as "then" or "as well as"
+// must not turn a claim about all the moves into one about its suffix.
+// Only discard dates governed by a temporal preposition, including
+// coordinated dates in "After A and B, C and D ...".
+export function rankSubjects(refs, end = Infinity) {
+  let temporal = false, previous;
+  const named = [];
+  for (const r of refs) {
+    if (r.end > end) break;
+    const gap = r.lead.slice(previous?.end ?? 0);
+    temporal = /\b(?:after|before|since|following)\s+(?:(?:my|your)\s+)?$/i.test(gap) ||
+      temporal && /^\s+and\s+(?:(?:my|your)\s+)?$/i.test(gap);
+    // A bare list member must not disappear either. A square inside a
+    // predicate ("escaped from a4") is not a new subject.
+    const member = !previous || /^\s*(?:,\s*)?(?:and(?: then)?|then|as well as|plus|along with|followed by)?\s*(?:(?:my|your)\s+)?$/i.test(gap);
+    if (!temporal && (r.t.numbered || member)) named.push(r);
+    previous = r;
+  }
+  return named;
+}
+
+export function matchesRankSubject(r, h, voss) {
+  const actor = /\b(my|your)\s+$/i.exec(r.lead)?.[1];
+  return h && !r.invalid && (!actor || voss && side(actor, voss) === h.color) &&
+    (!r.t.numbered || r.move?.ply === h.ply) && norm(r.t.token) === h.san &&
+    (!/[+#]$/.test(r.t.token) || h.label.endsWith(r.t.token));
+}
+
 export function choiceChecks(text, context) {
   const { refs, subject, linked, links, voss, positions, add } = context;
   const put = (m, turn, ok, detail) => add(m[0], turn, { ok: !!ok, ...(ok ? { via: detail } : { why: detail }),
@@ -319,19 +347,7 @@ export function choiceChecks(text, context) {
         const group = /\b(?:were (?:both |all )?|each was )(?:the )?$/i.test(lead);
         if (!group && /choices$/i.test(m[0])) continue;
         if (group) {
-          // Walk just the coordinated subject, not earlier dated context.
-          const prior = refs.filter(r => r.t.numbered && r.end <= m.index);
-          // "A escaped and B defended; both were ..." coordinates two
-          // clauses. Each subject can have a predicate before the rank.
-          const recap = /\b(?:both|all) were (?:the )?$/i.test(lead);
-          const named = prior.slice(-1);
-          for (let i = prior.length - 2; i >= 0; i--) {
-            const r = prior[i], gap = text.slice(r.end, named[0].start);
-            const joined = /^\s*(?:,\s*(?:and\s+)?|and\s+)(?:(?:my|your) )?$/i.test(gap) ||
-              recap && /^[^;!?]*\band\s+(?:(?:my|your) )?$/i.test(gap);
-            if (!joined || /\b(?:after|before|since|following)\s+$/i.test(r.lead)) break;
-            named.unshift(r);
-          }
+          const named = rankSubjects(refs, m.index);
           const distinct = new Set(named.map(r => r.move?.ply));
           const pair = /\b(?:were both|both were) (?:the )?$/i.test(lead);
           if (named.length < 2 || pair && named.length !== 2 ||
@@ -342,8 +358,8 @@ export function choiceChecks(text, context) {
           const ok = named.every(r => {
             const h = r.move;
             const top = h && context.engine?.positions?.find(p => p.fen === h.fenBefore)?.top?.[0];
-            const actor = /\b(my|your) $/i.exec(r.lead)?.[1];
-            return top && (!actor || voss && side(actor, voss) === h.color) && !r.invalid && norm(top) === h.san && norm(r.t.token) === h.san && hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
+            return top && matchesRankSubject(r, h, voss) && norm(top) === h.san &&
+              hasLegalSan(positions.board(h.fenBefore).moves(), r.t.token) &&
               (!links?.length || links.some(l => l.ply === h.ply));
           });
           // One phrase, one receipt. Do not imply that all the choices

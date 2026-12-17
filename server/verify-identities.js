@@ -235,7 +235,12 @@ function captureSequences(text, turn, record, voss, check) {
     }
     const count = recap ? Math.max(0, ...totals.values()) :
       totals.get(retires ? last?.victim : last?.piece) ?? 0;
-    check(m, turn, count === (/one/i.test(m[6]) ? 1 : 2), count + ' captured by this piece');
+    const currentCapture = m[1] && !recap;
+    if (currentCapture && last?.victim?.type !== target) {
+      check(m, turn, false, 'no matching capture on this move');
+    } else {
+      check(m, turn, count === (/one/i.test(m[6]) ? 1 : 2), count + ' captured by this piece');
+    }
   }
 }
 
