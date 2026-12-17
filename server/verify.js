@@ -241,6 +241,7 @@ function uncheckedClaims(text, checked, extra = []) {
   // where each checked token sits ("your knight … with zero backup" covers everything between its parts)
   const spans = [];
   for (const c of checked) {
+    if (c.annotation) spans.push(c.annotation.span);
     if (c.span) { spans.push(c.span); continue; }
     const parts = String(c.token).toLowerCase().split(/\s*…\s*/).filter(Boolean);
     const a = low.indexOf(parts[0]);

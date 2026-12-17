@@ -38,6 +38,13 @@ const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // The words of a check as they appear in the sentence. Engine checks carry their own span and a token like
 // "Re1: not the best move" (the move, then the phrase); "your knight … with zero backup" names its two ends.
 const phraseOf = (c) => String(c.token || '').replace(/^[^\s:]+:\s*/, '').replace(/^not\s+/i, '').trim();
+export function locateRanges(sentence, c) {
+  const primary = locate(sentence, c);
+  if (!primary) return [];
+  const suffix = c.annotation && locate(sentence, c.annotation);
+  return suffix ? [primary, suffix] : [primary];
+}
+
 export function locate(sentence, c) {
   const s = String(sentence || ''), low = s.toLowerCase();
   if (Array.isArray(c.span) && c.span[1] <= s.length) {
@@ -117,11 +124,45 @@ const occurrences = (sentence, check) => {
   return (sentence.match(re) || []).length;
 };
 
+// Old interrupted captures stored a time, the victim and an attached
+// citation as three consecutive checks. Only join that exact layout.
+// In particular a shared ply, token or verdict alone proves nothing.
+export function repairCaptureReceipts(verification) {
+  const list = verification?.checks;
+  if (!list) return verification;
+  let checks, removed;
+  for (let i = 2; i < list.length; i++) {
+    const suffix = list[i];
+    if (suffix.kind !== 'consequence' || !/^(?:with|by|to|at|on) /i.test(suffix.token)) continue;
+    const head = list[i - 1], time = list[i - 2];
+    if (head.annotation || !/^(?:my|your) /i.test(head.token) ||
+        ![head, time].every(c => c.kind === 'consequence' && c.shownIndex === suffix.shownIndex &&
+          c.removedIndex === suffix.removedIndex) ||
+        !(head.span?.[1] < time.span?.[0] && time.span?.[1] < suffix.span?.[0]) ||
+        head.ply !== suffix.ply || head.ok !== suffix.ok || head.via !== suffix.via || head.why !== suffix.why ||
+        !(head.ok ? / is capture \d+ of that type$/.test(head.via) : /^capture order, date, square or players /.test(head.why))) continue;
+    if (!head.ok) {
+      const row = (removed || verification.removed)?.[head.removedIndex];
+      const at = row?.bad?.findIndex((token, j) => token === head.token && row.bad[j + 1] === suffix.token);
+      if (!(at >= 0)) continue;
+      removed ??= verification.removed.slice();
+      const bad = row.bad.slice();
+      bad.splice(at + 1, 1);
+      removed[head.removedIndex] = { ...row, bad };
+    }
+    checks ??= list.slice();
+    checks[i - 1] = { ...head, annotation: { token: suffix.token, span: suffix.span } };
+    checks[i] = null;
+  }
+  return checks ? { ...verification, checks: checks.filter(Boolean), removed: removed || verification.removed } : verification;
+}
+
 // The server records one list of checks per spoken line, in sentence order, including the checks of sentences it
 // withheld. Give each check back to the sentence whose text contains it, in order, and never more often than the
 // token occurs there. A passing check goes to a shown sentence (else a withheld one); a failing check only ever goes
 // to a withheld sentence, since a shown sentence passed every check. Returns { shown: [[check]], withheld: [[check]] }.
 export function assignChecks(sentences, verification) {
+  verification = repairCaptureReceipts(verification);
   const rem = verification?.removed || [];
   const removed = rem.map((r) => r.sentence);
   const shown = sentences.map(() => []), withheld = removed.map(() => []);
@@ -165,8 +206,9 @@ export function tally(receipts) {
   let checked = 0, withheldSentences = 0, withheldClaims = 0;
   for (const R of receipts.values()) {
     if (!R.verification) continue;
-    checked += (R.verification.checks || []).filter((c) => c.ok && c.removedIndex == null).length;
-    for (const r of R.verification.removed || []) { withheldSentences++; withheldClaims += Math.max(1, (r.bad || []).length); }
+    const verification = repairCaptureReceipts(R.verification);
+    checked += (verification.checks || []).filter((c) => c.ok && c.removedIndex == null).length;
+    for (const r of verification.removed || []) { withheldSentences++; withheldClaims += Math.max(1, (r.bad || []).length); }
   }
   return { checked, withheldSentences, withheldClaims };
 }
@@ -209,8 +251,8 @@ function claimClauses(sentence, checks = []) {
   const moveToks = new Set();
   for (const c of [...checks].sort((a, b) => Number(!!b.span) - Number(!!a.span))) {
     if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
-    const r = occurrence(c);
-    if (r) masked.fill('\u0001', r[0], r[1]);
+    const ranges = c.annotation ? locateRanges(orig, c) : [occurrence(c)];
+    for (const r of ranges) if (r) masked.fill('\u0001', r[0], r[1]);
   }
   const text = masked.join('');
   const parts = [];

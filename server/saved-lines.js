@@ -7,6 +7,7 @@
 // listed under the line's removed sentences, so it is counted like any other withheld sentence. The record is stamped
 // with the verifier's fingerprint, so this runs once per verifier change, not on every load.
 // This file only calls the verifier; the rules live in verify*.js.
+import { repairCaptureReceipts } from '../public/js/receipt-checks.js';
 import { checkReview } from './verify-review.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -97,7 +98,7 @@ export function reviewEngine(r) {
 // Re-check one saved line. Sentences that were withheld stay withheld (with their recorded checks); the shown
 // sentences are verified again. Returns the new { text, verification, withheld } or null when nothing changed.
 export function reverifyLine(e, ctx) {
-  const old = e.verification || { checks: [], removed: [], unchecked: [] };
+  const old = repairCaptureReceipts(e.verification) || { checks: [], removed: [], unchecked: [] };
   const removed = [...(old.removed || [])];
   // Existing withheld sentences retain their indices. Older records only
   // identify the failing tokens, so never infer a passing check's owner.
@@ -122,7 +123,7 @@ export function reverifyLine(e, ctx) {
     JSON.stringify(checks) === JSON.stringify(old.checks.filter(c => c.shownIndex != null));
   const verification = { checks: unchanged ? old.checks : [...checks, ...keptChecks], removed, unchecked };
   const same = text === (e.text || '').trim() && JSON.stringify(verification) === JSON.stringify({ checks: old.checks || [], removed: old.removed || [], unchecked: old.unchecked || [] });
-  if (same) return null;
+  if (same && (!e.verification || old === e.verification)) return null;
   return { text, verification, withheld: !text && removed.length > 0 };
 }
 

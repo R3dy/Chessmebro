@@ -15,7 +15,7 @@ const { lineContext, reverifyRecord } = await import('../server/saved-lines.js')
 const { verifyText } = await import('../server/verify.js');
 const { consequenceChecks } = await import('../server/verify-consequences.js');
 const { compact } = await import('../public/js/store.js');
-const { assignChecks, locate, splitSentences } = await import('../public/js/receipt-checks.js');
+const { assignChecks, locate, locateRanges, claimKind, tally, splitSentences } = await import('../public/js/receipt-checks.js');
 
 function record(score, startFen = new Chess().fen(), aiColor = 'b', num = 1) {
   const board = new Chess(startFen);
@@ -310,6 +310,15 @@ async function reviewCases(t, cases) {
         const span = locate(sentence, c);
         assert.ok(span, text);
         if (spans) assert.equal(sentence.slice(...span), spans[checks.indexOf(c)], text);
+      }
+      if (checks.some(c => c.annotation)) {
+        const sentence = (entry.verification.removed[0]?.sentence || sentences[1]);
+        const ranges = checks.flatMap(c => locateRanges(sentence, c).map(r => sentence.slice(...r)));
+        assert.deepEqual(ranges, spans);
+        const failures = checks.filter(c => !c.ok).map(c => c.token);
+        assert.deepEqual(entry.verification.removed[0]?.bad || [], failures);
+        assert.deepEqual(tally(new Map([[1, entry]])), { checked: failures.length ? 0 : 4,
+          withheldSentences: failures.length ? 1 : 0, withheldClaims: failures.length });
       }
       const snapshot = structuredClone([saved.review, saved.transcript]);
       assert.equal(reverifyRecord(saved, { others: prior ? [prior] : [] }), 0);
@@ -1305,7 +1314,8 @@ test('interrupted capture annotations and coordinated loss cutoffs stay attached
       for (const written of [true, false]) {
         const checks = consequenceChecks(sentence, { ...ctx, written });
         assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, phrase);
-        assert.deepEqual(checks.map(c => sentence.slice(...locate(sentence, c))), spans, phrase);
+        assert.deepEqual(checks.flatMap(c => locateRanges(sentence, c).map(r => sentence.slice(...r))), spans, phrase);
+        if (spans.length > checks.length) assert.equal(claimKind(checks.at(-1)), 'material');
       }
       if (!mapped) return;
       const text = 'Nice game. ' + sentence + ' Good luck.', keep = receipts.every(([, ok]) => ok);
@@ -1333,12 +1343,12 @@ test('interrupted capture annotations and coordinated loss cutoffs stay attached
       for (const move of [first, king, second, later]) {
         const suffix = prep + ' ' + move.label + ' at ply ' + move.ply;
         const time = [2, move.ply > 2], take = [move.ply, move === second];
-        check(claim + ' after ' + when + ', ' + suffix, [time, take, take], [when, claim, suffix], true);
+        check(claim + ' after ' + when + ', ' + suffix, [time, take], [when, claim, suffix], true);
         check(claim + ' ' + suffix + ' after ' + when, [time, take], [when, claim + ' ' + suffix]);
       }
       for (const bad of [claim.replace('second', 'first'), claim.replace('your', 'my'), claim.replace(flip('a8'), flip('e8')), claim]) {
         const suffix = prep + ' ' + second.label + (bad === claim ? ' at ply 2' : '');
-        check(bad + ' after ' + when + ' ' + suffix, [[2, true], [3, false], [3, false]], [when, bad, suffix]);
+        check(bad + ' after ' + when + ' ' + suffix, [[2, true], [3, false]], [when, bad, suffix]);
       }
     }
   }

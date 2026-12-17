@@ -193,11 +193,11 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     const verdict = evidence(ok, ok ? event.label + ' is capture ' + ordinal + ' of that type'
       : 'capture order, date, square or players do not match the recorded move');
     const target = !explicit && missed ? missed.move : event;
-    add(m[0], target, { ...verdict, span: [begin, predicate.headEnd] });
-    // A receipt has one contiguous span. Keep the intervening time
-    // reference out of the capture annotation's highlight.
+    // The time reference separates two ranges of one claim. Its
+    // annotation is evidence for the capture, never a second verdict.
     const suffix = predicate.time?.start;
-    if (suffix < end) add(text.slice(suffix, end), target, { ...verdict, span: [suffix, end] });
+    if (suffix < end) verdict.annotation = { token: text.slice(suffix, end), span: [suffix, end] };
+    add(m[0], target, { ...verdict, span: [begin, predicate.headEnd] });
   }
   return checked;
 }

@@ -5,7 +5,7 @@
 // checked unless a server check says so.
 import { Chess } from '/vendor/chess.js/chess.js';
 import { esc } from './views.js';
-import { norm, claimKind, assignChecks, tally, notChecked, serverUnchecked } from './receipt-checks.js';
+import { repairCaptureReceipts, norm, claimKind, assignChecks, tally, notChecked, serverUnchecked } from './receipt-checks.js';
 
 export { splitSentences, tally } from './receipt-checks.js';
 
@@ -202,7 +202,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
     ${unchecked.map((u) => `<li>“${esc(u.text)}”${u.kinds.length || u.whys.length ? ` <span class="note">${esc([...u.kinds, ...u.whys].join(' · '))}</span>` : ''}</li>`).join('')}
     ${skipped.length ? `<li>${skipped.map((t) => `<span class="mono">${esc(t)}</span>`).join(', ')} <span class="note">(named, but not tested as a move)</span></li>` : ''}</ul>` : '';
   const checkedList = rows ? `<h4 class="rc-h ck">Checked</h4><ul class="rc-claims">${rows}</ul>` : '';
-  const removed = R.verification.removed || [];
+  const removed = repairCaptureReceipts(R.verification).removed || [];
   const wh = removed.length ? `<h4>Withheld from this line (${removed.length})</h4><ul class="tight">${removed.map((r) => `<li>“${esc(r.sentence)}” <span class="note">failed: ${esc((r.bad || []).join(', '))}</span></li>`).join('')}</ul>
     <p class="note">Withheld sentences were never shown or spoken.</p>` : '';
   return `${head}${verdict}${checkedList}${positions}${notCheckedList}${board}${wh}`;
@@ -211,7 +211,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
 export function withheldHtml(receipts, S) {
   const t = tally(receipts);
   const items = [];
-  for (const R of receipts.values()) for (const r of R.verification?.removed || []) {
+  for (const R of receipts.values()) for (const r of repairCaptureReceipts(R.verification)?.removed || []) {
     items.push(`<li>“${esc(r.sentence)}” <span class="note">${esc(R.kindName)}${R.label ? ` · ${esc(R.label)}` : ''} · failed: ${esc((r.bad || []).join(', '))}</span></li>`);
   }
   return `<div class="rc-verdict ${t.withheldClaims ? 'bad' : 'part'}">${t.withheldClaims} claim${t.withheldClaims === 1 ? '' : 's'} withheld · ${t.checked} check${t.checked === 1 ? '' : 's'} passed</div>
