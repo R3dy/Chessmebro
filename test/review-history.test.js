@@ -2114,6 +2114,35 @@ for (const side of ['w', 'b']) {
           ['controlled a square in front of the pawn', 'immobilized your rook']
             .map(action => response('You saw' + marker + ' I ' + action + ' and')));
       }
+      // Moving an agent across a measured offset must not reassign the
+      // coordinated defense. “Both” can quantify the pieces, too.
+      for (const verb of ['attacked', 'protected']) {
+        for (const [offset, agent] of [['one square away', 'by the rook'],
+          ['two squares away from the king', 'by both rooks at once'],
+          ['one square in front of the pawn', 'by the bishop alone']]) {
+          for (const order of [offset + ' ' + agent, agent + ' ' + offset]) {
+            const state = verb + ' ' + order;
+            paired(ctx, ['You saw me ' + state + ' and', 'I saw you ' + state + ' but you'].map(response),
+              ['I saw you ' + state + ' and', 'You saw me ' + state + ' but I',
+                'You saw me ' + state + ' and never', 'You never saw me ' + state + ' and'].map(response));
+          }
+        }
+        for (const marker of ['', ' that']) {
+          const actions = ['my rook', 'two squares with the pawn by mine',
+            'a square by moving the rook', 'a square near the pawn by the king'];
+          paired(ctx, actions.map(obj => response('I saw' + marker + ' you ' + verb + ' ' + obj + ' and')),
+            actions.map(obj => response('You saw' + marker + ' I ' + verb + ' ' + obj + ' and')));
+        }
+      }
+      const defended = response('You saw me attacked one square away by your rook and');
+      const unsupported = response('I saw you attacked one square away by my rook and');
+      await surfaces(t, rec, others, 'review', [[defended, defended], [unsupported, '']]);
+      for (const text of [defended, unsupported]) {
+        const proofs = scrubText(text, ctx).checks.filter(c => c.kind === 'count');
+        assert.equal(proofs.length, 1);
+        assert.equal(text.slice(...proofs[0].span), count);
+        assert.equal(proofs[0].ok, text === defended);
+      }
       const targets = ['vacated a square in the center', 'vacated one central square',
         'picked a move', 'prepared a quiet move', 'discovered one move',
         'controlled a square with the pawn by mine', 'occupied a square near the pawn by the king',

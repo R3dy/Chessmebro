@@ -190,10 +190,30 @@ function directObjectEnd(verb, tail) {
   return boardAction.test(verb) ? end : -1;
 }
 
+// A distance may qualify the observed state even when the verb can
+// also take a square as its target. Look for an agent on either side
+// of the offset. Exclude means and distances introduced by “by”.
+function agentIndex(words) {
+  return words.findIndex((word, i) => word === 'by' && !measure(words, i + 1)
+    && !/^[a-z]{2,}ing$/.test(words[i + 1]));
+}
+
+function measuredState(words, agent, objectCase) {
+  if (!measure(words, 0) || !/^(?:squares?|files?|ranks?|steps?)$/.test(words[1])) return false;
+  const offset = words.slice(2, agent < 0 ? undefined : agent);
+  // “With the pawn by mine” and “near the pawn by my king” embed
+  // the second preposition inside the modifier of a real target.
+  if (/^(?:with|near|beside|alongside)$/.test(offset[0]) && nounEnd(offset, 1) > 0) return false;
+  if (agent < 0 && (!objectCase || words.includes('by'))) return false;
+  return particle.test(offset[0]) || locationPhrase(offset);
+}
+
 function complementRole(governor, pronoun, phrase) {
   if (!causative.test(governor) && !observation.test(governor)) return;
   const [verb, ...tail] = predicateWords(phrase);
-  if (/\bboth\b/i.test(phrase)) return;
+  // Only a preverbal “both” coordinates actions. In “by both rooks”
+  // it quantifies the passive agent.
+  if (/\bboth\b/i.test(phrase.trim().match(adverbs)[0])) return;
   // Some irregular verbs have identical past and participial forms.
   // A following location can describe the observed person, whereas
   // “held the file” or a bare “held out” remains a finite predicate.
@@ -208,7 +228,8 @@ function complementRole(governor, pronoun, phrase) {
   // Once a direct object is established, “by” may locate it or an
   // instrument inside its modifier (“with the pawn by mine”). Validate
   // the entire remainder before accepting the embedded action.
-  const objectEnd = directObjectEnd(verb, tail);
+  const agent = agentIndex(tail);
+  const objectEnd = measuredState(tail, agent, !/^you$/i.test(pronoun)) ? -1 : directObjectEnd(verb, tail);
   if (objectEnd > 0) return actionModifiers(tail, objectEnd) ? action : 'unknown';
 
   if (particle.test(tail[0])) {
@@ -223,10 +244,8 @@ function complementRole(governor, pronoun, phrase) {
   // Without a direct object a passive agent can precede or follow
   // the offset (“moved one square to the left by the rook”).
   const measured = measure(tail, 0);
-  const agent = tail.some((word, i) => word === 'by' && !measure(tail, i + 1)
-    && !/^[a-z]{2,}ing$/.test(tail[i + 1]));
   const motion = measured && motionVerb.test(verb);
-  if (observation.test(governor) && !agent
+  if (observation.test(governor) && agent < 0
     && (intransitive.test(verb) || motion) && actionModifiers(tail, 0)) return action;
 
   while (trailingAdverb.test(tail.at(-1))) tail.pop();
