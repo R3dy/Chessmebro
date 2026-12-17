@@ -1339,6 +1339,56 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     await surfaces(t, games[5], others, 'review', following);
   });
 
+  test(label + 'the opponent completes the result before a modifier in either date order', async t => {
+    const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const ctx = lineContext(wins[0], { kind: 'review', ply: 4 }, { others: [] });
+    const mateCases = [], drawCases = [];
+    for (const actor of [winner, loser]) {
+      const beat = actor + ' beat ' + (actor === 'I' ? 'you' : 'me');
+      for (const [base, suffix] of [
+        ['This game, ' + beat, ' hands down.'], ['This game, ' + beat, ', hands down.'],
+        ['This game ' + beat, ' fair and square.'], [beat + ' this game', ' fair and square.'],
+        [beat, ' hands down this game.'], [beat, ', fair and square, this game.'],
+        ['This game, ' + beat, ' without breaking a sweat.'],
+        ['This game, ' + actor + ' won', ' in spite of the attack.'],
+        [actor + ' won', ' despite the attack this game.'],
+      ]) {
+        const text = base + suffix;
+        const ok = actor === winner;
+        const { checks } = scrubText(text, ctx);
+        assert.deepEqual(checks.map(c => [text.slice(...locate(text, c)), c.ok]), [[base, ok]], text);
+        mateCases.push([text, ok ? text : '']);
+        drawCases.push([text, '']);
+      }
+      const mixed = 'This game, ' + actor + ' drew attention to the center, but this game ' + actor;
+      const drew = mixed + ' drew in spite of the attack.';
+      const won = mixed + ' won despite the attack.';
+      mateCases.push([drew, ''], [won, actor === winner ? won : '']);
+      drawCases.push([drew, drew], [won, '']);
+    }
+    await surfaces(t, wins[0], [], 'review', mateCases);
+    await surfaces(t, draw, [], 'review', drawCases);
+  });
+
+  test(label + 'a streak and reward cannot authorize a second winner or method', async t => {
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const streak = (side === 'w' ? 'My' : 'Your') + ' winning streak';
+    const goal = ', and one more win and ' + winner + ' get the prize, but ';
+    const beat = player => 'this game ' + player + ' beat ' + (player === 'I' ? 'you' : 'me');
+    const others = prior(wins.slice(0, -1));
+    const ctx = lineContext(wins[5], { kind: 'review', ply: 4 }, { others });
+    const cases = [];
+    for (const suffix of [' hands down.', ', fair and square.', ' hands down by mate.']) {
+      const input = lead + goal + beat(winner) + suffix;
+      const expected = streak + ' continues' + goal + beat(winner) + suffix;
+      const { shown } = assignChecks([expected], scrubText(input, ctx));
+      assert.deepEqual(shown[0].map(c => expected.slice(...locate(expected, c))), [streak, beat(winner)]);
+      cases.push([input, expected], [lead + goal + beat(loser) + suffix, '']);
+    }
+    cases.push([lead + goal + beat(winner) + ' hands down by resignation.', '']);
+    await surfaces(t, wins[5], others, 'review', cases);
+  });
+
   test(label + 'only complete result predicates and verified methods receive evidence', async t => {
     const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
     const ctx = lineContext(wins[0], { kind: 'review', ply: 4 }, { others: [] });

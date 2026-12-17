@@ -335,21 +335,26 @@ const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
 const resultDate = /this game|(?:the )?game before last|(?:(?:our|the) )?(?:last|previous) (?:game|time)/;
-const resultVerb = /won|lost|drew|beat (?:me|you)/;
+const resultVerb = /won|lost|drew/;
+const beatOpponent = /beat (?:me|you)/;
 // In "the pieces you lost this game", the object of "lost" is the
 // material. The date alone does not turn that into a result.
 const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:on|at|from) [a-h][1-8])?(?:,? (?:that|which))?/;
 const resultMethod = /(?:by|because of|due to) (?:checkmate|mate|resignation|(?:threefold )?repetition|stalemate|insufficient material|the 50-move rule)/;
-// A trailing game reference completes the result predicate directly.
-// With a leading reference, require the result verb to finish its clause
-// or lead into an adjunct. A direct object changes what the verb means.
-// Keep free explanations outside the receipt. Only a method we check
-// against the record can extend its span.
+// "Beat me/you" already has its object. With won/lost/drew and a
+// leading date, the clause must close or move on to modifiers. A direct
+// object would instead describe material, attention, control, etc.
 const clauseEnd = /(?=$|[,.!?;:…)—]| (?:and|but|or|yet|while|whereas|so(?= (?:I|you|we)\b))\b)/;
-const adjunct = /(?:because|since|although|though|even though|despite|after|before|when|once|as (?:I|you|we)|by|due to|thanks to|against|with|without|on|via|at|to|from|under|through|in (?:the|this|our|[0-9]+|[a-z]+ moves?))\b/;
-const predicateEnd = String.raw`(?=(?: (?:[a-z]+ly|again|too|instead))*(?:${clauseEnd.source}| ${adjunct.source}))`;
-const subjectFirst = String.raw`(?<!\b${materialObject.source} )(?<actor>I|you) (?<verb>${resultVerb.source})(?: (?<earlyMethod>${resultMethod.source}))? (?<date>${resultDate.source})`;
-const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?<subject>I|you) (?<predicate>${resultVerb.source})${predicateEnd}`;
+const adjunct = /(?:because|since|although|though|even though|despite|after|before|when|once|as (?:I|you|we)|by|due to|thanks to|against|with|without|on|via|at|to|from|under|through|in)\b/;
+const manner = /(?:[a-z]+ly|again|too|instead|anyway|outright|hands down|fair and square)/;
+const predicateEnd = String.raw`(?=(?: ${manner.source})*(?:${clauseEnd.source}| ${adjunct.source}))`;
+const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?<subject>I|you) (?<predicate>${beatOpponent.source}|(?:${resultVerb.source})${predicateEnd})`;
+// The date can also follow a modifier. Use it to select the game without
+// stretching the receipt across words we did not verify.
+const modifier = String.raw`(?:${manner.source}|${adjunct.source}(?: (?!and\b|but\b|I\b|you\b)[\w'-]+)*?)`;
+const trailingDate = String.raw`(?:,? (?<date>${resultDate.source})|(?=,? ${modifier},? (?<lateDate>${resultDate.source})\b))`;
+const subjectFirst = String.raw`(?<!\b${materialObject.source} )(?<actor>I|you) (?<verb>${resultVerb.source}|${beatOpponent.source})(?:,? (?<earlyMethod>${resultMethod.source}))?${trailingDate}`;
+const separatedMethod = new RegExp(String.raw`^,? ${manner.source}(?:,? ${resultDate.source})?,? (${resultMethod.source})\b`, 'i');
 const drawnGame = String.raw`(?<drawDate>${resultDate.source}) was a ${drawNoun.source}`;
 const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|${drawnGame})(?:,? (?<method>${resultMethod.source}))?\b`, 'i');
 
@@ -544,14 +549,18 @@ export function resultChecks(text, facts, history, review, readResults) {
   if (!facts?.games) return out;
   for (const m of occurrences(text, gameResult)) {
     const claim = m.groups;
-    const date = claim.date || claim.leadingDate || claim.drawDate;
+    const date = claim.date || claim.lateDate || claim.leadingDate || claim.drawDate;
     const ago = /^this/i.test(date) ? 0 : /before last/i.test(date) ? 2 : 1;
     const human = /^you$/i.test(claim.actor || claim.subject);
     const verb = (claim.verb || claim.predicate || 'drew').toLowerCase();
     const winner = verb === 'drew' ? null : verb === 'lost' ? !human : human;
     const valid = !verb.startsWith('beat ') || verb === (human ? 'beat me' : 'beat you');
     const game = ago ? snapshot.list.find(x => x.ago === ago) : snapshot.current;
-    const matchesMethod = [claim.earlyMethod, claim.method].every(method => !method || (winner === null
+    // A modifier may separate the predicate from a stated method.
+    // Check that method without giving the intervening words credit.
+    const after = text.slice(m.index + m[0].length);
+    const laterMethod = claim.method || separatedMethod.exec(after)?.[1];
+    const matchesMethod = [claim.earlyMethod, laterMethod].every(method => !method || (winner === null
       ? !!game?.draw && method.toLowerCase().endsWith(game.draw.replace('threefold ', ''))
       : /\b(?:checkmate|mate|resignation)$/i.test(method) && game?.mate === /mate$/i.test(method)));
     const check = receipt(m, valid && matchesMethod && game?.human === winner, 'which game');
