@@ -169,12 +169,18 @@ function moveReferences(text, history, voss) {
     const date = dates.at(-1);
     let ply;
     if (date && !MODAL.test(gap.slice(0, date.index)) && (!alternative || proposal)) ply = +date[1];
-    if (suffix && !alternative && !proposal) ply ??= +suffix[1];
+    // A dated "I answer with" names the speaker's actual move. Check
+    // both dates against that occurrence, even if the SAN repeats.
+    // "I can answer with" only proposes a continuation.
+    if (suffix && !alternative && (!proposal || actual)) ply ??= +suffix[1];
     const cited = !alternative && (!proposal || actual) && !threatToken(text, t);
     const ref = { t, start, lead, tail, end, proposal, actual, hypothetical, cited, ply };
-    if (cited && (t.numbered || played)) {
+    const datedReply = actual && ply != null;
+    if (cited && (t.numbered || played || datedReply)) {
       if (suffix) dates.push(suffix);
-      const claim = played && { color: actorColor(actor, voss), dates: dates.map(d => +d[1]) };
+      const claim = (played || datedReply) && {
+        color: datedReply ? voss : actorColor(actor, voss), dates: dates.map(d => +d[1]),
+      };
       Object.assign(ref, resolveMove(t, history, claim));
     }
     refs.push(ref);

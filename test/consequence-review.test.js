@@ -14,7 +14,7 @@ const { runWithContext } = await import('../server/runtime.js');
 const { lineContext, reverifyRecord } = await import('../server/saved-lines.js');
 const { verifyText } = await import('../server/verify.js');
 const { consequenceChecks } = await import('../server/verify-consequences.js');
-const { assignChecks, locate } = await import('../public/js/receipt-checks.js');
+const { assignChecks, locate, splitSentences } = await import('../public/js/receipt-checks.js');
 
 function record(score, startFen = new Chess().fen(), aiColor = 'b', num = 1) {
   const board = new Chess(startFen);
@@ -298,6 +298,15 @@ async function reviewCases(t, cases) {
       assert.deepEqual(checks.map(c => [c.ply, c.ok]), receipts, text);
       if (indices) assert.deepEqual(checks.map(c => [c.shownIndex, c.removedIndex]), indices, text);
       for (const c of checks) assert.equal(c.ok ? c.shownIndex != null : c.removedIndex != null, true);
+      const sentences = splitSentences(entry.text);
+      assert.deepEqual(events.filter(e => e.type === 'speech_part').map(e => e.text), sentences, text);
+      const groups = assignChecks(sentences, entry.verification);
+      for (const c of checks) {
+        const i = c.shownIndex ?? c.removedIndex;
+        const shown = c.shownIndex != null;
+        assert.ok((shown ? groups.shown : groups.withheld)[i].includes(c), text);
+        assert.ok(locate(shown ? sentences[i] : entry.verification.removed[i].sentence, c), text);
+      }
       const snapshot = structuredClone([saved.review, saved.transcript]);
       saved.verifiedWith = 'stale';
       reverifyRecord(saved, { others: prior ? [prior] : [] });
@@ -418,6 +427,66 @@ test('the governing verb distinguishes an actual move from a list of alternative
     }
   }
   await reviewCases(t, cases);
+});
+
+test('a dated present reply selects one recorded occurrence even when the move repeats', async t => {
+  const cases = [];
+  for (const [score, color, actual, blocked, mine, legal, first] of [
+    ['d4 Nf6 c3 Ng8 Nd2 Nf6', 'b', 'Nf6', 'Nc3', 'Nc6', 'e4', 2],
+    ['Nf3 d5 Ng1 c6 Nf3', 'w', 'Nf3', 'Nc6', 'Nc3', 'e5', 1],
+  ]) {
+    const game = record(score, undefined, color), last = game.moves.length;
+    const claim = 'I answer with ' + actual;
+    // No date and no link cannot disambiguate a repeated move.
+    cases.push({ game, link: first, text: claim + '.', expected: claim + '.', receipts: [] });
+    for (const ply of [first, last]) {
+      const link = ply === first ? last : first;
+      for (const sentence of ['At ply ' + ply + ' ' + claim, claim + ' at ply ' + ply,
+        'At ply ' + ply + ' my response is ' + actual + ' on ply ' + ply]) {
+        for (const [actor, san, ok] of [['You', legal, true], ['You', blocked, ply === first], ['I', mine, false]]) {
+          const text = sentence + '. ' + actor + ' can reply with ' + san + '.';
+          cases.push({ game, link, text, expected: ok ? text : sentence + '.',
+            receipts: [[ply, true], [ply, ok]], indices: [[0, undefined], ok ? [1, undefined] : [undefined, 0]] });
+        }
+      }
+    }
+    const opener = claim + ' at ply ' + first + '.';
+    const reply = ' You can reply with ' + blocked + '.';
+    for (const [bad, at] of [
+      ['At ply ' + last + ' ' + claim + ' at ply ' + first, last],
+      [claim + ' at ply ' + (first + 1), first + 1],
+      ['I reply with ' + mine + ' at ply ' + last, last],
+      [claim + '+ at ply ' + last, last],
+      [claim + '# on ply ' + last, last],
+      [claim + ' at ply 99', undefined],
+    ]) {
+      cases.push({ game, link: first, text: opener + ' ' + bad + '.' + reply, expected: opener + reply,
+        receipts: [[first, true], [at, false], [first, true]],
+        indices: [[0, undefined], [undefined, 0], [1, undefined]] });
+    }
+    // The same move by the speaker can be proposed after the opponent's
+    // turn without claiming the speaker actually played it at that ply.
+    const proposal = 'At ply ' + (first + 1) + ' I can reply with ' + mine + '.';
+    cases.push({ game, link: first, text: proposal, expected: proposal, receipts: [[first + 1, true]] });
+    const both = claim + ' at ply ' + last + ', and at ply ' + first + ' I reply with ' + actual + '.';
+    cases.push({ game, link: last, text: both + reply, expected: both + reply,
+      receipts: [[last, true], [first, true], [first, true]] });
+    const list = opener + ' You can reply with ' + legal + ' or ' + blocked + '.';
+    cases.push({ game, link: last, text: list + reply, expected: list + reply,
+      receipts: [[first, true], [first, true], [first, true]] });
+  }
+  await reviewCases(t, cases);
+});
+
+test('QA99 dM18 still allows the mating rook idea despite the stored parry tag', () => {
+  const game = record('Kd6', 'B1Q2b1r/3pk1p1/4pp2/1Pp4p/2P4n/2N1P3/1BQPNP1P/R3K2R b KQ - 0 20', 'w');
+  game.humanMoves = [{ ...game.moves[0], aiThreatBefore: { san: 'Ra7' }, tags: [{ tag: 'parried_threat' }] }];
+  const checks = surfaces(game, '20...Kd6 parried my Ra7 idea.', false);
+  assert.ok(checks.some(c => c.why?.includes('Ra7 remains available')));
+  surfaces(game, 'I can reply with Ra7.', true);
+  const board = new Chess(game.moves[0].fenAfter);
+  for (const san of ['Ra7', 'Ng2+', 'Bxg2', 'Ke5', 'Qe4+', 'Kd6', 'Rxd7#']) board.move(san);
+  assert.ok(board.isCheckmate());
 });
 
 test('a suffix date stays with its own move in either citation order', async t => {
