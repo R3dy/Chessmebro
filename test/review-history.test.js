@@ -1356,7 +1356,8 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
       const others = prior(games.slice(0, 5)), rec = games[5];
       const ctx = lineContext(rec, { kind: 'review', ply: rec.moves.length }, { others });
       const cases = [];
-      for (const text of [race + '.', beat + ' to short castling this game.', beat + ' to move ten this game.', material + '.',
+      for (const text of [race + '.', beat + ' to short castling this game.', beat + ' to move ten this game.',
+        beat + ' to finally move ten this game.', material + '.',
         'This game, ' + loss + ' in material was obvious.']) {
         cases.push([text, text, true]);
       }
@@ -1374,6 +1375,26 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
       }
       const lead = winningColor === side ? "You're six for six" : 'Six for six';
       const streak = (winningColor === side ? 'Your' : 'My') + ' winning streak';
+      // A modifier may change the delivery, never the winning seat or
+      // the extent of the result evidence. Keep the goal outside it.
+      for (const purpose of ['earn a point', 'win the match', 'collect the prize', 'move into first place']) {
+        for (const modifier of ['', 'finally ', 'at last ', 'just barely ', 'once again ']) {
+          const action = ' to ' + modifier + purpose;
+          for (const [token, tail] of [['This game, ' + beat, '.'], [beat, ' this game.']]) {
+            const text = token + action + tail;
+            const checks = scrubText(text, ctx).checks;
+            assert.deepEqual(checks.map(c => [text.slice(...locate(text, c)), c.ok]), [[token, won]], text);
+            if (modifier === 'finally ') cases.push([text, won ? text : '']);
+          }
+        }
+      }
+      for (const clause of ['this game ' + beat + ' to finally earn a point', beat + ' to eventually win the match this game']) {
+        const suffix = ', and ' + clause + '.';
+        const input = lead + suffix;
+        const checks = scrubText(input, ctx).checks;
+        assert.deepEqual(checks.map(c => c.ok), [true, won], input);
+        cases.push([input, won ? streak + ' continues' + suffix : '']);
+      }
       for (const clause of [race, material]) {
         const suffix = ', but ' + clause[0].toLowerCase() + clause.slice(1) + '.';
         const input = lead + suffix;

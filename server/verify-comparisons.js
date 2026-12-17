@@ -345,9 +345,13 @@ const resultVerb = new RegExp(String.raw`won|lost|drew(?! in ${drawnObject.sourc
 // After "beat you to", require an action and its complement before
 // checking a win. A modified race target ("short castling") also has
 // two words, and a following game reference is not an object.
-const rewardVerb = /claim|get|take|win|earn|secure/;
-const purposeVerb = String.raw`(?:${rewardVerb.source}|extend|keep|gain|score|reach|maintain|clinch|seal|tie|break|end|prove|make|stay|advance)`;
-const purpose = String.raw`${purposeVerb} (?!(?:${resultDate.source}|and|but|or)\b)\w`;
+const rewardVerb = /claim|collect|get|take|win|earn|secure/;
+// A split infinitive still expresses the same purpose. Require the
+// action after any adverbs, so "finally" alone cannot establish a win.
+// "Move into first place" has a direction, unlike the target "move ten".
+const purposeModifiers = /(?:(?:[a-z]+ly|just|now|also|even|still|then|again|at last|once more|once again) )*/;
+const purposeVerb = String.raw`(?:${rewardVerb.source}|extend|keep|gain|score|reach|maintain|clinch|seal|tie|break|end|prove|make|stay|advance|move (?:into|up to|on to|ahead of))`;
+const purpose = String.raw`${purposeModifiers.source}${purposeVerb} (?!(?:${resultDate.source}|and|but|or)\b)\w`;
 const beatOpponent = new RegExp(String.raw`beat (?:me|you)(?! to (?!${purpose}))`, 'i');
 // In "the pieces you lost this game", the object of "lost" is the
 // material. The date alone does not turn that into a result.
