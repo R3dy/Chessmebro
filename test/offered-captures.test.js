@@ -254,7 +254,12 @@ for (const [side, fen, score, capture, knight, dots] of [
         ]) {
           const result = verifyText(text, ctx);
           assert.equal(result.ok, ok, text + JSON.stringify(result.checked));
-          if (ok) assert.deepEqual(result.checked.filter(c => c.via === 'legal').map(c => c.origin), [origin, origin], text);
+          if (ok) {
+            const legal = result.checked.filter(c => c.via === 'legal');
+            assert.deepEqual(legal.map(c => c.origin), [origin, origin], text);
+            const suggested = text.startsWith(can + knight) ? knight : capture;
+            assert.ok(legal[0].token.endsWith(suggested), text);
+          }
           for (const c of result.checked) assert.ok(locateRanges(text, c).length, c.token);
           const review = { summary: text, keyMoments: [{ ply, comment: text }] };
           checkReview(review, ctx);

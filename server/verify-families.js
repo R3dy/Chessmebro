@@ -158,10 +158,11 @@ function replacements(text, tokens) {
       const until = next ? tokenStart(next) : text.length;
       const clause = captureClause(text, a, { otherMove: b, from, until });
       const live = !temporal && liveChoice(clause);
+      const reversed = live && proposal === b;
       // A current choice is symmetric ("Nf3 instead of exf6"). Keep the
       // capture as the key for the gain calculation in either order.
       if (live && !proposal.token.includes('x')) [proposal, otherMove] = [otherMove, proposal];
-      if (proposal.token.includes('x')) links.set(proposal, { otherMove, actor, temporal, live, clause });
+      if (proposal.token.includes('x')) links.set(proposal, { otherMove, actor, temporal, live, clause, reversed });
     };
     if (/^\s+or\s+$/i.test(gap) && liveChoice(lead.split(OFFER_BREAK).at(-1))) {
       add(a, b);
@@ -300,6 +301,12 @@ export function freeChecks(text, ctx) {
     offers.set(t.index, offer);
     if (link?.live) {
       offers.set(link.otherMove.index, { move: offer.choice, origin: offer.origin, why: offer.why });
+      // The receipt illustrates the first legal move. In "Instead of A,
+      // play B", put the suggestion first while keeping both text spans.
+      if (link.reversed) {
+        const [first, second] = t.index < link.otherMove.index ? [t, link.otherMove] : [link.otherMove, t];
+        offers.get(second.index).beforeSpan = tokenStart(first);
+      }
     }
     return offer;
   }
