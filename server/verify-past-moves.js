@@ -164,13 +164,15 @@ function describesSquare(verb, phrase, following, comparison, move) {
   const location = /\b(?:square|place|spot|target|outpost|weakness|empty|vacant|open|(?:un)?occupied|occupancy)\b/i.exec(phrase);
   const coverage = /\b(?:protection|coverage|(?:un)?(?:defended|protected|guarded|covered|controlled|supported|secured|reinforced)|control|guard|support)\b/i.exec(phrase);
   if ([state, location, coverage].some(head => head && (!play || head.index < play.index))) return true;
-  // "Under" may introduce a circumstance around a proposed move.
-  // It describes the square only when the comparison modifies the
-  // condition itself, as in "under better defense".
   if (play || move) return false;
+  // "Under the strongest pressure" compares the condition itself.
+  // A second article ("under pressure the best defense") starts a
+  // separate predicate. Keep modifiers on either side of "better".
   const before = phrase.slice(0, comparison.index);
-  if (/\bunder\b/i.test(before) && !/\b(?:a|an|the)\s+$/i.test(before) &&
-      /\b(?:defen[cs]e|pressure|attack|surveillance)\b/i.test(phrase.slice(comparison.index))) return true;
+  const under = /\bunder\s+(?:the\s+)?(.*)$/i.exec(before);
+  const object = phrase.slice(comparison.index + comparison[0].length);
+  if (under && !/\b(?:a|an|the)\s+$/i.test(under[1]) &&
+      /\b(?:cover|watch|defen[cs]e|pressure|attack|surveillance)\b/i.test(object)) return true;
 
   // The first preposition can supply the agent of a passive or name
   // the piece that belongs on the square. Don't scan its explanation.
