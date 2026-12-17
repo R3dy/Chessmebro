@@ -56,10 +56,11 @@ export function eventTurn(text, m, history, current, refs, kind = 'departure') {
   // recaptured" cites the move itself. A named SAN subject ("Bxc6
   // took ...") also describes the capture itself.
   let turn = current, bound = false;
-  if (before && /^[\s,:–—-]*$/.test(gap)) {
+  const auxiliary = kind === 'subject' && /^\s+(?:did|just|also|actually)\s+$/i.test(gap);
+  if (before && (/^[\s,:–—-]*$/.test(gap) || auxiliary)) {
     turn = resolve(before, capture && kind !== 'subject' && /\bafter (?:\w+ played )?$/i.test(before.lead));
     bound = true;
-  } else if (capture && before && /^(?: took one of (?:my|your) \w+)?\s*,?\s*(?:and|then|and then|so)\s+$/i.test(gap)) {
+  } else if (capture && before && /^(?: (?:did take|took|captured|ate|won|grabbed) one of (?:my|your) \w+)?\s*,?\s*(?:and|then|and then|so)\s+$/i.test(gap)) {
     turn = resolve(before, true);
     bound = true;
   }

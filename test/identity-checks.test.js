@@ -333,6 +333,12 @@ for (const side of ['w', 'b']) {
       pair(game, sentence, sentence.replace('knights', 'bishops'));
       pair(game, sentence, sentence.replace(back, white + ' recaptured on c6'));
     }
+    const later = context('e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6 O-O', side);
+    const subject = '4.Bxc6 did take one of ' + theirs + ' knights';
+    pair(later, subject + '.', subject.replace('knights', 'bishops') + '.');
+    const receipts = verifyText(subject + ', and ' + back + '.', later).checked;
+    assert.ok(receipts.some(c => c.ok && c.ply === 7 && c.token.includes('take one')));
+    assert.ok(receipts.some(c => c.ok && c.ply === 8 && c.token.includes('recaptured')));
     const prior = context('e4 d5 exd5 Qxd5 d4 Nf6', side);
     const event = black + ' recaptured on d5';
     for (const sentence of ['After exd5 ' + event + '.', 'After 2.exd5 ' + event + '.', event + ' after 2.exd5.',
