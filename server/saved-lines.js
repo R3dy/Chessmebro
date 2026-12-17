@@ -1,3 +1,4 @@
+import { phraseStreak, withResults } from './verify-comparisons.js';
 // Saved lines are re-checked with the current verifier when a game is loaded or resumed (issue #44).
 // A transcript line keeps the verification it was saved with, so a game saved before a verifier fix (#41: earlier-game
 // moves must have been played) would keep showing "✓ checked Rxd1 via earlier games" for a move that never happened.
@@ -10,6 +11,7 @@
 import { repairCaptureReceipts } from '../public/js/receipt-checks.js';
 import { checkReview } from './verify-review.js';
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
@@ -32,6 +34,19 @@ export const VERIFIER_STAMP = (() => {
 })();
 
 const sansOfLine = (line) => String(line || '').replace(/\d+\.(\.\.)?/g, ' ').split(/\s+/).filter(Boolean);
+
+// Old answers have no result flag. A postgame line before the question
+// establishes the order even if both answers were made at the same ply.
+// Without such evidence only a terminal board can establish the result.
+function answerAfterEnd(rec, entry) {
+  if (entry.resultKnown != null) return entry.resultKnown === true;
+  const transcript = rec.transcript || [];
+  const index = transcript.indexOf(entry);
+  if (index < 0) return false;
+  const question = transcript.slice(0, index).findLastIndex(e => e.kind === 'question');
+  return transcript.slice(0, question < 0 ? index : question).some(e =>
+    e.ply === entry.ply && ['resign', 'gameover', 'review'].includes(e.kind));
+}
 
 // The context a saved line was checked against when it was spoken (mirrors the Game.speak callers in game.js).
 // `others` are the other recorded games; `profileText` the profile summary Voss had for this game.
@@ -71,7 +86,8 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const decs = rec.decisions.filter((d) => d.ply <= e.ply).slice(-3);
       const lines = (e.engineChecks || []).map((c) => c.sans || []).concat(decs.flatMap((d) => (d.candidates || []).map((c) => sansOfLine(c.line))));
       const lastHuman = [...rec.humanMoves].reverse().find((h) => h.ply <= e.ply) || null;
-      return { ...answerBoards(fenAt(e.ply), byPly.get(e.ply), lastDec), lines, history, voss, past: pastWith(cb({ ply: e.ply + 1 }), earlier, profileText),
+      const facts = over && answerAfterEnd(rec, e) ? cb() : cb({ ply: e.ply + 1 });
+      return { ...answerBoards(fenAt(e.ply), byPly.get(e.ply), lastDec), lines, history, voss, past: pastWith(facts, earlier, profileText),
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(lastHuman)].filter(Boolean), evalVoss: null, subject: null } };
     }
     case 'review':
@@ -98,6 +114,7 @@ export function reviewEngine(r) {
 // Re-check one saved line. Sentences that were withheld stay withheld (with their recorded checks); the shown
 // sentences are verified again. Returns the new { text, verification, withheld } or null when nothing changed.
 export function reverifyLine(e, ctx) {
+  ctx = withResults(ctx);
   const old = repairCaptureReceipts(e.verification) || { checks: [], removed: [], unchecked: [] };
   const removed = [...(old.removed || [])];
   // Existing withheld sentences retain their indices. Older records only
@@ -110,17 +127,19 @@ export function reverifyLine(e, ctx) {
     ? [] : removed.map(r => r.sentence));
   const checks = [], unchecked = [], spoken = [];
   const verify = sentenceVerifier(ctx);
-  for (const s of splitSentences(e.text || '')) {
-    if (legacyRemoved.has(s)) continue;
+  for (const raw of splitSentences(e.text || '')) {
+    if (legacyRemoved.has(raw)) continue;
+    const s = phraseStreak(raw, ctx);
     const v = verify(s);
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const text = spoken.join(' ').trim();
   // A spoken line can have a withheld sentence between two surviving ones.
-  // Preserve that interleaving if the fresh visible evidence is identical.
+  // Repairing a split capture can change property order. Compare values
+  // so that a repaired receipt stays in its original sentence order.
   const unchanged = text === e.text && keptChecks.length &&
     old.checks.length === checks.length + keptChecks.length &&
-    JSON.stringify(checks) === JSON.stringify(old.checks.filter(c => c.shownIndex != null));
+    isDeepStrictEqual(checks, old.checks.filter(c => c.shownIndex != null));
   const verification = { checks: unchanged ? old.checks : [...checks, ...keptChecks], removed, unchecked };
   const same = text === (e.text || '').trim() && JSON.stringify(verification) === JSON.stringify({ checks: old.checks || [], removed: old.removed || [], unchecked: old.unchecked || [] });
   if (same && (!e.verification || old === e.verification)) return null;
@@ -150,7 +169,7 @@ export function reverifyRecord(rec, opts = {}) {
     }
   }
   if (rec.review && !rec.review.engineOnly && !rec.review.error) {
-    const ctx = lineContext(rec, { kind: 'review', ply: rec.moves.length }, opts);
+    const ctx = withResults(lineContext(rec, { kind: 'review', ply: rec.moves.length }, opts));
     checkReview(rec.review, ctx);
     if (rec.review.spoken) rec.review.spoken = V.scrubText(rec.review.spoken, ctx).text;
   }
