@@ -1122,7 +1122,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
     const valid = new Set(r.moves.map((m) => m.ply));
     const byPly = Object.fromEntries(r.moves.map((m) => [m.ply, m]));
     const fix = (plies) => (plies || []).filter((p) => valid.has(p)).map((p) => ({ ply: p, label: byPly[p].label, fenBefore: byPly[p].fenBefore }));
-    const v = out.data;
+    const v = structuredClone(out.data);
     const review = {
       headline: v.headline, summary: v.summary, spoken: v.spoken,
       keyMoments: (v.key_moments || []).filter((k) => valid.has(k.ply)).map((k) => ({ ...k, label: byPly[k.ply].label })),
@@ -1131,7 +1131,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       droppedRefs: [...(v.key_moments || []).map((k) => k.ply), ...(v.strengths || []).flatMap((s) => s.plies), ...(v.improvements || []).flatMap((s) => s.plies)].filter((p) => !valid.has(p)),
       meta: out.meta, at: now(),
     };
-    const ctx = { fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) };
+    const ctx = { review: true, fens: [this.fen], lines: [], history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(profile, r.id)), voss: r.aiColor, engine: reviewEngine(r) };
     checkReview(review, ctx);
     const sc = review.spoken ? scrubText(review.spoken, ctx) : null;
     if (sc) review.spoken = sc.text;

@@ -3,23 +3,36 @@
 // validate the prose attached to an arbitrary earlier ply of this game.
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { splitSentences, verifyText } from './verify.js';
+import { currentClauses } from './verify-claims.js';
+import { consequenceChecks, retainedTurn } from './verify-consequences.js';
 
-function writtenSentence(sentence, ctx) {
-  const text = sentence.replace(/’/g, "'");
-  const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], ctx.past.callbacks, text)?.current);
-  if (!named && !/\b(?:games|(?:every|each|earlier) game|between us|previously|before last)\b/i.test(text)) return null;
-  return verifyText(sentence, ctx);
+function mentionsHistory(text, past) {
+  const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
+  return named || /\b(?:games|(?:every|each|earlier) game|between us|previously|before last)\b/i.test(text);
 }
 
-// Mutate only the model's prose, leaving labels, valid ply links, metadata
-// and section ordering intact.
+// Walk the mapped fields once. Neither a current-game failure nor a
+// historical failure may change the position for the next sentence.
 export function checkReview(review, ctx) {
+  const { history, voss, past } = ctx;
   function clean(item, key) {
     if (!item?.[key]) return;
-    // Prose often ends with "at ply 24." The speech splitter preserves
-    // trailing move numbers in case the next word is SAN ("24. Nc3").
-    const sentences = splitSentences(item[key]).flatMap((s) => s.split(/(?<=\bply \d+\.)\s+/i));
-    const kept = sentences.filter((s) => writtenSentence(s, ctx)?.ok !== false);
+    const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
+    let subject = ply == null ? null : history.find(m => m.ply === ply);
+    // Distinguish sentence endings like "at ply 24." from "24. Nc3".
+    const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
+    const kept = sentences.filter(sentence => {
+      const text = sentence.replace(/’/g, "'");
+      const current = currentClauses(text, past);
+      if (mentionsHistory(text, past)) {
+        // Full speech verification also checks the current clauses.
+        if (!verifyText(sentence, { ...ctx, reviewTurn: subject }).ok) return false;
+      } else if (consequenceChecks(current, { history, voss, subject, written: true }).some(c => !c.ok)) {
+        return false;
+      }
+      subject = retainedTurn(current, history, subject, voss);
+      return true;
+    });
     if (kept.length !== sentences.length) item[key] = kept.join(' ');
   }
   clean(review, 'headline');

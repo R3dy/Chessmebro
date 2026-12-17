@@ -5,7 +5,8 @@
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
-import { verifyClaims } from './verify-claims.js';
+import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
+import { verifyClaims, currentClauses } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { familyChecks, alternativeMove } from './verify-families.js';
@@ -22,7 +23,13 @@ function standsOn(fen, token, color = null) {
 // The game so far, one entry per move. `uci` lets history claims about a piece ("it has not moved since move one")
 // be checked against where pieces actually went.
 export function buildHistory(rec) {
-  return rec.moves.map((m) => ({ label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
+  // Lite turn requests keep aiThreats, but omit older aiThreatBefore copies.
+  const threats = new Map((rec.aiThreats || []).filter(t => !t.check).map(t => [t.ply + 1, t.san]));
+  const worries = new Map((rec.decisions || []).map(d => [d.ply + 1, d.intent?.predictions?.worry?.map(p => norm(p.move))]));
+  const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
+  return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
+    worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
+    label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
 }
 // The piece type a recorded move captured ('p', 'n', ...), or null; read from the position before it.
@@ -34,8 +41,6 @@ function capturedBy(m) {
 }
 
 // past: moves actually played in earlier games ({ labels, sans } sets, from playedRefs) plus the evidence text.
-// words that make a move of the side not to move a threat that was stopped, not a move to be played now
-const THREAT_CTX = /\b(?:dodg\w*|avoid\w*|stop\w*|prevent\w*|off\s+the\s+table|parr\w*|kill\w*|rul\w+\s+out|took\s+away|shut\w*|block\w*|defus\w*|neutrali\w*|no\s+longer|threat\w*|sidestep\w*|swerv\w*)\b/i;
 // "B3, a quiet luft", "Fxg3, the move I was dreading": a pawn move written with a capital at the start of a sentence.
 // A capital that is no piece letter (A, C-H), or B before a bare rank ("B3" is no bishop move), is read as the pawn
 // move. The text is lower-cased there (same length, so spans still match) and the token is checked as a move.
@@ -63,8 +68,12 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { previous = '', fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { previous = '', review = false, reviewTurn, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
+  const baseline = review && previous && reviewTurn === undefined
+    ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
+  const subject = review ? reviewSubject(currentClauses(text, past), history, baseline, voss) : undefined;
+  if (subject?.fenBefore && subject?.fenAfter) moveFens = [subject.fenBefore, subject.fenAfter];
   const legal = new Set(), threat = new Set();
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
   for (const f of moveFens) {
@@ -83,6 +92,7 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, review, subject: baseline });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     const san = norm(t.token);
@@ -109,6 +119,10 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
       if (!ok) bad.push(t.raw);
       continue;
     }
+    // A scoped reply already checked this SAN against its own turn,
+    // including the speaker and check suffix. The review's final board
+    // cannot provide additional evidence for it.
+    if (more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === t.index && c.token === t.raw)) continue;
     if (t.bareSquare && !capAt.has(t.index)) continue; // "the f7 square" is not a move claim ("B3, a quiet move" is)
     const shown = capAt.has(t.index) ? text0.slice(t.index, t.index + t.token.length) : t.token;
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
@@ -130,7 +144,7 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
     }
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token));
-    const isThreat = !legal.has(san) && threat.has(san) && THREAT_CTX.test(text);
+    const isThreat = !legal.has(san) && threat.has(san) && threatToken(text, t);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
     checked.push({ token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
@@ -139,7 +153,6 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
   checked.push(...mat.checked); bad.push(...mat.bad);
   const rel = verifyRelations(text, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss });
   checked.push(...more.checked); bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine });
@@ -209,6 +222,7 @@ function earlierDetailGuard(text0, checked, past) {
 // Claim words that no check covered (issue #34): the receipts must not call a sentence "all passed" when its
 // attack, pin, material, best-move or evaluation claim was never parsed. Each is { text, kind, why? }.
 const CLAIM_WORDS = [
+  ['move consequence', /\b(?:forced(?! mate)|only legal (?:reply|move|response)|stopped|neutralized|parried|(?:trade|swap|exchange) it)\b/gi],
   ['elapsed moves', /\bmoves?\s+later\b/gi],
   ['attack', /\b(?:attack(?:s|ed|ing)?|hit(?:s|ting)?|eye(?:s|ing)?|star(?:e|es|ing)\s+(?:at|down|right\s+back)|look(?:s|ing)?\s+at|aim(?:s|ing)?\s+at|target(?:s|ing)?|threat(?:en|ens|ening)?)\b/gi],
   ['defence', /\b(?:defend(?:s|ed|ing)?|guard(?:s|ed|ing)?|protect(?:s|ed|ing)?|cover(?:s|ed|ing)?|backup|undefended|unprotected)\b/gi],
@@ -251,6 +265,11 @@ function uncheckedClaims(text, checked, extra = []) {
 }
 
 // Split into sentences without breaking "12...Rd8" or "1.e4".
+// A move number can precede spaced SAN. A ply number ends a sentence.
+function moveNumber(piece) {
+  return /\b\d+\.{1,3}$/.test(piece) && !/\bply\s+\d+\.$/i.test(piece);
+}
+
 export function splitSentences(text) {
   const out = [];
   let buf = '';
@@ -259,8 +278,7 @@ export function splitSentences(text) {
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
     const piece = text.slice(last, end);
-    // don't split after a move number like "12." or "12..."
-    if (/\b\d+\.{1,3}$/.test(piece)) continue;
+    if (moveNumber(piece)) continue;
     buf += piece;
     out.push(buf.trim()); buf = '';
     last = end + m[2].length;
@@ -280,11 +298,26 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
   return result.ok;
 }
 
+// Keep the same review context across live scrubbing and saved-line
+// rechecks. A rejected sentence changes neither the text nor the turn.
+export function sentenceVerifier(ctx) {
+  let previous = '', reviewTurn = null;
+  return sentence => {
+    const result = verifyText(sentence, { ...ctx, previous, reviewTurn });
+    if (result.ok) {
+      previous = sentence;
+      if (ctx.review) reviewTurn = retainedTurn(currentClauses(sentence, ctx.past), ctx.history ?? [], reviewTurn, ctx.voss) ?? null;
+    }
+    return result;
+  };
+}
+
 // Remove sentences that contain unverifiable move claims.
 export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
+  const verify = sentenceVerifier(ctx);
   for (const s of splitSentences(text)) {
-    const v = verifyText(s, { ...ctx, previous: kept.at(-1) });
+    const v = verify(s);
     if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };
@@ -297,7 +330,7 @@ export function takeSentences(text, final = false) {
   let last = 0, m;
   while ((m = re.exec(text))) {
     const end = m.index + m[1].length;
-    if (/\b\d+\.{1,3}$/.test(text.slice(last, end))) continue; // "12." or "12..." is a move number
+    if (moveNumber(text.slice(last, end))) continue;
     const sentence = text.slice(last, end).trim();
     if (sentence) ready.push(sentence);
     last = end + m[2].length;
