@@ -68,6 +68,7 @@ const STOP = /\b(?:stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|bl
 const DEAD = /^\s*(?:(push|advance|check|threat|idea)\s+)?(?:(?:is|was|has been|just|now)\s+)*(dies|died|dead|gone|off the table|no longer (?:possible|legal|available|works)|doesn't work anymore)\b/i;
 const FORCED = /^\s+(?:is|was|looks|became)\s+(?:(?:the|your|my|our|absolutely|completely)\s+)*(?:forced|only (?:legal )?(?:move|reply|response|option|choice))\b(?! (?:that|which|to)\b)/i;
 const PROPOSAL = /\b(?:(my|your|the) (?:answer|reply|response) is|(I|you) (?:can |will )?(?:answer|reply|respond)(?: with)?)\s+$/i;
+const PRESENT_REPLY = /\b(?:my (?:answer|reply|response) is|I (?:answer|reply|respond)(?: with)?)\s+$/i;
 const MUST = /\b(?:forced to (?:play|go)|had to play|no choice (?:but|except)(?: to play)?|only legal (?:move|reply|response) (?:was|is))\s+$/i;
 
 // Only the move directly governed by the threat wording can use a
@@ -78,6 +79,22 @@ export function threatToken(text, t) {
   if (PROPOSAL.test(lead) || /\bnext stop $/i.test(lead)) return false;
   return STOP.test(lead) || DEAD.test(tail) ||
     /\b(?:dodg\w*|avoid\w*|sidestep\w*|swerv\w*|threat(?:en\w*|s)?(?: of)?)\s+(?:(?:my|your|our|the)\s+)?$/i.test(lead);
+}
+
+// In a move bubble the speaker can narrate the move just made. A future
+// reply (or a reaction to the other side's move) still needs the next turn.
+function replyEvidence(h, t, proposal, voss) {
+  const actor = proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
+  const color = /^the$/i.test(actor) ? null : owner(actor, voss);
+  const actual = h.color === voss && PRESENT_REPLY.test(proposal[0]);
+  const move = moveAt(actual ? h.fenBefore : h.fenAfter, t.token);
+  if (!move || (color && color !== move.color)) return result(false, 'unavailable to the stated side');
+  if (actual && (norm(h.san) !== norm(move.san) || (h.uci && move.lan !== h.uci) ||
+    (t.numbered && norm(t.raw.replace(/\s/g, '')) !== norm(h.label)) ||
+    (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1))))) {
+    return result(false, 'different move played on this turn');
+  }
+  return result(true, actual ? 'played by the speaker from the recorded position' : 'legal reply on this turn');
 }
 
 // Reviews lack a current turn. A unique played SAN can anchor an
@@ -127,12 +144,19 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
     const start = t.index + t.token.length - t.raw.length;
     const lead = text.slice(0, start), tail = text.slice(t.index + t.token.length);
     const proposal = PROPOSAL.exec(lead);
-    if (proposal && h?.fenAfter && !/\b(?:if|would|could|after|suppose)\b/i.test(lead)) {
-      const reply = moveAt(h.fenAfter, t.token);
-      const actor = proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
-      const color = /^the$/i.test(actor) ? null : owner(actor, voss);
-      const legal = !!reply && (!color || color === reply.color);
-      add(proposal[0] + t.raw, h, result(legal, legal ? 'legal reply on this turn' : 'unavailable to the stated side'));
+    if (proposal && !/\b(?:if|would|could|after|suppose)\b/i.test(lead)) {
+      let turn = h;
+      const token = proposal[0] + t.raw;
+      if (written && !turn && PRESENT_REPLY.test(proposal[0]) && voss) {
+        // An unlinked present-tense account can identify an actual move
+        // by its speaker and SAN. Never select the last of several matches.
+        const matches = history.filter(m => m.color === voss && m.san === norm(t.token));
+        if (matches.length === 1) turn = matches[0];
+        else if (!matches.length && history.some(m => m.color === voss)) {
+          add(token, null, result(false, 'no such reply played by the speaker'));
+        }
+      }
+      if (turn?.fenAfter) add(token, turn, replyEvidence(turn, t, proposal, voss));
     }
     const stop = proposal ? null : STOP.exec(lead);
     const dead = DEAD.exec(tail);
@@ -178,7 +202,7 @@ export function consequenceChecks(text, { history = [], fens = [], voss, subject
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
-  pathChecks(text, history, h, voss, add);
+  pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
     positionChecks(text, h, voss, add, history);
     balanceChecks(text, h, voss, add);

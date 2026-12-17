@@ -7,6 +7,12 @@ import { extractSanTokens } from './chess/motifs.js';
 
 const piece = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q' };
 
+function claimedColor(side, voss) {
+  if (/^white/i.test(side)) return 'w';
+  if (/^black/i.test(side)) return 'b';
+  return /^your$/i.test(side) ? other(voss) : voss;
+}
+
 // Track original file, not the file a pawn happens to occupy now. A pawn
 // visits its promotion square once. Later queen moves are not pawn moves.
 function pawnVisits(history, color, target, after, through) {
@@ -31,31 +37,60 @@ function pawnVisits(history, color, target, after, through) {
   return visits;
 }
 
-function interval(text, history) {
-  let after = 0, through = Infinity;
+// Split only between complete pawn claims. This leaves "By 1.c4, ..."
+// and "the e-pawn and f-pawn ..." intact and allows trailing bounds too.
+function pawnClauses(text, pattern) {
+  const claims = [...text.matchAll(pattern)];
+  let start = 0;
+  return claims.map((match, i) => {
+    const next = claims[i + 1]?.index ?? text.length;
+    const end = match.index + match[0].length;
+    const gap = text.slice(end, next);
+    const separator = /[;—]|\b(?:and|but|while|whereas|then)\b|,(?=\s*(?:by|after|since|before|at|as of)\b)/i.exec(gap);
+    const cut = claims[i + 1] && separator ? end + separator.index : next;
+    const clause = text.slice(start, cut);
+    start = cut;
+    return { match, clause };
+  });
+}
+
+function interval(text, history, asOf) {
+  let after = 0, through = Infinity, explicit = false;
+  function bound(word, ply) {
+    explicit = true;
+    if (/^(after|since)$/i.test(word)) after = Math.max(after, ply);
+    else through = Math.min(through, ply - Number(/^before$/i.test(word)));
+  }
+  for (const m of text.matchAll(/\b(after|since|before|by|at|on|as of|through)\s+ply\s+(\d+)\b/gi)) {
+    if (!history.some(h => h.ply === +m[2])) return null;
+    bound(m[1], +m[2]);
+  }
   for (const t of extractSanTokens(text).filter(t => t.numbered)) {
-    const when = /\b(after|since|before|by)\s+$/i.exec(text.slice(0, t.index + t.token.length - t.raw.length));
+    const when = /\b(after|since|before|by|at|on|as of|through)\s+$/i.exec(text.slice(0, t.index + t.token.length - t.raw.length));
     if (!when) continue;
     const move = history.find(h => h.label.replace(/[+#]/g, '') === t.raw.replace(/[+#\s]/g, ''));
     if (!move) return null;
-    if (/after|since/i.test(when[1])) after = move.ply;
-    else through = move.ply - Number(/^before$/i.test(when[1]));
+    bound(when[1], move.ply);
   }
   if (/\b(?:once|after) (?:the |both )?queens (?:came off|were traded|were exchanged)\b/i.test(text)) {
     const last = history.find(m => m.captured === 'q' && m.fenAfter && !/q/i.test(m.fenAfter.split(' ')[0]));
     if (!last) return null;
-    after = Math.max(after, last.ply);
+    bound('after', last.ply);
   }
+  // A field's ply limits an otherwise undated observation. Explicit
+  // retrospectives may describe later events in the recorded game.
+  if (!explicit && asOf != null && !/\b(?:later|eventually|afterwards?)\b/i.test(text)) through = asOf;
   return { after, through };
 }
 
 // Universal claims need evidence for every legal alternative. Include
 // interpositions, counterchecks and support by another piece. We can only
 // certify an immediate profitable capture, never a deeper forced loss.
-function forcedLoss(h, sq, type) {
+function forcedLoss(h, sq, type, color) {
   const board = new Chess(h.fenBefore);
   const p = board.get(sq);
   if (p?.type !== type || p.color !== board.turn()) return { ok: false, why: 'no such moving-side piece' };
+  if (color && p.color !== color) return { ok: false, why: 'piece belongs to the other side' };
   const moves = board.moves({ verbose: true });
   for (const m of moves) {
     let target = m.from === sq ? m.to : sq;
@@ -76,27 +111,31 @@ function advantage(fen, color, types) {
   return Object.values(boardOf(fen)).reduce((n, p) => n + (types.includes(p.type) ? p.color === color ? 1 : -1 : 0), 0);
 }
 
-export function pathChecks(text, history, h, voss, add) {
+export function pathChecks(text, history, h, voss, add, asOf) {
   const march = /\b(?:(my|your|our|the|that|white's|black's) )?(?:original )?([a-h])(?:[- ]pawn|-(?= and))(?: (?:and|&) (?:(the|my|your) )?([a-h])[- ]pawns?)? (?:both |just |had )*(?:marched|went|passed|ran|came|pushed|advanced|made it) (?:through|via|to|onto) (?:your |my |the )?([a-h][1-8])\b/gi;
-  for (const m of text.matchAll(march)) {
-    const range = interval(text, history);
+  for (const { match: m, clause } of pawnClauses(text, march)) {
+    const range = interval(clause, history, asOf);
     if (!range || !voss) continue;
     const named = [[m[1], m[2]]];
     if (m[4]) named.push([m[3] || m[1], m[4]]);
     const target = m[5].toLowerCase();
     const reached = [], missing = [];
     for (const [side, file] of named) {
-      const color = /^your$/i.test(side) ? other(voss) : /^white/i.test(side) ? 'w' : /^black/i.test(side) ? 'b' : voss;
+      const color = claimedColor(side, voss);
       const visits = pawnVisits(history, color, target, range.after, range.through);
       if (!visits) continue;
       (visits.has(file.toLowerCase()) ? reached : missing).push(file + '-pawn');
     }
-    if (missing.length) add(m[0], h, { ok: false, why: missing.join(' and ') + ' did not reach ' + target });
-    else if (reached.length === named.length) add(m[0], h, { ok: true, via: reached.join(' and ') + ' reached ' + target + ' in the game record' });
+    const anchor = range.through === Infinity ? history.at(-1) : history.find(step => step.ply === range.through);
+    const span = [m.index, m.index + m[0].length];
+    if (missing.length) add(m[0], anchor, { span, ok: false, why: missing.join(' and ') + ' did not reach ' + target + ' in that interval' });
+    else if (reached.length === named.length) add(m[0], anchor, { span, ok: true, via: reached.join(' and ') + ' reached ' + target + ' in that interval' });
   }
   if (!h?.fenBefore || !h.fenAfter) return;
-  for (const m of text.matchAll(/\b(knight|bishop|rook|queen) on ([a-h][1-8]) (?:was (?:going to (?:die|fall|be lost)|doomed|lost (?:anyway|regardless))|(?:couldn['’]t|could not) be saved|had no way to survive)\b/gi)) {
-    add(m[0], h, forcedLoss(h, m[2], piece[m[1].toLowerCase()]));
+  for (const m of text.matchAll(/\b(?:(my|our|your|white's|black's) )?(knight|bishop|rook|queen) on ([a-h][1-8]) (?:was (?:going to (?:die|fall|be lost)|doomed|lost (?:anyway|regardless))|(?:couldn['’]t|could not) be saved|had no way to survive)\b/gi)) {
+    if (m[1] && !voss && !/^(white|black)/i.test(m[1])) continue;
+    const color = m[1] && claimedColor(m[1], voss);
+    add(m[0], h, forcedLoss(h, m[3], piece[m[2].toLowerCase()], color));
   }
   for (const m of text.matchAll(/\b(queen|rook) (?:in the bag |won |up )?(?:on top of|in addition to|plus) (?:the |an? |my )?(?:extra |spare )?(?:minor )?piece\b/gi)) {
     const type = piece[m[1].toLowerCase()];

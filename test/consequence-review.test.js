@@ -37,6 +37,8 @@ function surfaces(rec, text, expected) {
   r.transcript = [e];
   r.review = { summary: text, spoken: text, keyMoments: [{ ply, comment: text }], strengths: [{ refs: [{ ply }], text }] };
   reverifyRecord(r);
+  r.verifiedWith = 'force-reload';
+  reverifyRecord(r);
   const review = r.review;
   for (const field of [e.text, review.spoken, review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
     assert.equal(field, expected ? text : '', text);
@@ -44,7 +46,74 @@ function surfaces(rec, text, expected) {
   const { shown, withheld } = assignChecks(expected ? [text] : [], e.verification);
   const checks = (expected ? shown : withheld)[0];
   assert.ok(checks.some(c => c.ok === expected && locate(text, c)), text);
+  return checks;
 }
+
+test('present replies name the actual move while proposals need the next turn', () => {
+  for (const [game, played, alternative, next] of [
+    [record('e4 Nc6'), 'Nc6', 'e5', 'Bc4'],
+    [record('e4 e5 Nf3', undefined, 'w'), 'Nf3', 'Bc4', 'Nc6'],
+  ]) {
+    for (const lead of ['I answer with ', 'My answer is ']) {
+      const checks = surfaces(game, lead + played + '.', true);
+      assert.ok(checks.some(c => c.via?.includes('played by the speaker') && c.ply === game.moves.length));
+      surfaces(game, lead + alternative + '.', false);
+      surfaces(game, lead + next + '.', false);
+    }
+    surfaces(game, 'You can reply with ' + next + '.', true);
+    surfaces(game, 'At ply ' + game.moves.length + ' I will reply with ' + next + '.', false);
+  }
+});
+
+test('each pawn path uses its own deadline, independent of clause order and later captures', () => {
+  for (const [game, start, end] of [
+    [record('c4 d5 cxd5', undefined, 'w'), 'c4', 'd5'],
+    [record('d4 c5 Nf3 cxd4'), 'c5', 'd4'],
+  ]) {
+    const [early, , late] = game.moves.slice(-3);
+    const claim = sq => 'my c-pawn had advanced to ' + sq;
+    for (const [a, b] of [[early.label, late.label], ['ply ' + early.ply, 'ply ' + late.ply]]) {
+      surfaces(game, 'By ' + a + ' ' + claim(end) + '.', false);
+      surfaces(game, 'By ' + b + ' ' + claim(end) + '.', true);
+      for (const reverse of [true, false]) {
+        for (const valid of [true, false]) {
+          const clauses = ['by ' + a + ' ' + claim(valid ? start : end), 'by ' + b + ' ' + claim(end)];
+          if (reverse) clauses.reverse();
+          const text = clauses.join(', and ') + '.';
+          const checks = surfaces(game, text, valid).filter(c => c.kind === 'consequence');
+          const expected = [[early.ply, valid], [late.ply, true]];
+          assert.deepEqual(checks.map(c => [c.ply, c.ok]), reverse ? expected.reverse() : expected);
+          assert.ok(checks[0].span[1] < checks[1].span[0]);
+        }
+      }
+      surfaces(game, claim(end) + ' by ' + a + ' and ' + claim(end) + ' by ' + b + '.', false);
+    }
+    const bare = 'My c-pawn went to ' + end + '.';
+    const later = 'By ' + late.label + ' ' + claim(end) + '.';
+    game.review = { keyMoments: [{ ply: early.ply, comment: bare }, { ply: early.ply, comment: later }],
+      strengths: [{ refs: [{ ply: early.ply }], text: bare }], summary: bare };
+    reverifyRecord(game);
+    assert.deepEqual(game.review.keyMoments.map(m => m.comment), ['', later]);
+    assert.equal(game.review.strengths[0].text, '');
+    assert.equal(game.review.summary, bare);
+  }
+});
+
+test('inevitable captures require the named owner on the cited board', () => {
+  for (const [fen, move, sq, color] of [
+    ['k7/8/8/8/8/6P1/5Pb1/K6N w - - 0 1', 'g4', 'h1', 'w'],
+    ['k6n/5pB1/6p1/8/8/8/8/K7 b - - 0 1', 'g5', 'h8', 'b'],
+  ]) {
+    for (const speaker of ['w', 'b']) {
+      const game = record(move, fen, speaker);
+      const claim = ' knight on ' + sq + ' could not be saved.';
+      const good = surfaces(game, (speaker === color ? 'My' : 'Your') + claim, true);
+      assert.ok(good.some(c => c.via?.includes('every legal alternative')));
+      const bad = surfaces(game, (speaker === color ? 'Your' : 'My') + claim, false);
+      assert.ok(bad.some(c => c.why?.includes('other side')));
+    }
+  }
+});
 
 test('proposed answers use the speaker’s actual turn, even beside a real threat', () => {
   for (const [game, bad, good] of [[record('e4'), 'Bc4', 'Nc6'], [record('e5', new Chess().move('e4').after, 'w'), 'Bc5', 'Nc3']]) {
