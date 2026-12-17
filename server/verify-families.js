@@ -283,14 +283,14 @@ export function freeChecks(text, ctx) {
     const ok = verdicts.some((v) => v === true);
     out.push({ token: m[0].trim(), ok, via: ok ? 'capture not taken back' : null, span: [m.index, m.index + m[0].length], kind: 'free material', ...(ok ? {} : { why: 'the piece was taken back, or nothing wins it' }) });
   }
-  // A standalone dated option can be one ply beyond recorded history.
-  // It needs the same turn check even when no material was promised.
+  // A standalone option may be one ply beyond history, or on the
+  // pre-move board missing from a saved review's final position.
   for (const t of tokens) {
-    if (offers.has(t.index) || !t.numbered || !t.token.includes('x')) continue;
+    if (offers.has(t.index) || !t.token.includes('x')) continue;
     const start = t.index + t.token.length - t.raw.length;
     const end = start + t.raw.length;
     if (!/\b(?:can play|could have played)\s+$/i.test(current.slice(0, start)) &&
-        !/^\s+(?:is|was) available\b/i.test(current.slice(end))) continue;
+        !/^\s+(?:is|was) (?:available|sitting (?:right )?there)\b/i.test(current.slice(end))) continue;
     const clause = captureClause(current, t);
     if (EARLIER_GAME.test(clause)) continue;
     const offer = resolveCapture(t, clause, ctx);

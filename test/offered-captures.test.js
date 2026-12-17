@@ -112,6 +112,9 @@ test('an earlier game cannot supply or suppress the gain from a current alternat
         const item = { ply: 2, comment: text };
         checkReview({ keyMoments: [item] }, ctx);
         assert.equal(item.comment, expected ? text : '', text);
+        const saved = { summary: text };
+        checkReview(saved, { ...ctx, review: true, fens: ctx.fens.slice(-1) });
+        assert.equal(saved.summary, expected ? text : '', text);
       }
     }
   }
