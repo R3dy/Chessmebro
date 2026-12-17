@@ -1909,6 +1909,25 @@ for (const side of ['w', 'b']) {
       paired(ctx, ['Across our games you watched me closely and parried most of the serious threats.'],
         ['Across our games I watched you closely and parried most of the serious threats.',
           'Across our games never have you parried most of the serious threats.']);
+      // The observer cannot supply evidence for the embedded defender.
+      for (const report of ['saw that', 'said']) {
+        for (const predicate of ['both spotted', 'quickly read the position', 'understood the plan']) {
+          const response = ' ' + predicate + ' and ' + count + '.';
+          paired(ctx, ['I ' + report + ' you' + response, 'You ' + report + ' you' + response],
+            ['You ' + report + ' I' + response, 'I ' + report + ' I' + response]);
+        }
+      }
+      const nested = 'I saw that you both spotted and parried most of the serious threats.';
+      await surfaces(t, rec, others, 'review', [[nested, nested],
+        ['You saw that I both spotted and parried most of the serious threats.', '']]);
+      paired(ctx, ['You read my plan and', 'I never said you read the position and',
+        'You said I read the position but you', 'I waited, but you both noticed and',
+        'I saw that you spotted that fork and'].map(prefix => prefix + ' ' + count + '.'),
+        ['I read your plan and', 'I said you never read the position and',
+          'I said you read the position but I', 'You waited, but I both noticed and',
+          'You said that someone spotted and', 'You said that I somehow and',
+          'You saw that they both spotted and', 'You said I glorp and', 'I said you glorp and']
+          .map(prefix => prefix + ' ' + count + '.'));
       const method = 'You ' + count + ' by advancing your pawn.';
       const embedded = 'I saw that you ' + count + '.';
       const agent = 'One serious threat was parried this time by you.';

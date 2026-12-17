@@ -43,10 +43,17 @@ function assertsHuman(lead, subject) {
 // For coordination, find a finite predicate after the pronoun. An object
 // with an adjunct ("you closely") or participle ("you coming") cannot
 // supply a new subject. Keep the polarity of the shared verb phrase.
-const adverbs = /^(?:(?:now|already|just|still|also|even|really|first|once|then|\w+ly) +)*/i;
-const finiteVerb = /^(?:\w+ed|saw|knew|thought|made|put|took|gave|got|felt|found|said|did|have|had|was|were|kept|caught|held|left|won|lost|met|sought|never|not|\w+n['’]t)\b/i;
+const adverbs = /^(?:(?:both|now|already|just|still|also|even|really|first|once|then|\w+ly) +)*/i;
+const irregularPast = new Set([
+  'saw', 'knew', 'thought', 'made', 'put', 'took', 'gave', 'got', 'felt', 'found', 'said', 'kept', 'caught',
+  'held', 'left', 'won', 'lost', 'met', 'sought', 'read', 'understood', 'stood', 'broke', 'cut', 'set', 'hit',
+  'told', 'chose', 'drew', 'brought', 'ran', 'went', 'came', 'led', 'spent', 'heard', 'dealt', 'built', 'struck',
+]);
+const reportingVerb = /\b(?:saw|see|know|knew|think|thought|said|say|noticed|believe|realized|heard|felt|told me|remember|recall|agreed|admitted|claimed|confirmed|explained) $/i;
 function coordinatedVerb(phrase) {
-  return finiteVerb.exec(phrase.trimStart().replace(/^['’]ve +/i, '').replace(adverbs, ''))?.[0];
+  const predicate = phrase.trimStart().replace(/^['’]ve +/i, '').replace(adverbs, '');
+  const verb = /^\w+/.exec(predicate)?.[0].toLowerCase();
+  return irregularPast.has(verb) || /^(?:\w+ed|did|have|had|was|were)\b/i.test(predicate);
 }
 const denied = /\b(?:not|never)\b|n['’]t\b/i;
 function humanSubject(before) {
@@ -58,21 +65,26 @@ function humanSubject(before) {
   const tail = parts.pop().trim();
   if (!parts.length || (tail && !modifiersOnly.test(' ' + tail))) return false;
   for (const part of parts.reverse()) {
+    // Resolve the innermost clause first. Its subject is a boundary,
+    // even if we cannot parse its predicate. Never try the observer
+    // as a substitute for an unknown or denied embedded response.
     const subjects = [...part.matchAll(/\b(I|you|we|they|he|she)\b/gi)];
-    for (const subject of subjects.reverse()) {
-      const phrase = part.slice(subject.index + subject[0].length);
-      const verb = coordinatedVerb(phrase);
-      if (!verb) continue;
-      // A bare -ed complement can describe the object ("I caught
-      // you pinned"). Require a clause boundary or reporting verb.
-      const lead = part.slice(0, subject.index);
-      if (/ed$/i.test(verb) && subjects.length > 1 && lead.trim()
-        && !/\b(?:that|know|knew|think|thought|said|noticed|believe|realized|heard) $/i.test(lead)) return false;
+    const subject = subjects.at(-1);
+    if (subject) {
       const start = clause.lastIndexOf(part) + subject.index;
-      return assertsHuman(clause.slice(0, start), subject[1]) && !denied.test(phrase);
+      const phrase = part.slice(subject.index + subject[0].length);
+      if (!assertsHuman(clause.slice(0, start), subject[1]) || denied.test(phrase)) return false;
+      // Without “that”, require a reporting predicate before a second
+      // subject. A pronoun with an object complement (“caught you
+      // pinned”) is not evidence of a change of subject.
+      const lead = part.slice(0, subject.index);
+      if (subjects.length > 1 && !/\bthat $/i.test(lead) && !reportingVerb.test(lead)) return false;
+      const complement = /\b(?:that|someone|somebody|either|neither)\s+/i.exec(phrase);
+      if (complement && reportingVerb.test(phrase.slice(0, complement.index))) return false;
+      return coordinatedVerb(phrase);
     }
     // Skip intervening modifiers and bare coordinated verbs only.
-    if (subjects.length || denied.test(part) ||
+    if (denied.test(part) ||
       (part.trim() && !modifiersOnly.test(' ' + part.trim()) && !coordinatedVerb(part))) return false;
   }
   return false;
