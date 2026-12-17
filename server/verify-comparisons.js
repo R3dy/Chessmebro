@@ -340,11 +340,18 @@ const resultVerb = /won|lost|drew|beat (?:me|you)/;
 // material. The date alone does not turn that into a result.
 const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|material|exchange|tempo|tempi|points?)(?: (?:on|at|from) [a-h][1-8])?(?:,? (?:that|which))?/;
 const resultMethod = /(?:by|because of|due to) (?:checkmate|mate|resignation|(?:threefold )?repetition|stalemate|insufficient material|the 50-move rule)/;
-const subjectFirst = String.raw`(?<!\b${materialObject.source} )(I|you) (${resultVerb.source}) (${resultDate.source})`;
-// An explicit object in "last game you lost your bishop" belongs
-// to the material verifier. An explanation does not hide the result.
-const dateFirst = String.raw`(${resultDate.source}),? (I|you) (${resultVerb.source})(?! (?:(?:only|just|exactly|even) )?(?:a|an|the|my|your|our|that|both|all|some|no|nothing|zero|${NW}|${materialObject.source})\b)`;
-const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${resultDate.source}) was a ${drawNoun.source})(?:,? (${resultMethod.source}))?\b`, 'i');
+// A trailing game reference completes the result predicate directly.
+// With a leading reference, require the result verb to finish its clause
+// or lead into an adjunct. A direct object changes what the verb means.
+// Keep free explanations outside the receipt. Only a method we check
+// against the record can extend its span.
+const clauseEnd = /(?=$|[,.!?;:…)—]| (?:and|but|or|yet|while|whereas|so(?= (?:I|you|we)\b))\b)/;
+const adjunct = /(?:because|since|although|though|even though|despite|after|before|when|once|as (?:I|you|we)|by|due to|thanks to|against|with|without|on|via|at|to|from|under|through|in (?:the|this|our|[0-9]+|[a-z]+ moves?))\b/;
+const predicateEnd = String.raw`(?=(?: (?:[a-z]+ly|again|too|instead))*(?:${clauseEnd.source}| ${adjunct.source}))`;
+const subjectFirst = String.raw`(?<!\b${materialObject.source} )(?<actor>I|you) (?<verb>${resultVerb.source})(?: (?<earlyMethod>${resultMethod.source}))? (?<date>${resultDate.source})`;
+const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?<subject>I|you) (?<predicate>${resultVerb.source})${predicateEnd}`;
+const drawnGame = String.raw`(?<drawDate>${resultDate.source}) was a ${drawNoun.source}`;
+const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|${drawnGame})(?:,? (?<method>${resultMethod.source}))?\b`, 'i');
 
 // Present-tense conditions need a destination or reward. Match the
 // complement locally so a later goal cannot license a preceding tally.
@@ -536,17 +543,17 @@ export function resultChecks(text, facts, history, review, readResults) {
   // generate a replacement and still check the current clause separately.
   if (!facts?.games) return out;
   for (const m of occurrences(text, gameResult)) {
-    const date = m[3] || m[4] || m[7];
+    const claim = m.groups;
+    const date = claim.date || claim.leadingDate || claim.drawDate;
     const ago = /^this/i.test(date) ? 0 : /before last/i.test(date) ? 2 : 1;
-    const human = /^you$/i.test(m[1] || m[5]);
-    const verb = (m[2] || m[6] || 'drew').toLowerCase();
+    const human = /^you$/i.test(claim.actor || claim.subject);
+    const verb = (claim.verb || claim.predicate || 'drew').toLowerCase();
     const winner = verb === 'drew' ? null : verb === 'lost' ? !human : human;
     const valid = !verb.startsWith('beat ') || verb === (human ? 'beat me' : 'beat you');
     const game = ago ? snapshot.list.find(x => x.ago === ago) : snapshot.current;
-    const method = m[8];
-    const matchesMethod = !method || (winner === null
+    const matchesMethod = [claim.earlyMethod, claim.method].every(method => !method || (winner === null
       ? !!game?.draw && method.toLowerCase().endsWith(game.draw.replace('threefold ', ''))
-      : /\b(?:checkmate|mate|resignation)$/i.test(method) && game?.mate === /mate$/i.test(method));
+      : /\b(?:checkmate|mate|resignation)$/i.test(method) && game?.mate === /mate$/i.test(method)));
     const check = receipt(m, valid && matchesMethod && game?.human === winner, 'which game');
     if (!ago && check.ok) check.via = 'result of this game';
     out.push(check);

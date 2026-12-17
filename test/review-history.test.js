@@ -1309,6 +1309,52 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     ]);
   });
 
+  test(label + 'an object after lost, won or drew stays outside result receipts in either word order', async t => {
+    // White loses a bishop, Black loses a pawn, and White wins.
+    const games = Array.from({ length: 6 }, (_, i) => ({
+      ...game(i + 1, side, 'd4 h6 Bg5 hxg5 e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#'), result: '1-0', termination: 'checkmate',
+    }));
+    const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const lead = side === 'w' ? "You're six for six" : 'Six for six';
+    const streak = (side === 'w' ? 'Your' : 'My') + ' winning streak';
+    const others = prior(games.slice(0, 5));
+    const ctx = lineContext(games[5], { kind: 'review', ply: 11 }, { others });
+    const alone = [], following = [];
+    for (const actor of ['I', 'you']) {
+      const other = actor === 'I' ? 'you' : 'I';
+      const clauses = ['lost more material than ' + other + ' did', 'lost less material', 'lost control of the center',
+        'won back material', 'drew attention to the center', 'drew ' + (actor === 'I' ? 'you' : 'me') + ' into a trap'];
+      for (const clause of clauses) {
+        const predicate = actor + ' ' + clause;
+        for (const text of ['This game, ' + predicate + '.', predicate + ' this game.']) alone.push([text, text, true]);
+        const suffix = ', but this game ' + predicate + '.';
+        const input = lead + suffix, expected = streak + ' continues' + suffix;
+        const { shown } = assignChecks([expected], scrubText(input, ctx));
+        assert.deepEqual(shown[0].map(c => expected.slice(...locate(expected, c))), [streak]);
+        following.push([input, expected]);
+      }
+    }
+    await surfaces(t, games[0], [], 'review', alone);
+    await surfaces(t, draw, [], 'review', alone);
+    await surfaces(t, games[5], others, 'review', following);
+  });
+
+  test(label + 'only complete result predicates and verified methods receive evidence', async t => {
+    const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const ctx = lineContext(wins[0], { kind: 'review', ply: 4 }, { others: [] });
+    const result = 'this game ' + loser + ' lost';
+    const mixed = 'This game ' + winner + ' lost control of the center, but ' + result + ' despite the attack.';
+    const { shown } = assignChecks([mixed], scrubText(mixed, ctx));
+    assert.deepEqual(shown[0].map(c => mixed.slice(...locate(mixed, c))), [result]);
+    const mate = loser + ' lost by mate this game.';
+    const repetition = winner + ' drew by repetition this game.';
+    const dateFirst = 'This game, ' + winner + ' drew because of threefold repetition.';
+    await surfaces(t, wins[0], [], 'review', [[mixed, mixed], [mate, mate], [mate.replace('mate', 'resignation'), ''],
+      [mixed.replace('but ' + result, 'but this game ' + winner + ' lost'), ''], [repetition, ''], [dateFirst, '']]);
+    await surfaces(t, draw, [], 'review', [[mate, ''], [repetition, repetition], [dateFirst, dateFirst],
+      [repetition.replace('repetition', 'mate'), '']]);
+  });
+
   test(label + 'draw predicates survive explanations and stay separate from draw offers', async t => {
     const draw = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
     const lead = side === 'w' ? 'Six for six' : "You're six for six";
