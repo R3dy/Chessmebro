@@ -445,3 +445,56 @@ for (const voice of ['w','b']) {
     });
   }
 }
+
+for (const voice of ['w', 'b']) {
+  test('independent dated options before and after a ranked pair, voice ' + voice, () => {
+    for (const [ctx, color, option] of [
+      [game('e4 c5 Nf3 d6 d4 Nf6 Nc3 Nc6', voice), 'b', '1...e5'],
+      [game('Na3 Nb4 Bb1 Bxb1 Rexb1', voice, '7k/8/2n5/8/4b3/8/B7/RN2R1K1 w - - 0 21'), 'w', '21.Nc3'],
+    ]) {
+      const moves = ctx.history.filter(h => h.color === color);
+      const [a, b, c] = [moves[0], ...moves.slice(-2)];
+      const pair = b.label + ' and ' + c.label + ' were both top choices';
+      const alternative = option.split('.').at(-1);
+      const strengths = [[a,b,c], moves, [b,c]].map(list => list.map(h => ({ ply: h.ply })));
+      function check(text, ok, links = text.includes(pair) ? strengths : strengths.slice(0,2)) {
+        const result = verifyText(text, ctx);
+        assert.equal(result.ok, ok, text + JSON.stringify(result.checked));
+        const r = { summary: text, strengths: links.map(refs => ({ text, refs })) };
+        checkReview(r, ctx);
+        for (const s of [r.summary, ...r.strengths.map(x => x.text)]) assert.equal(s, ok ? text : '', text);
+        return result.checked;
+      }
+      for (const top of [[alternative], [a.san], []]) {
+        ctx.engine = { positions: [a,b,c].map(h => ({ fen: h.fenBefore, top: h === a ? top : [h.san] })) };
+        for (const wording of ['the engine’s top choice', 'the first choice', 'ranked first']) {
+          const claim = option + ' was ' + wording;
+          for (const text of [claim + '.', claim + ', and ' + pair + '.', pair + ', but ' + claim + '.']) {
+            const checks = check(text, top[0] === alternative);
+            assert.ok(checks.some(x => x.origin === a.fenBefore && text.slice(...x.span) === option && x.ply === a.ply));
+            assert.ok(!checks.some(x => x.via === 'earlier game record'));
+          }
+        }
+        check(option + ' was played, but ' + pair + '.', false);
+        check(a.label + ' was played, but ' + pair + '.', true);
+        check(a.label + ' was ranked first, then ' + pair + '.', top[0] === a.san);
+        check(a.label + ' was first, but was ' + b.label + ' first?', top[0] === a.san);
+        for (const text of [
+          'Do you think ' + a.label + ' was the top choice?',
+          'Do you think ' + option + ' was the top choice?',
+          'Do you think ' + a.label + ' was first, and was ' + b.label + ' second?',
+          a.label + ' was first, then we continued.',
+          'If ' + a.label + ' was first, I would be surprised.',
+          'I wonder whether ' + a.label + ' was the engine’s top choice.',
+          a.label + ' was first, followed by ' + b.label + '.',
+          a.label + ' was first, then ' + c.label + '.',
+        ]) {
+          const checks = check(text, true);
+          assert.ok(!checks.some(x => /first choice|rank/.test(x.via)), text);
+        }
+        check(b.label + ' was first, then ' + a.label + '.', false);
+        check(b.label + " was ranked first, while " + c.label + " was not.", false);
+      }
+    }
+  });
+}

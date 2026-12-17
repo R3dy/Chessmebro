@@ -20,7 +20,7 @@ export function narrowChoice(text) {
 // Resolve the comparison within its clause. A comma may introduce a SAN,
 // an apposition, or the excluded option, so it is not a general boundary.
 const boundary = /;|\b(?:but|then|and|while|whereas|although|(?:even )?though|when|yet)\b/i;
-const negative = /\b(?:not|never|\w+n't)\b/i;
+const negative = /\b(?:not|never|\w+n['’]t)\b/i;
 const action = /\b(I|you|white|black) ((?:[\w']+ ){0,4}?)(played|play|found|find|missed|miss|chose|choose)\b/i;
 const exclusion = /^[\s,:()—–]*(?:instead of|rather than|not)[\s,:()—–]+(?:(?:your|my|white's|black's)\s+)?$/i;
 const rankDate = /\b(?:(?:at|on)\s+)?(ply|move)\s+(\d+)\b/gi;
@@ -262,12 +262,17 @@ function rankClaim(m, text, context, put) {
   const named = ref?.t.token ?? (actions.length ? top : turn.san);
   const legal = board.moves();
   const available = san => hasLegalSan(legal, san);
+  // Legality belongs to this position even when its grade is missing.
+  // Don't let a matching SAN in a prior game become the option receipt.
+  const played = norm(named) === norm(turn.san);
+  if (ref && available(named) && (!played || contrast || replacement || plays.length)) {
+    add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
+  }
   if (!top || !named || board.turn() !== turn.color || board.moveNumber() !== turn.num || !available(top) ||
       !available(named) || options.some(r => !available(r.t.token))) {
     return put(m, turn, false, 'no legal option and recorded first choice at this turn');
   }
   const first = norm(named) === norm(top);
-  const played = norm(named) === norm(turn.san);
   const actionOK = !ambiguous && actions.every(({ modifiers, verb, target }) => {
     if (/\b(?:could|should|would|might|can)\b/i.test(modifiers)) return !negative.test(modifiers);
     const happened = target ? norm(target.t.token) === norm(turn.san) : played;
@@ -290,9 +295,6 @@ function rankClaim(m, text, context, put) {
   const ok = follows && rankOK && actionOK &&
     (!contrast || norm(contrast.t.token) !== norm(top)) &&
     (!replacement || norm(replacement.t.token) !== norm(named));
-  if (ref && (!played || contrast || replacement || plays.length)) {
-    add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
-  }
   for (const r of [recorded, actual]) {
     if (r && !r.t.numbered && norm(r.t.token) === norm(turn.san)) {
       add(r.t.raw, turn, { ok: true, via: 'history', span: [r.start, r.end] });
@@ -302,7 +304,7 @@ function rankClaim(m, text, context, put) {
     turn.label + ', recorded first choice ' + top + (near && measured ? ', difference ' + gap + ' cp' : ''));
 }
 
-const joinsMoves = /^\s*,?\s*(?:and(?: then| also)?|then|as well as|(?:along|together) with|plus)\s+(?:(?:my|your|white's|black's)\s+)?$/i;
+const joinsMoves = /^\s*,?\s*(?:and(?: then| also)?|or|then|as well as|(?:along|together) with|plus)\s+(?:(?:my|your|white's|black's)\s+)?$/i;
 const comma = /^\s*,\s*(?:(?:my|your|white's|black's)\s+)?$/i;
 
 // In "Unlike A, B and C, D and E ..." the first comma is inside
@@ -350,7 +352,8 @@ function rankScope(refs, end = Infinity) {
     }
     // A destination or threat inside a predicate isn't a list member.
     const object = !r.t.numbered && /\b(?:on|(?:idea|threat) of|from|prepared|threatened|against)\s+$/i.test(gap);
-    if (!preface && !object) named.push(r);
+    const compared = /\b(?:first|top) choice (?:instead of|rather than)\s+$/i.test(gap);
+    if (!preface && !object && !compared) named.push(r);
     previous = r;
   }
   return { named, excluded };
@@ -380,11 +383,28 @@ export function matchesRankSubject(r, h, voss) {
 // A completed rank predicate has its own evidence. Review links often
 // identify only the later pair. For an ambiguous bare SAN they can still
 // select a unique occurrence, but a grade can never select the turn.
-const declaration = /^\s+(?:was|were)(n['’]t| not)?\s+(?:both |all )?(?:also |ranked |rated )*(?:a |the )?(?:(?:engine|computer|stockfish)['’]s )?(first|second|top)(?: choices?)?(?=\s*(?:[,;.!?]|$|\b(?:either|and|but|whereas|while|yet|although|then|here|there)\b))/i;
+const declaration = /^\s+(?:was|were)(n['’]t| not)?\s+(?:both |all )?(?:also |ranked |rated )*(?:a |the )?(?:(?:engine|computer|stockfish)['’]s )?(first|second|top)(?: choices?)?(?=\s*(?:[,;.!?]|$|\b(?:either|and|but|whereas|while|yet|although|then|here|there|instead of|rather than)\b))/i;
 
 // A negated rank is not a hypothetical introduction to the next list.
 export function afterRankClause(gap) {
   return /\bnot\b/i.test(gap) ? gap.replace(declaration, '') : gap;
+}
+
+// Apply modality to the local assertion. A question at the end need
+// not put an earlier statement in doubt ("A was first, but was B?").
+function assertedRank(text, index) {
+  const lead = text.slice(0, index).split(/;|,\s*(?=(?:but|and|yet|then|was|were|did|do|is|what|why|how)\b)|\b(?:but|whereas|although|yet)\b/i).at(-1);
+  if (/\b(?:if|whether|suppose|supposing|imagine|never said|didn['’]t say)\b/i.test(lead)) return false;
+  if (!/\?\s*$/.test(text)) return true;
+  if (/^\s*(?:do|did|is|are|was|were|can|could|would|what|why|how|which|who)\b/i.test(lead)) return false;
+  return /(?:;|,|\b(?:but|and|yet)\b)\s*(?:(?:but|and|yet)\s+)?(?:was|were|did|do|is|are|can|could|would|what|why|how|which|who)\b/i.test(text.slice(index));
+}
+
+// Only an ordinal used to order events describes history. Explicit
+// "ranked first" and "first choice" still require the position grade.
+function sequential(ref, next) {
+  return /^\s+was first\s*[,;]?\s*(?:followed by|(?:and )?then)\b/i.test(ref.tail) ||
+    next && /^\s+was first,? and\s+$/i.test(next.lead.slice(ref.end)) && /^\s+was second\b/i.test(next.tail);
 }
 
 function checkContrasts(text, context, put) {
@@ -402,10 +422,37 @@ function checkContrasts(text, context, put) {
       'missing or conflicting rank at this turn');
   }
 
-  const groups = [...text.matchAll(/\bwere (?:both |all )?(?:the )?(?:(?:engine|computer|stockfish)['’]s )?(?:first|top) choices?\b/gi)];
+  const groups = [...text.matchAll(/\bwere (?:both |all )?(?:the )?(?:(?:engine|computer|stockfish)['’]s )?(?:first|top) choices?\b/gi)].filter(m => assertedRank(text, m.index));
   const predicates = [];
-  for (const ref of refs) {
+  let ordinal;
+  for (const [i, ref] of refs.entries()) {
     const match = declaration.exec(ref.tail);
+    if (ref === ordinal) continue;
+    if (!assertedRank(text, ref.end)) {
+      // An unplayed option in a question may still be legal here.
+      // Identify its board without making any claim about the grade.
+      if (match && ref.t.numbered && !ref.move && !ref.invalid) {
+        const turn = context.history.find(h => datedTurn(h, [], ref.t));
+        if (turn?.fenBefore && hasLegalSan(positions.board(turn.fenBefore).moves(), ref.t.token)) {
+          context.add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
+        }
+      }
+      continue;
+    }
+    const next = refs[i + 1];
+    if (match && sequential(ref, next)) {
+      const move = rankMove(ref, context);
+      const later = next && rankMove(next, context);
+      if (next && /^\s+was second\b/i.test(next.tail)) ordinal = next;
+      const ok = matchesRankSubject(ref, move, voss) && (!next || matchesRankSubject(next, later, voss) && move.ply < later.ply);
+      put({ index: ref.start, 0: ref.t.raw }, move, ok, ok ? 'history' : 'moves are not in this order');
+      continue;
+    }
+    const prior = predicates.at(-1);
+    if (!match && prior?.match && prior.ref === refs[i - 1] && /\b(?:while|whereas|but)\s+$/i.test(ref.lead)) {
+      const omitted = /^\s+was(?:n['’]t| not)(?=[.!?]|$)/i.exec(ref.tail);
+      if (omitted) check(ref, { index: ref.start, 0: ref.t.raw + omitted[0] }, true);
+    }
     if (match) predicates.push({ ref, match, index: ref.end });
     else if (/^\s+were played\b/i.test(ref.tail)) predicates.push({ index: ref.end });
   }
@@ -429,9 +476,21 @@ function checkContrasts(text, context, put) {
   for (const { ref: r, match: predicate } of predicates) {
     // The main group receives one receipt with all of its subjects.
     if (!predicate || groups.some(g => g.index + g[0].length === r.end + predicate[0].length)) continue;
-    // Leave standalone engine recommendations to rankClaim, which also
-    // understands unplayed alternatives and explicitly linked positions.
-    if (!groups.length && /\b(?:engine|computer|stockfish)['’]s/i.test(predicate[0])) continue;
+    // A singular nomination describes an option, even alongside a
+    // group of historical moves. Reuse rankClaim's legal board, actor,
+    // action and date checks. Narrow group links may omit this turn.
+    if (/^\s+was/i.test(predicate[0]) && !/^second$/i.test(predicate[2])) {
+      const explicit = /\b(?:engine|computer|stockfish)['’]s/i.test(predicate[0]);
+      if (explicit && !groups.length) continue;
+      if (r.t.numbered || explicit) {
+        const end = r.end + predicate[0].length;
+        const index = r.end + predicate[0].search(/\b(?:engine|computer|stockfish|first|top)\b/i);
+        const local = groups.length && r.t.numbered ? { ...context, links: null, linked: null } : context;
+        rankClaim({ index, 0: text.slice(index, end) }, text, local, put);
+        covered.add(end);
+        continue;
+      }
+    }
     const members = /^\s+were/i.test(predicate[0]) ? rankSubjects(refs, r.end) : [r];
     for (const member of members) {
       const end = member === r ? r.end + predicate[0].length : member.end;
@@ -458,7 +517,7 @@ export function choiceChecks(text, context) {
       // are checked separately by historyChecks.
       if (re === rank && /(?:\bmoves graded: \d+|\bmove\(s\) matched|\bfrom \d+\.[^,;]+ (?:through|to) \d+\.[^,;]+) (?:the )?$/i.test(lead)) continue;
       if (/\b(?:look for|whether|what is|don't assume that's|(?:try to |need to |should )find) (?:the |your |my )?$/i.test(lead) ||
-          /^find (?:the |your )?$/i.test(lead) || /\?$/.test(text)) continue;
+          /^find (?:the |your )?$/i.test(lead) || (re === rank ? !assertedRank(text, m.index) : /\?$/.test(text))) continue;
       if (re === rank) {
         if (covered && covered.has(m.index + m[0].length)) continue;
         if (rankedReplacements(m, text, context, put)) continue;
