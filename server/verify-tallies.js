@@ -81,7 +81,7 @@ function introducesSubject(lead) {
 // subject of a new clause. Consume a chess noun and its modifiers, then
 // require each preposition to introduce another complete object.
 const chessNoun = /^(?:pawns?|knights?|bishops?|rooks?|queens?|kings?|pieces?|squares?|files?|ranks?|diagonals?|boards?|centers?|centres?|pins?|forks?|skewers?|threats?|attacks?|checks?|mates?|plans?|ideas?|moves?|openings?|positions?|lines?|tactics?|combinations?|traps?|dangers?|weakness(?:es)?|mistakes?|blunders?|sacrifices?|captures?|defen[cs]es?|pressure|material)$/;
-const modifier = /^(?:\w+ed|\w+ly|long|short|open|weak|strong|loose|other|first|last|next|only|own|white|black|dark|light|back|double|serious|direct|real|immediate|possible|main|natural|quiet|central|[a-h]-file)$/;
+const modifier = /^(?:\w+ed|\w+ly|hanging|mating|attacking|defending|winning|developing|looming|obvious|clear|dangerous|hidden|subtle|loose|long|short|open|weak|strong|other|first|last|next|only|own|white|black|dark|light|back|double|serious|direct|real|immediate|possible|main|natural|quiet|central|[a-h]-file)$/;
 function topic(words, perceptionObject) {
   let i = /^(?:about|of|regarding)$/.test(words[0]) ? 1 : 0;
   while (i < words.length) {
@@ -115,14 +115,29 @@ function coordinatedVerb(phrase, lead = '') {
   const complement = reportComplement(verb, rest);
   if (complement?.length) {
     if (complement[0] === 'that') return false;
-    if (perception.test(verb) && (recipient.test(complement[0]) || complement[0] === 'it')) return true;
+    if (perception.test(verb) && (recipient.test(complement[0]) || complement[0] === 'it')) {
+      // A perception object may have a state or a bare action. Consume
+      // it completely so a finite clause cannot hide behind a pronoun.
+      if (complement.length === 1) return true;
+      if (complement.length === 2 && /^(?:\w+ing|trapped|pinned|blocked|cornered|surrounded)$/.test(complement[1])) return true;
+      return /^(?:take|capture|move|play|attack)$/.test(complement[1]) && topic(complement.slice(2), false);
+    }
     return topic(complement, perception.test(verb));
   }
   return true;
 }
 const denied = /\b(?:not|never)\b|n['’]t\b/i;
 function humanSubject(before) {
-  const clause = before.split(/[.!?;:]/).at(-1).trimEnd();
+  let clause = before.split(/[.!?;:]/).at(-1).trimEnd();
+  // In a cleft the focused actor governs the relative predicate. Drop
+  // the observer before resolving coordination. Keep an unknown focus
+  // unresolved, while allowing a later explicit subject to take over.
+  const focus = /\bit (?:was|is) ([^,]+?) (who|that)\b/gi;
+  const cleft = [...clause.matchAll(focus)].at(-1);
+  if (cleft) {
+    const actor = /^you$/i.test(cleft[1]) ? cleft[1] : cleft[2];
+    clause = actor + clause.slice(cleft.index + cleft[0].length);
+  }
   const direct = directSubject.exec(clause);
   if (direct) return assertsHuman(clause.slice(0, direct.index), direct[1]);
 

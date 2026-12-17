@@ -1966,6 +1966,25 @@ for (const side of ['w', 'b']) {
         paired(ctx, [response('You ' + topic + ' and')],
           [response('I ' + topic + ' and'), response('You never ' + topic + ' and')]);
       }
+      for (const marker of ['', ' that']) {
+        for (const action of ['spotted', 'read the plan', 'fought back']) {
+          const report = actor => response('You knew' + marker + ' it was ' + actor + ' who ' + action + ' and');
+          paired(ctx, [report('you'), response('I noticed' + marker + ' it was you who ' + action + ' and')],
+            ['me', 'Voss', 'your opponent', 'someone else', 'not you', 'you and I'].map(report));
+        }
+      }
+      paired(ctx, ['You saw it and', 'You saw it coming and', 'You saw the king and', 'You saw it was me who read it but you',
+        'I never said it was you who spotted and', 'It was you who'].map(response),
+        ['You saw it was you who never spotted and', 'You saw it was you who read it but I',
+          'You saw it fall apart when Voss fought back and', 'You saw it was my turn and',
+          'You saw the hanging knight was lost and', 'You knew it was me who'].map(response));
+      for (const object of ['the hanging knight', 'a mating threat', 'the obvious threat',
+        'my badly pinned bishop', 'the dangerous fork on c4']) {
+        paired(ctx, [response('You noticed ' + object + ' and')],
+          [response('I noticed ' + object + ' and'), response('You never noticed ' + object + ' and')]);
+      }
+      const cleft = response('You knew it was you who spotted and');
+      await surfaces(t, rec, others, 'review', [[cleft, cleft], [cleft.replace('was you', 'was me'), '']]);
       const about = response('You told me about the pin and');
       const opponent = 'You said your opponent fought back and parried most of the serious threats.';
       await surfaces(t, rec, others, 'review', [[about, about], [opponent, ''],
