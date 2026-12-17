@@ -184,7 +184,8 @@ function complementRole(governor, pronoun, phrase) {
   const action = /^you$/i.test(pronoun) && observation.test(governor) ? 'action' : 'unknown';
   // Resolve a direct object before processing optional adjuncts.
   // A particle may also separate the verb from its object.
-  if (recipient.test(tail[0]) || determiner.test(tail[0])) {
+  const measured = measure(tail, 0);
+  if (!measured && (recipient.test(tail[0]) || determiner.test(tail[0]))) {
     const end = recipient.test(tail[0]) ? 1 : nounEnd(tail);
     return end > 0 && actionModifiers(tail, end) ? action : 'unknown';
   }
@@ -197,13 +198,19 @@ function complementRole(governor, pronoun, phrase) {
   // An explicit passive agent belongs to the state, even after a
   // modifier (“well defended by the rook”).
   const by = tail.indexOf('by');
-  // A direction alone cannot disambiguate a transitive participle
-  // (“pushed to the edge”). Require independent evidence of action.
+  // Distance describes motion in “moved one square”, but can also
+  // qualify a location (“trapped one square from safety”). The unit
+  // alone cannot establish an embedded subject.
+  const motion = measured && /^(?:moved|traveled|travelled|shifted)$/.test(verb);
   if (observation.test(governor) && (by < 0 || measure(tail, by + 1))
-    && (intransitive.test(verb) || measure(tail, 0)) && actionModifiers(tail, 0)) return action;
+    && (intransitive.test(verb) || motion) && actionModifiers(tail, 0)) return action;
 
   while (trailingAdverb.test(tail.at(-1))) tail.pop();
   if (!tail.length) return 'state';
+  if (measured) {
+    tail.splice(0, 2);
+    if (!tail.length) return 'unknown';
+  }
   // A degree adverb can qualify the following prepositional phrase.
   if (preposition.test(tail[1]) && /^(?:deep|far|right|just|still|well|way|\w+ly)$/.test(tail[0])) tail.shift();
   if (particle.test(tail[0])) {

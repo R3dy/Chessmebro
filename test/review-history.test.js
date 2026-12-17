@@ -2071,6 +2071,22 @@ for (const side of ['w', 'b']) {
         'You saw him pushed against the wall and'].map(response),
         ['You saw me pushed your pawn back and', 'You saw that I pushed your pawn back and',
           'Someone saw you pushed to the brink and'].map(response));
+      for (const state of ['trapped near safety', 'trapped one square from safety',
+        'pinned two squares from the king', 'isolated a file away from the rook',
+        'blocked three ranks behind the pawn by the bishop']) {
+        paired(ctx, ['You saw me ' + state + ' and', 'I found you ' + state + ' but you'].map(response),
+          ['I saw you ', 'I never saw you ', 'Someone noticed you ', 'We spotted you ',
+            'You never saw me '].map(lead => response(lead + state + ' and')));
+      }
+      for (const marker of ['', ' that']) {
+        paired(ctx, ['moved one square', 'advanced two steps', 'pinned my knight twice',
+          'advanced your pawn one square'].map(action => response('I saw' + marker + ' you ' + action + ' and')),
+          ['moved one square', 'advanced my pawn one square']
+            .map(action => response('You saw' + marker + ' I ' + action + ' and')));
+      }
+      const measuredState = response('You saw me trapped one square from safety and');
+      await surfaces(t, rec, others, 'review', [[measuredState, measuredState],
+        [response('I saw you trapped one square from safety and'), '']]);
       const observedState = response('You saw me pushed to the brink and');
       const observer = response('I saw you pushed to the brink and');
       await surfaces(t, rec, others, 'review', [[observedState, observedState], [observer, '']]);
