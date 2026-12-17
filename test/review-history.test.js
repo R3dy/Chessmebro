@@ -1837,6 +1837,8 @@ for (const side of ['w', 'b']) {
         [line.slice(0, -1) + action, ''], [trailing, trailing],
         ['At move ten, ' + present + '.', 'At move ten, ' + present + '.'],
         [present + ' at move eleven.', ''],
+        ['On move ten, ' + present + ', even now.', ''],
+        [present + ' at move ten, before you castled.', present + ' at move ten, before you castled.'],
       ]);
       await surfaces(t, current, others, 'reaction', [[line, ''], ['Move eleven, ' + line, ''], [dated, dated],
         [suffix, suffix], [now, ''], ['Move ten came and went, and now, ' + line, '']]);
@@ -1882,6 +1884,29 @@ for (const side of ['w', 'b']) {
       assert.deepEqual(others[0].humanMoves[0].tags, []);
       await surfaces(t, rec, others, 'review', [[majority, majority], ['I very easily parried one serious threat.', '']]);
       const ctx = lineContext(rec, { kind: 'review', ply: 2 }, { others });
+      const count = 'parried one serious threat';
+      const method = 'You ' + count + ' by advancing your pawn.';
+      const embedded = 'I saw that you ' + count + '.';
+      const agent = 'One serious threat was parried this time by you.';
+      await surfaces(t, rec, others, 'review', [[method, method], [embedded, embedded],
+        ['You saw that I ' + count + '.', ''], [agent, agent], [agent.replace('by you', 'by me'), '']]);
+      for (const suffix of ['by advancing your pawn', 'by yourself', 'on your own']) {
+        const text = 'You ' + count + ' ' + suffix + '.';
+        const check = scrubText(text, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(check.token, count);
+        assert.equal(text.slice(...check.span), count);
+      }
+      paired(ctx, ['I know you', 'I never said that you', 'You and I noticed it, but you',
+        'I saw you and you', 'You noticed it and then easily', 'I know you spotted and']
+        .map(s => s + ' ' + count + '.'),
+        ['You know I', 'You never said that I', 'You and I noticed it, but I',
+          'I saw you and', 'You noticed it but never', 'You know I spotted and', 'Someone']
+          .map(s => s + ' ' + count + '.'));
+      paired(ctx, ['One serious threat was parried in the opening by you for me.',
+        'One serious threat was parried for me this time by you.', 'You parried one serious threat by yourself.'],
+        ['One serious threat was parried in the opening by me for you.',
+          'One serious threat was parried for you this time by me.',
+          'One serious threat was parried by you and Voss.', 'I parried one serious threat by advancing my pawn.']);
       const human = "You've now parried one serious threat.";
       const shared = "You've spotted and parried one serious threat.";
       const passive = 'One serious threat was parried for me by you.';

@@ -8,13 +8,12 @@ const fraction = new RegExp(String.raw`\b(${NW}) of (?:our |the )?(${NW}) games,
 const together = new RegExp(String.raw`\b(${NW}) games(?: together)?,? (?:and )?in all (${NW}) ${deadline}\b`, 'i');
 const explicitOwner = String.raw`(?:(?:for|by) (?:me|you)|on (?:my|your) side)`;
 const tailOwner = String.raw`(?:,? (?<owner>${explicitOwner}))?`;
-const modifiers = String.raw`(?:['’]ve| have| had)?(?:,? (?:now|already|myself|yourself|too|also|just|still|even|very|really|once|again|[a-z]+ly))*`;
+const modifiers = String.raw`(?:['’]ve| have| had)?(?:,? (?:now|already|somehow|myself|yourself|too|also|just|still|even|very|really|once|again|[a-z]+ly))*`;
 const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)${tailOwner}\b`, 'i');
 const defense = /parried|stopped|answered|neutralized|defended against/;
 const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
-const roles = String.raw`(?<roles>(?:,? (?:(?:for|by) [a-z]+|on (?:my|your) side))*)`;
-const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}${roles}\b`, 'i');
-const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})${roles}\b`, 'i');
+const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
+const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
 export function mentionsTally(text) {
   return [castleRun, fraction, together, castles, active, passive].some(re => re.test(text));
 }
@@ -27,36 +26,57 @@ function castleOwner(text, m) {
   return seats.every(s => s === seats[0]) ? seats[0] || 'humanColor' : null;
 }
 
-// A coordinated verb inherits its subject until another subject appears.
-// Read the first subject in each conjunct, so intervening objects (including
-// “you” in “I saw you”) and possessives do not take over the next verb.
-function responseSubject(before) {
-  const sentence = before.split(/[.!?;:]/).at(-1);
-  if (/(?:^|,) *(?:I|you) (?:and|or) (?:you|I)\b/i.test(sentence)) return null;
-  let actor;
-  for (const part of sentence.split(/,|\b(?:and|but|then|while)\b/i)) {
-    const found = /\b(I|you|we|they|he|she)\b/i.exec(part);
-    if (found && !/\b(?:to|for|by|with|from|against) $/i.test(part.slice(0, found.index))) actor = found[1];
-    if (/\b(?:not|never)\b|n['’]t\b/i.test(part)) actor = null;
+// Start at the response verb. Its own subject takes priority over an
+// observer, even without “that”. Only a bare coordinated verb inherits
+// a subject from a preceding predicate.
+const directSubject = new RegExp(String.raw`\b(I|you|we|they|he|she)${modifiers}$`, 'i');
+const modifiersOnly = new RegExp(String.raw`^${modifiers}$`, 'i');
+const joint = /(?:\b(?:I|me|we|they)|(?:^|,) *\w+) (?:and|or) $/i;
+function humanSubject(before) {
+  const clause = before.split(/[.!?;:]/).at(-1).trimEnd();
+  const direct = directSubject.exec(clause);
+  if (direct) {
+    const lead = clause.slice(0, direct.index);
+    return /^you$/i.test(direct[1]) && !joint.test(lead) && !/\b(?:not|by|for|to|with|from|against) $/i.test(lead);
   }
-  return actor;
+  const parts = clause.split(/,|\b(?:and|but|then|while)\b/i);
+  const tail = parts.pop().trim();
+  if (!parts.length || (tail && !modifiersOnly.test(' ' + tail))) return false;
+  for (const part of parts.reverse()) {
+    // The object in “I saw you” has no predicate following it.
+    const subjects = [...part.matchAll(/\b(I|you|we|they|he|she)\b(?=['’]\w+| +\w+)/gi)];
+    const subject = subjects.at(-1);
+    if (!subject) continue;
+    const start = clause.lastIndexOf(part) + subject.index;
+    return /^you$/i.test(subject[1]) && !joint.test(clause.slice(0, start));
+  }
+  return false;
 }
 
 function humanDefense(text, m, re) {
-  const { roles, subject } = m.groups;
-  const actor = re === active ? responseSubject(text.slice(0, m.index)) : subject;
-  // “For” introduces a beneficiary. Only “by” identifies the agent of
-  // a passive response. Reject conflicting, unknown or joint agents.
-  const agents = [...roles.matchAll(/\bby (\w+)/gi)];
-  const after = text.slice(m.index + m[0].length);
-  if (agents.length > 1 || agents.some(a => !/^you$/i.test(a[1]))) return false;
-  if (agents.length && /^,? (?:and|or) (?:me|you|(?:\w+ )?by)\b/i.test(after)) return false;
-  if (actor !== undefined) return /^you$/i.test(actor);
-  // Bare passive counts describe the player's recorded grades. A stated
-  // beneficiary alone cannot identify who responded.
-  if (re !== passive) return false;
-  if (agents.length) return true;
-  return !roles && !subjectOwner.test(text.slice(0, m.index));
+  const before = text.slice(0, m.index);
+  const after = text.slice(m.index + m[0].length).split(/[.!?;:]|\b(?:and|but|while) (?:I|you) \w/i)[0];
+  // The count alone gets a receipt. A method, beneficiary or agent
+  // outside its span may constrain the verdict without being verified.
+  const activeVoice = re === active || !!m.groups?.subject;
+  if (re === active && !humanSubject(before)) return false;
+  if (m.groups?.subject && !/^you$/i.test(m.groups.subject)) return false;
+  let agent = false;
+  for (const by of after.matchAll(/\bby +(\w+)/gi)) {
+    const word = by[1];
+    if (/\bnot $/i.test(after.slice(0, by.index))) {
+      if (/^you$/i.test(word)) return false;
+      continue;
+    }
+    if (/ing$/i.test(word) || (activeVoice && /^yourself$/i.test(word))) continue;
+    if (agent || !/^you$/i.test(word)) return false;
+    if (/^,? (?:and|or) (?!not\b)/i.test(after.slice(by.index + by[0].length))) return false;
+    agent = true;
+  }
+  if (activeVoice || agent) return true;
+  // Bare passive counts describe human grades. An explicit beneficiary
+  // alone is insufficient to establish a defender.
+  return !/\b(?:for (?:me|you)|on (?:my|your) side|by)\b/i.test(after) && !subjectOwner.test(before);
 }
 
 function receipt(m, ok) {
@@ -76,10 +96,11 @@ export function castleDate(text, m) {
   // A date must modify this run. A move mentioned in another clause
   // (for example, a queen move followed by “and now”) is not its date.
   const leading = /(?:^|[;.!?:—,]) *(?:(?:at|by|on) )?move (\w+)[,:— ]+(?:and )?(?:for the )?$/i.exec(before);
-  if (/\bnow[, :—]*(?:for the )?$/i.test(before)) return null;
+  if (/\bnow[, :—]*(?:for the )?$/i.test(before) || /^,? (?:even )?now\b/i.test(after)) return null;
   // A trailing adjunct must end here. If another predicate follows the
   // turn, its date cannot displace the position at emission.
-  const trailing = /^,? (?:at|by|on) move (\w+)(?=$|[.!?;]|,? (?:and|but)\b)/i.exec(after);
+  const trailing = /^ (?:at|by|on) move (\w+)(?=$|[,.!?;]| (?:and|but)\b)/i.exec(after)
+    || /^, (?:at|by|on) move (\w+)(?=$|[.!?;])/i.exec(after);
   const date = leading || trailing;
   return date ? numOf(date[1]) : null;
 }
