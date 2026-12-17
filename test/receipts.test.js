@@ -106,3 +106,29 @@ test('a callback check is labelled as one and its words are not also "not checke
   const items = notChecked(s, [{ token: '5.Bh6', ok: true, via: 'earlier game record' }, which], []).map((x) => x.text);
   assert.ok(!items.some((t) => /last game/.test(t)), JSON.stringify(items));
 });
+
+test('explicit origins separate identical shown and withheld claims, even at repeated squares', () => {
+  const claim = { token: 'your knight is sitting on b3', ok: true, via: 'game record' };
+  const sentence = 'Your knight is sitting on b3.';
+  const removed = [{ sentence: 'Your knight is sitting on b3 and Qxh7 is mate.', bad: ['Qxh7'] }];
+  const checks = [{ ...claim, removedIndex: 0 }, { ...claim, shownIndex: 2 }];
+  const { shown, withheld } = assignChecks(['Remember 3.Nb3?', sentence, sentence], { checks, removed });
+  assert.deepEqual(shown, [[], [], [checks[1]]]);
+  assert.deepEqual(withheld, [[checks[0]]]);
+  // Before sentence indices were recorded, prefer full text to a square inside SAN.
+  assert.deepEqual(assignChecks(['Remember 3.Nb3?', sentence], { checks: [claim] }).shown, [[], [claim]]);
+  assert.deepEqual(assignChecks(['Remember 3.Nb3?'], { checks: [claim], removed }).withheld, [[claim]]);
+});
+
+test('each checked occurrence masks only its own words, with or without offsets', () => {
+  const token = 'my pawn is sitting on a6';
+  const sentence = `Three moves later ${token}, and ${token} for good reason.`;
+  const check = { token, via: 'game record', ok: true };
+  const interval = { ...check, token: 'Three moves later ' + token };
+  const i = sentence.lastIndexOf(token);
+  const last = { ...check, span: [i, i + token.length] };
+  assert.deepEqual(uncheckedClaims(sentence, [check, check, interval]), ['for good reason']);
+  assert.deepEqual(uncheckedClaims(sentence, [interval, check]), [token + ' for good reason']);
+  assert.deepEqual(uncheckedClaims(sentence, [last, last]), [interval.token, 'for good reason']);
+  assert.deepEqual(uncheckedClaims(sentence, [check, last]), ['Three moves later', 'for good reason']);
+});

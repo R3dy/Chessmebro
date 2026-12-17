@@ -14,7 +14,7 @@ import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from
 import { saveGame, loadGame, listGames } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
-import { buildHistory, verifyText, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { answerBoards, buildHistory, verifyText, recordSentence, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
 import { callbackFacts, callbacksText, nextGameNumber, gameNumbers } from './callbacks.js';
 import { usedCallbackPhrases, callbackVoiceText, introVoiceText, resultsText } from './voice.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
@@ -254,7 +254,8 @@ export class Game {
     emit({ type: 'speech_start', id, kind, ply });
     let buffer = '';
     let spoken = [], words = 0, revisionPending = false, overCeiling = false;
-    const removed = [], checks = [], unchecked = [], dropped = [];
+    const removed = [], unchecked = [], dropped = [];
+    let checks = [];
     let firstSentenceMs = null;
     // A brief reaction asks for one sentence. A later chunk can replace it (#89), and
     // speech_part goes straight to both the live bubble and irreversible browser speech.
@@ -271,14 +272,17 @@ export class Game {
         dropped.push({ sentence: s, reason: 'over the word ceiling' });
         return;
       }
-      const v = verifyText(s, verifyCtx);
-      checks.push(...v.checked);
-      if (!v.ok) { removed.push({ sentence: s, bad: v.bad }); return; }
-      if (revisionPending) {
+      // A replacement starts a new line. Its discarded draft cannot anchor a claim.
+      const v = verifyText(s, { ...verifyCtx, previous: revisionPending ? undefined : spoken.at(-1) });
+      if (v.ok && revisionPending) {
+        // Keep the withheld sentences and their checks, but discard all
+        // evidence from the draft being replaced.
+        checks = checks.filter(c => c.removedIndex != null);
+        unchecked.length = 0;
         for (const d of spoken) dropped.push({ sentence: d, reason: 'draft, replaced by the revision' });
         spoken = []; words = 0; overCeiling = false; revisionPending = false;
       }
-      if (v.unchecked.length) unchecked.push({ sentence: s, claims: v.unchecked });
+      if (!recordSentence({ checks, removed, unchecked }, s, spoken.length, v)) return;
       words += n;
       spoken.push(s);
       if (!brief) sendPart(s);
@@ -807,10 +811,8 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
         // notes on the writing itself are never spoken (issue #89)
         const { text: sentence, meta: selfNote } = selfTalk(raw);
         if (selfNote || !sentence) continue;
-        const v = verifyText(sentence, verifyCtx());
-        talk.checks.push(...v.checked);
-        if (!v.ok) { talk.removed.push({ sentence, bad: v.bad }); continue; }
-        if (v.unchecked.length) talk.unchecked.push({ sentence, claims: v.unchecked });
+        const v = verifyText(sentence, { ...verifyCtx(), previous: talk.spoken.at(-1) });
+        if (!recordSentence(talk, sentence, talk.spoken.length, v)) continue;
         talk.spoken.push(sentence);
         talk.queue.push(sentence);
       }
@@ -1188,7 +1190,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
     ].join('\n');
     const lines = checks.map((c) => c.sans).concat(r.decisions.slice(-3).flatMap((d) => d.candidates.map((c) => (c.line || '').replace(/\d+\.(\.\.)?/g, '').split(/\s+/).filter(Boolean))));
     const res = await this.speak({ kind: 'answer', system: SYSTEM.answer, prompt, ply: r.moves.length, emit,
-      verifyCtx: { fens: positions.map((p) => p.fen), lines, history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
+      verifyCtx: { ...answerBoards(this.fen, r.moves.at(-1), lastDec), lines, history: buildHistory(r), past: pastWith(this.callbacks(), earlierPlayed(r.id), profileSummaryText(buildProfile(), r.id)), voss: r.aiColor,
         engine: { positions: [lastDec && enginePosFromCands(lastDec.fenBefore, lastDec.candidates, lastDec.san), enginePosFromHuman(r.humanMoves.at(-1))].filter(Boolean), evalVoss: null, subject: null } } });
     if (res?.entry) res.entry.engineChecks = checks;
     this.save();

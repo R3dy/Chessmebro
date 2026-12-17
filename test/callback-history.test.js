@@ -153,6 +153,17 @@ test('the player can be Black, and home squares belong to the player in that gam
 });
 
 for (const [format, records] of [['full', (...games) => structuredClone(games)], ['browser', browser]]) {
+  test(format + ': advice about repeating a move does not assert a historical count', () => {
+    const ctx = context(records(game(1, 'e4 e5 Nf3 Nc6')));
+    for (const advice of ['Before moving a knight twice, check your other pieces.',
+      'Your center is fine, but before moving a piece twice, count the sleeping pieces.']) {
+      const v = verifyText(advice, ctx);
+      assert.equal(v.ok, true);
+      assert.ok(!v.checked.some(c => c.token === 'twice'));
+    }
+    expect(ctx, [], ['Last game you moved a knight twice.', 'You moved a piece twice last game.']);
+  });
+
   test(format + ': individual moves include the first move, repeat events exclude it', () => {
     const knight = game(1, 'e4 e5 Nf3 Nc6 Ng5 h6 Nf3 Nf6 Ng5');
     const ctx = context(records(knight));

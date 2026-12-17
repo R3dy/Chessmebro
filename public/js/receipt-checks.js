@@ -133,6 +133,19 @@ export function assignChecks(sentences, verification) {
   };
   let cs = 0, cr = 0;
   for (const c of verification?.checks || []) {
+    // A sentence index is authoritative. Never recover an out-of-range
+    // index by guessing from another sentence containing the same square.
+    if (c.removedIndex != null) { withheld[c.removedIndex]?.push(c); continue; }
+    if (c.shownIndex != null) { if (c.ok) shown[c.shownIndex]?.push(c); continue; }
+    // Legacy records lack indices. An exact phrase in either list takes
+    // priority over matching a square inside an unrelated move name.
+    const exact = s => s.toLowerCase().includes(String(c.token).trim().toLowerCase());
+    if (c.ok && !SAN_RE.test(c.token)) {
+      const i = find(sentences, shown, cs, c, k => exact(sentences[k]));
+      if (i >= 0) { shown[i].push(c); cs = i; continue; }
+      const j = find(removed, withheld, cr, c, k => exact(removed[k]));
+      if (j >= 0) { withheld[j].push(c); cr = j; continue; }
+    }
     if (c.ok) {
       const i = find(sentences, shown, cs, c);
       if (i >= 0) { shown[i].push(c); cs = i; continue; }
@@ -152,7 +165,7 @@ export function tally(receipts) {
   let checked = 0, withheldSentences = 0, withheldClaims = 0;
   for (const R of receipts.values()) {
     if (!R.verification) continue;
-    checked += (R.verification.checks || []).filter((c) => c.ok).length;
+    checked += (R.verification.checks || []).filter((c) => c.ok && c.removedIndex == null).length;
     for (const r of R.verification.removed || []) { withheldSentences++; withheldClaims += Math.max(1, (r.bad || []).length); }
   }
   return { checked, withheldSentences, withheldClaims };
@@ -172,15 +185,34 @@ const words = (t) => (t.match(/[\p{L}\p{N}][\p{L}\p{N}'’+#=-]*/gu) || []);
 // Parts of the sentence no check covered, with where they sit in it.
 function claimClauses(sentence, checks = []) {
   const orig = String(sentence || '');
-  let text = orig;
-  // what a non-move check covered is not "unchecked": blank it out (positions are kept)
+  // Locate every check on the original sentence. Mask their union in a
+  // separate buffer so a short claim cannot hide a longer overlapping one.
+  const masked = orig.split('');
+  // Reserve exact spans first. For checks without offsets consume one
+  // literal occurrence at a time, independently for each distinct phrase.
+  const lower = orig.toLowerCase(), used = new Map();
+  const occurrence = (c) => {
+    const key = String(c.token || '').trim().toLowerCase();
+    if (!used.has(key)) used.set(key, new Set());
+    const starts = used.get(key);
+    if (!c.span && key && lower.includes(key)) {
+      let i = lower.indexOf(key);
+      while (i >= 0 && starts.has(i)) i = lower.indexOf(key, i + key.length);
+      if (i < 0) return null;
+      starts.add(i);
+      return [i, i + key.length];
+    }
+    const span = locate(orig, c);
+    if (span) starts.add(span[0]);
+    return span;
+  };
   const moveToks = new Set();
-  for (const c of checks) {
+  for (const c of [...checks].sort((a, b) => Number(!!b.span) - Number(!!a.span))) {
     if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
-    const r = locate(text, c);
-    // marked, not just blanked, so the words on either side of a checked phrase are never glued into one item (#45)
-    if (r) text = `${text.slice(0, r[0])}${'\u0001'.repeat(r[1] - r[0])}${text.slice(r[1])}`;
+    const r = occurrence(c);
+    if (r) masked.fill('\u0001', r[0], r[1]);
   }
+  const text = masked.join('');
   const parts = [];
   let from = 0;
   for (const m of [...text.matchAll(SPLIT_RE), { index: text.length, 0: '' }]) {
@@ -239,8 +271,9 @@ export function notChecked(sentence, checks = [], serverClaims = []) {
 }
 
 // The server's unchecked claims for one shown sentence (verification.unchecked is [{ sentence, claims }]).
-export function serverUnchecked(verification, sentence) {
-  const e = (verification?.unchecked || []).find((u) => String(u.sentence).trim() === String(sentence).trim());
+export function serverUnchecked(verification, sentence, index) {
+  const e = (verification?.unchecked || []).find(u => index != null && u.shownIndex != null
+    ? u.shownIndex === index : String(u.sentence).trim() === String(sentence).trim());
   return e?.claims || [];
 }
 
