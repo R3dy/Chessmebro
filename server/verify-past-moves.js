@@ -186,11 +186,16 @@ export function pastMoves(text, tokens, facts, history) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(cursor, start);
     const introduced = proposalVerb.test(gap) || conditionalVerb.test(gap);
-    const predicate = t.bareSquare && squarePredicate(text.slice(end));
+    const tail = text.slice(end);
+    const predicate = t.bareSquare && squarePredicate(tail);
     const option = t.numbered || !predicate?.description;
     choosing = introduced || choosing && choiceJoin.test(gap) && option;
-    const direct = predicate?.length && /\b(?:here|now|in this position)\b/i.test(text.slice(end).split(boundary)[0]);
-    if (t.numbered || !t.bareSquare || choosing || direct) moves.push({ t, start, end, predicate });
+    // A numbered score entry can have a predicate of its own ("was
+    // the engine's top choice") without proposing a move on this turn.
+    const direct = predicate?.length && /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]);
+    if (t.numbered || !t.bareSquare || choosing || direct) {
+      moves.push({ t, start, end, predicate: (choosing || direct) && predicate });
+    }
     cursor = end;
   }
   if (!historical && !moves.some(m => m.predicate?.length)) return { scoped, present };

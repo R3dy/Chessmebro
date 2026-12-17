@@ -703,3 +703,13 @@ test('missing position, mover, date or continuation cannot prove a denied move',
     assert.equal(v.checked.at(-1).deniedFrom, ctx.fens.at(-1));
   }
 });
+
+test('a numbered move evaluated in retrospect stays on its recorded turn', () => {
+  const ctx = context(game(b, 5, 'b').rec, [game(a, 4).rec]);
+  for (const tail of ["was the engine's top choice", 'was a legal move']) {
+    const v = verifyText('5.d4 ' + tail + '.', ctx);
+    const played = v.checked.find(x => x.token === '5.d4');
+    assert.equal(played?.via, 'history');
+    assert.equal(played.origin, undefined);
+  }
+});
