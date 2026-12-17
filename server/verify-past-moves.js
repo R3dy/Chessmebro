@@ -165,13 +165,18 @@ export function squarePredicate(tail) {
   const phrase = complement
     .replace(/\b(?:one|any|either|none)\s+of\b/gi, m => m.replace(/of$/i, '  '))
     .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
-  const claim = /\b(legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|better|best|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
-  if (!claim) return { description: true };
+  const claim = /\b(legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|better|best|strongest|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
+  if (!claim || /\b(?:better|best|strongest)\s+(?:square|target|outpost)\b/i.test(phrase)) return { description: true };
   const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
   // exclusivity rather than membership in the set of legal moves.
   const preference = /\b(?:preferred|favou?rite|first|best|better|strongest|top|engine['’]s|(?:only|sole)\s+(?:move|reply|choice))\b/i.test(phrase) ||
     negative && /\b(?:idea|played|(?:my|your) choice)\b/i.test(phrase);
+  // A positive comparison proposes the move as well as evaluating it.
+  // Personal taste, a reported ranking or a negated comparison need
+  // not recommend playing that move at all.
+  const recommendation = preference && !negative && /\b(?:best|better|strongest)\b/i.test(phrase) &&
+    !/\b(?:my|your|our|preferred|favou?rite|engine|computer|stockfish)\b/i.test(phrase);
   const exclusive = /\b(?:only|sole)\s+(?:legal|permitted|possible|available|playable)\b/i.test(phrase);
   const denied = negative !== /^(?:illegal|impossible|unavailable|forbidden)$/i.test(claim[1]);
   const qualifier = /\bfor (you|me|White|Black)\b/i.exec(clause);
@@ -182,7 +187,7 @@ export function squarePredicate(tail) {
   const length = clause.slice(0, Math.max(verb[0].length + phrase.length,
     qualifier ? qualifier.index + qualifier[0].length : 0, turn ? turn.index + turn[0].length : 0))
     .replace(/\s+(?:here|now)\s*$/i, '').trimEnd().length;
-  return { length, preference, exclusive, denied, actor: qualifier?.[1],
+  return { length, preference, recommendation, exclusive, denied, actor: qualifier?.[1],
     turn: turn && Number(turn[1]), dated };
 }
 

@@ -827,3 +827,56 @@ test('upgrade drops a stale positive denial after a failed parent without revivi
   assert.deepEqual(saved.verification, { checks, removed, unchecked: [] });
   assert.equal(reverifyLine(saved, ctx), null);
 });
+
+test('positive comparisons check only the proposed move on its own turn', () => {
+  for (const [score, past, first, pawn, sibling, reply] of [
+    [b, 'Last game you played Ba6', 'Qd2', 'a3', 'Bd7', 'e6'],
+    [c, 'Two games ago I played exf3', 'exf3', 'a6', 'gxf3', 'a3'],
+  ]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (score === c) prior.push(game(b, 5, 'b').rec);
+    const g = game(score, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const after = game(score + ' ' + first, g.rec.num, seat);
+    const [actor, responder] = g.chess.turn() === seat ? ['you', 'I'] : ['I', 'you'];
+    const options = actor + ' can play ' + first;
+    const condition = 'if ' + actor + ' play ' + first + ' now, ';
+    for (const [prefix, tail, legal, board, count] of [
+      [options + ' and ', 'is the best move', pawn, g, 3],
+      [options + ' and ', 'is the best legal move here', pawn, g, 3],
+      [options + ' or ', 'is clearly even better', pawn, g, 3],
+      [condition, 'looks like the strongest reply', reply, after, 3],
+      [condition + responder + ' can reply with ' + sibling + ' and ', 'is even better', reply, after, 4],
+    ]) for (const move of [legal, 'e3']) for (const text of orders(past, prefix + move + ' ' + tail)) {
+      const v = verifyText(text, ctx), start = text.indexOf(move + ' ' + tail);
+      assert.equal(v.ok, move === legal, text);
+      assert.equal(v.checked.length, count, text);
+      assert.equal(v.checked.find(x => x.record)?.record.ply, score === b ? 19 : 12);
+      const live = v.checked.filter(x => !x.record);
+      assert.equal(live[0].origin, g.fen);
+      if (count === 4) assert.equal(live[1].origin, after.fen);
+      const check = live.at(-1);
+      assert.deepEqual(check.span, [start, start + 2], text);
+      assert.equal(check.origin, v.ok ? board.fen : undefined);
+      assert.equal(check.after, board === after ? after.rec.moves.at(-1).label : undefined);
+      assert.equal(check.annotation, undefined);
+      assert.deepEqual(v.bad, v.ok ? [] : ['e3']);
+      assert.deepEqual(v.unchecked.map(x => x.text), [tail.replace(/ here$/, '')]);
+    }
+    for (const tail of ['is my preferred move', 'is not my first choice', 'is not the best move']) {
+      const v = verifyText(past + ', but ' + options + ' and e3 ' + tail + '.', ctx);
+      assert.ok(v.ok);
+      assert.equal(v.checked.length, 2);
+      assert.deepEqual(v.unchecked.map(x => x.text), ['e3 ' + tail]);
+    }
+    const square = verifyText(past + ', but ' + options + ' and e3 is a better target.', ctx);
+    assert.equal(square.checked.length, 2);
+    assert.ok(square.ok);
+    const missing = verifyText(condition + reply + ' is even better.', { ...ctx, fens: [], moveFens: [] });
+    assert.ok(!missing.checked.some(x => x.token === reply && x.ok));
+    for (const parent of [condition.replace(first, 'Qh8'), condition.replace(actor, responder)]) {
+      const v = verifyText(past + ', but ' + parent + reply + ' is even better.', ctx);
+      assert.equal(v.ok, false);
+      assert.ok(!v.checked.some(x => x.token === reply && x.ok));
+    }
+  }
+});
