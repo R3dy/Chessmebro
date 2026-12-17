@@ -1187,6 +1187,52 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     ]);
   });
 
+  test(label + 'modifiers keep the coordinated player until the next explicit subject', async t => {
+    const split = wins.slice(0, 5).map((g, i) => i < 2
+      ? { ...game(i + 1, g.aiColor, 'f3 e5 g4 Qh4#'), termination: 'checkmate' } : g);
+    const [won, lost] = side === 'w' ? ['two', 'three'] : ['three', 'two'];
+    const start = 'You have ' + won + ' wins and ';
+    const cases = [];
+    for (const modifier of ['only', 'just', 'exactly', 'a total of', 'you have only', 'I have just']) {
+      const switched = modifier.startsWith('I ');
+      const prefix = start + modifier + ' ';
+      const valid = prefix + (switched ? won : lost) + ' losses.';
+      cases.push([valid, valid], [prefix + (switched ? lost : won) + ' losses.', '']);
+    }
+    const goal = 'One more win and you get the prize, but you still have ' + won + ' wins and just ';
+    cases.push([goal + lost + ' losses.', goal + lost + ' losses.'], [goal + won + ' losses.', '']);
+    const explicit = start + 'only ' + won + ' losses for me.';
+    cases.push([explicit, explicit], [explicit.replace('for me', 'for you'), '']);
+    await surfaces(t, split[4], prior(split.slice(0, 4)), 'review', cases);
+  });
+
+  test(label + 'a material loss or draw offer never borrows a game result', async t => {
+    const capture = { ...game(1, side, 'd4 h6 Bg5 hxg5 e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#'),
+      result: '1-0', termination: 'checkmate' };
+    for (const rec of [capture, wins[0]]) {
+      const humanWon = rec === capture ? side === 'w' : side === 'b';
+      const text = humanWon ? 'You have one win and no losses.' : 'You have no wins and one loss.';
+      const wrong = humanWon ? 'You suffered one loss.' : 'You suffered zero losses.';
+      const unrelated = ['There was no loss of material.', 'You suffered no loss of tempo.',
+        'I suffered one loss of material.', 'No material was lost.', 'There were no draw offers this game.'];
+      await surfaces(t, rec, [], 'review', [...unrelated.map(s => [s, s, true]), [text, text], [wrong, '']]);
+    }
+    const drawn = { ...game(1, side, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'), result: '1/2-1/2', termination: 'threefold repetition' };
+    const draw = 'One draw and no draw offers.';
+    const ctx = lineContext(drawn, { kind: 'review', ply: drawn.moves.length }, { others: [] });
+    assert.deepEqual(scrubText(draw, ctx).checks.map(c => c.token), ['One draw']);
+    await surfaces(t, drawn, [], 'review', [[draw, draw], ['No draws.', ''], ['One draw.', 'One draw.'],
+      ['There were no draw offers this game.', 'There were no draw offers this game.', true],
+      ['As for draws, we have none.', '']]);
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const replacement = (side === 'w' ? 'My' : 'Your') + ' winning streak continues';
+    const suffix = ', but as for draw offers, ' + winner + ' have none.';
+    const streakCtx = lineContext(wins[5], { kind: 'review', ply: 4 }, { others: prior(wins.slice(0, 5)) });
+    assert.deepEqual(scrubText(lead + suffix, streakCtx).checks.map(c => c.token), [replacement.split(' continues')[0]]);
+    await surfaces(t, wins[5], prior(wins.slice(0, 5)), 'review', [[lead + suffix, replacement + suffix],
+      [lead + ', but ' + loser + ' have no wins and only six losses.', '']]);
+  });
+
   test(label + 'reward goals and unrelated nouns receive no borrowed score receipts', async t => {
     const owner = side === 'w' ? 'me' : 'you';
     const start = 'Five wins for ' + owner + ', ';

@@ -323,8 +323,13 @@ export function exposureChecks(text, facts, games, history) {
 // Game totals and winning streaks are different claims. Resolve each
 // speaker locally, including in a second count after "and" or "but".
 const unit = /wins?|loss(?:es)?|draws?/;
-const namedOutcome = new RegExp(String.raw`\b(?:${unit.source})\b`, 'i');
-const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|${NW}) (?:(?:straight|consecutive|more) )?(${unit.source})(?: in a row)?(?: for (me|you))?\b`, 'i');
+// The outcome must be the head of the counted phrase. A further noun
+// ("draw offers") or an object ("loss of tempo") changes the unit.
+// Plural totals stand on their own even before a new predicate. For a
+// singular noun require a clause boundary, predicate or result qualifier.
+const outcomeEnd = /(?=(?<=wins|losses|draws)\b(?! of\b)|$|[,.!?;:…)—]| (?:and|or|but|plus|yet|while|with|without|against|over|for|in|on|at|by|to|from|after|before|since|during|this|last|so far|now|already|today|total|each|apiece|straight|running|is|are|was|were|would|will|could|might|should|away)\b)/i;
+const namedOutcome = new RegExp(String.raw`\b(?:${unit.source})${outcomeEnd.source}`, 'i');
+const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|${NW}) (?:(?:straight|consecutive|more) )?(${unit.source})${outcomeEnd.source}(?: in a row)?(?: for (me|you))?\b`, 'i');
 const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\b', 'i');
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
@@ -336,15 +341,18 @@ const materialObject = /(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|mater
 const resultMethod = /by (?:checkmate|mate|resignation)/;
 const subjectFirst = String.raw`(?<!\b${materialObject.source} )(I|you) (${resultVerb.source}) (${resultDate.source})`;
 const dateFirst = String.raw`(${resultDate.source}),? (I|you) (${resultVerb.source})(?=[,.!?;]|$| (?:and|but|too|${resultMethod.source})\b)`;
-const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${resultDate.source}) was a draw)(?: (${resultMethod.source}))?\b`, 'i');
+const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|(${resultDate.source}) was a draw${outcomeEnd.source})(?: (${resultMethod.source}))?\b`, 'i');
 
 // Present-tense conditions need a destination or reward. Match the
 // complement locally so a later goal cannot license a preceding tally.
 const destination = new RegExp(String.raw`^(?: (?:make it|reach|hit|get to|get up to)|(?:['’]m|['’]re| am| are) at) ${NW}(?! wins?\b)`, 'i');
 const reward = /^(?:['’]m|['’]re| am| are) (?:even\b|the \w+)|^ (?:claim|get|take|win|earn|secure) (?:(?:the|a|an|my|your|our) \w+|bragging rights)/i;
-const modifiers = /(?:(?:still|already|just|now|also|[a-z]+ly) )*/;
-const scoreActor = new RegExp(String.raw`\b(I|you|my|your)(?:['’]m|['’]re|['’]ve)? ${modifiers.source}(?:(?:am|are|have|had|got) ${modifiers.source})?(?:(?:racked up|picked up|banked|earned|recorded|scored|collected) ${modifiers.source})?$`, 'i');
-const parallelScore = new RegExp(String.raw`\b(I|you) ${modifiers.source}(?:(?:have|had) ${modifiers.source}(none|zero|${NW})(?=[,.!?;]|$| (?:and|but|so far)\b)|won nothing|never (?:won|beat (?:me|you)) once|lost (?:them all|every (?:single )?game))\b`, 'i');
+const modifiers = /(?:(?:still|already|just|now|also|a total of|[a-z]+ly) )*/;
+const scoreActor = new RegExp(String.raw`\b(I|you|my|your)(?:['’]m|['’]re|['’]ve)? ${modifiers.source}(?:(?:am|are|have|had|got) ${modifiers.source})?(?:(?:racked up|picked up|suffered|banked|earned|recorded|scored|collected) ${modifiers.source})?$`, 'i');
+// A coordinated object can have the same modifiers as an object with
+// its own subject. An explicit subject or "for ..." always takes priority.
+const joinedScore = new RegExp(String.raw`^,? (?:and |but |plus )?${modifiers.source}$`, 'i');
+const parallelScore = new RegExp(String.raw`\b(I|you|we) ${modifiers.source}(?:(?:have|had) ${modifiers.source}(none|zero|${NW})(?=[,.!?;]|$| (?:and|but|so far)\b)|won nothing|never (?:won|beat (?:me|you)) once|lost (?:them all|every (?:single )?game))\b`, 'i');
 
 // Only the local goal or conditional is prospective. A second, historical
 // count in the same sentence must still pass the usual evidence and cap.
@@ -451,7 +459,8 @@ function comparisonUnit(before) {
   const last = [...occurrences(before, topic)].at(-1);
   const noun = last?.[1] || last?.[2];
   if (!noun) return perfect.test(before) || streak.test(before) ? 'wins' : null;
-  return namedOutcome.test(noun) || /^winning streak$/i.test(noun) ? noun : null;
+  const phrase = noun + before.slice(last.index + last[0].length).trimEnd();
+  return namedOutcome.exec(phrase)?.index === 0 || /^winning streak$/i.test(noun) ? noun : null;
 }
 
 function outcome(noun, human) {
@@ -470,7 +479,7 @@ function resultClaims(text, snapshot) {
     const prefix = scoreActor.exec(text.slice(0, m.index));
     // In "you have two wins and three losses" only the unit changes.
     const previous = claims.at(-1);
-    const joined = previous && re === score && /^,? (?:and |but |plus )?$/i.test(
+    const joined = previous && re === score && joinedScore.test(
       text.slice(previous.match.index + previous.match[0].length, m.index));
     const actor = owner || prefix?.[1];
     const human = actor ? /^you/i.test(actor) : joined ? previous.human : false;
@@ -498,7 +507,7 @@ export function resultChecks(text, facts, history, review, readResults) {
     for (const m of occurrences(text, parallelScore)) {
       const human = /^you$/i.test(m[1]), n = numOf(m[2]) ?? 0;
       const noun = m[2] ? comparisonUnit(text.slice(0, m.index)) : 'wins';
-      if (!noun) continue;
+      if (!noun || (/^we$/i.test(m[1]) && !/^draw/i.test(noun))) continue;
       const winner = outcome(noun, human);
       const { list } = snapshot;
       const ok = /\blost\b/i.test(m[0]) ? list.every(x => x.human === !human)
