@@ -2084,6 +2084,26 @@ for (const side of ['w', 'b']) {
           ['moved one square', 'advanced my pawn one square']
             .map(action => response('You saw' + marker + ' I ' + action + ' and')));
       }
+      for (const marker of ['', ' that']) {
+        const saw = 'I saw' + marker + ' you ';
+        const inverse = 'You saw' + marker + ' I ';
+        paired(ctx, ['occupied a square in the center', 'controlled two squares with the pawn',
+          'considered a move', 'selected one quiet move', 'claimed one central square', 'blocked a file', 'moved a square']
+          .map(action => response(saw + action + ' and')),
+          ['occupied a square in the center', 'controlled two squares', 'considered a move']
+            .map(action => response(inverse + action + ' and')));
+        paired(ctx, [response(inverse + 'occupied a square but you'),
+          response('I never saw' + marker + ' you considered a move and')],
+          [response(saw + 'never occupied a square and'), response(saw + 'considered one move but I'),
+            saw + 'occupied a square and parried two serious threats.']);
+      }
+      paired(ctx, [response('You saw me trapped a square from safety and')],
+        [response('I saw you trapped a square from safety and')]);
+      const occupied = response('I saw you occupied a square in the center and');
+      await surfaces(t, rec, others, 'review', [[occupied, occupied]]);
+      const objectCheck = scrubText(occupied, ctx).checks.find(c => c.kind === 'count');
+      assert.equal(occupied.slice(...objectCheck.span), count);
+      assert.equal(objectCheck.ok, true);
       const measuredState = response('You saw me trapped one square from safety and');
       await surfaces(t, rec, others, 'review', [[measuredState, measuredState],
         [response('I saw you trapped one square from safety and'), '']]);

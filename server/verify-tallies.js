@@ -52,6 +52,7 @@ const irregularPast = new Set([
 const perception = /^(?:saw|see|know|knew|noticed|realized|heard|felt|remember|remembered|recall|recalled|noted)$/i;
 const communication = /^(?:tell|told|say|said|think|thought|believe|agreed|admitted|claimed|confirmed|explained|reported|informed|assured|reminded|warned|convinced|showed|advised|promised|asked|suggested|mentioned|texted|messaged|wrote|emailed|notified|taught|confessed|announced|replied|whispered)$/i;
 const recipient = /^(?:me|him|her|us|them|you)$/i;
+const quantity = /^(?:a|one|two|three|four|five|six|seven|eight|several|many|multiple|\d+)$/;
 const determiner = /^(?:a|an|the|my|your|our|his|her|their|its|this|these|those)$/i;
 
 // A report can introduce a subject directly or after a recipient
@@ -80,7 +81,8 @@ function introducesSubject(lead) {
 // Report topics still have to consume the complete complement.
 function nounEnd(words, i = 0) {
   if (/^[a-h][1-8]$/.test(words[i])) return i + 1;
-  if (!determiner.test(words[i++])) return -1;
+  if (!determiner.test(words[i]) && !quantity.test(words[i])) return -1;
+  i++;
   while (i < words.length && modifier.test(words[i])) i++;
   return chessNoun.test(words[i]) ? i + 1 : -1;
 }
@@ -153,7 +155,6 @@ function locationPhrase(tail) {
 // A location alone is also compatible with a state (“pinned there”).
 const intransitive = /^(?:played|advanced|retreated|responded|replied|reacted|counterattacked|defended|castled|resigned|escaped|fought|waited|developed|recovered|stepped|marched)$/;
 const adverb = /^(?:well|hard|fast|once|twice|thrice|often|forward|forwards|backward|backwards|ahead|back|away|straight|further|farther|very|quite|too|so)$/;
-const quantity = /^(?:a|one|two|three|four|five|six|seven|eight|several|many|multiple|\d+)$/;
 function measure(words, i) {
   return quantity.test(words[i]) && /^(?:squares?|steps?|ranks?|files?|moves?|times?)$/.test(words[i + 1]);
 }
@@ -165,6 +166,23 @@ function actionModifiers(words, i) {
     else return locationPhrase(words.slice(i));
   }
   return true;
+}
+
+const motionVerb = /^(?:moved|traveled|travelled|shifted)$/;
+const resultState = /^(?:trapped|pinned|stuck|stranded|isolated|surrounded|cornered|boxed|marooned|helpless|frozen|caught|bound|beaten|alone|busy)$/;
+
+// A counted chess noun can fill a direct object slot (“controlled two
+// squares in the center”). Motion takes an extent instead. A passive
+// state or a relative distance (“a file away from ...”) leaves the
+// location attached to the observed person.
+function measuredObject(verb, tail) {
+  if (!chessNoun.test(tail[1]) || motionVerb.test(verb) || intransitive.test(verb)) return false;
+  if (resultState.test(verb)) return false;
+  // A locative complement after an ambiguous participle may still
+  // describe the person (“blocked two ranks behind the pawn”).
+  if (tail[2] === 'by' || tail[2] === 'away') return false;
+  if (!preposition.test(tail[2]) || /^(?:with|in|on|at|for)$/.test(tail[2])) return true;
+  return /^(?:occupied|controlled|guarded|covered|attacked|targeted|secured|claimed|opened|closed|considered|selected|planned|calculated|examined|analyzed|analysed)$/.test(verb);
 }
 
 function complementRole(governor, pronoun, phrase) {
@@ -185,7 +203,8 @@ function complementRole(governor, pronoun, phrase) {
   // Resolve a direct object before processing optional adjuncts.
   // A particle may also separate the verb from its object.
   const measured = measure(tail, 0);
-  if (!measured && (recipient.test(tail[0]) || determiner.test(tail[0]))) {
+  const object = !measured || measuredObject(verb, tail);
+  if (object && (recipient.test(tail[0]) || determiner.test(tail[0]) || quantity.test(tail[0]))) {
     const end = recipient.test(tail[0]) ? 1 : nounEnd(tail);
     return end > 0 && actionModifiers(tail, end) ? action : 'unknown';
   }
@@ -201,7 +220,7 @@ function complementRole(governor, pronoun, phrase) {
   // Distance describes motion in “moved one square”, but can also
   // qualify a location (“trapped one square from safety”). The unit
   // alone cannot establish an embedded subject.
-  const motion = measured && /^(?:moved|traveled|travelled|shifted)$/.test(verb);
+  const motion = measured && motionVerb.test(verb);
   if (observation.test(governor) && (by < 0 || measure(tail, by + 1))
     && (intransitive.test(verb) || motion) && actionModifiers(tail, 0)) return action;
 
