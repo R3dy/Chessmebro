@@ -339,3 +339,59 @@ test('the illustrated option precedes a contrasting piece move and respects a li
   }
   assert.equal(verifyText(live, { ...ctx, review: true, reviewLinks: [{ ply: 4 }] }).ok, false);
 });
+
+for (const [line, played, other] of [
+  ['e4 e6', 'e6', 'e5'],
+  ['e4 e5 Nf3 Nc6 Nh4', 'Nh4', 'd4'],
+  ['e4 b5 Nf3 b4 e5 Nf6 d4 Nd5 Be2 Nb6 h3 Nc4', 'Nc4', 'b3'],
+]) {
+  for (const seat of ['w', 'b']) {
+    test('the ranked option, excluded option and played action remain distinct for ' + played + ' as ' + seat, () => {
+      const ctx = game(line, seat), h = ctx.history.at(-1);
+      const actor = h.color === seat ? 'I' : 'you', wrong = actor === 'I' ? 'you' : 'I';
+      const rank = "the engine's top choice";
+      const grade = { fen: h.fenBefore };
+      ctx.engine = { positions: [grade] };
+      for (const [first, second] of [[other, played], [played, other]]) {
+        grade.top = [first, second];
+        for (const link of [' instead of ', ' rather than ', ', not ']) {
+          for (const format of [
+            (a, b) => a + ' was ' + rank + link + b + '.',
+            (a, b) => 'The engine’s top choice was ' + a + link + b + '.',
+            (a, b) => a + link + b + ', was ' + rank + '.',
+          ]) {
+            const text = format(first, second);
+            pair(ctx, text, format(second, first));
+            const check = verifyText(text, ctx).checked[0];
+            assert.equal(check.token, first);
+            assert.equal(check.origin, h.fenBefore);
+            assert.deepEqual(check.span, [text.indexOf(first), text.indexOf(first) + first.length]);
+            const review = { keyMoments: [{ ply: h.ply - 1, comment: text }] };
+            checkReview(review, ctx);
+            assert.equal(review.keyMoments[0].comment, '');
+          }
+        }
+        for (const join of ['whereas', 'while', 'but', 'although', 'even though', 'though', 'when', 'yet']) {
+          const prefix = actor + ' played ' + played + ', ' + join + ' ';
+          pair(ctx, prefix + first + ' was ' + rank + '.', prefix + second + ' was ' + rank + '.');
+          pair(ctx, prefix + second + ' was not ' + rank + '.', prefix + first + ' was not ' + rank + '.');
+        }
+        for (const prep of [' by playing ', ' with ', ' when ' + actor + ' played ']) {
+          const verb = played === first ? ' did not miss ' : ' missed ';
+          const assertion = verb + rank + prep;
+          pair(ctx, actor + assertion + played + '.', actor + assertion + other + '.');
+          assert.equal(verifyText(wrong + assertion + played + '.', ctx).ok, false);
+        }
+      }
+      grade.top = [other];
+      const comparison = played + ' instead of ' + other + ', ' + rank + '.';
+      pair(ctx, actor + ' played ' + comparison, actor + ' did not play ' + comparison);
+      pair(ctx, actor + ' played ' + played + ', missing ' + rank + ', ' + other + '.',
+        actor + ' played ' + played + ', missing ' + rank + ', ' + played + '.');
+      grade.top = [];
+      for (const s of [other + ' was ' + rank + ' rather than ' + played, actor + ' missed ' + rank + ' by playing ' + played]) {
+        assert.equal(verifyText(s + '.', ctx).ok, false);
+      }
+    });
+  }
+}

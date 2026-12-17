@@ -17,54 +17,72 @@ export function narrowChoice(text) {
     .replace(/\b([KQRBN][a-h]?x?[a-h][1-8][+#]?) was the only move that held, (?=(?:your|my) )/i, '$1, ');
 }
 
-// Keep the option, a possible contrast and action predicates separate.
-// Punctuation alone does not start a new clause: "missed the top choice,
-// e5" and "e5, not e6, was the top choice" each rank a single option.
-const boundary = /;|\b(?:but|then|and|while|yet)\b/i;
+// Resolve the comparison within its clause. A comma may introduce a SAN,
+// an apposition, or the excluded option, so it is not a general boundary.
+const boundary = /;|\b(?:but|then|and|while|whereas|although|(?:even )?though|when|yet)\b/i;
 const negative = /\b(?:not|never|\w+n't)\b/i;
 const action = /\b(I|you|white|black) ((?:[\w']+ ){0,4})(played|play|found|find|missed|miss|chose|choose)\b/i;
+const exclusion = /^\s*,?\s*(?:instead of|rather than|not)\s+$/i;
+
 function rankParts(m, text, refs) {
   const end = m.index + m[0].length;
   const left = text.slice(0, m.index).split(boundary).at(-1);
   const right = text.slice(end).split(boundary)[0];
   const start = m.index - left.length, stop = end + right.length;
-  const candidates = refs.filter(r => r.start >= start && r.end <= stop);
-  const after = candidates.find(r => r.start >= end);
+  const prior = refs.filter(r => r.start >= start && r.end <= m.index);
+  const following = refs.filter(r => r.start >= end && r.end <= stop);
+  const before = prior.at(-1), after = following[0];
+  const between = (a, b) => text.slice(a.end, b.start);
   const gap = after && text.slice(end, after.start);
-  // A relative predicate ("which you played ...") isn't a nomination.
-  const forward = after && !/\b(?:which|who|played|missed|when|after|before|because|if)\b/i.test(gap);
-  let ref = forward ? after : candidates.findLast(r => r.end <= m.index);
-  let contrast;
-  for (const [i, r] of candidates.entries()) {
-    const next = candidates[i + 1];
-    if (next && (ref === r || ref === next) && /^\s*,?\s*not\s+$/i.test(text.slice(r.end, next.start))) {
-      ref = r;
-      contrast = next;
+
+  // "A was first instead of B" and "first was A instead of B" rank A.
+  // "Played A instead of B, the first choice" ranks B and asserts A.
+  let ref, contrast, replacement;
+  if (before && after && exclusion.test(gap)) {
+    ref = before;
+    contrast = after;
+  } else if (after && !/\b(?:which|who|played|playing|with|missed|after|before|because|if)\b/i.test(gap)) {
+    ref = after;
+    if (following[1] && exclusion.test(between(after, following[1]))) contrast = following[1];
+    const relation = before && text.slice(before.end, m.index).replace(/the $/i, '');
+    if (before && (exclusion.test(relation) || /^,\s*missing $/i.test(relation))) replacement = before;
+  } else if (before) {
+    ref = before;
+    const previous = prior.at(-2);
+    if (previous && exclusion.test(between(previous, before))) {
+      if (action.test(text.slice(start, previous.start)) && /^\s*,\s*(?:which |the )/i.test(text.slice(before.end, m.index))) {
+        replacement = previous;
+      } else {
+        ref = previous;
+        contrast = before;
+      }
     }
   }
-  const before = text.slice(start, ref && !forward ? ref.start : m.index);
-  const independent = forward && candidates.some(r => r.end < m.index) && /,\s*(?:the )?$/i.test(before);
-  const predicate = forward ? gap : ref ? text.slice((contrast ?? ref).end, m.index) : left;
-  const tail = text.slice(forward ? (contrast ?? ref).end : end);
+
+  // "Missed the top choice by playing B" names what happened, not
+  // the top option. The same role can follow an explicit nomination.
+  const recorded = following.find(r => /\b(?:by playing|with)\s+$/i.test(r.lead)) ??
+    refs.find(r => r.start >= stop && /^when (?:you|I|white|black) (?:played|chose) $/i.test(text.slice(stop, r.start)));
+  const forward = ref && ref.start >= end;
+  const lead = text.slice(start, ref && !forward ? ref.start : m.index);
+  const independent = !replacement && prior.some(r => r.end <= start + lead.length) && /,\s*(?:the )?$/i.test(lead);
+  const leading = independent ? null : action.exec(lead);
+  const predicate = forward ? gap : ref ? text.slice(contrast && contrast.end < m.index ? contrast.end : ref.end, m.index) : left;
+  const tail = text.slice(contrast?.end > end ? contrast.end : forward ? ref.end : end);
   const suffix = /^\s*,?\s*(?:which |that |(?:and|but) (?=(?:I|you|white|black) [^,;]*?\bit\b))([^,;.!?]+)/i.exec(tail);
-  const leading = independent ? null : action.exec(before);
   const relative = /,?\s*(?:which|that) ([^,;]+),/i.exec(predicate);
   const actions = [leading, relative && action.exec(relative[1]), suffix && action.exec(suffix[1])].filter(Boolean);
-  // "Played A instead of B, the top choice" ranks B but asserts A.
-  const actual = ref && leading && /\b(?:instead of|rather than) $/i.test(before)
-    ? candidates.findLast(r => r.end <= ref.start) : null;
   const wording = left + m[0] + right;
   const current = /\b(?:here|now|in this position)\b/i.test(wording) &&
     !/\b(?:was|wasn't|played|missed|would have been)\b/i.test(wording);
-  // Negating play does not also negate the option's rank.
   const comparison = !ref && leading ? predicate.slice(leading.index + leading[0].length) : predicate;
   const denied = negative.test(relative ? comparison.replace(relative[0], '') : comparison);
-  return { ref, contrast, actual, actions, current, wording, denied };
+  return { ref, contrast, replacement, recorded, actions, current, wording, denied };
 }
 
 function rankClaim(m, text, { refs, history, subject, linked, links, engine, voss, positions, add }, put) {
-  const { ref, contrast, actual, actions, current, wording, denied } = rankParts(m, text, refs);
-  const options = [ref, contrast, actual].filter(Boolean);
+  const { ref, contrast, replacement, recorded, actions, current, wording, denied } = rankParts(m, text, refs);
+  const options = [ref, contrast, replacement, recorded].filter(Boolean);
   const dates = [...wording.matchAll(/\b(ply|move) (\d+)\b/gi)];
   const color = word => /^white/i.test(word) ? 'w' : /^black/i.test(word) ? 'b' : voss && side(word, voss);
   const matches = h => dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]) &&
@@ -96,20 +114,26 @@ function rankClaim(m, text, { refs, history, subject, linked, links, engine, vos
   const legal = board.moves();
   const available = san => legal.some(move => norm(move) === norm(san) && (!/[+#]$/.test(san) || move.endsWith(san.at(-1))));
   if (!top || !named || board.turn() !== turn.color || board.moveNumber() !== turn.num || !available(top) ||
-      !available(named) || (contrast && !available(contrast.t.token))) {
+      !available(named) || options.some(r => !available(r.t.token))) {
     return put(m, turn, false, 'no legal option and recorded first choice at this turn');
   }
   const first = norm(named) === norm(top);
   const played = norm(named) === norm(turn.san);
   const actionOK = actions.every(([, , modifiers, verb], index) => {
     if (/\b(?:could|should|would|might|can)\b/i.test(modifiers)) return !negative.test(modifiers);
-    if (actual && !index) return !played && norm(actual.t.token) === norm(turn.san);
+    const target = index === 0 && replacement ? norm(replacement.t.token) === norm(turn.san) : played;
     const missed = /^miss/i.test(verb);
-    return !current && played === (missed === negative.test(modifiers));
+    return !current && target === (missed === negative.test(modifiers));
   });
-  const ok = first !== denied && (!contrast || norm(contrast.t.token) !== norm(top)) && actionOK;
-  if (ref && !played) {
+  const ok = first !== denied && actionOK &&
+    (!contrast || norm(contrast.t.token) !== norm(top)) &&
+    (!replacement || norm(replacement.t.token) !== norm(named)) &&
+    (!recorded || norm(recorded.t.token) === norm(turn.san));
+  if (ref && (!played || contrast || replacement)) {
     add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
+  }
+  if (recorded && !recorded.t.numbered && norm(recorded.t.token) === norm(turn.san)) {
+    add(recorded.t.raw, turn, { ok: true, via: 'history', span: [recorded.start, recorded.end] });
   }
   put(m, turn, ok, turn.label + ', recorded first choice ' + top);
 }
