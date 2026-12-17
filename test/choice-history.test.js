@@ -480,3 +480,20 @@ test('both sides of a comparison can carry a dated relative', () => {
   pair(ctx, when + '1...e6 on move 1.', when + '2...e6 on move 1.');
   pair(ctx, when + 'e6.', 'e5 was ' + rank + ' when you did not play e6.');
 });
+
+test('a separate play denial names its own option on either side of a contrast', () => {
+  for (const seat of ['b', 'w']) {
+    const ctx = game('e4 e6', seat), actor = seat === 'b' ? 'I' : 'you';
+    ctx.engine = { positions: [{ fen: ctx.history.at(-1).fenBefore, top: ['e5'] }] };
+    const rank = "the engine's top choice";
+    const proposition = 'e5 was ' + rank;
+    for (const order of [a => a + ' whereas ' + proposition + '.', a => proposition + ', whereas ' + a + '.']) {
+      pair(ctx, order(actor + ' did not play e5'), order(actor + ' did not play e6'));
+      pair(ctx, order(actor + ' missed e5'), order(actor + ' missed e6'));
+    }
+    pair(ctx, proposition + ' rather than ' + (seat === 'b' ? 'my' : 'your') + ' e6.',
+      proposition + ' rather than ' + (seat === 'b' ? 'your' : 'my') + ' e6.');
+    const by = actor + ' missed ' + rank + ' by playing e6 instead of ';
+    pair(ctx, by + 'e5.', by + 'e6.');
+  }
+});
