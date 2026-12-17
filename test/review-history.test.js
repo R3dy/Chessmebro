@@ -896,3 +896,37 @@ for (const format of ['full', 'compact']) {
     ]);
   });
 }
+
+for (const format of ['full', 'compact']) {
+  test(format + ' mapped review combines a streak rewrite with ordered historical and current removals', async t => {
+    const wins = Array.from({ length: 6 }, (_, i) => ({ ...game(i + 1, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate' }));
+    const current = wins.pop();
+    const others = format === 'compact' ? wins.map(compact) : wins;
+    const games = new Map(others.map(g => [g.id, g]));
+    const removed = ['Last game you played 1.e4.', '1.f3 was forced.', 'Five wins for me and six wins for you.'];
+    const text = [removed[0], 'Six for six.', removed[1], 'Last game you played 1.f3.', removed[2]].join(' ');
+    const expected = 'My winning streak continues. Last game you played 1.f3.';
+    const data = { headline: text, summary: text, spoken: text, key_moments: [{ ply: 1, comment: text }],
+      strengths: [{ plies: [1], text }], improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [1] }] };
+    t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
+    await runWithContext({ games, saved: new Set() }, async () => {
+      const events = [];
+      await new Game(current).review(e => events.push(structuredClone(e)));
+      const saved = games.get(current.id);
+      const review = events.find(e => e.type === 'review').review;
+      assert.deepEqual(saved.review, review);
+      for (const field of [review.headline, review.summary, review.spoken, review.keyMoments[0].comment, review.strengths[0].text,
+        review.improvements[0].focus, review.improvements[0].why, review.improvements[0].habit]) assert.equal(field, expected);
+      const evidence = events.find(e => e.type === 'speech_end').verification;
+      assert.deepEqual(evidence.removed.map(r => r.sentence), removed);
+      const sentences = splitSentences(expected);
+      const { shown, withheld } = assignChecks(sentences, evidence);
+      shown.forEach((cs, i) => assert.ok(cs.some(c => c.ok && c.shownIndex === i && locate(sentences[i], c))));
+      withheld.forEach((cs, i) => assert.ok(cs.some(c => !c.ok && c.removedIndex === i && locate(removed[i], c))));
+      saved.verifiedWith = 'force';
+      reverifyRecord(saved, { others });
+      assert.deepEqual(saved.review, review);
+      assert.deepEqual(saved.transcript.at(-1).verification, evidence);
+    });
+  });
+}
