@@ -603,3 +603,47 @@ for (const score of ['e4 e6 d4 d5', 'e4 e5 Nf3 Nc6 Nh4 d6 Nf3', 'e4 b5 Nf3 b4 d4
     assert.equal(verifyText(s, ctx).ok, false);
   });
 }
+
+for (const voss of ['w', 'b']) {
+  test('dated alternatives beside a rank distinguish quiet, checking and mating moves as ' + voss, () => {
+    const who = voss === 'w' ? 'you' : 'I';
+    for (const [score, suffix, replies] of [
+      ['e4 e5 d4 d6 c3 Nc6', '', 35],
+      ['f3 e5 d4 d6 c3 Nc6', '+', 2],
+      ['f3 e5 g4 d6 d3 Nc6', '#', 0],
+    ]) {
+      const ctx = game(score, voss), h = ctx.history.at(-1);
+      const board = new Chess(ctx.history[3].fenBefore);
+      assert.equal(board.move('Qh4').san, 'Qh4' + suffix);
+      assert.equal(board.moves().length, replies);
+      ctx.engine = { positions: [{ fen: h.fenBefore, top: [h.san] }] };
+      for (const [verb, rank] of [['could have played', 'Nc6 was'], ['missed', who + ' found']]) {
+        const fact = rank + " the engine's top choice on move 3";
+        for (const mark of ['', '+', '#']) {
+          const play = who + ' ' + verb + ' Qh4' + mark + ' on move 2';
+          for (const clauses of [[play, fact], [fact, play]]) {
+            const text = clauses.join(', whereas ') + '.';
+            const v = verifyText(text, ctx);
+            const ok = !mark || mark === suffix;
+            assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+            assert.ok(v.checked.some(c => c.ply === 4 && c.ok === ok && text.slice(...c.span) === 'Qh4' + mark));
+            assert.ok(v.checked.some(c => c.ply === 6 && c.ok && c.token === "engine's top choice"));
+            if (rank === 'Nc6 was') assert.equal(v.checked.find(c => c.origin)?.origin, h.fenBefore);
+          }
+        }
+      }
+      const denial = who + ' did not play Qh4' + suffix + " on move 2, whereas Nc6 was the engine's top choice on move 3.";
+      pair(ctx, denial, denial.replace('did not play', 'played'));
+    }
+  });
+
+  test('the same queen move stops checking after castling as ' + voss, () => {
+    const ctx = game('c4 d6 g3 Nf6 Bg2 e5 Nf3 Be7 d3 O-O Nc3', voss), h = ctx.history.at(-1);
+    ctx.engine = { positions: [{ fen: h.fenBefore, top: [h.san] }] };
+    const who = voss === 'w' ? 'I' : 'you';
+    const claim = "Nc3 was the engine's top choice on move 6, while " + who + ' missed Qa4+ at ply 9.';
+    pair(ctx, claim, claim.replace('+', '#'));
+    pair(ctx, claim.replace('+', '').replace('9', '11'), claim.replace('9', '11'));
+    pair(ctx, claim.replace('Qa4+', '5.Qa4+'), claim.replace('Qa4+', '5.Qa4#'));
+  });
+}

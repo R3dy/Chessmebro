@@ -82,6 +82,12 @@ function datedTurn(h, dates, t) {
     dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]);
 }
 
+// Check and mate may be omitted, but an explicit suffix must agree
+// with the legal move on the position being described.
+function hasLegalSan(moves, san) {
+  return moves.some(move => norm(move) === norm(san) && (!/[+#]$/.test(san) || move.endsWith(san.at(-1))));
+}
+
 function checkPlay({ actor, modifiers, verb, target, dates }, { history, positions, add }, color) {
   if (target.invalid) return; // Already rejected by the move reference check.
   const { t, start, end } = target;
@@ -90,7 +96,7 @@ function checkPlay({ actor, modifiers, verb, target, dates }, { history, positio
   const missed = /^miss/i.test(verb);
   const modal = /\b(?:could|should|would|might|can)\b/i.test(modifiers);
   const possible = (missed || modal) && turn?.fenBefore &&
-    positions.board(turn.fenBefore).moves().some(s => norm(s) === norm(t.token));
+    hasLegalSan(positions.board(turn.fenBefore).moves(), t.token);
   const ok = !!turn?.san && (!played || !/[+#]$/.test(t.token) || turn.label.endsWith(t.token)) && (modal ? possible && !negative.test(modifiers) :
     (!missed || possible) && played === (missed === negative.test(modifiers)));
   const via = played ? 'history' : modal ? 'legal alternative at ' + turn?.label : 'recorded ' + turn?.label;
@@ -229,7 +235,7 @@ function rankClaim(m, text, context, put) {
   const top = engine?.positions?.find(p => p?.fen === turn.fenBefore)?.top?.[0];
   const named = ref?.t.token ?? (actions.length ? top : turn.san);
   const legal = board.moves();
-  const available = san => legal.some(move => norm(move) === norm(san) && (!/[+#]$/.test(san) || move.endsWith(san.at(-1))));
+  const available = san => hasLegalSan(legal, san);
   if (!top || !named || board.turn() !== turn.color || board.moveNumber() !== turn.num || !available(top) ||
       !available(named) || options.some(r => !available(r.t.token))) {
     return put(m, turn, false, 'no legal option and recorded first choice at this turn');
