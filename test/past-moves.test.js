@@ -526,6 +526,26 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
       const parent = after.rec.moves.at(-1).label;
       const legal = number === 5 ? 'e6' : 'a3', label = number === 5 ? '9...' : '8.';
       const sibling = score === b ? 'Bd7' : 'gxf3';
+      // Each proposal inherits the actor and board of its sibling. A time
+      // phrase mentioning a different move does not introduce an option.
+      for (const join of ['and', 'or']) {
+        const start = actor + ' can play ' + first + ' ' + join + ' ';
+        const reply = 'if ' + actor + ' play ' + first + ' now, ' + other + ' can reply with ' + sibling + ' ' + join + ' ';
+        const replies = [[first, true], [sibling, true, after.fen, parent]];
+        for (const tail of ['is permitted here', 'is allowed here', 'is a valid continuation here',
+          'is also legal after that move', 'would be perfectly playable', 'is my other idea', 'is a reasonable continuation after that move']) {
+          for (const ok of [true, false]) {
+            const move = ok ? choice : 'e3', response = ok ? legal : 'e3';
+            check(start + move + ' ' + tail, [[first, true], [move, ok]]);
+            check(reply + response + ' ' + tail, [...replies, [response, ok, after.fen, parent]]);
+          }
+        }
+        for (const tail of ['is empty after that move', 'is occupied on the next move',
+          'is still a weakness despite the legal reply', 'has your pawn on it before that capture']) {
+          for (const square of ['e3', choice]) check(start + square + ' ' + tail, [[first, true]]);
+          for (const square of ['e3', legal]) check(reply + square + ' ' + tail, replies);
+        }
+      }
       for (const tail of ['is unoccupied', 'has no pawn on it', 'has your pawn on it', 'is a weakness', 'is still a weakness']) {
         for (const join of ['and', 'or']) {
           for (const square of [choice, 'e3']) {

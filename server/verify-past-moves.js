@@ -155,10 +155,15 @@ export function describesSquare(tail) {
   // this from a list of square properties or from the legality of a push.
   const predicate = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|has|had|holds|contains|remains|looks|seems|stays|becomes|(?:can|could|might|would|will) be)\s+/i.exec(clause);
   if (!predicate) return false;
-  // "is your pawn" identifies the occupant. "is a pawn push" and
-  // "looks legal" still assert something about the proposed move.
-  const complement = clause.slice(predicate[0].length);
-  return !/\b(?:legal|illegal|playable|possible|available|allowed|moves?|push|break|advance|capture|option|choice|alternative|reply|response|played)\b/i.test(complement);
+  // Classify the predicate's own complement. In "empty after that move"
+  // the move belongs to the time phrase, not to the subject square.
+  const complement = clause.slice(predicate[0].length)
+    .replace(/^(?:(?:also|still|now|even|not|quite|very|more|less|\w+ly)\s+)+/i, '');
+  const permission = /^(?:legal|illegal|playable|possible|available|allowed|permitted|valid|played|better|best)\b/i;
+  if (permission.test(complement)) return false;
+  // Only look for a move noun within the subject's own noun phrase.
+  const nounPhrase = complement.split(/\b(?:after|before|following|during|until|when|once|if|because|despite|on|in|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
+  return !/\b(?:moves?|push|break|advance|capture|option|choice|alternative|reply|response|continuation|idea)\b/i.test(nounPhrase);
 }
 
 export function pastMoves(text, tokens, facts, history) {
