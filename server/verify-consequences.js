@@ -189,6 +189,9 @@ function replyEvidence(h, t, proposal, voss, anchored = false) {
 // chose B"). An explicit modal always governs its own verb.
 const MODAL = /\b(?:if|suppose|imagine|considered|considering|could|would|might|should|ought to|never|not|(?:can|will) (?:play|try|choose|reply|answer|respond))\b/i;
 const PLAYED = /\b(?:played|chose)\s*(?:,?\s*(?:at|on) ply \d+\s*,?\s*)?$/i;
+// Keep the relation and actor on the citation, so a proposal and a
+// completed recapture interpret "after your X" identically.
+const SOURCE = /\b(after|with) (?:(my|your|white's|black's|the) |(I|you|white|black) played )?(?:(?:earlier|last|previous|recent) )?$/i;
 const PLY = /\bply\s+(\d+)\b/gi;
 
 function resolveMove(t, history, claim) {
@@ -236,8 +239,7 @@ export function moveReferences(text, history, voss) {
     // "After X my reply is Y on ply N" dates the reply. N must
     // agree with the next ply, never replace X as the starting board.
     const prior = refs.at(-1);
-    const anchored = proposal && prior && /\bafter (?:\w+ played )?$/i.test(prior.lead) &&
-      /^[\s,]*$/.test(gap.slice(0, -proposal[0].length));
+    const anchored = proposal && prior?.afterMove && /^[\s,]*$/.test(gap.slice(0, -proposal[0].length));
     const actual = proposal && !anchored && voss && PRESENT_REPLY.test(lead) && !hypothetical;
     const predicate = PLAYED.test(clause);
     const modal = MODAL.test(clause);
@@ -257,11 +259,20 @@ export function moveReferences(text, history, voss) {
     if (suffix && !alternative && (!proposal || actual)) ply ??= +suffix[1];
     const cited = !alternative && (!proposal || actual) && !threatToken(text, t);
     const ref = { t, start, lead, tail, end, proposal, actual, hypothetical, cited, ply };
+    const source = cited && SOURCE.exec(lead);
+    if (source) {
+      ref.sourceStart = source.index;
+      ref.afterMove = /^after$/i.test(source[1]);
+      const name = source[2] || source[3];
+      if (name && !/^the$/i.test(name)) ref.sourceColor = actorColor(name, voss);
+    }
     if (anchored) {
       ref.anchored = true;
-      if (!prior.t.numbered && !prior.move) Object.assign(prior, resolveMove(prior.t, history));
+      if (suffix) ref.replyPly = +suffix[1];
+      const claim = prior.sourceColor && { color: prior.sourceColor, dates: prior.ply == null ? [] : [prior.ply] };
+      if (!prior.invalid && (!prior.move || claim)) Object.assign(prior, resolveMove(prior.t, history, claim));
+      if (prior.invalid) ref.invalid = true;
     }
-    if (anchored && suffix) ref.replyPly = +suffix[1];
     const datedReply = actual && ply != null;
     if (cited && (t.numbered || played || datedReply)) {
       if (suffix) dates.push(suffix);

@@ -37,18 +37,20 @@ export function eventTurn(text, m, history, current, refs, kind = 'departure') {
   const capture = kind !== 'departure';
   const end = m.index + m[0].length;
   const before = refs.findLast(r => r.end <= m.index && r.cited);
-  const after = refs.find(r => r.start >= end && r.cited);
-  const gap = before && text.slice(before.end, m.index);
-  const tail = after && text.slice(end, after.start);
+  const gap = before && text.slice(before.end, m.index).replace(/^\s+(?:at|on) ply \d+\b/i, '');
+
   function resolve(ref, next) {
+    if (ref.invalid) return;
     const offset = Number(next);
     let move = ref.move;
     if (!move && !ref.t.numbered) {
-      const candidates = history.filter(h => h.san === ref.t.token.replace(/[+#]/g, ''));
+      const candidates = history.filter(h => h.san === ref.t.token.replace(/[+#]/g, '') &&
+        (!ref.sourceColor || ref.sourceColor === h.color));
       const local = history[history.indexOf(current) - offset];
       move = candidates.includes(local) ? local : candidates.length === 1 ? candidates[0] : undefined;
     }
     if (!move || (/[+#]$/.test(ref.t.token) && !move.label.endsWith(ref.t.token.at(-1)))) return;
+    if ((ref.sourceColor && ref.sourceColor !== move.color) || (ref.ply != null && ref.ply !== move.ply)) return;
     return history[history.indexOf(move) + offset];
   }
 
@@ -58,16 +60,24 @@ export function eventTurn(text, m, history, current, refs, kind = 'departure') {
   let turn = current, bound = false;
   const auxiliary = kind === 'subject' && /^\s+(?:did|just|also|actually)\s+$/i.test(gap);
   if (before && (/^[\s,:–—-]*$/.test(gap) || auxiliary)) {
-    turn = resolve(before, capture && kind !== 'subject' && /\bafter (?:\w+ played )?$/i.test(before.lead));
+    turn = resolve(before, capture && kind !== 'subject' && !!before.afterMove);
     bound = true;
   } else if (capture && before && /^(?: (?:did take|took|captured|ate|won|grabbed) one of (?:my|your) \w+)?\s*,?\s*(?:and|then|and then|so)\s+$/i.test(gap)) {
     turn = resolve(before, true);
     bound = true;
   }
-  if (capture && after && /^,?\s+(?:with|after(?: (?:I|you|white|black) played)?) $/i.test(tail)) {
-    const cited = resolve(after, /after/i.test(tail));
+  // In "with Y after X" both references must identify the same
+  // event. Stop at a clause boundary instead of borrowing its citation.
+  if (!capture) return turn;
+  let cursor = end;
+  for (const ref of refs) {
+    if (!ref.cited || ref.start < cursor) continue;
+    if (ref.sourceStart == null || ref.sourceStart < cursor || !/^,?\s+$/.test(text.slice(cursor, ref.sourceStart))) break;
+    const cited = resolve(ref, ref.afterMove);
     if (bound && cited !== turn) return;
-    return cited;
+    turn = cited;
+    bound = true;
+    cursor = ref.end;
   }
   return turn;
 }

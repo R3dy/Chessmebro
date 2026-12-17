@@ -377,3 +377,77 @@ test('a reply ply qualifies the proposal and cannot replace its anchor', () => {
     pair(game, lead + good + ', but later ' + bad + ' was played.', lead + bad + ' at ply ' + (ply + 4) + '.');
   }
 });
+
+for (const side of ['w', 'b']) {
+  const white = side === 'w' ? 'I' : 'you', black = side === 'b' ? 'I' : 'you';
+  const w = side === 'w' ? 'my' : 'your', b = side === 'b' ? 'my' : 'your';
+  // b6 really was played on ply one. The two later "on b6" phrases
+  // both name capture destinations, even with that earlier SAN match.
+  const exchange = () => context('b6 Qxb6 Qxb6 axb6', side, '3q3k/1p6/8/P7/8/1Q6/8/7K b - - 0 12');
+
+  test('after names the preceding actor and with names the actual mover for ' + side, () => {
+    const ctx = exchange();
+    const claim = white + ' recaptured ' + b + ' queen on b6 with ' + w + ' pawn.';
+    for (const source of [b + ' 13...Qxb6', b + ' Qxb6', black + ' played 13...Qxb6', b + ' earlier 13...Qxb6']) {
+      const lead = 'After ' + source + ', ';
+      pair(ctx, lead + claim, lead + black + ' recaptured on b6.');
+      assert.equal(verifyText(lead + claim, ctx).checked.find(c => c.token.includes('recaptured')).ply, 4);
+    }
+    const after = 'After ' + b + ' 13...Qxb6, ';
+    pair(ctx, after + white + ' recaptured it with ' + w + ' pawn.', after + white + ' recaptured it with ' + w + ' rook.');
+    pair(ctx, after + w + ' pawn recaptured it.', after + w + ' rook recaptured it.');
+    pair(ctx, after + white + ' recaptured.', after + black + ' recaptured.');
+    pair(ctx, 'After ' + b + ' 13...Qxb6, ' + claim, 'After ' + w + ' 13...Qxb6, ' + claim);
+    pair(ctx, 'After ' + black + ' played Qxb6, ' + claim, 'After ' + white + ' played 13...Qxb6, ' + claim);
+    pair(ctx, 'With 13...Qxb6 ' + black + ' recaptured on b6.', 'With 13...Qxb6 ' + white + ' recaptured on b6.');
+    pair(ctx, white + ' recaptured on b6 with 14.axb6 after ' + b + ' 13...Qxb6.',
+      white + ' recaptured on b6 with 14.axb6 after ' + w + ' 13.Qxb6.');
+    pair(ctx, 'After ' + b + ' b6, ' + b + ' pawn left b7.', 'After ' + b + ' b6, ' + b + ' pawn left a7.');
+    pair(ctx, white + ' recaptured on b6 on move fourteen.', white + ' recaptured on b6 on move thirteen.');
+  });
+
+  test('two ordered capture receipts with repeated destinations for ' + side, () => {
+    const ctx = exchange();
+    const first = 'With 13...Qxb6 ' + black + ' recaptured ' + w + ' queen on b6';
+    const second = white + ' recaptured ' + b + ' queen on b6';
+    for (const join of [', and ', ', and then ', ', but then ', ', and now ', ', then ']) {
+      const text = first + join + second + '.';
+      pair(ctx, text, first + join + second.replace('b6', 'c6') + '.');
+      const checks = verifyText(text, ctx).checked.filter(c => c.token.includes('recaptured'));
+      assert.deepEqual(checks.map(c => c.ply), [3, 4]);
+      for (const c of checks) assert.equal(text.slice(...c.span), c.token);
+    }
+    const lead = first + ', and ';
+    pair(ctx, lead + second + ' with 14.axb6.', lead + black + ' recaptured on b6 with 14.axb6.');
+    pair(ctx, lead + second + ' with 14.axb6.', lead + second + ' with 13...Qxb6.');
+    pair(ctx, lead + w + ' pawn recaptured it on b6.', lead + w + ' rook recaptured it on b6.');
+    pair(ctx, lead + second + '.', lead + second.replace('queen', 'bishop') + '.');
+    pair(ctx, black + ' recaptured on b6, then ' + white + ' recaptured on b6.',
+      white + ' recaptured on b6, then ' + black + ' recaptured on b6.');
+    for (const h of ctx.history) {
+      delete h.fenAfter;
+      delete h.fenBefore;
+      delete h.captured;
+    }
+    pair(ctx, lead + second + ' with 14.axb6.', lead + second.replace('b6', 'c6') + ' with 14.axb6.');
+    pair(ctx, 'After ' + b + ' Qxb6, ' + second + '.', 'After ' + b + ' Qxb6, ' + black + ' recaptured on b6.');
+  });
+
+  test('owned antecedents bind the reply date and the recapturing piece for ' + side, () => {
+    for (const [score, source, sq, piece] of [
+      ['e4 d5 exd5 Qxd5', '2.exd5', 'd5', 'queen'],
+      ['e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6', '4.Bxc6', 'c6', 'pawn'],
+    ]) {
+      const ctx = context(score, side);
+      const lead = 'After ' + w + ' ' + source + ', ';
+      const claim = black + ' recaptured on ' + sq + ' with ' + b + ' ' + piece + '.';
+      pair(ctx, lead + claim, lead + claim.replace(piece, 'bishop'));
+      pair(ctx, lead + claim, 'After ' + b + ' ' + source + ', ' + claim);
+    }
+    const game = context('e4 e5 Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 a3', side);
+    const lead = 'After ' + w + ' 2.Nf3, ' + b + ' reply is ';
+    pair(game, lead + '2...Nf6 on ply 4.', lead + '4...Nf6 on ply 8.');
+    pair(game, lead + 'Nf6 on ply 4.', lead + 'Nf6 on ply 8.');
+    pair(game, lead + '2...Nf6.', 'After ' + b + ' 2.Nf3, ' + b + ' reply is 2...Nf6.');
+  });
+}

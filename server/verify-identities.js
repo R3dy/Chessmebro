@@ -88,28 +88,48 @@ function matchesReply(details, color, piece, to, san, voss) {
 }
 
 const moveDate = new RegExp('\\bon move (' + NW + '),? $', 'i');
+const trailingDate = new RegExp('^ (?:on|at) (move|ply) (' + NW + ')\\b', 'i');
 function exchangeChecks(text, history, current, voss, boardAt, refs, check) {
   const recaptures = [];
-  for (const m of text.matchAll(/\b(I|you|white|black) (?:just |then )?recaptured(?: (my|your|the) (pawn|knight|bishop|rook|queen))?\b/gi)) {
+  const events = [...text.matchAll(/\b(?:(I|you|white|black)|(my|your) (pawn|knight|bishop|rook|queen|king)) (?:just |then |now )?recaptured(?: (my|your|the) (pawn|knight|bishop|rook|queen)| it)?\b/gi)];
+  const transition = /^,?\s*(?:(?:and|but|so) )?(?:then |now )?$/i;
+  for (const [i, m] of events.entries()) {
     const details = captureDetails(text, m.index + m[0].length, refs);
-    if (!details.square && !details.ref && !m[3]) continue;
-    const actor = actorColor(m[1], voss);
+    // A pronoun or omitted destination still describes a concrete
+    // recapture. Keep a hypothetical out of the completed exchange.
+    if (/\b(?:if|suppose|imagine) $/i.test(text.slice(0, m.index))) continue;
+    const actor = actorColor(m[1] || m[2], voss);
     const date = moveDate.exec(text.slice(0, m.index));
-    const event = { index: m.index, 0: text.slice(m.index, details.end) };
+    const trailing = trailingDate.exec(text.slice(details.end));
+    const event = { index: m.index, 0: text.slice(m.index, details.end + (trailing?.[0].length ?? 0)) };
+    // "On b6" belongs to this capture. It must never become a pawn
+    // move for the next clause, even if b6 was played earlier.
+    const prior = recaptures.at(-1);
+    const connected = prior && transition.test(text.slice(prior.end, m.index));
+    const local = prior ? refs.filter(r => r.start >= prior.end) : refs;
+    const following = events[i + 1];
+    const startsPair = following && transition.test(text.slice(details.end, following.index));
+    const base = connected ? prior.turn && history[history.indexOf(prior.turn) + 1]
+      : startsPair ? history[history.indexOf(current) - 1] : current;
     const verb = details.ref ? { index: m.index, 0: text.slice(m.index, details.ref.start - 6) } : event;
-    const turn = date ? history.find(h => h.num === numOf(date[1]) && h.color === actor)
-      : eventTurn(text, verb, history, current, refs, 'recapture');
+    const number = date ? numOf(date[1]) : /^move$/i.test(trailing?.[1]) ? numOf(trailing[2]) : null;
+    const dated = number != null ? history.find(h => h.num === number && h.color === actor)
+      : trailing ? history.find(h => h.ply === numOf(trailing[2])) : base;
+    const turn = eventTurn(text, verb, history, dated, local, 'recapture');
     const previous = history[history.indexOf(turn) - 1];
     const to = turn?.uci?.slice(2, 4);
     // Sparse histories can omit the pre-capture board. Consecutive SAN
     // captures on one square still identify the victim, even on promotion.
     const victim = previous?.uci && (previous.uci[4] || moverType(previous));
-    const ok = turn?.color === actor && previous?.color === other(actor) && /x/.test(previous.san) && /x/.test(turn.san) &&
+    const ok = turn?.color === actor && (!connected || previous === prior.turn) &&
+      (!date || turn.num === numOf(date[1])) &&
+      (!trailing || (/^ply$/i.test(trailing[1]) ? turn.ply : turn.num) === numOf(trailing[2])) &&
+      (!m[3] || type(m[3]) === moverType(turn)) && previous?.color === other(actor) && /x/.test(previous.san) && /x/.test(turn.san) &&
       to && previous.uci?.slice(2, 4) === to && (!turn.captured || turn.captured === victim) &&
-      (!m[3] || (victim === type(m[3]) && (/^the$/i.test(m[2]) || owner(m[2], voss) === previous.color))) &&
+      (!m[5] || (victim === type(m[5]) && (/^the$/i.test(m[4]) || owner(m[4], voss) === previous.color))) &&
       (!details.ref?.t.numbered || details.ref.move === turn) &&
       matchesReply(details, actor, moverType(turn), to, turn.label.replace(/^\d+\.+/, ''), voss);
-    recaptures.push({ start: m.index, end: details.end, previous });
+    recaptures.push({ start: m.index, end: event.index + event[0].length, turn, previous });
     check(event, turn, ok, ok ? 'recapture on ' + turn.label : 'no matching recapture on this turn');
   }
 
