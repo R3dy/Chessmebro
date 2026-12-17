@@ -191,7 +191,7 @@ const MODAL = /\b(?:if|suppose|imagine|considered|considering|could|would|might|
 const PLAYED = /\b(?:played|chose)\s*(?:,?\s*(?:at|on) ply \d+\s*,?\s*)?$/i;
 // Keep the relation and actor on the citation, so a proposal and a
 // completed recapture interpret "after your X" identically.
-const SOURCE = /\b(after|with) (?:(my|your|white's|black's|the) |(I|you|white|black) played )?(?:(?:earlier|last|previous|recent) )?$/i;
+const SOURCE = /\b(after|before|with) (?:(my|your|white's|black's|the) |(I|you|white|black) played )?(?:(?:earlier|last|previous|recent) )?$/i;
 const PLY = /\bply\s+(\d+)\b/gi;
 
 function resolveMove(t, history, claim) {
@@ -239,7 +239,7 @@ export function moveReferences(text, history, voss) {
     // "After X my reply is Y on ply N" dates the reply. N must
     // agree with the next ply, never replace X as the starting board.
     const prior = refs.at(-1);
-    const anchored = proposal && prior?.afterMove && /^[\s,]*$/.test(gap.slice(0, -proposal[0].length));
+    const anchored = proposal && prior?.relation === 'after' && /^[\s,]*$/.test(gap.slice(0, -proposal[0].length));
     const actual = proposal && !anchored && voss && PRESENT_REPLY.test(lead) && !hypothetical;
     const predicate = PLAYED.test(clause);
     const modal = MODAL.test(clause);
@@ -249,7 +249,11 @@ export function moveReferences(text, history, voss) {
     else if (contrast || proposal || (predicate && !/\bor\b/i.test(clause))) alternative = false;
 
     const played = predicate && !alternative;
-    const dates = [...gap.matchAll(PLY)];
+    // A preceding event may carry its own date ("I recaptured on
+    // ply 27, then you played ..."). Do not transfer it to the SAN.
+    const following = predicate && /\b(?:recaptured|left|vacated)\b/i.test(gap) &&
+      /\b(?:I|you|white|black) (?:then )?played\b/i.exec(gap);
+    const dates = [...gap.matchAll(PLY)].filter(d => !following || d.index >= following.index);
     const date = dates.at(-1);
     let ply;
     if (date && !MODAL.test(gap.slice(0, date.index)) && (!alternative || proposal)) ply = +date[1];
@@ -262,7 +266,7 @@ export function moveReferences(text, history, voss) {
     const source = cited && SOURCE.exec(lead);
     if (source) {
       ref.sourceStart = source.index;
-      ref.afterMove = /^after$/i.test(source[1]);
+      ref.relation = source[1].toLowerCase();
       const name = source[2] || source[3];
       if (name && !/^the$/i.test(name)) ref.sourceColor = actorColor(name, voss);
     }

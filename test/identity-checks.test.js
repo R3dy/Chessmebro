@@ -451,3 +451,75 @@ for (const side of ['w', 'b']) {
     pair(game, lead + '2...Nf6.', 'After ' + b + ' 2.Nf3, ' + b + ' reply is 2...Nf6.');
   });
 }
+
+for (const side of ['w', 'b']) {
+  const [white, black, w, b] = side === 'w' ? ['I', 'you', 'my', 'your'] : ['you', 'I', 'your', 'my'];
+
+  test('departures on the cited move or in response to it for ' + side, () => {
+    const ctx = context('e4 c5 d4 Nc6 d5', side);
+    const action = w + ' pawn just left d4 for d5';
+    const source = b + ' 2...Nc6';
+    const played = black + ' played 2...Nc6';
+    for (const text of [
+      'After ' + source + ', ' + action,
+      white + ' played 1.e4, and after Nc6 ' + action,
+      action + ' after ' + played,
+      played + ', then ' + action,
+      'Before ' + action + ', ' + played,
+      played + ' before ' + action,
+      'After ' + source + ', ' + action + ' with 3.d5',
+    ]) {
+      pair(ctx, text + '.', text.replace('d4', 'd2') + '.');
+      const c = verifyText(text + '.', ctx).checked.find(x => x.token.includes('left'));
+      assert.equal(c.ply, 5);
+      assert.equal(text.slice(...c.span), c.token);
+    }
+    const direct = 'After ' + source + ', ' + action;
+    pair(ctx, direct + '.', direct.replace('d5', 'd6') + '.');
+    pair(ctx, direct + '.', direct.replace(source, w + ' 2...Nc6') + '.');
+    pair(ctx, direct + ' on ply 5.', direct + ' on ply 3.');
+    pair(ctx, 'After ' + source + ', on move three ' + action + '.',
+      'After ' + source + ', on move two ' + w + ' pawn left d2.');
+    pair(ctx, direct + ' with 3.d5.', direct + ' with 2.d4.');
+    pair(ctx, 'After 1.e4 ' + w + ' pawn left e2.', 'After 1.e4 ' + w + ' pawn left d4.');
+    const prior = w + ' pawn left d2 for d4 before ' + source + '.';
+    pair(ctx, prior, prior.replace('before', 'after'));
+    for (const h of ctx.history) { delete h.fenBefore; delete h.fenAfter; }
+    pair(ctx, direct + '.', direct.replace('d4', 'd2') + '.');
+  });
+
+  test('recapture adjacent to a quiet move for ' + side, () => {
+    const ctx = context('Qxb6 Qxb6 axb6 d4', side, '3q2k1/8/1r6/P2p4/8/1Q6/8/7K w - - 0 13');
+    const recapture = w + ' pawn recaptured';
+    const quiet = black + ' played 14...d4';
+    for (const text of [
+      'After ' + recapture + ', ' + quiet,
+      quiet + ' after ' + recapture,
+      'Before ' + quiet + ', ' + recapture,
+      recapture + ' before ' + quiet,
+      recapture + ', then ' + quiet,
+      recapture + ' on b6, and then ' + quiet,
+      'After ' + b + ' 13...Qxb6 ' + recapture + ', then ' + quiet,
+      'After ' + recapture + ', ' + quiet + ', but earlier ' + black + ' played 13...Qxb6',
+      'After ' + recapture + ' on ply 3, ' + quiet + ' on ply 4',
+      'On move fourteen ' + recapture + ', then ' + quiet,
+    ]) {
+      pair(ctx, text + '.', text.replace('pawn', 'rook') + '.');
+      const c = verifyText(text + '.', ctx).checked.find(x => x.token.includes('recaptured'));
+      assert.equal(c.ply, 3);
+      assert.equal(text.slice(...c.span), c.token);
+    }
+    const claim = 'After ' + recapture + ' ' + b + ' queen on b6, ' + quiet + '.';
+    for (const wrong of [claim.replace('queen', 'rook'), claim.replace('b6', 'c6'),
+      claim.replace(recapture, black + ' recaptured'), claim.replace(quiet, white + ' played 14...d4'),
+      claim.replace('14...d4', '13...Qxb6'), claim.replace('on b6', 'on b6 with 13...Qxb6'),
+      claim.replace('on b6', 'on b6 on ply 2')]) pair(ctx, claim, wrong);
+    const first = 'With 13...Qxb6 ' + black + ' recaptured on b6, and ';
+    const chain = first + white + ' recaptured on b6, then ' + quiet + '.';
+    pair(ctx, chain, chain.replace('then ' + quiet, 'then ' + black + ' played 13...Qxb6'));
+    assert.deepEqual(verifyText(chain, ctx).checked.filter(c => c.token.includes('recaptured')).map(c => c.ply), [2, 3]);
+    for (const h of ctx.history) { delete h.fenBefore; delete h.fenAfter; delete h.captured; }
+    pair(ctx, claim, claim.replace('pawn', 'rook'));
+    pair(ctx, chain, chain.replace(white + ' recaptured on b6', white + ' recaptured on c6'));
+  });
+}

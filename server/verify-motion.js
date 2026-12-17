@@ -1,3 +1,4 @@
+import { NW, numOf } from './numwords.js';
 import { other } from './chess/board.js';
 
 export const moverType = (h) => /^O-O/.test(h.san) ? 'k' : /^[KQRBN]/.test(h.san) ? h.san[0].toLowerCase() : 'p';
@@ -30,55 +31,99 @@ export function piecePath(history, sq, color) {
 
 const types = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
 
+const prefixDate = new RegExp('\\b(?:on|at) (move|ply) (' + NW + '),? $', 'i');
+const suffixDate = new RegExp('^ (?:on|at) (move|ply) (' + NW + ')\\b', 'i');
+
+// Dates belong to the event they modify. Keep the dated fallback for
+// standalone claims and also require agreement with any relative turn.
+export function eventDate(text, start, end, history, color, fallback) {
+  const prefix = prefixDate.exec(text.slice(0, start));
+  const suffix = suffixDate.exec(text.slice(end));
+  const dates = [prefix, suffix].filter(Boolean);
+  const matches = h => dates.every(d => h?.[/^ply$/i.test(d[1]) ? 'ply' : 'num'] === numOf(d[2]));
+  return {
+    turn: dates.length ? history.find(h => h.color === color && matches(h)) : fallback,
+    matches, end: end + (suffix?.[0].length ?? 0),
+  };
+}
+
 // Resolve a citation inside the event's clause. A later historical
 // mention cannot move an earlier "just left" away from the linked turn.
 // Bare SAN may repeat, so prefer the local turn and reject ambiguity.
-export function eventTurn(text, m, history, current, refs, kind = 'departure') {
-  const capture = kind !== 'departure';
+export function eventTurn(text, m, history, current, refs, kind = 'position', owner) {
+  const departure = kind === 'departure';
+  const capture = kind === 'capture' || kind === 'recapture';
   const end = m.index + m[0].length;
-  const before = refs.findLast(r => r.end <= m.index && r.cited);
-  const gap = before && text.slice(before.end, m.index).replace(/^\s+(?:at|on) ply \d+\b/i, '');
+  const before = refs.findLast(r => r.end <= m.index && r.cited &&
+    !(r.t.bareSquare && !r.t.numbered && /\b(?:on|for|left|from|to) $/i.test(r.lead)));
+  const gap = before && text.slice(before.end, m.index).replace(prefixDate, '');
+  const lead = text.slice(0, m.index).replace(prefixDate, '');
 
-  function resolve(ref, next) {
+  // The offset is relative to the cited move, regardless of which
+  // clause comes first. "After my e4 my pawn left e2" describes e4
+  // itself. After an opponent's move the pawn must move in reply.
+  function resolve(ref, relation) {
     if (ref.invalid) return;
-    const offset = Number(next);
+    function offset(move) {
+      if (relation === 'before') return -1;
+      if (relation === 'after' && departure && move.color === owner) return 0;
+      return Number(relation === 'after' || relation === 'then');
+    }
     let move = ref.move;
     if (!move && !ref.t.numbered) {
       const candidates = history.filter(h => h.san === ref.t.token.replace(/[+#]/g, '') &&
-        (!ref.sourceColor || ref.sourceColor === h.color));
-      const local = history[history.indexOf(current) - offset];
-      move = candidates.includes(local) ? local : candidates.length === 1 ? candidates[0] : undefined;
+        (!ref.sourceColor || ref.sourceColor === h.color) && (ref.ply == null || ref.ply === h.ply));
+      move = candidates.length === 1 ? candidates[0] :
+        candidates.find(h => history[history.indexOf(current) - offset(h)] === h);
     }
     if (!move || (/[+#]$/.test(ref.t.token) && !move.label.endsWith(ref.t.token.at(-1)))) return;
     if ((ref.sourceColor && ref.sourceColor !== move.color) || (ref.ply != null && ref.ply !== move.ply)) return;
-    return history[history.indexOf(move) + offset];
+    return history[history.indexOf(move) + offset(move)];
   }
 
-  // "After exd5 I recaptured" dates the reply, while "Qxd5, I
-  // recaptured" cites the move itself. A named SAN subject ("Bxc6
-  // took ...") also describes the capture itself.
   let turn = current, bound = false;
   const auxiliary = kind === 'subject' && /^\s+(?:did|just|also|actually)\s+$/i.test(gap);
   if (before && (/^[\s,:–—-]*$/.test(gap) || auxiliary)) {
-    turn = resolve(before, capture && kind !== 'subject' && !!before.afterMove);
+    turn = resolve(before, capture || departure ? before.relation : undefined);
     bound = true;
-  } else if (capture && before && /^(?: (?:did take|took|captured|ate|won|grabbed) one of (?:my|your) \w+)?\s*,?\s*(?:and|then|and then|so)\s+$/i.test(gap)) {
-    turn = resolve(before, true);
-    bound = true;
+  } else if ((capture || departure) && before) {
+    // "You played X after I recaptured" puts the recapture before X.
+    const reversed = /^,? (?:immediately )?(after|before) $/i.exec(gap);
+    const sequence = /^(?: (?:did take|took|captured|ate|won|grabbed) one of (?:my|your) \w+)?\s*,?\s*(?:and|then|and then|so)\s+$/i;
+    if (reversed || sequence.test(gap)) {
+      turn = resolve(before, reversed && /^after$/i.test(reversed[1]) ? 'before' : 'then');
+      bound = true;
+    }
   }
-  // In "with Y after X" both references must identify the same
-  // event. Stop at a clause boundary instead of borrowing its citation.
-  if (!capture) return turn;
+  if (!capture && !departure) return turn;
+
+  // Only an adjacent temporal clause can date the event. Every
+  // connected citation ("with Y after X, then you played Z") must agree.
   let cursor = end;
   for (const ref of refs) {
     if (!ref.cited || ref.start < cursor) continue;
-    if (ref.sourceStart == null || ref.sourceStart < cursor || !/^,?\s+$/.test(text.slice(cursor, ref.sourceStart))) break;
-    const cited = resolve(ref, ref.afterMove);
+    const between = text.slice(cursor, ref.start);
+    let relation;
+    const attached = ref.sourceStart >= cursor && /^,?\s+(?:immediately )?$/.test(text.slice(cursor, ref.sourceStart));
+    if (attached) {
+      relation = ref.relation;
+      // A trailing historical aside does not redetermine "just left".
+      if (departure && relation === 'after' && /^,/.test(between) && ref.move?.color === owner) break;
+    } else {
+      const next = /^,? (?:(?:and )?then |and )?(?:I|you|white|black) (?:then |immediately )?played $/i.test(between);
+      if (!next) break;
+      if (/\bbefore $/i.test(lead)) relation = 'then';
+      else if (/\bafter $/i.test(lead) || /\bthen\b/i.test(between)) relation = 'before';
+      else break;
+    }
+    const cited = resolve(ref, relation);
     if (bound && cited !== turn) return;
     turn = cited;
     bound = true;
-    cursor = ref.end;
+    if (!attached) break; // A subsequent played move starts its own clause.
+    cursor = ref.end + (suffixDate.exec(ref.tail)?.[0].length ?? 0);
   }
+  if (departure && !bound && current?.color !== owner) return history[history.indexOf(current) - 1];
   return turn;
 }
 
@@ -86,16 +131,18 @@ export function eventTurn(text, m, history, current, refs, kind = 'departure') {
 // It cannot change the date of "just left" or a separate clause.
 export function movementChecks(text, history, turn, voss, refs, add) {
   if (!history.length || !turn) return;
-  for (const m of text.matchAll(/\b(my|your|our)\s+(pawn|knight|bishop|rook|queen|king)\s+(?:has\s+)?(just\s+)?(?:left|(?:stepped|moved|came|went)\s+(?:off|from)|vacated)\s+([a-h][1-8])\b/gi)) {
+  for (const m of text.matchAll(/\b(my|your|our)\s+(pawn|knight|bishop|rook|queen|king)\s+(?:has\s+)?(just\s+)?(?:left|(?:stepped|moved|came|went)\s+(?:off|from)|vacated)\s+([a-h][1-8])\b(?: (?:for|to) ([a-h][1-8])\b)?/gi)) {
     if (!voss) continue;
     const piece = types[m[2].toLowerCase()];
     const tail = text.slice(m.index + m[0].length);
     if (piece === 'p' && !m[3] && /^,? (?:and |then )?(?:was a queen|queened|promoted to a queen) on [a-h][18]\b/i.test(tail)) continue;
     const color = /^your$/i.test(m[1]) ? other(voss) : voss;
-    const anchor = eventTurn(text, m, history, turn, refs);
-    const h = history.slice(0, history.indexOf(anchor) + 1).slice(-2).findLast(s => s.color === color);
-    const ok = motion(h, piece)?.from === m[4].toLowerCase();
-    add(m[0], h ?? anchor, { ok, span: [m.index, m.index + m[0].length],
+    const date = eventDate(text, m.index, m.index + m[0].length, history, color, turn);
+    const event = { index: m.index, 0: text.slice(m.index, date.end) };
+    const h = eventTurn(text, event, history, date.turn, refs, 'departure', color);
+    const path = motion(h, piece);
+    const ok = h?.color === color && date.matches(h) && path?.from === m[4].toLowerCase() && (!m[5] || path.to === m[5].toLowerCase());
+    add(event[0], h, { ok, span: [m.index, date.end],
       ...(ok ? { via: 'departure on ' + h.label } : { why: 'no matching departure on this turn' }) });
   }
 
