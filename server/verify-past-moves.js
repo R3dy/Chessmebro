@@ -238,10 +238,10 @@ function predicateClause(tail) {
   // destination or a SAN move. Resolve the noun before testing SAN.
   if (/\b(?:target|outpost|weakness)\b/i.test(phrase)) return { description: true };
   const destination = /\b(?:destination|landing (?:spot|square)|square)\b/i.test(phrase);
-  const qualified = clause.split(/\b(?:because|though|when|if|which|where|so that|to (?!play\b))\b/i, 1)[0];
-  const mover = /\b(?:for|by|with)\s+(?:either of\s+)?(?:(?:the|a|an|either|any)\s+)?(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)s?\b/i.exec(qualified)
+  const qualified = clause.split(/\b(?:because|though|when|if|which|where|so that|(?<!available )to (?!play\b))\b/i, 1)[0];
+  const mover = /\b(?:for|by|with|to)\s+(?:either of\s+)?(?:(?:the|a|an|either|any)\s+)?(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)s?\b/i.exec(qualified)
     ?? /\b(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)\s+(?:destination|move|square)\b/i.exec(phrase);
-  const pieceMove = destination || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
+  const pieceMove = destination || /\bavailable to\b/i.test(qualified) || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
   const destinationPiece = pieceMove ? mover?.[2].toLowerCase() : undefined;
   if (destination && !destinationPiece) return { description: true };
   const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
@@ -261,17 +261,28 @@ function predicateClause(tail) {
   // has only one destination. Leave that stronger claim ungraded.
   if (exclusive && destinationPiece) return { description: true };
   const denied = negative !== /^(?:illegal|impossible|unavailable|forbidden)$/i.test(claim[0]);
-  const qualifier = /\b(?:for|by)\s+(you|me|White|Black)\b/i.exec(qualified);
-  const turn = /\b(?:on|at) move (\d+)\b/i.exec(qualified);
+  const qualifiers = [...qualified.matchAll(/\b(?:for|by)\s+(you|me|White|Black)\b/gi)];
+  const turns = [...qualified.matchAll(/\b(?:on|at) move (\d+)\b/gi)];
+  // A piece's origin qualifies the destination, even when followed by
+  // a turn or owner. Never reduce an unresolved source to "any bishop".
+  const sources = destinationPiece ? [...qualified.matchAll(/\b(?:on|from)\s+([a-h][1-8])\b/gi)] : [];
+  const source = sources[0]?.[1].toLowerCase();
+  const alternative = /^\s*or\s+(?:[a-h][1-8]|bishop|knight|rook|queen|king|pawn)\b/i.test(tail.slice(clause.length));
+  const unresolved = destinationPiece && (sources.some(m => m[1].toLowerCase() !== source) ||
+    /\b(?:on|from)\s+(?![a-h][1-8]\b|move \d+\b|this (?:board|turn)\b)/i.test(qualified) ||
+    alternative && (source || qualified.trimEnd().endsWith(mover[0])));
   const dates = [...qualified.matchAll(REF_RE)];
   const dated = dates.some(m => !/^this game$/i.test(m[0]));
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
   const length = clause.slice(0, Math.max(verb[0].length + phrase.length,
-    ...[qualifier, turn, ...dates, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
+    ...[...qualifiers, ...turns, ...sources, ...dates, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
-  const actor = qualifier?.[1] ?? (destinationPiece ? mover[1] : recommendation ? possessive?.[1] : undefined);
-  return { length, preference, recommendation, exclusive, denied, actor, destinationPiece, turn: turn && Number(turn[1]), dated };
+  const actors = qualifiers.map(m => m[1]);
+  if (destinationPiece && mover[1]) actors.push(mover[1]);
+  else if (!actors.length && recommendation && possessive) actors.push(possessive[1]);
+  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, source, unresolved,
+    turns: turns.map(m => Number(m[1])), dated };
 }
 
 export function pastMoves(text, tokens, facts, history) {

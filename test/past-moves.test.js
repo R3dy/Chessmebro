@@ -1140,3 +1140,66 @@ test('passive play keeps the actor and turn with or without a modifier', () => {
     }
   }
 });
+
+test('a route must satisfy the source, piece, mover and date together before negation', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const prefix = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3'
+      : white + ' can play Qd2';
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const turn = board.chess.moveNumber(), bishop = reply ? 'f1' : 'c4', other = reply ? 'c1' : 'g5';
+    for (const [subject, piece, from, san] of [
+      ['d3 is empty and ', 'bishop', bishop, 'Bd3'],
+      ['d3 is empty and d3 ', 'bishop', other],
+      ['e3 is defended but a3 ', 'pawn', 'a2', 'a3'],
+      ['a3 is empty and ', 'pawn', 'b2'],
+      ['d3 ', 'queen', 'd1', reply ? undefined : 'Qd3'],
+      ['b1 ', 'rook', 'a1', 'Rb1'],
+      ['b1 ', 'rook', 'h1'],
+    ]) for (const denied of [false, true]) for (const dated of [false, true]) {
+      const claim = (denied ? 'is not' : 'is') + ' a legal destination for the ' + piece +
+        (dated ? ' from ' : ' on ') + from + (dated ? ' for White on move ' + turn : '');
+      for (const text of orders(past, prefix + ' and ' + subject + claim)) {
+        const v = verifyText(text, ctx), ok = !!san !== denied;
+        const token = subject.match(/[a-h][1-8]/g).at(-1), at = text.lastIndexOf(token);
+        assert.equal(v.ok, ok, text);
+        assert.deepEqual(v.bad, ok ? [] : [token], text);
+        assert.equal(v.checked.length, reply ? 4 : 3, text);
+        assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
+        const x = v.checked.find(x => x.destinationPiece);
+        assert.equal(x.checkedFrom, board.fen);
+        assert.equal(x.after, reply ? '7...exf3' : undefined);
+        assert.equal(x.source, from);
+        assert.deepEqual(x.span, [at, at + 2]);
+        assert.equal(text.slice(...x.annotation.span), claim);
+        assert.deepEqual(x.routes, san ? [{ san, from }] : []);
+      }
+    }
+    for (const claim of ['is a legal pawn move for Black', 'is a legal destination for a pawn on move 20',
+      'is a legal pawn move by White for Black', 'is a legal destination for Black’s pawn on a2 for White']) {
+      for (const text of orders(past, prefix + ' and a3 is empty and ' + claim)) {
+        const v = verifyText(text, ctx);
+        assert.deepEqual(v.bad, ['a3'], text);
+        assert.equal(v.checked.length, reply ? 4 : 3);
+        const x = v.checked.find(x => !x.ok);
+        assert.equal(x.checkedFrom, board.fen);
+        assert.equal(x.annotation.token, claim);
+        assert.equal(x.why, claim.includes('20') ? 'wrong turn' : 'wrong mover');
+      }
+    }
+  }
+});
+
+test('unresolved sources and missing positions cannot establish a route or its denial', () => {
+  const ctx = context(game(b, 5, 'b').rec, [game(a, 4).rec]);
+  for (const verb of ['is', 'is not']) for (const suffix of ['from there', 'on a6', 'on c4 or g5', 'on c4']) {
+    const text = 'Last game you played Ba6, but I can play Qd2 and d3 ' + verb + ' a legal destination for the bishop ' + suffix + '.';
+    const v = verifyText(text, suffix === 'on c4' ? { ...ctx, moveFens: [], fens: [] } : ctx);
+    assert.ok(!v.checked.some(x => x.token === 'd3'), text);
+    assert.ok(v.unchecked.some(x => x.kind === 'move legality'), text);
+  }
+});

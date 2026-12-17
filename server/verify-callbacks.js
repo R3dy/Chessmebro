@@ -784,7 +784,7 @@ function moveNumberChecks(text, facts, outcomes, present) {
     // The live option already tests its own date on the current or
     // hypothetical board. A nearby historical reference cannot claim it.
     if (present && [...present.values()].some(({ legalHere, end, predicate }) =>
-      legalHere && predicate?.turn != null && end + (predicate.offset || 0) <= m.index &&
+      legalHere && predicate?.turns?.length && end + (predicate.offset || 0) <= m.index &&
       m.index + m[0].length <= end + predicate.length)) continue;
     // A capture's move number refers to the capture, not the player's arrival.
     if (outcomes.some((c) => c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;

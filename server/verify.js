@@ -182,25 +182,33 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
       const denied = predicate?.denied;
       const destinationPiece = predicate?.destinationPiece;
-      let legal, board, label, legalCount, routes;
+      const source = predicate?.source;
+      let legal, board, label, legalCount, routes, conflict;
       try {
         board = origin && new Chess(origin);
         const matchesActor = actor => {
           if (!actor) return true;
           if (/^(white|black)$/i.test(actor)) return actor[0].toLowerCase() === board.turn();
-          return !!voss && (/^(I|my|me)$/i.test(actor) === (voss === board.turn()));
+          return voss ? /^(I|my|me)$/i.test(actor) === (voss === board.turn()) : undefined;
         };
         const recorded = subject?.fenAfter || history.at(-1)?.fenAfter;
-        if (board && (parent || !recorded || recorded === origin) && !predicate?.dated &&
-            matchesActor(live.actor) && matchesActor(predicate?.actor) &&
-            (predicate?.turn == null || predicate.turn === board.moveNumber())) {
+        if (board && (parent || !recorded || recorded === origin) && !predicate?.dated) {
+          const actors = [live.actor, ...(predicate?.actors || [])].map(matchesActor);
           label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
-          if (!t.numbered || t.raw.replace(/\s/g, '') === label + t.token) {
+          // A wrong actor or turn contradicts a positive proposal. It
+          // cannot prove a denial on a different player's turn.
+          if (actors.includes(false)) conflict = 'wrong mover';
+          else if (predicate?.turns?.some(n => n !== board.moveNumber()) ||
+              t.numbered && t.raw.replace(/\s/g, '') !== label + t.token) conflict = 'wrong turn';
+          const piece = source && board.get(source);
+          const resolved = !predicate?.unresolved && (!source ||
+            piece?.type === PIECE_TYPE[destinationPiece] && piece.color === board.turn());
+          if (!conflict && resolved && !actors.includes(undefined)) {
             if (destinationPiece) {
               // The token names a destination, not pawn SAN. Keep the
               // actual routes without inventing a unique continuation.
               routes = board.moves({ verbose: true })
-                .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece])
+                .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece] && (!source || m.from === source))
                 .map(({ san, from }) => ({ san, from }));
               legal = routes.length > 0;
             } else {
@@ -215,7 +223,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const end = live.end + (predicate?.length || 0);
       const token = text.slice(live.end + (predicate?.offset || 0), end).trimStart();
       const qualification = token && !predicate.recommendation && { annotation: { token, span: [end - token.length, end] } };
-      if (legal == null && (denied || predicate?.exclusive || destinationPiece)) {
+      if (legal == null && (denied || predicate?.exclusive || destinationPiece && !conflict)) {
         unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move legality' });
         continue;
       }
@@ -223,7 +231,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         : denied ? !legal : !!legal;
       if (destinationPiece) {
         checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality',
-          destinationPiece, routes, checkedFrom: origin, legal, ok, via: ok ? 'legal destinations' : null });
+          destinationPiece, ...(source && { source }), routes, checkedFrom: origin,
+          ...(conflict ? { why: conflict } : { legal }), ok, via: ok ? 'legal destinations' : null });
       } else if (predicate?.exclusive) {
         checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality', legalCount,
           legal, checkedFrom: origin, ok, via: ok ? 'legal move count' : null });

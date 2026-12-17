@@ -175,9 +175,10 @@ function evidence(c, ctx, S, R) {
     const where = c.after ? 'after the proposed ' + c.after
       : 'in ' + (ctx.positions.find(p => p.fen === source)?.name || 'the stated position');
     if (c.destinationPiece) {
-      const routes = c.routes.map(m => esc(m.san) + ' from ' + esc(m.from)).join(', ');
+      if (c.why) return 'It is ' + side + '’s turn on move ' + esc(source.split(' ')[5]) + ' ' + esc(where) + '.';
+      const routes = c.routes.map(m => esc(m.san) + (c.source ? '' : ' from ' + esc(m.from))).join(', ');
       return side + (c.legal ? ' can' : ' cannot') + ' move a ' + esc(c.destinationPiece) +
-        ' to ' + esc(c.token) + ' ' + esc(where) + (routes ? ' (' + routes + ')' : '') + '.';
+        (c.source ? ' from ' + esc(c.source) : '') + ' to ' + esc(c.token) + ' ' + esc(where) + (routes ? ' (' + routes + ')' : '') + '.';
     }
     if (c.legalCount != null) {
       return side + ' has ' + c.legalCount + (c.legalCount === 1 ? ' legal move ' : ' legal moves ') +
