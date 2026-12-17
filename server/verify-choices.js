@@ -456,6 +456,9 @@ function checkContrasts(text, context, put) {
     if (match) predicates.push({ ref, match, index: ref.end });
     else if (/^\s+were played\b/i.test(ref.tail)) predicates.push({ index: ref.end });
   }
+  // Links can also identify the pair introduced by 'A and B were
+  // played. Both ...'. They must not redate an independent ranking.
+  const linkedPair = predicates.some(p => !p.match && rankSubjects(refs, p.index).length >= 2);
   if (/\b(?:unlike|in contrast to)\b/i.test(text)) {
     for (const { ref, start } of rankScope(refs).excluded) {
       const phrase = { index: start, 0: text.slice(start, ref.end) };
@@ -481,11 +484,11 @@ function checkContrasts(text, context, put) {
     // action and date checks. Narrow group links may omit this turn.
     if (/^\s+was/i.test(predicate[0]) && !/^second$/i.test(predicate[2])) {
       const explicit = /\b(?:engine|computer|stockfish)['’]s/i.test(predicate[0]);
-      if (explicit && !groups.length) continue;
+      if (explicit && !groups.length && !linkedPair) continue;
       if (r.t.numbered || explicit) {
         const end = r.end + predicate[0].length;
         const index = r.end + predicate[0].search(/\b(?:engine|computer|stockfish|first|top)\b/i);
-        const local = groups.length && r.t.numbered ? { ...context, links: null, linked: null } : context;
+        const local = (groups.length || linkedPair) && r.t.numbered ? { ...context, links: null, linked: null } : context;
         rankClaim({ index, 0: text.slice(index, end) }, text, local, put);
         covered.add(end);
         continue;

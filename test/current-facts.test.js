@@ -475,6 +475,13 @@ for (const voice of ['w', 'b']) {
             assert.ok(!checks.some(x => x.via === 'earlier game record'));
           }
         }
+        for (const [subject, predicate] of [[a.label, ' was not first'], [option, ' was the engine’s top choice']]) {
+          const intro = subject + predicate + ', but ' + b.label + ' and ' + c.label + ' were played.';
+          const rank = " were the engine's top choice.";
+          const review = { strengths: [{ refs: strengths[2], text: intro + ' Both' + rank }] };
+          checkReview(review, ctx);
+          assert.equal(review.strengths[0].text, (top[0] === alternative ? intro + ' ' : '') + b.label + ' and ' + c.label + rank);
+        }
         check(option + ' was played, but ' + pair + '.', false);
         check(a.label + ' was played, but ' + pair + '.', true);
         check(a.label + ' was ranked first, then ' + pair + '.', top[0] === a.san);
