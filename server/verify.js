@@ -10,7 +10,7 @@ import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
-import { familyChecks, alternativeMove } from './verify-families.js';
+import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
 import { NW, OW, numOf } from './numwords.js';
 
 const norm = (s) => (s || '').replace(/[+#!?]/g, '');
@@ -93,7 +93,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // move receipt and the material check. Other move tokens stay independent.
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
-    offers, current: /x[a-h][1-8]/.test(text) ? currentClauses(text, past) : text });
+    offers, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));

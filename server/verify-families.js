@@ -104,6 +104,12 @@ function captures(history) {
     return { i, to: mv.to, captured: mv.captured || 'p', mover: mv.piece, color: mv.color, after: mv.after };
   }).filter(Boolean);
 }
+// A relative claim can name a quiet move. Its gain cannot be inferred
+// from an unrelated capture that happens to be available on the board.
+export function mentionsGainMove(text) {
+  return /x[a-h][1-8]|\bwhich\s+won\b/i.test(text);
+}
+
 // "Play A instead of B for a free pawn" credits A. A direct reference
 // such as "B, which wins a pawn" credits B even if A is suggested.
 function offeredMove(text, tokens, claim, links) {
@@ -113,7 +119,9 @@ function offeredMove(text, tokens, claim, links) {
     const rest = gap.replace(OFFER_DATE, '').replace(AVAIL_AFTER, '');
     const pair = [...links].find(([, link]) => link.otherMove === before);
     const [suggested, link] = pair ?? [];
-    if ((before.token.includes('x') || links.has(before) || suggested) &&
+    const played = !pair && !links.has(before) && /\bwhich\s+won\b/i.test(rest)
+      && PLAYED_MOVE.exec(text.slice(0, tokenStart(before)));
+    if ((before.token.includes('x') || links.has(before) || suggested || played) &&
         /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
       if (suggested) {
         // A leading "Instead of B, which won ..., I could have played A"
@@ -121,7 +129,7 @@ function offeredMove(text, tokens, claim, links) {
         const direct = suggested.index > before.index || link.either || /\bwhich\b/i.test(rest);
         return { proposal: suggested, credited: direct ? before : suggested };
       }
-      return { proposal: before, credited: before };
+      return { proposal: before, credited: before, playedBy: played?.[1] };
     }
   }
   const end = claim.index + claim[0].length;
@@ -201,7 +209,7 @@ function resolveOffer(text, t, clause, ctx, recipient, replacement) {
   const { history = [], subject, fens = [], voss } = ctx;
 
   const { otherMove, live } = replacement ?? {};
-  const actual = live ? null : otherMove;
+  const actual = replacement?.recorded ? t : live ? null : otherMove;
   const sanDates = [t, otherMove].map(move => /^(\d+)\.(\.\.)?/.exec(move?.raw)).filter(Boolean);
   const dates = [...clause.matchAll(OFFER_DATE)];
   const actors = [recipient, owner(replacement?.actor, voss), ...Array.from(clause.matchAll(
@@ -262,10 +270,11 @@ function resolveOffer(text, t, clause, ctx, recipient, replacement) {
         choice = new Chess(fen).move(otherMove.token);
         if (norm(choice.san) !== norm(otherMove.token) || norm(choice.san) === norm(t.token) ||
             (/[+#]$/.test(otherMove.token) && !choice.san.endsWith(otherMove.token.at(-1)))) continue;
-        if (actual && ((turn.uci && turn.uci !== choice.lan) ||
-            (turn.fenAfter && turn.fenAfter !== choice.after))) continue;
       }
       move = board.move(t.token);
+      const recorded = choice ?? move;
+      if (actual && ((turn.uci && turn.uci !== recorded.lan) ||
+          (turn.fenAfter && turn.fenAfter !== recorded.after))) continue;
     } catch { continue; }
     if ((!replacement && !move.captured) || norm(move.san) !== norm(t.token) ||
         (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1)))) continue;
@@ -276,7 +285,8 @@ function resolveOffer(text, t, clause, ctx, recipient, replacement) {
       return { why };
     }
     if (found) return { why: 'ambiguous turn for the proposed capture' };
-    found = { board, move, origin: dated || live ? move.before : undefined, choice };
+    found = replacement?.recorded ? { board, move, recorded: true }
+      : { board, move, origin: dated || live ? move.before : undefined, choice };
     if (!live && (!dated || after)) break;
   }
   return found ?? { why: 'no such capture on this turn' };
@@ -304,10 +314,10 @@ export function freeChecks(text, ctx) {
   const { voss, history = [], past, fens = [], current = text, offers = new Map(), proposalsOnly = false } = ctx;
   const out = [];
   if (!voss) return out;
-  const tokens = /x[a-h][1-8]/.test(current) ? extractSanTokens(current) : [];
+  const tokens = mentionsGainMove(current) ? extractSanTokens(current) : [];
   const links = replacements(current, tokens);
-  function checkOffer(t, clause, recipient) {
-    const link = links.get(t);
+  function checkOffer(t, clause, recipient, playedBy) {
+    const link = playedBy ? { recorded: true, actor: playedBy } : links.get(t);
     const offer = resolveOffer(current, t, clause, ctx, recipient, link);
     offers.set(t.index, offer);
     if (link?.live || offer.choice) {
@@ -323,7 +333,7 @@ export function freeChecks(text, ctx) {
   const human = other(voss);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
     if (negatedBefore(text, m.index)) continue;
-    const { proposal: candidate, credited } = offeredMove(current, tokens, m, links) ?? {};
+    const { proposal: candidate, credited, playedBy } = offeredMove(current, tokens, m, links) ?? {};
     const clause = candidate && (links.get(candidate)?.clause ?? captureClause(current, candidate, { claim: m }));
     const proposal = clause && !EARLIER_GAME.test(clause) && current[m.index] !== ' ' && candidate;
     if (!proposal && (proposalsOnly || hypothetical(text, m.index))) continue;
@@ -342,7 +352,7 @@ export function freeChecks(text, ctx) {
     const by = deadline.exec(cl.text) || new RegExp(`${deadline.source}\\s*,\\s*$`, 'i').exec(text.slice(0, cl.start));
     const limit = by && numOf(by[1]);
     if (proposal) {
-      const offer = checkOffer(proposal, clause, owner(recipient, voss));
+      const offer = checkOffer(proposal, clause, owner(recipient, voss), playedBy);
       const verdict = credited !== proposal && offer.choice
         ? captureGain({ move: offer.choice, board: new Chess(offer.choice.after) }, type)
         : captureGain(offer, type);

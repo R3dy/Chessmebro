@@ -350,6 +350,13 @@ for (const [fen, push, free, defended, quiet, prefix, reply] of [
         const a = label + suggested, b = label + played;
         const proposal = who + ' could have played ';
         const gain = ', which won a free pawn for ' + recipient;
+        const direct = who + ' played ' + b + gain + '.';
+        const recorded = verifyText(direct, ctx);
+        assert.equal(recorded.ok, played === free, direct);
+        assert.equal(recorded.checked[0].via, 'history', direct);
+        const summary = { summary: direct };
+        checkReview(summary, ctx);
+        assert.equal(summary.summary, played === free ? direct : '', direct);
         for (const [line, credited] of [
           [proposal + a + ' instead of ' + b + gain, played],
           ['Instead of ' + own + ' ' + b + gain + ', ' + proposal + a, played],
