@@ -408,14 +408,42 @@ function playedMoves(body, games) {
       const n = parseInt(mv.label, 10);
       if (actor && /^(?:opened|started)/i.test(actor[2]) && n !== 1) return false;
       if (timing && (/^by$/i.test(timing[1]) ? n > numOf(timing[2]) : n !== numOf(timing[2]))) return false;
-      if (!verifiedMove(g, mv, human)) return false;
+      if (g.live) {
+        if (!['w', 'b'].includes(mv.color) || !['w', 'b'].includes(g.humanColor) || (mv.color === g.humanColor) !== human) return false;
+      } else if (!verifiedMove(g, mv, human)) return false;
       previous.set(g, mv.ply);
       return true;
     }));
   });
 }
 
-function allGamesMoves(text, facts) {
+// Split only at a change of game. A conjunction alone may still introduce
+// another move governed by the same historical count.
+function allGamesMoves(text, facts, history) {
+  if (!text.match(ALL_GAMES)) return [];
+  const now = /\b(?:(?:in )?this game|today|tonight)\b/i;
+  const boundary = /(?:[,;]\s*(?:(?:but|and|while|whereas|yet|then)\s+)?|\s+(?:and|but|while|whereas|yet|then)\s+)/gi;
+  for (const m of text.matchAll(boundary)) {
+    const left = text.slice(0, m.index), right = text.slice(m.index + m[0].length);
+    const currentFirst = now.test(left) && !left.match(ALL_GAMES) && !!right.match(ALL_GAMES);
+    const currentLast = left.match(ALL_GAMES) && now.test(right)
+      && !right.slice(0, right.search(now)).match(/\b(?:and|but|while|whereas|yet|then)\b|[,;]/i);
+    if (!currentFirst && !currentLast) continue;
+    const current = currentFirst ? left : right;
+    const body = current.replace(now, '').replace(/^[,\s]+|[.!?,\s]+$/g, '');
+    if (!current.match(SAN_RE) || !/\b(?:played|pushed|tried|opened|started|went for)\b/i.test(body)) continue;
+    const start = currentFirst ? 0 : text.length - right.length;
+    const token = current.replace(/[.!?]+$/, '');
+    const offset = currentFirst ? text.length - right.length : 0;
+    const counts = historicalMoves(currentFirst ? right : left, facts)
+      .map((c) => ({ ...c, span: c.span.map((n) => n + offset) }));
+    const ok = playedMoves(body, [{ live: true, moves: history, humanColor: facts.current?.humanColor }]);
+    return [...counts, { token, span: [start, start + token.length], ok, via: ok ? 'game record' : null, kind: 'move' }];
+  }
+  return historicalMoves(text, facts);
+}
+
+function historicalMoves(text, facts) {
   const checks = [];
   const games = facts.games.filter((g) => g.rec.status === 'over');
   const known = facts.games.every((g) => ['over', 'active'].includes(g.rec.status));
@@ -428,7 +456,7 @@ function allGamesMoves(text, facts) {
     const prefix = !leading.trim();
     const rest = text.slice(end).split(/[;.!?](?=\s|$)/)[0];
     const timing = new RegExp(`^\\s+(?:on|at|by) move ${NW}`, 'i').exec(rest);
-    const more = /^\s+and\s+/i.test(rest) && rest.match(SAN_RE) && !rest.match(ALL_GAMES);
+    const more = /^(?:,\s*|\s+(?:and|then)\s+)/i.test(rest.slice(timing?.[0].length || 0)) && rest.match(SAN_RE) && !rest.match(ALL_GAMES);
     const suffix = prefix ? '' : more ? rest : timing?.[0] || '';
     const body = prefix ? text.slice(end).replace(/^[,\s]+/, '').split(/[;.!?](?=\s|$)/)[0]
       : leading.replace(/\s+(?:from|in|across)\s*$/i, '') + suffix;
@@ -441,8 +469,8 @@ function allGamesMoves(text, facts) {
   return checks;
 }
 
-function countChecks(text, toks, facts, live) {
-  const moves = allGamesMoves(text, facts);
+function countChecks(text, toks, facts, live, history) {
+  const moves = allGamesMoves(text, facts, history);
   const claims = countClaims(text).filter((c) => !c.every || !moves.some((m) => c.span[0] >= m.span[0] && c.span[1] <= m.span[1]));
   return [...moves, ...habitCountChecks(text, toks, facts, live, claims)];
 }
@@ -1045,7 +1073,8 @@ function verifiedCapture(g, move, human, victim) {
 function outcomeChecks(text, toks, facts, games = namedGames(facts, text, text)) {
   if (!games?.length) return [];
   const past = text.split(/;\s*(?:that|today|tonight)|\b(?:today|tonight|this game)\b/i)[0];
-  const escape = /\b(?:let\s+(?:it|him|her|that|the|your|my)\b[^,;.]{0,45}\b(?:walk|escape|go|get away|off the hook|slip away|live)|spared|escaped|got lucky|got away|was(?: not|n't) (?:taken|captured|lost)|walked (?:away|free)|survived|went free|never (?:took|captured|ate)|did(?:n't| not) (?:take|capture|eat))\b/i.exec(past);
+  const escape = /\b(?:let\s+(?:it|him|her|that|the|your|my)\b[^,;.]{0,45}\b(?:walk|escape|go|get away|off the hook|slip away|live)|spared|escaped|got lucky|got away|walked (?:away|free)|survived|went free|never (?:took|captured|ate)|did(?:n't| not) (?:take|capture|eat))\b/i.exec(past)
+    || (!PASSIVE_LOSS.test(past) && /\bwas(?: not|n't) (?:taken|captured|lost)\b/i.exec(past));
   const took = /\b(I|you|(?:my|your) (?:knight|rook|bishop|queen|pawn|king)) (?:(?:finally|later|eventually|then|immediately) )?(?:ate|took|captured|grabbed|pocketed) (it|(?:that|your|my|the|a)(?= (?:pawn|knight|bishop|rook|queen)\b))\b/i.exec(past);
   const contrast = /\bit was ([a-h][1-8]),\s*(?:tonight|today|this game) ([a-h][1-8])\b/i.exec(text);
   if (!escape && !took && !contrast) return [];
@@ -1207,6 +1236,25 @@ function historyChecks(text, toks, facts) {
   return out;
 }
 
+// Bind the actor and polarity before consulting the capture table. A bare
+// active verb with an unrecognized subject cannot default to the player.
+const MODIFIERS = "(?:(?:also|actually|really|finally|even|just|still|then|again|never|not|did|had|have|has|(?:did|had|have|has)n['’]t)\\s+)*";
+const ACTIVE_LOSS = new RegExp('\\b(?:(I|you)\\s+)?' + MODIFIERS + '(?:lost|lose|losing) (?:(your|my|a|the|that|' + NW + ') )?(knight|rook|bishop|queen|pawn)s?\\b', 'i');
+const PASSIVE_LOSS = new RegExp("\\b(your|my|a|the|that) (?:knight|rook|bishop|queen|pawn)s?(?: (?:on|at) [a-h][1-8])? " + MODIFIERS
+  + "(?:was|were|got|wasn['’]t|weren['’]t) " + MODIFIERS + "(?:taken|captured|lost|eaten|picked off|snapped up)\\b", 'i');
+
+// A negative loss needs a witnessed departure by that very occupant.
+// Check the intervening plies too, including replies in compact records.
+function verifiedEscape(g, piece, square, human) {
+  const moves = [...g.moves.values()];
+  const visits = moves.filter((m) => m.human === human && destOf(m.san) === square && pieceOf(m.san) === piece);
+  return visits.length > 0 && visits.every((start) => {
+    const { escaped } = hangingOutcome(moves, start.ply, square);
+    return escaped && moves.filter((m) => m.ply >= start.ply && m.ply <= escaped.ply)
+      .every((m) => verifiedMove(g, m, m.human));
+  });
+}
+
 // A cited move and a real exposure do not by themselves establish a loss.
 // Bind the victim to the original opportunity, including stationary pieces,
 // and follow it only until it moves, disappears or the record runs out.
@@ -1223,36 +1271,50 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, inherited = nu
   if (decisive && !/\b(?:this (?:game|one)|today|tonight)\b/i.test(clauseOf(text, [decisive.index, decisive.index + decisive[0].length]).text)) {
     return [check(decisive, false, 'the earlier record does not establish what decided the result')];
   }
-  const losses = new RegExp(`\\blost (${NW}) (knight|rook|bishop|queen|pawn)s?(?: on ([a-h][1-8]))?\\b`, 'i').exec(text);
-  if (losses && refs.length) {
-    const games = refs.flatMap((r) => r.games);
-    const humanLost = !/\bI\s*$/i.test(text.slice(0, losses.index));
-    const taken = facts.captures.filter((c) => c.gameId === games[0]?.id && c.human !== humanLost
-      && c.victim === losses[2].toLowerCase() && (!losses[3] || c.square === losses[3])
-      && verifiedCapture(games[0], c.move, c.human, c.victim));
-    return [check(losses, games.length === 1 && taken.length === numOf(losses[1]), 'the number of recorded captures differs')];
-  }
-  const loss = inherited || /\b(?:(?:lost|losing) (?:your |the |a |my )?(?:pieces?|knights?|rooks?|bishops?|queens?|pawns?)|(?:was |were |got )(?:taken|captured|lost|eaten|picked off|snapped up)|(?:bishop|rook|knight|queen|pawn)(?: on [a-h][1-8])? (?:fell|died|went down))\b/i.exec(text);
+  const active = ACTIVE_LOSS.exec(text);
+  const passive = PASSIVE_LOSS.exec(text);
+  const loss = inherited || active || passive || /\b(?:(?:lost|losing) (?:your |the |a |my )?pieces?|(?:was |were |got )(?:taken|captured|lost|eaten|picked off|snapped up)|(?:bishop|rook|knight|queen|pawn)(?: on [a-h][1-8])? (?:fell|died|went down))\b/i.exec(text);
   const exposed = /\b(?:hanging|hung|en prise|exposed)\b/i.exec(text);
   if ((!loss && !exposed) || (!current && !refs.length && !(loss && every))) return [];
   const anchors = toks.filter((t) => t.where && !t.where.current && t.game?.moves.get(t.key)?.human);
-  const location = /\b(my|your|the|a) (knight|rook|bishop|queen|pawn) (?:(?:wandered|walked|moved|went|landed|jumped|hopped) )?(?:on|at|to|onto) ([a-h][1-8])\b/i.exec(text);
+  const location = new RegExp('\\b(my|your|the|a|that|' + NW + ') (knight|rook|bishop|queen|pawn)s? (?:(?:wandered|walked|moved|went|landed|jumped|hopped) )?(?:on|at|to|onto) ([a-h][1-8])\\b', 'i').exec(text);
   if (!anchors.length && !location && !loss) return [];
   const predicate = inherited ? location : loss || exposed;
   if (!predicate) return [];
-  const first = Math.min(predicate.index, location?.index ?? Infinity);
-  const end = Math.max(predicate.index + predicate[0].length, location ? location.index + location[0].length : 0);
+  const taker = loss && /\b(?:to|by) (?:(my|your|a|the) )?(knight|rook|bishop|queen|pawn|king)s?\b/i.exec(text);
+  const first = inherited && /^so (?:was|were)\b/i.test(text) ? 0 : Math.min(predicate.index, location?.index ?? Infinity);
+  const end = Math.max(predicate.index + predicate[0].length, location ? location.index + location[0].length : 0,
+    taker ? taker.index + taker[0].length : 0);
   const claim = { index: first, 0: text.slice(first, end) };
+  const piece = (active?.[3] || location?.[2] || loss?.[0].match(/knight|rook|bishop|queen|pawn/i)?.[0]
+    || /\b(knight|rook|bishop|queen|pawn) (?:was |is )?(?:hanging|en prise|exposed|taken|captured|eaten)\b/i.exec(text)?.[1])?.toLowerCase();
+  const owner = active?.[2] || passive?.[1] || location?.[1];
+  // Coordinated objects share the active subject, never the first object's
+  // owner or quantity. A passive clause has its own grammatical subject.
+  const subject = active || (inherited && ACTIVE_LOSS.exec(inherited));
+  const count = subject ? numOf(owner) : null;
+  const humanLost = subject ? /^you$/i.test(subject[1]) : !/^my$/i.test(owner);
+  const negative = /\b(?:never|not)\b|n['’]t\b/i.test(inherited || predicate[0]);
+  const wrongOwner = (subject && !subject[1]) || (count == null && !owns(owner, humanLost)) || !owns(taker?.[1], !humanLost);
+  const byTaker = (m) => !taker || pieceOf(m.san) === taker[2].toLowerCase();
+  const matches = (c, id) => c.gameId === id && c.human !== humanLost && (!location || c.square === location[3])
+    && (!piece || c.victim === piece) && byTaker(c.move);
   if (current) {
     if (!location || !loss) return [];
-    const ok = facts.captures.some((c) => c.gameId === facts.current.id && c.square === location[3]
-      && c.victim === location[2].toLowerCase() && c.human === /^my$/i.test(location[1]));
+    const taken = facts.captures.filter((c) => matches(c, facts.current.id));
+    const ok = !wrongOwner && !negative && (count == null ? taken.length > 0 : taken.length === count);
     return [{ ...check(claim, ok, 'no matching capture in this game'), kind: 'capture', via: ok ? 'game record' : null }];
   }
-  const piece = (location?.[2] || loss?.[0].match(/knight|rook|bishop|queen|pawn/i)?.[0]
-    || /\b(knight|rook|bishop|queen|pawn) (?:was |is )?(?:hanging|en prise|exposed|taken|captured|eaten)\b/i.exec(text)?.[1])?.toLowerCase();
-  const taker = loss && /\b(?:to|by) (?:my |a |the )?(knight|rook|bishop|queen|pawn)s?\b/i.exec(text)?.[1]?.toLowerCase();
-  const humanLost = !/\b(?:I lost|lost my|my (?:knight|bishop|rook|queen|pawn) (?:was|got))\b/i.test(text) && !/^my$/i.test(location?.[1]);
+  const games = every ? facts.games : refs.flatMap((w) => w.games);
+  if (negative || count != null) {
+    const ok = !wrongOwner && games.length > 0 && refs.every((r) => r.games.length) && games.every((g) => {
+      const taken = facts.captures.filter((c) => matches(c, g.id));
+      if (negative) return !taken.length && !taker && location && (count == null || count === 1)
+        && verifiedEscape(g, piece, location[3], humanLost);
+      return count > 0 && taken.length === count && taken.every((c) => verifiedCapture(g, c.move, c.human, piece));
+    });
+    return [check(claim, ok, negative ? 'no matching escape on record' : 'the number of recorded captures differs')];
+  }
   const instances = facts.habits.filter((h) => h.tag === 'hung_piece' || (piece === 'pawn' && h.tag === 'dropped_pawn')).flatMap((h) => h.instances);
   const opportunity = (g, anchor) => instances.some((x) => x.gameId === g.id && (!anchor || norm(x.label) === anchor.key)
     && verifiedMove(g, x, true)
@@ -1262,7 +1324,7 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, inherited = nu
       if (piece && x.pieces[i] !== piece) return false;
       if (!loss) return true;
       const capture = x.outcomes[i]?.capture;
-      return capture && verifiedCapture(g, capture, false, x.pieces[i]) && (!taker || pieceOf(capture.san) === taker);
+      return capture && verifiedCapture(g, capture, false, x.pieces[i]) && byTaker(capture);
     }));
   // A bare loss can be an exchange, with no hanging tag. Never substitute
   // an unrelated later capture for the fate of a cited move or exposure.
@@ -1273,13 +1335,9 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, inherited = nu
     const start = anchor && g.moves.get(anchor.key);
     const square = location?.[3] || (start && destOf(start.san));
     const capture = start && hangingOutcome([...g.moves.values()], start.ply, square).capture;
-    return facts.captures.some((c) => c.gameId === g.id && c.human !== humanLost && (!square || c.square === square)
-      && (!piece || c.victim === piece) && (!start || capture?.ply === c.move.ply)
-      && verifiedCapture(g, c.move, c.human, c.victim) && (!taker || pieceOf(c.move.san) === taker));
+    return facts.captures.some((c) => matches(c, g.id) && (!square || c.square === square)
+      && (!start || capture?.ply === c.move.ply) && verifiedCapture(g, c.move, c.human, c.victim));
   };
-  const games = every ? facts.games : refs.flatMap((w) => w.games);
-  const wrongOwner = /\b(?:I lost your|you lost my)\b/i.test(text)
-    || (humanLost ? /\b(?:by|to) your\b/i : /\b(?:by|to) my\b/i).test(text);
   const ok = !wrongOwner && games.length > 0 && refs.every((w) => w.games.length)
     && anchors.every((t) => supports(t.game, t)) && games.every((g) => anchors.some((t) => t.game === g) || supports(g));
   return [check(claim, ok, loss ? 'no matching loss on record' : 'no matching exposure on record')];
@@ -1288,8 +1346,8 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, inherited = nu
 // Keep outcomes with their own time reference and subject. A coordinated
 // object can inherit a verb ("lost the rook ... and the bishop ..."), but
 // it never inherits another victim's square or its capture.
-const VICTIM = /\b(?:my|your|the|a|that) (?:knight|rook|bishop|queen|pawn)\b/i;
-const RESULT = /\b(?:lost|taken|captured|took|escaped|got lucky|got away|en prise|hanging|exposed|fell|spared)\b/i;
+const VICTIM = new RegExp('\\b(?:my|your|the|a|that|' + NW + ') (?:knight|rook|bishop|queen|pawn)s?\\b', 'i');
+const RESULT = /\b(?:lost|lose|taken|captured|took|escaped|got lucky|got away|en prise|hanging|exposed|fell|spared)\b/i;
 const refsIn = (s, facts) => [...s.matchAll(REF_RE)].map((m) => resolveRef(m[0], facts, s)).filter(Boolean);
 
 function outcomeParts(text, facts) {
@@ -1299,9 +1357,10 @@ function outcomeParts(text, facts) {
   for (const m of text.matchAll(/(?:[,;]\s*(?:(?:but|and|while|unlike|whereas)\s+)?|\s+(?:but|and|while|unlike|whereas)\s+)/gi)) {
     const left = text.slice(start, m.index);
     const right = text.slice(m.index + m[0].length);
-    if (!VICTIM.test(left) || !VICTIM.test(right)) continue;
+    const nextVictim = VICTIM.exec(right);
+    if (!VICTIM.test(left) || !nextVictim) continue;
     if (!RESULT.test(left) && !RESULT.test(right)) continue;
-    if (!/^(?:(?:this|last|prior|previous) game|today|tonight|(?:I|you) (?:lost|took|captured)|(?:my|your|the|a|that) (?:knight|rook|bishop|queen|pawn)|\w+ games ago|after \d+\.)\b/i.test(right)) continue;
+    if (nextVictim.index !== 0 && !/^(?:(?:this|last|prior|previous) game|today|tonight|so (?:was|were)|I|you|\w+ games ago|after \d+\.)\b/i.test(right)) continue;
     parts.push({ body: left, start });
     start = m.index + m[0].length;
   }
@@ -1319,7 +1378,7 @@ function scopedOutcomes(text, toks, facts, history) {
     scope ||= refsIn(text, facts);
     const explicit = RESULT.test(body);
     const inherited = !explicit && (verb || /\b(?:was|were) (?:taken|captured)\b/i.exec(parts[i + 1]?.body)?.[0]);
-    if (explicit) verb = /\b(?:lost|took|captured)\b/i.exec(body)?.[0];
+    if (explicit) verb = ACTIVE_LOSS.exec(body)?.[0] || PASSIVE_LOSS.exec(body)?.[0] || /\b(?:lost|taken|took|captured)\b/i.exec(body)?.[0];
     const local = attribute(body, facts, history);
     const checks = [...historicalOutcomeChecks(body, local, facts, scope, inherited),
       ...outcomeChecks(body, local, facts, scope.filter((w) => !w.current).flatMap((w) => w.games))];
@@ -1333,7 +1392,7 @@ function claimChecks(text, facts, history, voss, fens = []) {
   const outcomes = scopedOutcomes(text, toks, facts, history);
   out.push(...historyChecks(text, toks, facts), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
-  out.push(...attributionChecks(toks, facts, text), ...countChecks(text, toks, facts, facts.liveTags || []), ...developmentChecks(text, toks, voss),
+  out.push(...attributionChecks(toks, facts, text), ...countChecks(text, toks, facts, facts.liveTags || [], history), ...developmentChecks(text, toks, voss),
     ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, outcomes));
   return out;
 }

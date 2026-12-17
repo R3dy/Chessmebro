@@ -81,6 +81,27 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     expect(current, [gap], [], [loss, lucky]);
   });
 
+  test(name + ' requires an observed escape and binds modified loss claims to the speaker', () => {
+    for (const human of [true, false]) {
+      const sideThen = human ? side : current.humanColor;
+      const who = human ? 'you' : 'I', other = human ? 'I' : 'you', owner = human ? 'your' : 'my';
+      const prior = (g) => records(game(4, sideThen, g.moves.map((m) => m.san).join(' ')));
+      const lost = ['a', 'one', owner].map((word) => `Last game ${who} also lost ${word} bishop on ${sq}.`);
+      const escaped = [`Last game ${who} never lost ${owner} bishop on ${sq}.`,
+        `Last game ${who} didn't lose a bishop on ${sq}.`, `Last game ${owner} bishop on ${sq} was never taken.`];
+      const wrong = lost.map((s) => s.replace(who + ' also', other + ' also'));
+      expect(current, prior(taken), lost, [...escaped, ...wrong, lost[0].replace(who + ' also', 'they also')]);
+      expect(current, prior(escape), escaped, [...lost, escaped[0].replace(who + ' never', other + ' never')]);
+      expect(current, records(game(4, sideThen, start)), [], [...lost, ...escaped]);
+      const [gap] = prior(escape);
+      const missing = escape.moves.at(-2).ply;
+      gap.moves = gap.moves.filter((m) => m.ply !== missing);
+      gap.humanMoves = gap.humanMoves.filter((m) => m.ply !== missing);
+      for (const m of gap.humanMoves) if (m.ply === missing - 1) delete m.reply;
+      expect(current, [gap], [], escaped);
+    }
+  });
+
   test(name + ' checks each review field before saving, emitting, speaking and reloading', async (t) => {
     const others = records(escape);
     const games = new Map(others.map((g) => [g.id, g]));
@@ -178,6 +199,17 @@ for (const format of ['full', 'compact']) {
     'Last game your knight on f7 was taken and your bishop on a6 escaped.',
     'Last game your bishop on a6 escaped, but this game you lost your knight on f6.',
     'You lost your knight on f6 this game, unlike last game when your bishop on a6 escaped.',
+    'Last game you never lost your bishop on a6.',
+    'Last game you also lost one knight on f7.',
+    'Last game you also lost a knight on f7.',
+    'Last game I also lost one pawn on f7.',
+    'Last game I also lost a pawn on f7.',
+    'You played h4 in all four previous games and you played h5 this game.',
+    'Last game your knight on f7 was taken and so was my pawn on f7.',
+    'You played h4 in all four previous games and this game you played h5.',
+    'This game you played h5 and you played h4 in all four previous games.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on f6 to my pawn.',
+    'This game you lost your knight on f6 to my pawn but last game your bishop on a6 escaped.',
   ];
   const no = [
     'You played h4 on move two in all four previous games.',
@@ -188,12 +220,26 @@ for (const format of ['full', 'compact']) {
     'Last game you lost your knight on f7 and your bishop on a6.',
     'Last game your bishop on a6 escaped, but this game you lost your knight on b8.',
     'You lost your knight on f6 this game, unlike last game when your knight on f7 escaped.',
+    'Last game you never lost your knight on f7.',
+    'Last game I also lost one knight on f7.',
+    'Last game I also lost a knight on f7.',
+    'Last game I never lost my pawn on f7.',
+    'You played h4 in all four previous games and this game I played h5.',
+    'This game you played h5 on move one and you played h4 in all four previous games.',
+    'Last game your knight on f7 was taken and so was your bishop on a6.',
+    'You played h4 in all four previous games and a4 and this game you played h5.',
+    'This game you played h5 and you played h4 and a4 in all four previous games.',
+    'Last game your bishop on a6 escaped, but this game you lost your knight on f6 to my rook.',
+    'This game you lost your knight on f6 to my rook but last game your bishop on a6 escaped.',
   ];
 
   test(format + ' historical move lists bind every actor, time and conjunct', () => {
     expect(currentB, others, [
       'You played 1.e4 and I played 1...c5 in all four previous games.',
       'In all four previous games, you played h4.',
+      'In all four previous games, you played h4 and this game you played h5.',
+      'You played h4 in all four previous games, but this game you played h5.',
+      'You played h4 in all four previous games while this game I played e4.',
       'You played e4 then h4 in all four previous games.',
       'You played h4 in all four previous games and I played c5 in all four previous games.',
       'You played h4 in all four previous games by move three.',
@@ -202,11 +248,16 @@ for (const format of ['full', 'compact']) {
       'Last game your bishop on a6 was en prise and your knight on f7 was taken.',
       'Last game your bishop on a6 was not taken.',
       'Last game your bishop on a6 escaped to c4.',
+      'Last game you also lost a knight on f7 and one pawn on e4.',
     ], [
       'They played h4 in all four previous games.',
       'You played h4 then e4 in all four previous games.',
       'You played h4 in all four previous games and a4.',
+      'You played h4 in all four previous games by move three and a4 and this game you played h5.',
+      'You played h4 in all four previous games, and a4, but this game you played h5.',
       'Last game your knight on f7 and your bishop on a6 were taken.',
+      'Last game I also lost a pawn on f7 and one knight on f7.',
+      'Last game you never lost your bishop on a6 and your knight on f7.',
       'Last game your bishop on a6 got lucky and escaped to h4.',
       "You didn't play h4 in all four previous games.",
       'You played h4 in all four previous games on move two.',
@@ -245,6 +296,18 @@ for (const format of ['full', 'compact']) {
             for (const c of checks) assert.deepEqual(locate(sentences[index], c), c.span, c.token);
           });
         }
+        for (const [set, token, ok] of [
+          [shown, 'you never lost your bishop on a6', true],
+          [withheld, 'you never lost your knight on f7', false],
+          [shown, 'you also lost one knight on f7', true],
+          [withheld, 'I also lost one knight on f7', false],
+          [withheld, 'I also lost a knight on f7', false],
+          [withheld, 'so was your bishop on a6', false],
+          [shown, 'You played h4 in all four previous games', true],
+          [shown, 'this game you played h5', true],
+          [shown, 'you lost your knight on f6 to my pawn', true],
+          [withheld, 'you lost your knight on f6 to my rook', false],
+        ]) assert.ok(set.flat().some((c) => c.token === token && c.ok === ok), token);
         const losses = withheld[4].filter((c) => c.kind === 'earlier position');
         assert.deepEqual(losses.map((c) => [c.token, c.ok]), [['your knight on f7 was taken', true], ['your bishop on a6 was taken', false]]);
       };
