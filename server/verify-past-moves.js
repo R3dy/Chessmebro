@@ -152,6 +152,20 @@ function citation(game, move) {
     ...(origin && origin !== played.from && { origin }), ...(played.captured && { captured: piece[played.captured] }) };
 }
 
+// A comparative can modify a noun ("has better support"), a state
+// ("best left open") or the proposed move itself ("best played now").
+// Compare heads within the complement, before any reason or time clause.
+function describesSquare(verb, phrase) {
+  if (/\b(?:has|had|holds|contains)\s+$/i.test(verb)) return true;
+  // Permission adjectives can modify either noun ("available square"
+  // or "available move"). Only the action or noun fixes the subject.
+  const play = /\b(?:play(?:ed|ing)?|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation)\b/i.exec(phrase);
+  const state = /\b(?:under|left|kept|held|made|remains?|stays?)\b/i.exec(phrase);
+  const location = /\b(?:square|place|spot|target|outpost|weakness|empty|vacant|open|(?:un)?occupied|occupancy)\b/i.exec(phrase);
+  const coverage = /\b(?:defen[cs]e|protection|coverage|(?:un)?(?:defended|protected|guarded|covered|controlled|supported|secured|reinforced)|control|guard|support)\b/i.exec(phrase);
+  return [state, location, coverage].some(head => head && (!play || head.index < play.index));
+}
+
 // A bare square can inherit a play verb, start a separate description,
 // or assert permission in its own right. Read the governing predicate
 // before a time phrase or a dependent clause can introduce another move.
@@ -165,17 +179,12 @@ export function squarePredicate(tail) {
   const phrase = complement
     .replace(/\b(?:one|any|either|none)\s+of\b/gi, m => m.replace(/of$/i, '  '))
     .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
-  // In a move clause, a comparison inherits the proposed option.
-  // Only a property of the square displaces it. Read the governing
-  // words in order so “best played” still proposes a move.
   const comparison = /\b(?:better|best|strongest)\b/i.exec(phrase);
   const move = /\b(?:legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
   const claim = move || comparison;
   if (!claim) return { description: true };
-  if (comparison) {
-    const property = /\b(?:square|target|outpost|weakness|empty|vacant|(?:un)?occupied|occupancy|(?:un)?(?:defended|protected|guarded|covered|controlled)|control|protection|coverage)\b/i.exec(phrase);
-    const play = /\b(?:play(?:ed|ing)?|moves?|push|capture|reply|response|continuation)\b/i.exec(phrase);
-    if (property && (!play || property.index < play.index)) return { description: true, comparative: true };
+  if (comparison && describesSquare(verb[0], phrase)) {
+    return { description: true, comparative: true };
   }
   const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
