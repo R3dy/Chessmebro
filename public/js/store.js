@@ -118,9 +118,9 @@ export function compact(rec) {
     id: rec.id, createdAt: rec.createdAt, status: rec.status, result: rec.result, termination: rec.termination,
     humanColor: rec.humanColor, aiColor: rec.aiColor, startFen: rec.startFen, rev: rec.rev, num: rec.num, compact: true,
     moves: [],
-    humanMoves: (rec.humanMoves || []).map(({ ply, at, label, san, bestSan, cpLoss, tags, fenBefore, phase, classification, reply }) => {
-      const next = reply || (tags?.length && byPly.get(ply + 1)) || null;
-      return { ply, at, label, san, bestSan, cpLoss, tags, fenBefore, phase, classification,
+    humanMoves: (rec.humanMoves || []).map(({ ply, at, label, san, uci, bestSan, cpLoss, tags, fenBefore, phase, classification, reply }) => {
+      const next = reply || byPly.get(ply + 1) || null;
+      return { ply, at, label, san, uci: uci || byPly.get(ply)?.uci, bestSan, cpLoss, tags, fenBefore, phase, classification,
         ...(next ? { reply: { san: next.san, uci: next.uci, label: next.label } } : {}) };
     }),
     gameTags: rec.gameTags || [],
@@ -266,7 +266,9 @@ function slim(r) {
   const tagOf = (t) => ({ tag: t.tag, detail: t.detail });
   return { ...r, humanMoves: (r.humanMoves || []).map((m) => (m.tags?.length ? { ...m, tags: m.tags.map(tagOf) }
     : { ply: m.ply, at: m.at, label: m.label, san: m.san, cpLoss: m.cpLoss, phase: m.phase, classification: m.classification,
-      ...(m.cpLoss >= 150 && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
+      // Untagged moves can repeat a piece or answer a delayed capture. Old compact records lack UCI.
+      uci: m.uci, reply: m.reply,
+      ...((m.cpLoss >= 150 || !m.uci || m.ply === 2 || /^O-O/.test(m.san)) && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
     gameTags: (r.gameTags || []).map((t) => ({ ...t, label: undefined, category: undefined })) };
 }
 
