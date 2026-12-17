@@ -403,9 +403,10 @@ function earlierPositions(past, clause, sentence) {
   if (!games) return null;
   const out = [];
   for (const g of games) for (const mv of g.moves.values()) {
-    if (!mv.human || !mv.fenBefore) continue;
-    out.push({ fen: mv.fenBefore, board: boardOf(mv.fenBefore) });
-    try { const c = new Chess(mv.fenBefore); c.move(mv.san); out.push({ fen: c.fen(), board: boardOf(c.fen()) }); } catch {}
+    if (!mv.human || !mv.fenBefore || !['w', 'b'].includes(g.humanColor)) continue;
+    const speaker = other(g.humanColor);
+    out.push({ fen: mv.fenBefore, board: boardOf(mv.fenBefore), speaker });
+    try { const c = new Chess(mv.fenBefore); c.move(mv.san); out.push({ fen: c.fen(), board: boardOf(c.fen()), speaker }); } catch {}
   }
   return out;
 }
@@ -461,7 +462,11 @@ function hangingChecks(text, voss, pos, fens, history, past) {
       boards = ps;
     } else if (c.past) boards = gamePositions(history, fens);
     else { out.push({ token, ...presentHangs(pos, np, taker, fens) }); continue; }
-    let ok = boards.some(({ fen, board }) => piecesFor(np, board).some((p) => toMove(fen) !== p.color && (taker ? takerHits(board, p, taker, fen) : hangsOn(board, p))));
+    // Possessives follow the players across a change of sides. Explicit
+    // colours and unowned pieces keep their usual meanings.
+    const inGame = (n, speaker) => speaker && n ? { ...n, color: ownerColor(n.text.split(/\s/)[0], speaker) } : n;
+    let ok = boards.some(({ fen, board, speaker }) => piecesFor(inGame(np, speaker), board).some((p) =>
+      toMove(fen) !== p.color && (taker ? takerHits(board, p, inGame(taker, speaker), fen) : hangsOn(board, p))));
     // "... was hanging for two moves before I took it": it was taken there (#78: the a2 rook never was)
     const took = c.past && np.sq && /^[^.;!?]{0,40}?\b(?:before|and|so|until|then|till)\s+I\s+(?:finally\s+|just\s+|happily\s+|gladly\s+)?(?:took|grabbed|collected|ate|captured|snapped\s+up|scooped\s+up|picked\s+off)\s+(?:it|her|him|them)\b/i.test(text.slice(c.end));
     if (ok && took) {

@@ -1,0 +1,166 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+process.env.OUTPLAYED_DATA_DIR = mkdtempSync(join(tmpdir(), 'review-history-'));
+process.env.OUTPLAYED_STATELESS = '1';
+after(() => rmSync(process.env.OUTPLAYED_DATA_DIR, { recursive: true, force: true }));
+const { Chess } = await import('chess.js');
+const { Game, deps } = await import('../server/game.js');
+const { runWithContext } = await import('../server/runtime.js');
+const { lineContext, reverifyRecord, reverifyLine } = await import('../server/saved-lines.js');
+const { compact } = await import('../public/js/store.js');
+const { verifyText } = await import('../server/verify.js');
+const { assignChecks, locate } = await import('../public/js/receipt-checks.js');
+
+function game(num, humanColor, moves, exposed) {
+  const c = new Chess();
+  const g = { id: 'game' + num, num, createdAt: new Date(num * 1000).toISOString(), startFen: c.fen(),
+    humanColor, aiColor: humanColor === 'b' ? 'w' : 'b', status: 'over', termination: 'resignation', result: '0-1',
+    moves: [], humanMoves: [], decisions: [], transcript: [], evals: [], gameTags: [], trash: 2 };
+  for (const san of moves.split(' ')) {
+    const m = c.move(san), ply = g.moves.length + 1;
+    const label = Math.ceil(ply / 2) + (m.color === 'w' ? '.' : '...') + san;
+    const move = { ply, label, san, color: m.color, uci: m.lan, fenBefore: m.before, fenAfter: m.after };
+    g.moves.push(move);
+    if (m.color !== humanColor) continue;
+    const tags = exposed === san ? [{ tag: 'hung_piece', detail: label + ' left the bishop on ' + m.to + ' en prise' }] : [];
+    g.humanMoves.push({ ...move, tags, cpLoss: tags.length ? 350 : 0 });
+  }
+  return g;
+}
+
+function expect(rec, others, yes, no) {
+  const ctx = lineContext(rec, { kind: 'reaction', ply: rec.humanMoves.at(-1).ply }, { others });
+  for (const text of [...yes, ...no]) {
+    const v = verifyText(text, ctx);
+    const show = yes.includes(text);
+    assert.equal(v.ok, show, text + JSON.stringify(v.checked));
+    const saved = reverifyLine({ text }, ctx);
+    assert.equal(saved.text, show ? text : '', text);
+    const checks = assignChecks(show ? [text] : [], saved.verification)[show ? 'shown' : 'withheld'][0];
+    assert.ok(checks.some((x) => x.ok === show && ['earlier position', 'count'].includes(x.kind)
+      && JSON.stringify(locate(text, x)) === JSON.stringify(x.span)), text);
+  }
+}
+
+for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
+  const records = (...gs) => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const current = game(5, side === 'w' ? 'b' : 'w', 'e4 d5 Nc3 h5 d4 Nf6 e5 Ng4 a3 Nf6 exf6 a5');
+  const white = side === 'w';
+  const start = white ? 'd4 h6 Bg5' : 'h3 d5 a3 Bg4';
+  const escape = game(4, side, start + (white ? ' a6 Bf4' : ' b3 Bf5'), white ? 'Bg5' : 'Bg4');
+  const taken = game(4, side, start + (white ? ' hxg5' : ' hxg4'), white ? 'Bg5' : 'Bg4');
+  const sq = white ? 'g5' : 'g4';
+  const lucky = 'Last game your bishop wandered to ' + sq + " and got lucky; d6 won't be so forgiving.";
+  const loss = 'Last game you lost your bishop on ' + sq + '.';
+  const hung = 'Last game your bishop on ' + sq + ' was en prise.';
+  const decisive = 'Leaving pieces en prise keeps deciding our games, from the bishop on ' + sq + ' last game to today.';
+  const name = format + ' human ' + side;
+
+  test(name + ' counts a move by the historical player in each completed game', () => {
+    const prior = [1, 2, 3, 4].map((n) => game(n, side, white ? (n === 3 ? 'd4 e5 e3 c5 h4' : 'e4 c5 h4') : 'a3 h5 b3 h4'));
+    const claim = 'You played h4 in all four previous games.';
+    const shuffle = "That's the h4 shuffle from all four games, just flipped to the a-file.";
+    expect(current, records(...prior), [claim, shuffle], [claim.replace('four', 'five'), claim.replace('You', 'I'), shuffle.replace('h4', 'c4')]);
+    prior[1].humanColor = current.humanColor;
+    expect(current, records(...prior), [], [claim]);
+    prior[1].humanColor = side;
+    prior[1].status = 'active';
+    expect(current, records(...prior), [], [claim]);
+  });
+
+  test(name + ' exposure, loss and escape are different claims', () => {
+    const capture = 'Last game I took your bishop on ' + sq + '.';
+    expect(current, records(escape), [hung, lucky], [loss, capture, lucky.replace('your', 'my'), lucky.replace(sq, 'a5')]);
+    expect(current, records(taken), [hung, loss, capture], [lucky, decisive]);
+    const gap = compact(escape);
+    delete gap.humanMoves[1].reply;
+    expect(current, [gap], [], [loss, lucky]);
+  });
+
+  test(name + ' checks each review field before saving, emitting, speaking and reloading', async (t) => {
+    const others = records(escape);
+    const games = new Map(others.map((g) => [g.id, g]));
+    await runWithContext({ games, saved: new Set() }, async () => {
+      const g = new Game(structuredClone(current));
+      const text = 'Keep this. ' + loss + ' ' + lucky;
+      const keep = 'Keep this. ' + lucky;
+      const ply = 2;
+      const data = { headline: text, summary: text, key_moments: [{ ply, comment: text }], strengths: [{ text, plies: [ply] }],
+        improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [ply, 500] }], spoken: text };
+      t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
+      const events = [];
+      await g.review((e) => events.push(structuredClone(e)));
+      const r = games.get(current.id);
+      const review = events.find((e) => e.type === 'review').review;
+      assert.deepEqual(review, r.review);
+      const i = review.improvements[0];
+      for (const s of [review.headline, review.summary, review.keyMoments[0].comment, review.strengths[0].text,
+        i.focus, i.why, i.habit, review.spoken]) assert.equal(s, keep);
+      assert.equal(i.refs[0].label, current.moves[1].label);
+      assert.deepEqual(review.droppedRefs, [500]);
+      assert.equal(events.filter((e) => e.type === 'speech_part').map((e) => e.text).join(' '), keep);
+      assert.equal(r.transcript.at(-1).verification.removed[0].sentence, loss);
+      r.review.summary = r.review.spoken = text;
+      r.verifiedWith = 'old';
+      reverifyRecord(r, { others });
+      assert.deepEqual(r.review, review);
+      assert.equal(r.transcript.at(-1).text, keep);
+    });
+  });
+}
+
+test('a ply number ends the valid sentence and each cited loss needs its own evidence', () => {
+  const previous = game(2, 'w', 'e4 c5 h4 e5 Nf3 Bd6 Ng5 Nf6 Nf3 Bc7 a4 Nxe4 Nc3 Nd6 Nd5 Nf5 Ng5 h6 Nxf7 Kxf7 Bc4 Ba5 Qf3 d6 Ba6 Nc6 Bc4', 'Ba6');
+  const current = game(3, 'b', 'e4 d5 Nc3 h5');
+  const first = 'Both pieces you lost this game went to squares my pawns already covered: the knight on f6 at ply 10 and the bishop on b4 at ply 24.';
+  const bad = "Losing pieces that way has shown up in every game we've played, from 13.Ba6 last game to 9.Nc3 two games ago.";
+  const last = 'Check the destination before moving.';
+  const second = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+  for (const others of [[second, previous], [compact(second), compact(previous)]]) {
+    const rec = structuredClone(current);
+    rec.review = { summary: [first, bad, last].join(' '), headline: 'Last game you lost your bishop after 13.Ba6.' };
+    reverifyRecord(rec, { others });
+    assert.equal(rec.review.summary, first + ' ' + last);
+    assert.equal(rec.review.headline, '');
+    expect(rec, others, ['Last game your bishop on a6 was en prise.'], ['Last game you lost your bishop after 13.Ba6.']);
+  }
+});
+
+test('the earlier a5 bishop escaped while a different piece was captured', async (t) => {
+  const previous = game(1, 'w', 'Nf3 Nc6 h4 Nf6 Ng5 h6 Nf3 e5 d4 e4 e3 exf3 Bd2 d5 gxf3 Qe7 Qe2 Be6 Kd1 Qd8 h5 Be7 Ba5 Nxh5 Bxc7', 'Ba5');
+  const current = game(2, 'b', 'c4 Nf6 Nf3 h5 Nc3 Ng4 e4 Nf6 e5 d5 d4 e6 Qa4+ Nfd7 Bg5 Be7 Bd2 dxc4 Rd1 a6 Qxc4 b5 Qd3 Bd6');
+  const yes = "Last game your bishop wandered to a5 and got lucky; d6 won't be so forgiving.";
+  const no = yes.replace('got lucky', 'got taken');
+  for (const others of [[previous], [compact(previous)]]) {
+    expect(current, others, [yes], [no, 'Last game I took your bishop on a5.']);
+    const g = new Game(current);
+    const ctx = lineContext(current, { kind: 'reaction', ply: 24 }, { others });
+    let text;
+    const mock = t.mock.method(deps, 'llmStream', async (role, opts, { onText }) => {
+      onText(text);
+      return { text, meta: {} };
+    });
+    for (text of [yes, no]) {
+      const parts = [];
+      await g.speak({ kind: 'reaction', ply: 24, verifyCtx: ctx, emit(e) { if (e.type === 'speech_part') parts.push(e.text); } });
+      assert.equal(parts.join(' '), text === yes ? yes : '');
+    }
+    mock.mock.restore();
+  }
+});
+
+test('a recorded trade proves a loss but cannot establish a decisive result or a pawn capture across a gap', () => {
+  const old = game(1, 'w', 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6');
+  const rec = game(2, 'b', 'e4 e5');
+  const claim = 'Last game you lost your bishop on c6.';
+  for (const prior of [old, compact(old)]) {
+    expect(rec, [prior], [claim, 'Last game after 4.Bxc6 your bishop was taken by a pawn.'], [claim.replace('bishop', 'rook'), claim.replace('on c6.', 'on c6 and it decided the game.')]);
+  }
+  const gap = compact(old);
+  delete gap.humanMoves.at(-1).reply;
+  expect(rec, [gap], [], [claim, 'Last game after 4.Bxc6 your bishop was taken by a pawn.']);
+});
