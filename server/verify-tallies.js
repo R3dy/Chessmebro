@@ -31,7 +31,7 @@ function castleOwner(text, m) {
 // a subject from a preceding predicate.
 const directSubject = new RegExp(String.raw`\b(I|you|we|they|he|she)${modifiers}$`, 'i');
 const modifiersOnly = new RegExp(String.raw`^${modifiers}$`, 'i');
-const joint = /(?:\b(?:I|me|we|they)|(?:^|,) *\w+) (?:and|or) $/i;
+const joint = /(?:\b(?:I|me|we|they|he|she|Voss|(?:someone|somebody)(?: else)?|opponent|player)|(?:^|,) *\w+) (?:and|or) $/i;
 // An inverted auxiliary belongs to the following subject. A negative
 // observer ("I never said that ...") ends before the embedded subject.
 const invertedDenial = /\b(?:(?:never|not(?! only)|no)(?: +(?!that\b|but\b|and\b)\w+)*,? +(?:have|had|did|do|has|can|could|would)|\w+n['’]t) $/i;
@@ -113,15 +113,33 @@ function perceptionObject(words) {
   return /^(?:take|capture|move|play|attack)$/.test(action) && topic(rest, false);
 }
 
-function coordinatedVerb(phrase, lead = '') {
-  const predicate = phrase.trim().replace(/^['’]ve +/i, '').replace(adverbs, '');
-  const [verb, ...rest] = predicate.toLowerCase().split(/ +/);
-  if (!irregularPast.has(verb) && !/^(?:\w+ed|did|have|had|was|were)$/.test(verb)) return false;
-  // A perception can describe the object's state. These transitive
-  // actions need an object of their own to establish an active reading.
-  if (/\b(?:saw|see|noticed|heard|felt) $/i.test(lead) &&
-      /^(?:pinned|trapped|cornered|attacked|checked|blocked|defeated|surrounded)$/.test(verb) &&
-      (!rest.length || /^(?:by|in|on|at|against)$/.test(rest[0]))) return false;
+function finiteVerb(word) {
+  return irregularPast.has(word) || /^(?:\w+ed|did|have|had|was|were)$/.test(word);
+}
+
+function predicateWords(phrase) {
+  return phrase.trim().replace(/^['’]ve +/i, '').replace(adverbs, '').toLowerCase().split(/ +/);
+}
+
+// “Kept you pinned” describes the object. “You pinned my knight”
+// has its own verb and object, even after a report without “that”.
+const causative = /^(?:kept|left|held|caught|had)$/;
+function objectState(governor, verb, next) {
+  // A causative verb can license a participle even when its particular
+  // state isn't in the chess vocabulary (“left you rattled”).
+  if (causative.test(governor) && /ed$/.test(verb)) return true;
+  return /^(?:pinned|trapped|cornered|attacked|checked|blocked|defeated|surrounded)$/.test(verb)
+    && (!next || /^(?:by|in|on|at|against|still|again|\w+ly)$/.test(next));
+}
+
+function coordinatedVerb(phrase) {
+  let [verb, ...rest] = predicateWords(phrase);
+  // A perfect auxiliary and its participle form one predicate.
+  if (verb === 'have' || verb === 'had') {
+    const action = predicateWords(rest.join(' '));
+    if (finiteVerb(action[0])) [verb, ...rest] = action;
+  }
+  if (!finiteVerb(verb)) return false;
   // An embedded pronoun would already have won subject selection.
   // Never let an unresolved report inherit the speaker. In particular,
   // the “me” in “told me someone spotted” is not the whole object.
@@ -130,15 +148,27 @@ function coordinatedVerb(phrase, lead = '') {
     if (complement[0] === 'that') return false;
     return perception.test(verb) ? perceptionObject(complement) : topic(complement, false);
   }
+  // Even an unfamiliar reporting verb can introduce a named or
+  // unresolved actor. Do not inherit through a second predicate.
+  if (rest.length > 1 && !topic(rest, false)) {
+    const [object, state, next] = rest;
+    if (recipient.test(object) && objectState(verb, state, next)) return true;
+    if (rest.slice(1).some(word => finiteVerb(word) || /^(?:can|could|might|would|should|will)$/.test(word))) return false;
+  }
   return true;
 }
-// A relative predicate has a subject already. Elsewhere, a pronoun
-// after a verb is an object unless the verb introduces another clause.
-function subjectBoundary(lead, relative) {
-  if (introducesSubject(lead)) return true;
-  if (relative) return false;
+
+// A subject-form pronoun cannot be an object. For “you”, inspect the
+// predicate on its right before deciding whether the earlier verb owns
+// it. The response verb itself supplies that evidence for direct counts.
+function subjectBoundary(lead, relative, subject, phrase) {
+  if (!/^you$/i.test(subject) || /\bthat $/i.test(lead)) return true;
   const words = lead.trim().toLowerCase().split(/ +/);
-  return !words.some(word => irregularPast.has(word) || /ed$/.test(word)) && words[0] !== 'had';
+  const governed = relative || words.some(finiteVerb);
+  if (!governed) return true;
+  const [verb, next] = predicateWords(phrase);
+  if (objectState(words.at(-1), verb, next)) return false;
+  return finiteVerb(verb) || introducesSubject(lead);
 }
 
 const denied = /\b(?:not|never)\b|n['’]t\b/i;
@@ -151,12 +181,7 @@ function humanSubject(before) {
   const body = cleft ? clause.slice(cleft.index + cleft[0].length) : clause;
   const boundary = /,|\b(?:and|but|then|while)\b/i;
   const direct = directSubject.exec(body);
-  if (direct) {
-    const lead = body.slice(0, direct.index);
-    const local = lead.split(boundary);
-    if (!subjectBoundary(local.at(-1), cleft && local.length === 1)) return false;
-    return assertsHuman(lead, direct[1]);
-  }
+  if (direct) return assertsHuman(body.slice(0, direct.index), direct[1]);
   const humanFocus = !!cleft && /^you$/i.test(cleft[1]);
   if (cleft && modifiersOnly.test(body)) return humanFocus;
 
@@ -171,12 +196,11 @@ function humanSubject(before) {
     const subjects = [...part.matchAll(/\b(I|you|we|they|he|she)\b/gi)];
     const subject = subjects.at(-1);
     const lead = subject && part.slice(0, subject.index);
-    if (subject && subjectBoundary(lead, cleft && i === 0)) {
+    const phrase = subject && part.slice(subject.index + subject[0].length);
+    if (subject && subjectBoundary(lead, cleft && i === 0, subject[1], phrase)) {
       const start = body.lastIndexOf(part) + subject.index;
-      const phrase = part.slice(subject.index + subject[0].length);
       if (!assertsHuman(body.slice(0, start), subject[1]) || denied.test(phrase)) return false;
-      if (subjects.length > 1 && !introducesSubject(lead)) return false;
-      return coordinatedVerb(phrase, lead);
+      return coordinatedVerb(phrase);
     }
     // Skip intervening modifiers and bare coordinated verbs only.
     if (denied.test(part) ||

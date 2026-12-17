@@ -2003,6 +2003,30 @@ for (const side of ['w', 'b']) {
           'It was you who never kept me busy and', 'You saw it was Voss who left you trapped and',
           'It was your opponent who had you cornered and', 'I kept you busy and left you trapped and',
           'It was me who spotted it and had you cornered and'].map(response));
+      // A finite embedded predicate binds its own subject, including
+      // after verbs outside the reporting vocabulary and without “that”.
+      for (const report of ['assumed', 'believed', 'insisted', 'reckoned', 'suspected']) {
+        for (const marker of ['', ' that']) {
+          const lead = actor => 'It was ' + actor + ' who ' + report + marker + ' ';
+          paired(ctx, [lead('me') + 'you both spotted and', lead('me') + 'you had already read the plan and',
+            lead('you') + 'I fought back but you', 'I ' + report + marker + ' you quickly fought back and'].map(response),
+            [lead('you') + 'I both spotted and', lead('you') + 'I had already read the plan and',
+              lead('me') + 'you fought back but I', lead('you') + 'you never spotted and',
+              lead('you') + 'Voss both spotted and', lead('you') + 'someone else fought back and',
+              lead('you') + 'I and you both spotted and', lead('you') + 'Voss and you both spotted and'].map(response));
+        }
+      }
+      for (const pause of ['', ',']) {
+        paired(ctx, ['When I attacked your king' + pause + ' you', 'After I moved' + pause + ' you both spotted and'].map(response),
+          ['When you attacked my king' + pause + ' I', 'After you moved' + pause + ' I both spotted and'].map(response));
+      }
+      paired(ctx, ['It was you who kept me pinned and', 'It was you who left me rattled and',
+        'I guessed you pinned my knight and'].map(response),
+        ['It was me who kept you pinned and', 'It was me who left you rattled and',
+          'It was you who assumed someone else might spot it and'].map(response));
+      const bound = response('It was you who assumed I both spotted and');
+      const inverse = response('It was me who assumed you both spotted and');
+      await surfaces(t, rec, others, 'review', [[bound, ''], [inverse, inverse]]);
       const focused = response('You knew it was me who kept you pinned and');
       const timely = response('You saw it coming early and');
       await surfaces(t, rec, others, 'review', [[focused, ''], [timely, timely]]);
