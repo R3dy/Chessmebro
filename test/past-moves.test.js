@@ -1049,3 +1049,92 @@ test('a covered square can also be proposed on the same turn as its sibling', ()
     }
   }
 });
+
+test('a destination tests the named piece and a target opinion tests no move', () => {
+  for (const [score, past, reply] of [[b, 'Last game you played Ba6', false],
+    [c, 'Two games ago I played exf3', true]]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(score, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const [actor, responder] = g.chess.turn() === seat ? ['you', 'I'] : ['I', 'you'];
+    const prefix = reply ? 'if ' + actor + ' play exf3 now, ' + responder + ' can reply with gxf3'
+      : actor + ' can play Qd2';
+    const board = reply ? game(score + ' exf3', g.rec.num, seat) : g;
+    for (const [subject, predicate, legal, piece, route] of [
+      ['e3 is empty and ', 'is a legal destination for the bishop', !reply, 'bishop', 'Be3'],
+      ['a3 is empty but ', 'is not a legal destination for either bishop', false, 'bishop'],
+      ['a3 is empty and a3 ', 'is a legal destination for the bishop', false, 'bishop'],
+      ['a3 is empty and e3 ', 'is not a legal destination for the bishop', !reply, 'bishop', 'Be3'],
+      ['e3 is defended and a3 ', 'is a legal destination for a pawn', true, 'pawn', 'a3'],
+      ['d3 ', 'is a legal destination for the bishop', true, 'bishop', 'Bd3'],
+      ['d3 ', 'is a legal bishop move', true, 'bishop', 'Bd3'],
+      ['a3 is empty and e3 ', 'is a legal move', false],
+      ['e3 is defended and a3 ', 'is a legal move', true],
+      ['e3 is under better cover but ', 'is still a possible target'],
+      ['a3 is empty and ', 'is a possible target for the bishop'],
+    ]) for (const text of orders(past, prefix + ' and ' + subject + predicate)) {
+      const v = verifyText(text, ctx), ok = legal == null || legal !== predicate.includes('not');
+      assert.equal(v.ok, ok, text);
+      assert.equal(v.checked.length, (reply ? 3 : 2) + Number(legal != null), text);
+      assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
+      const live = v.checked.filter(x => !x.record);
+      assert.equal(live[0].origin, g.fen);
+      if (reply) assert.equal(live[1].origin, board.fen);
+      if (legal == null) continue;
+      const x = live.at(-1), token = subject.match(/[a-h][1-8]/g).at(-1), at = text.lastIndexOf(token);
+      assert.deepEqual(v.bad, ok ? [] : [token], text);
+      assert.deepEqual(x.span, [at, at + 2], text);
+      assert.equal(x.after, reply ? '7...exf3' : undefined);
+      assert.equal(x.annotation.token, predicate);
+      assert.equal(text.slice(...x.annotation.span), predicate);
+      if (!piece) {
+        assert.equal(x.origin, legal ? board.fen : undefined);
+        continue;
+      }
+      assert.equal(x.kind, 'legality');
+      assert.equal(x.destinationPiece, piece);
+      assert.equal(x.checkedFrom, board.fen);
+      assert.equal(x.origin, undefined);
+      assert.equal(x.legal, legal);
+      assert.deepEqual(x.routes.map(m => m.san), legal ? [route] : []);
+      if (legal && token === 'e3') assert.equal(x.routes[0].from, 'g5');
+    }
+  }
+});
+
+test('passive play keeps the actor and turn with or without a modifier', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const prefix = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3'
+      : white + ' can play Qd2';
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const turn = board.chess.moveNumber();
+    for (const modal of ['can', 'can legally', 'cannot legally']) for (const [suffix, valid] of [
+      ['for White', true], ['by White', true], ['by Black', false], ['for Black', false],
+      ['by me', white === 'I'], ['for you', white === 'you'],
+      ['for White on move ' + turn, true], ['by White on move ' + (turn + 1), false],
+    ]) {
+      const denied = modal.startsWith('cannot');
+      const predicate = modal + ' be played ' + suffix;
+      for (const text of orders(past, prefix + ' and a3 is empty and ' + predicate)) {
+        const v = verifyText(text, ctx);
+        const x = v.checked.find(c => c.token === 'a3');
+        if (denied && !valid) {
+          assert.equal(x, undefined, text);
+          assert.ok(v.unchecked.some(u => u.text.includes(predicate)), text);
+          continue;
+        }
+        assert.equal(x.ok, valid && !denied, text);
+        assert.equal(x.annotation.token, predicate);
+        assert.equal(text.slice(...x.annotation.span), predicate);
+        assert.equal(x.origin, valid && !denied ? board.fen : undefined);
+        assert.equal(x.deniedFrom, denied ? board.fen : undefined);
+        assert.equal(x.after, reply ? '7...exf3' : undefined);
+      }
+    }
+  }
+});

@@ -213,12 +213,11 @@ export function squarePredicate(tail) {
 
 function predicateClause(tail) {
   const clause = tail.split(boundary, 1)[0].split(/\bor\b|[.!?]/i, 1)[0];
-  const verb = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|isn['’]t|wasn['’]t|has|had|holds|contains|remains|looks|seems|stays|becomes|(?:can|could|might|would|will) be)\s+/i.exec(clause);
-  if (!verb) {
-    const playable = /^\s*(?:can(?:not|['’]t| not)?|could(?: not|n['’]t)?)\s+(?:\w+ly\s+)*be\s+(?:\w+ly\s+)*played\b/i.exec(clause);
-    if (playable) return { length: playable[0].length, denied: /not\b|['’]t\b/i.test(playable[0]) };
-    return null;
-  }
+  // Modal passives have the same complement as "is playable". Keep
+  // their actor, polarity and date through any intervening adverbs.
+  const modal = /^\s*(?:(?:also|still|now|\w+ly)\s+)*(?:can(?:not|['’]t)?|could(?:n['’]t)?|might|would|will)\s+(?:(?:not|never|also|still|\w+ly)\s+)*be\s+/i.exec(clause);
+  const verb = modal || /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|isn['’]t|wasn['’]t|has|had|holds|contains|remains|looks|seems|stays|becomes)\s+/i.exec(clause);
+  if (!verb) return null;
   // Keep partitives ("one of the legal replies") and adverbial
   // interjections inside the complement. Other prepositions end it.
   const complement = clause.slice(verb[0].length);
@@ -235,11 +234,21 @@ function predicateClause(tail) {
   if (comparison && describesSquare(verb[0], phrase, complement.slice(phrase.length), comparison, move)) {
     return { description: true, comparative: true };
   }
-  const negative = /n['’]t\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
+  // Permission can qualify a square property, a particular piece's
+  // destination or a SAN move. Resolve the noun before testing SAN.
+  if (/\b(?:target|outpost|weakness)\b/i.test(phrase)) return { description: true };
+  const destination = /\b(?:destination|landing (?:spot|square)|square)\b/i.test(phrase);
+  const qualified = clause.split(/\b(?:because|though|when|if|which|where|so that|to (?!play\b))\b/i, 1)[0];
+  const mover = /\b(?:for|by|with)\s+(?:either of\s+)?(?:(?:the|a|an|either|any)\s+)?(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)s?\b/i.exec(qualified)
+    ?? /\b(?:(my|your|White|Black)(?:['’]s)?\s+)?(bishop|knight|rook|queen|king|pawn)\s+(?:destination|move|square)\b/i.exec(phrase);
+  const pieceMove = destination || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
+  const destinationPiece = pieceMove ? mover?.[2].toLowerCase() : undefined;
+  if (destination && !destinationPiece) return { description: true };
+  const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
   // exclusivity rather than membership in the set of legal moves.
   const preference = !!comparison || /\b(?:preferred|favou?rite|first|top|engine['’]s|(?:only|sole)\s+(?:move|reply|choice))\b/i.test(phrase) ||
-    negative && /\b(?:idea|played|(?:my|your) choice)\b/i.test(phrase);
+    negative && !modal && /\b(?:idea|played|(?:my|your) choice)\b/i.test(phrase);
   // A positive comparison proposes the move as well as evaluating it.
   // Personal taste, a reported ranking or a negated comparison need
   // not recommend playing that move at all.
@@ -248,17 +257,21 @@ function predicateClause(tail) {
     (!possessive || /\blegal\b/i.test(phrase)) &&
     !/\b(?:our|preferred|favou?rite|engine|computer|stockfish)\b/i.test(phrase);
   const exclusive = /\b(?:only|sole)\s+(?:legal|permitted|possible|available|playable)\b/i.test(phrase);
+  // The number of moves on the board cannot establish that a piece
+  // has only one destination. Leave that stronger claim ungraded.
+  if (exclusive && destinationPiece) return { description: true };
   const denied = negative !== /^(?:illegal|impossible|unavailable|forbidden)$/i.test(claim[0]);
-  const qualifier = /\bfor (you|me|White|Black)\b/i.exec(clause);
-  const turn = /\b(?:on|at) move (\d+)\b/i.exec(clause);
-  const dated = [...clause.matchAll(REF_RE)].some(m => !/^this game$/i.test(m[0]));
+  const qualifier = /\b(?:for|by)\s+(you|me|White|Black)\b/i.exec(qualified);
+  const turn = /\b(?:on|at) move (\d+)\b/i.exec(qualified);
+  const dates = [...qualified.matchAll(REF_RE)];
+  const dated = dates.some(m => !/^this game$/i.test(m[0]));
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
   const length = clause.slice(0, Math.max(verb[0].length + phrase.length,
-    qualifier ? qualifier.index + qualifier[0].length : 0, turn ? turn.index + turn[0].length : 0))
+    ...[qualifier, turn, ...dates, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
-  const actor = qualifier?.[1] ?? (recommendation ? possessive?.[1] : undefined);
-  return { length, preference, recommendation, exclusive, denied, actor, turn: turn && Number(turn[1]), dated };
+  const actor = qualifier?.[1] ?? (destinationPiece ? mover[1] : recommendation ? possessive?.[1] : undefined);
+  return { length, preference, recommendation, exclusive, denied, actor, destinationPiece, turn: turn && Number(turn[1]), dated };
 }
 
 export function pastMoves(text, tokens, facts, history) {
@@ -272,7 +285,7 @@ export function pastMoves(text, tokens, facts, history) {
   // "e3" is a square in ordinary prose, but a pawn push in an
   // explicit list of moves. Keep it even when the push is illegal.
   const moves = [];
-  let choosing = false, cursor = 0, described;
+  let choosing = false, cursor = 0, described = false;
   for (const t of tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(cursor, start);
@@ -281,11 +294,10 @@ export function pastMoves(text, tokens, facts, history) {
     const tail = text.slice(end);
     const predicate = (t.bareSquare || moves.at(-1)?.condition) && squarePredicate(tail);
     const option = !t.bareSquare || t.numbered || !predicate?.description;
-    // If a square is named again, the second mention owns its
-    // predicate. Bridge only the intervening description so this
-    // option shares the preceding sibling's mover and parent.
-    const listed = described === t.token && !!predicate?.length && conjunct.exec(gap)?.[0] === gap;
-    described = choosing && choiceJoin.test(gap) && !option ? t.token : undefined;
+    // A new or repeated square owns its own predicate. Bridge the
+    // description only when the next conjunct starts with that square.
+    const listed = described && !!predicate?.length && conjunct.exec(gap)?.[0] === gap;
+    described = choosing && choiceJoin.test(gap) && !option;
     choosing = introduced || listed || choosing && choiceJoin.test(gap) && option;
     // A numbered score entry can have a predicate of its own ("was
     // the engine's top choice") without proposing a move on this turn.

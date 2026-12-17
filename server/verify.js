@@ -167,7 +167,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       if (!rankedEnds.has(live.end)) unsupported.push({ text: text.slice(start, end), span: [start, end], kind: 'move preference' });
       if (!predicate.recommendation) continue;
     }
-    if (offer && !predicate?.exclusive && !predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
+    if (offer && !predicate?.destinationPiece && !predicate?.exclusive && !predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
       const end = t.index + t.token.length;
       const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
       checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
@@ -181,7 +181,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const parent = continuations.get(live.replyTo);
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
       const denied = predicate?.denied;
-      let legal, board, label, legalCount;
+      const destinationPiece = predicate?.destinationPiece;
+      let legal, board, label, legalCount, routes;
       try {
         board = origin && new Chess(origin);
         const matchesActor = actor => {
@@ -195,9 +196,18 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             (predicate?.turn == null || predicate.turn === board.moveNumber())) {
           label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
           if (!t.numbered || t.raw.replace(/\s/g, '') === label + t.token) {
-            const options = board.moves();
-            legalCount = options.length;
-            legal = options.some(m => m === t.token || norm(m) === t.token);
+            if (destinationPiece) {
+              // The token names a destination, not pawn SAN. Keep the
+              // actual routes without inventing a unique continuation.
+              routes = board.moves({ verbose: true })
+                .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece])
+                .map(({ san, from }) => ({ san, from }));
+              legal = routes.length > 0;
+            } else {
+              const options = board.moves();
+              legalCount = options.length;
+              legal = options.some(m => m === t.token || norm(m) === t.token);
+            }
           }
         }
       } catch {}
@@ -205,13 +215,16 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const end = live.end + (predicate?.length || 0);
       const token = text.slice(live.end + (predicate?.offset || 0), end).trimStart();
       const qualification = token && !predicate.recommendation && { annotation: { token, span: [end - token.length, end] } };
-      if (legal == null && (denied || predicate?.exclusive)) {
+      if (legal == null && (denied || predicate?.exclusive || destinationPiece)) {
         unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move legality' });
         continue;
       }
       const ok = predicate?.exclusive ? legal && (denied ? legalCount > 1 : legalCount === 1)
         : denied ? !legal : !!legal;
-      if (predicate?.exclusive) {
+      if (destinationPiece) {
+        checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality',
+          destinationPiece, routes, checkedFrom: origin, legal, ok, via: ok ? 'legal destinations' : null });
+      } else if (predicate?.exclusive) {
         checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality', legalCount,
           legal, checkedFrom: origin, ok, via: ok ? 'legal move count' : null });
       } else if (denied) {
