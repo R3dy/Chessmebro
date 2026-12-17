@@ -15,6 +15,7 @@ import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
 import { extractSanTokens } from './chess/motifs.js';
+import { verifiedMove } from './verify-record.js';
 import { namedGames } from './verify-callbacks.js';
 import { NW, numOf } from './numwords.js';
 
@@ -191,17 +192,14 @@ function earlierFree(g, mv, type, taker, anyCapture = false) {
   const byPly = new Map([...g.moves.values()].map((x) => [x.ply, x]));
   const human = g.humanColor;
   const takerIsHuman = taker === human;
-  let cap = null, capMv = null;
+  let capMv = null;
   const isTakerMove = (x) => x && (!!x.human === takerIsHuman) && /x/.test(x.san);
   if (isTakerMove(mv)) capMv = mv;
   else if (!anyCapture) { const r = byPly.get(mv.ply + 1); if (isTakerMove(r)) capMv = r; }
   if (!capMv) return anyCapture ? false : null;
-  // the position before the capture: its own fenBefore, or the move before it played out
-  let fenBefore = capMv.fenBefore;
-  if (!fenBefore) { const prev = byPly.get(capMv.ply - 1); if (prev?.fenBefore) { try { const c = new Chess(prev.fenBefore); c.move(prev.san); fenBefore = c.fen(); } catch {} } }
-  if (!fenBefore) return anyCapture ? false : null;
-  let m; try { m = new Chess(fenBefore).move(capMv.san); } catch { return anyCapture ? false : null; }
-  cap = { to: m.to, captured: m.captured || 'p', mover: m.piece };
+  const m = verifiedMove(g, capMv, takerIsHuman);
+  if (!m?.captured) return false;
+  const cap = { to: m.to, captured: m.captured, mover: m.piece };
   if (!typeOk(type, cap.captured, cap.mover)) return false;
   const next = byPly.get(capMv.ply + 1);
   const free = capFree(cap, next?.san || null, next?.fenBefore || m.after);

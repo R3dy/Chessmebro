@@ -7,6 +7,7 @@
 // listed under the line's removed sentences, so it is counted like any other withheld sentence. The record is stamped
 // with the verifier's fingerprint, so this runs once per verifier change, not on every load.
 // This file only calls the verifier; the rules live in verify*.js.
+import { checkReview } from './verify-review.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as V from './verify.js';
@@ -140,6 +141,11 @@ export function reverifyRecord(rec, opts = {}) {
       const d = rec.decisions?.find((x) => x.ply === e.ply);
       if (d) { d.commentary = next.text; d.verification = next.verification.checks; }
     }
+  }
+  if (rec.review && !rec.review.engineOnly && !rec.review.error) {
+    const ctx = lineContext(rec, { kind: 'review', ply: rec.moves.length }, opts);
+    checkReview(rec.review, ctx);
+    if (rec.review.spoken) rec.review.spoken = V.scrubText(rec.review.spoken, ctx).text;
   }
   rec.verifiedWith = VERIFIER_STAMP;
   return changed;
