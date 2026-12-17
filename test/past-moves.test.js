@@ -15,7 +15,7 @@ delete process.env.OUTPLAYED_STATELESS;
 const { Game, deps } = await import('../server/game.js');
 const { verifyText } = await import('../server/verify.js');
 const { checkReview } = await import('../server/verify-review.js');
-const { lineContext, reverifyRecord } = await import('../server/saved-lines.js');
+const { lineContext, reverifyLine, reverifyRecord } = await import('../server/saved-lines.js');
 const original = deps.llmStream;
 after(() => {
   deps.llmStream = original;
@@ -812,4 +812,18 @@ test('a question after a historical assertion preserves the assertion and its si
     }
     assert.equal(verifyText('Did you play Na8 last game?', ctx).ok, true);
   }
+});
+
+test('upgrade drops a stale positive denial after a failed parent without reviving the held sentence', () => {
+  const ctx = context(game(b, 5, 'b').rec, [game(a, 4).rec]);
+  const sentence = 'Last game you played Ba6, but if I play Qh8 now, e3 is not a legal reply here.';
+  const checks = verifyText(sentence, ctx).checked.map(x => ({ ...x, removedIndex: 0 }));
+  assert.deepEqual(checks.map(c => c.ok), [true, false]);
+  const stale = { token: 'e3', ok: true, span: [49, 51], kind: 'legality', deniedFrom: ctx.fens.at(-1), removedIndex: 0 };
+  const removed = [{ sentence, bad: ['Qh8'] }];
+  const old = { text: '', verification: { checks: [...checks, stale], removed, unchecked: [] } };
+  const saved = reverifyLine(old, ctx);
+  assert.equal(saved.withheld, true);
+  assert.deepEqual(saved.verification, { checks, removed, unchecked: [] });
+  assert.equal(reverifyLine(saved, ctx), null);
 });
