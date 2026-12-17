@@ -483,10 +483,9 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
         const outcomes = [...choices].map(piece => stopped(h, t.token + '=' + piece, who, 'illegal'));
         add(t.raw, h, { ...(outcomes.find(r => !r.ok) || outcomes[0]), span: [start, end] });
       } else {
-        const token = (prefix?.[0] || '') + t.raw + (suffix?.[0] || '');
-        const response = stopped(h, t.token, who, effect);
-        const offset = start - (prefix?.[0].length ?? 0);
-        add(token, h, { ...response, span: [offset, offset + token.length] });
+        // Phrase receipts deliberately overlap the SAN. The renderer
+        // reserves standalone reply spans for the proposed move itself.
+        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
       }
       continue;
     }
