@@ -774,13 +774,18 @@ function sameSquareChecks(text, facts) {
 }
 // "your bishop strolled to c7 on move 11" (last game), "hopped to h6 twice, once on move four": a move of the player's
 // with that number in the earlier game, of the piece and to the square named before it in the sentence
-function moveNumberChecks(text, facts, outcomes) {
+function moveNumberChecks(text, facts, outcomes, present) {
   const out = [];
   if (THIS_GAME.test(text)) return out;
   const refs = [...text.matchAll(REF_RE)].map((m) => ({ m, w: resolveRef(m[0], facts, text) })).filter((r) => r.w && !r.w.current);
   if (!refs.length) return out;
   for (const m of text.matchAll(new RegExp(`\\b(?:on|at|by)\\s+move\\s+(${NW})\\b`, 'gi'))) {
     if (/game playing it\s*$/i.test(text.slice(0, m.index))) continue;
+    // The live option already tests its own date on the current or
+    // hypothetical board. A nearby historical reference cannot claim it.
+    if (present && [...present.values()].some(({ legalHere, end, predicate }) =>
+      legalHere && predicate?.turn != null && end + (predicate.offset || 0) <= m.index &&
+      m.index + m[0].length <= end + predicate.length)) continue;
     // A capture's move number refers to the capture, not the player's arrival.
     if (outcomes.some((c) => c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     const n = numOf(m[1]);
@@ -1640,7 +1645,7 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present) {
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
       ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks),
-    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions]));
+    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions], present));
   return out;
 }
 

@@ -1123,6 +1123,8 @@ test('passive play keeps the actor and turn with or without a modifier', () => {
       for (const text of orders(past, prefix + ' and a3 is empty and ' + predicate)) {
         const v = verifyText(text, ctx);
         const x = v.checked.find(c => c.token === 'a3');
+        assert.equal(v.ok, denied ? !valid : valid, text);
+        assert.equal(v.checked.length, (reply ? 3 : 2) + Number(!denied || valid), text);
         if (denied && !valid) {
           assert.equal(x, undefined, text);
           assert.ok(v.unchecked.some(u => u.text.includes(predicate)), text);
