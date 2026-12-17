@@ -1,6 +1,7 @@
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
 import { actorColor, historyChecks, boardClaims } from './verify-history.js';
+import { movementChecks } from './verify-motion.js';
 import { identityChecks } from './verify-identities.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
@@ -9,7 +10,7 @@ import { idx, nullMoveFen, other, parseFen, see, VALUES } from './chess/board.js
 
 const norm = s => s?.replace(/[+#!?]/g, '');
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k', pawn: 'p' };
-const owner = (word, voss) => !word || !voss ? null : /^your$/i.test(word) ? other(voss) : voss;
+const owner = (word, voss) => !word || !voss || /^the$/i.test(word) ? null : /^your$/i.test(word) ? other(voss) : voss;
 const result = (ok, detail) => ok ? { ok, via: detail } : { ok, via: null, why: detail };
 const negated = lead => /(?:\bnot|\bnever|n't|\bwould|\bcould|\bmight)\s+(?:\w+\s+)?$/i.test(lead);
 
@@ -55,6 +56,12 @@ export function boardEvidence() {
   return { board, legal };
 }
 
+// A legal exchange is no defense if the opponent can decline it
+// and mate immediately. Check every point where we give up the turn.
+function allowsMate(move) {
+  return new Chess(move.after).moves().some(san => san.endsWith('#'));
+}
+
 // The recorded continuation is a candidate, not a proof. Replay on
 // the actual branch and require a new resource against this very piece.
 function counterplay(h, before, reply, lines) {
@@ -63,12 +70,12 @@ function counterplay(h, before, reply, lines) {
   const board = new Chess(reply.after);
   const answers = board.moves({ verbose: true });
   const ep = answers.find(m => m.isEnPassant() && m.from === moved && !losesMaterial(m));
-  if (ep) return ep.san + ' removes the advancing pawn en passant';
+  if (ep && !allowsMate(ep)) return ep.san + ' removes the advancing pawn en passant';
 
   for (const line of lines) {
     if (line.length < 3 || !line[1].includes('x') || !line[2].includes('x')) continue;
     const block = answers.find(m => m.from === moved && m.san === line[0]);
-    if (!block || !board.attackers(block.to, reply.color).includes(reply.to)) continue;
+    if (!block || !board.attackers(block.to, reply.color).includes(reply.to) || allowsMate(block)) continue;
     // The interposition must remove an actual checking capture by
     // the threatening piece. A voluntary sacrifice elsewhere is noise.
     const pass = nullMoveFen(reply.after);
@@ -78,7 +85,7 @@ function counterplay(h, before, reply, lines) {
     const take = moveAt(block.after, line[1]);
     if (take?.from !== reply.to || take.to !== block.to || !losesMaterial(take)) continue;
     const back = moveAt(take.after, line[2]);
-    if (back?.to === block.to && back.captured === reply.piece && !losesMaterial(back)) {
+    if (back?.to === block.to && back.captured === reply.piece && !losesMaterial(back) && !allowsMate(back)) {
       return 'recorded counterplay ' + [block, take, back].map(m => m.san).join(' ') + ' wins material';
     }
   }
@@ -89,11 +96,13 @@ function counterplay(h, before, reply, lines) {
   for (const hit of answers) {
     if (!hit.captured || hit.from === moved || VALUES[hit.captured] < VALUES[hit.piece] ||
         !board.attackers(hit.to, h.color).includes(moved) || !board.attackers(hit.from, reply.color).includes(reply.to)) continue;
-    const backs = new Chess(hit.after).moves({ verbose: true }).filter(m => m.to === hit.to && m.captured);
+    const replies = new Chess(hit.after).moves({ verbose: true });
+    if (replies.some(m => m.san.endsWith('#'))) continue;
+    const backs = replies.filter(m => m.to === hit.to && m.captured);
     if (backs.length !== 1) continue;
     const back = backs[0];
     const win = new Chess(back.after).moves({ square: moved, verbose: true }).find(m => m.to === hit.to && !losesMaterial(m));
-    if (!win) continue;
+    if (!win || allowsMate(win)) continue;
     const open = nullMoveFen(win.after);
     const target = open && new Chess(open).moves({ square: win.to, verbose: true })
       .find(m => VALUES[m.captured] >= 5 && !losesMaterial(m));
@@ -158,6 +167,12 @@ function replyEvidence(h, t, proposal, voss) {
   const actual = h.color === voss && PRESENT_REPLY.test(proposal[0]);
   const move = moveAt(actual ? h.fenBefore : h.fenAfter, t.token);
   if (!move || (color && color !== move.color)) return result(false, 'unavailable to the stated side');
+  if (t.numbered) {
+    const date = /^(\d+)\.(\.\.)?/.exec(t.raw);
+    if (!date || Number(date[1]) !== Number(move.before.split(' ')[5]) || (date[2] ? 'b' : 'w') !== move.color) {
+      return result(false, 'the reply date does not match the proposed turn');
+    }
+  }
   if (/[+#]$/.test(t.token) && !move.san.endsWith(t.token.at(-1))) {
     return result(false, 'the move does not give the stated check or mate');
   }
@@ -307,13 +322,14 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   }
   // Keeping a piece off a square describes prevention, not departure.
   // Compare the named side's legal routes before and after the defense.
-  for (const m of text.matchAll(/\b(?:kept|keeps|keeping|held|holds|holding) (my|your) (knight|bishop|rook|queen|king|pawn) off ([a-h][1-8])\b/gi)) {
+  for (const m of text.matchAll(/\b(?:to keep|kept|keeps|keeping|to hold|held|holds|holding) (my|your) (knight|bishop|rook|queen|king|pawn) off ([a-h][1-8])\b/gi)) {
     const turn = resolved.refs.findLast(r => r.end <= m.index && r.move)?.move ?? h;
     if (!turn?.fenBefore || !turn.fenAfter || !voss) continue;
     const fen = nullMoveFen(turn.fenBefore), color = owner(m[1], voss);
     const routes = fen && positions.legal(fen, types[m[2].toLowerCase()]).filter(r => r.to === m[3] && r.color === color);
     const ok = !!routes?.length && routes.every(r => stopped(turn, norm(r.san), color).ok);
-    add(m[0], turn, result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]));
+    add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
+      span: [m.index, m.index + m[0].length] });
   }
   const cited = [];
   const pronoun = /\b(?:it|that|this|the move) (?:was|is) (?:forced|(?:the|your|my) only legal (?:move|reply|option))\b/i.exec(text);
@@ -409,6 +425,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
+  movementChecks(text, history, h ?? history.at(-1), voss, resolved.refs, add);
   identityChecks(text, history, h, voss, add, positions.board, resolved.refs);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
@@ -458,15 +475,19 @@ function positionChecks(text, h, voss, add, history, boardAt) {
       (first ? !before && after > 0 : /another/i.test(m[4]) ? before > 0 && after > before : after > 0);
     add(m[0], h, result(ok, before + ' defenders before, ' + after + ' after'));
   }
-  for (const m of text.matchAll(/\b(my|your) (queen|king|knight|rook|bishop|pawn)\b[^;.!?]{0,65}?\b(?:next to|beside|adjacent to) (yours|mine|my|your)(?: (queen|king|rook|bishop|knight|pawn))?\b/gi)) {
-    // A move landing beside a piece asserts geometry. In a static
-    // description "standing next to" can also mean in striking range.
-    if (!voss || !/\b(?:parks?|parked|lands?|landed|moves?|moved|sits?|sat|steps?|stepped|right next to|adjacent to)\b/i.test(m[0])) continue;
-    const color = owner(m[1], voss);
-    const adjacent = board.findPiece({ type: types[(m[4] || m[2]).toLowerCase()], color: /^your/i.test(m[3]) ? other(voss) : voss })
-      .some(s => Math.max(Math.abs(s.charCodeAt(0) - to.charCodeAt(0)), Math.abs(s[1] - to[1])) === 1);
-    const ok = color === h.color && board.get(to)?.type === types[m[2].toLowerCase()] && adjacent;
-    add(m[0], h, result(ok, ok ? 'adjacent after the move' : 'no such neighbor at ' + to));
+  // Only an explicit landing names the last mover. A static relation
+  // can involve two other pieces, even two pieces of the same side.
+  for (const m of text.matchAll(/\b(my|your) (queen|king|knight|rook|bishop|pawn)(?: on ([a-h][1-8]))? (is|was|sits|sat|(?:takes [^,;.!?]{1,32} and )?(?:parks?|parked|lands?|landed|moves?|moved|steps?|stepped)) (?:right )?(?:next to|beside|adjacent to) (yours|mine|my|your)(?: (queen|king|rook|bishop|knight|pawn))?(?: on ([a-h][1-8]))?\b/gi)) {
+    if (!voss) continue;
+    const landing = !/^(is|was|sits|sat)$/i.test(m[4]);
+    const squares = (side, name, sq) => board.findPiece({ color: /^your/i.test(side) ? other(voss) : voss, type: types[name.toLowerCase()] })
+      .filter(s => !sq || s === sq);
+    const subjects = squares(m[1], m[2], m[3]).filter(s => !landing || s === to);
+    const neighbors = squares(m[5], m[6] || m[2], m[7]);
+    const adjacent = subjects.some(a => neighbors.some(b =>
+      Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(a[1] - b[1])) === 1));
+    add(m[0], h, { ...result(adjacent, adjacent ? 'adjacent on the cited board' : 'no such adjacent pieces'),
+      span: [m.index, m.index + m[0].length] });
   }
   for (const m of text.matchAll(/\b(my|your) (knight|bishop|rook|queen|pawn)'s (?:glare|attack|pressure) (?:at|on) ([a-h][1-8]) (?:just |now )?(?:lost its bite|was neutralized)\b/gi)) {
     if (!voss || !h.fenBefore) continue;

@@ -108,6 +108,10 @@ export function verifyText(text0, { previous = '', review = false, reviewTurn, f
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
       const inHist = history.some((h) => h.num === num && h.color === color && h.san === san);
+      // A proposed reply can be legal on the named turn even when a
+      // different move was played. Keep actual history as separate evidence.
+      const start = t.index + t.token.length - t.raw.length;
+      if (!inHist && more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
       const inPast = !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);

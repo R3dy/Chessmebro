@@ -166,3 +166,107 @@ test('two promotions can leave one queen, including after an underpromotion', ()
   const under = context('b8=N Rxb8 g8=Q', 'b', fen);
   pair(under, 'You promoted twice, but you queened once.', 'You promoted twice, but you queened twice.');
 });
+
+test('a drill duration cannot exempt a neighboring claim about past games', () => {
+  for (const side of ['w', 'b']) {
+    const ctx = context('e4 c5', side);
+    for (const [sentence, ok] of [
+      ['Practice in your next twelve games.', true], ['For the next ten games, pause before capturing.', true],
+      ['You won the next twelve games.', false], ['Practice now, because you lost for twelve games.', false],
+      ['Practice for ten games, but you lost seven games.', false],
+    ]) {
+      assert.equal(verifyText(sentence, ctx).ok, ok, sentence);
+      const item = { text: sentence, refs: [{ ply: 2 }] };
+      checkReview({ strengths: [item] }, ctx);
+      assert.equal(!!item.text, ok, sentence);
+    }
+    pair(ctx, 'Your king is adjacent to your queen.', 'Your king is adjacent to your rook.');
+    pair(ctx, 'My queen sits next to my king.', 'My queen lands next to my king.');
+  }
+});
+
+for (const mirror of [false, true]) {
+  const side = mirror ? 'w' : 'b', opponent = mirror ? 'b' : 'w';
+  const flip = s => mirror ? s.replace(/([a-h])([1-8])/g, (_, file, rank) => file + (9 - rank)) : s;
+  function position(score, fen = new Chess().fen()) {
+    if (!mirror) return context(score, side, fen);
+    const [board, , ...rest] = fen.split(' ');
+    const ranks = board.split('/').reverse().join('/').replace(/[a-z]/gi, c =>
+      c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase());
+    return context(flip(score), side, [ranks, 'b', ...rest].join(' '));
+  }
+
+  test('counterattack must survive a mating alternative for ' + side, () => {
+    for (const [layout, mate] of [
+      ['r5k1/1p6/2n1p3/8/3N4', null],
+      ['rr4k1/1p6/2n1p3/8/3N4', 'Rb1#'],
+      ['r5k1/1p6/2n1p3/2b5/3N3q', 'Qxf2#'],
+    ]) {
+      const ctx = position('Bb5', layout + '/2PB4/P4PPP/6KR w - - 0 12');
+      ctx.history[0].threat = flip('e5');
+      const board = new Chess(ctx.history[0].fenAfter);
+      for (const san of ['e5', 'Nxc6']) board.move(flip(san));
+      if (mate === 'Qxf2#') assert.ok(board.moves().includes(flip(mate)));
+      board.move(flip('bxc6'));
+      board.move(flip('Bxc6'));
+      if (mate === 'Rb1#') assert.ok(board.moves().includes(flip(mate)));
+      const sentence = flip('You dealt with my threat of e5.');
+      assert.equal(verifyText(sentence, ctx).ok, !mate);
+      const item = { text: sentence, refs: [{ ply: 1 }] };
+      checkReview({ strengths: [item] }, ctx);
+      assert.equal(!!item.text, !mate);
+    }
+  });
+
+  test('legal capture sequences and completed events for ' + side, () => {
+    const score = 'e4 e5 Nf3 Nc6 Bb5 a6';
+    const ctx = position(score);
+    pair(ctx, 'You can take one of my knights.', 'You took one of my knights.');
+    pair(ctx, 'If you take one of my knights, I can recapture.', 'If you take one of my knights, you can recapture.');
+    pair(position(score + ' Bxc6'), 'You took one of my knights.', 'I took one of my knights.');
+    pair(position('e4 d5 exd5 Qxd5'), flip('I recaptured on d5.'), flip('You recaptured on d5.'));
+    pair(ctx, 'I have one queen left.', 'I have two queens left.');
+  });
+
+  test('promotion actor, independent departures and first moves for ' + opponent, () => {
+    const ctx = position('b8=Q Rxd1 Kh3', '8/1P5k/8/8/8/8/6K1/r2Q4 w - - 0 18');
+    ctx.voss = opponent;
+    pair(ctx, flip('I queened on b8 on move 18.'), flip('You queened on b8 on move 18.'));
+    pair(ctx, flip('My pawn left b7 and queened on b8.'), flip('My pawn just left b7, and my b-pawn queened on b8.'));
+    pair(position('Nf3 d5 Ng5'), flip('Ng5, and for the first time in ages I feel nervous.'),
+      flip('Ng5, moving that knight for the first time.'));
+    pair(position('Nf3'), flip('Nf3, moving that knight for the first time.'), flip('Nf3, moving that bishop for the first time.'));
+  });
+
+  test('prevention and unowned center for ' + side, () => {
+    const ctx = position('a3', '6k1/8/n7/8/8/8/P7/6K1 w - - 0 10');
+    pair(ctx, flip('Called it, a3 to keep my knight off b4.'), flip('Called it, a3 to keep my knight off c5.'));
+    pair(ctx, flip('Your pawn just stepped off a2.'), flip('My knight just stepped off b4.'));
+    for (const [speaker, who] of [[side, 'I'], [opponent, 'You']]) {
+      const sentence = who + ' had a free shot at the center.';
+      for (const [move, ok] of [['a3', true], ['Nc3', false]]) {
+        const game = { ...position('e4 d5 ' + move + ' a6'), voss: speaker };
+        assert.equal(verifyText(sentence, game).ok, ok, sentence);
+        const item = { text: sentence, refs: [{ ply: 4 }] };
+        checkReview({ strengths: [item] }, game);
+        assert.equal(!!item.text, ok);
+      }
+    }
+  });
+
+  test('numbered ' + side + ' replies must match the turn despite engine and later history matches', () => {
+    const ctx = position('e4 a6 d4 Nf6');
+    const move = flip('Nf6'), when = mirror ? '2.' : '1...', wrong = mirror ? '2...' : '1.';
+    const lead = 'After ' + ctx.history[0].label + ' my reply is ';
+    ctx.lines = [[move]];
+    for (const gap of ['', ' ', '  ']) {
+      const good = lead + when + gap + move + '.';
+      pair(ctx, good, lead + wrong + gap + move + '.');
+      pair(ctx, lead + move + '.', lead + ctx.history[3].label + '.');
+      const check = verifyText(good, ctx).checked.find(c => c.kind === 'consequence' && c.token === when + gap + move);
+      assert.deepEqual(check?.span, [lead.length, good.length - 1]);
+    }
+    pair(ctx, lead + move + ', but later I played ' + ctx.history[3].label + '.',
+      lead + ctx.history[3].label + ', but later I played ' + ctx.history[3].label + '.');
+  });
+}

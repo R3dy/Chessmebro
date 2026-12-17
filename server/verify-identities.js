@@ -1,5 +1,6 @@
 // Preserve identity through captures, castling and promotion. Keep the
 // events even after the promoted piece has left the board.
+import { actorColor } from './verify-history.js';
 import { boardOf } from './verify-board.js';
 import { idx, other, parseFen, see } from './chess/board.js';
 import { NW, numOf } from './numwords.js';
@@ -54,7 +55,7 @@ const promotionCount = new RegExp(`\\b(I|you)(?:'ve| have)? (promoted|queened) (
 const promotion = new RegExp(`\\b(?:was a queen|(?:retired|promoted) (?:as|to) a queen|queened|did the same(?: thing)?) on ([a-h][18])(?: (by|on) move (${NW}))?`, 'gi');
 
 export function identityChecks(text, history, h, voss, add, boardAt, refs) {
-  if (!voss || !history.length || !/\b(?:queens?|pawn|rooks?|bishops?|knights?|king|back|left|remaining|queened|promoted)\b/i.test(text)) return;
+  if (!voss || !history.length || !/\b(?:queens?|pawns?|recaptured|rooks?|bishops?|knights?|king|back|left|remaining|queened|promoted)\b/i.test(text)) return;
   const at = m => refs.findLast(r => r.move && r.end <= m.index)?.move ?? h ?? history.at(-1);
   function check(m, turn, ok, detail, kind) {
     add(m[0], turn, { ok: !!ok, ...(ok ? { via: detail } : { why: detail }),
@@ -63,7 +64,9 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
   for (const m of text.matchAll(remaining)) {
     const turn = at(m);
     if (!turn.fenAfter) continue;
-    const pieces = Object.values(boardOf(turn.fenAfter)).filter(p => p.type === type(m[2]));
+    const holder = /\b(I|you) (?:now |still )?have (?:now |just |only )?$/i.exec(text.slice(0, m.index));
+    const pieces = Object.values(boardOf(turn.fenAfter)).filter(p => p.type === type(m[2]) &&
+      (!holder || p.color === owner(holder[1], voss)));
     const ok = pieces.length === numOf(m[1]) && (!m[3] || pieces.every(p => p.color === owner(m[3], voss)));
     check(m, turn, ok, pieces.length + ' remaining, owners ' + pieces.map(p => p.color).join(', '), pieces.length <= 5 ? 'count this game' : undefined);
   }
@@ -74,11 +77,32 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
     const squares = boardAt(turn.fenAfter).findPiece({ color: owner(m[1], voss), type: type(m[3]) });
     check(m, turn, squares.length === numOf(m[2]), 'present squares ' + squares.join(', '));
   }
-  for (const m of text.matchAll(/\b(?:take|took|captured|ate|won|grabbed) one of (my|your) (queen|rook|bishop|knight|pawn)s\b/gi)) {
-    const turn = at(m), color = owner(m[1], voss);
-    if (!turn.fenBefore) continue;
-    const n = boardAt(turn.fenBefore).findPiece({ color, type: type(m[2]) }).length;
-    check(m, turn, turn.color !== color && turn.captured === type(m[2]) && n > 1, n + ' before ' + turn.label);
+  for (const m of text.matchAll(/\b(?:(I|you|white|black) (?:just |did |can )?)?(take|took|captured|ate|won|grabbed) one of (my|your) (queen|rook|bishop|knight|pawn)s\b/gi)) {
+    const turn = at(m), color = owner(m[3], voss), victim = type(m[4]);
+    const actor = m[1] && actorColor(m[1], voss);
+    const lead = text.slice(0, m.index);
+    if (/\b(?:could|would|might|should|will|never|not|didn't)(?: have)? $/i.test(lead)) continue;
+    const conditional = /\bif $/i.test(lead);
+    if (conditional || /\bcan take\b/i.test(m[0])) {
+      if (!actor || !turn.fenAfter) continue;
+      const board = boardAt(turn.fenAfter);
+      const reply = conditional && /^,? (I|you) can (?:recapture|take back)\b/i.exec(text.slice(m.index + m[0].length));
+      const captures = board.turn() === actor && board.findPiece({ color, type: victim }).length > 1 &&
+        board.moves({ verbose: true }).find(c => c.captured === victim && actor !== color &&
+          (!reply || (actorColor(reply[1], voss) === color && boardAt(c.after).moves({ verbose: true }).some(r => r.captured && r.to === c.to))));
+      check(m, turn, captures, captures ? 'available capture ' + captures.san : 'no matching legal capture sequence');
+      continue;
+    }
+    if (!turn.fenBefore || (/^take$/i.test(m[2]) && !/\bdid take\b/i.test(m[0]) && !/\bdid $/i.test(lead))) continue;
+    const n = boardAt(turn.fenBefore).findPiece({ color, type: victim }).length;
+    const ok = (!actor || actor === turn.color) && turn.color !== color && turn.captured === victim && n > 1;
+    check(m, turn, ok, ok ? n + ' before ' + turn.label : 'the capturer, victim or count disagrees with ' + turn.label);
+  }
+  for (const m of text.matchAll(/\b(I|you|white|black) recaptured on ([a-h][1-8])\b/gi)) {
+    const turn = at(m), previous = history[history.indexOf(turn) - 1];
+    const ok = actorColor(m[1], voss) === turn.color && turn.captured && previous?.captured &&
+      turn.uci?.slice(2, 4) === m[2] && previous.uci?.slice(2, 4) === m[2];
+    check(m, turn, ok, ok ? 'recapture on ' + turn.label : 'no matching recapture on this turn');
   }
   for (const m of text.matchAll(escape)) {
     const color = owner(m[1], voss);
@@ -136,15 +160,20 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
     if (!log) continue;
     const lead = text.slice(cursor, m.index);
     cursor = m.index + m[0].length;
-    const pawn = /\b(my|your|that|the) (?:([a-h])[- ])?pawn\b/i.exec(lead);
+    const actor = /\b(I|you|white|black) (?:also |just |then |finally )*$/i.exec(lead);
+    // A second explicit subject starts its own route. Keep the original
+    // subject through a list of victims followed by "then queened".
+    const subject = lead.split(/(?:, |\b(?:and|but) )(?=(?:my|your|that|the) (?:[a-h][- ])?pawn $)/i).at(-1);
+    const pawn = !actor && /\b(my|your|that|the) (?:([a-h])[- ])?pawn\b/i.exec(subject);
     const file = pawn?.[2] || /from the ([a-h])-file/i.exec(lead)?.[1];
-    const account = lead.slice(pawn?.index ?? 0);
+    const account = actor ? lead.slice(actor.index) : subject.slice(pawn?.index ?? 0);
     const route = [...account.matchAll(/\b[a-h][1-8]\b/g)].map(r => r[0]);
     const taking = /\b(?:took|captured|ate)\b/i.exec(account);
     const victims = taking ? [...account.slice(taking.index).matchAll(/\b(my|your) (?:([a-h])[- ])?(queen|rook|knight|bishop|pawn)\b/gi)] : [];
     const during = /^ while (my|your) (bishop|rook|knight|king|queen) (?:was )?(?:[a-z]+ ){0,3}on ([a-h][1-8])/i.exec(text.slice(cursor));
     const found = log.promotions.find(s => {
       if (s.to !== m[1] || s.piece.type !== 'q' || (file && s.piece.origin[0] !== file)) return false;
+      if (actor && actorColor(actor[1], voss) !== s.piece.color) return false;
       if (pawn && /^(my|your)$/i.test(pawn[1]) && s.piece.color !== owner(pawn[1], voss)) return false;
       const captures = s.piece.steps.filter(step => step.type === 'p' && step.victim);
       let last = -1;
@@ -153,7 +182,7 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs) {
           victim.color === owner(side, voss) && (!origin || victim.origin[0] === origin));
         if (last < 0) return false;
       }
-      if (prior && /\bthen\b/i.test(lead) && (s.h.ply <= prior.h.ply || s.piece.color !== prior.piece.color)) return false;
+      if (prior && /\bthen\b/i.test(lead) && (s.h.ply <= prior.h.ply || (!actor && !pawn && s.piece.color !== prior.piece.color))) return false;
       if (m[2] && (m[2] === 'by' ? s.h.num > numOf(m[3]) : s.h.num !== numOf(m[3]))) return false;
       if (during) {
         const p = boardAt(s.h.fenAfter).get(during[3]);

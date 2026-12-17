@@ -16,6 +16,7 @@
 // A form that is not recognised is not a claim here and passes; a recognised claim that the board or record
 // contradicts is a failed check (the sentence is withheld). Present-tense board claims are checked in the position
 // now (the last context position and positions after a move the sentence names).
+import { motion, moverType, piecePath } from './verify-motion.js';
 import { consequenceChecks } from './verify-consequences.js';
 import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
@@ -142,21 +143,6 @@ function pieceMoves(history, sq, color) {
   return piecePath(history, sq, color).map(step => step.h);
 }
 
-// The destination distinguishes the two paths through a castling ply.
-function piecePath(history, sq, color) {
-  const moves = [];
-  let at = sq;
-  for (let i = history.length - 1; i >= 0; i--) {
-    const h = history[i];
-    if (h.color !== color || !h.uci) continue;
-    const from = h.uci.slice(0, 2), to = h.uci.slice(2, 4);
-    const castle = /^O-O/.test(h.san) && motion(h, 'r');
-    if (to !== at && castle?.to !== at) continue;
-    moves.push({ h, to: at });
-    at = to === at ? from : castle.from;
-  }
-  return moves;
-}
 const WORDNUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 function historyChecks(text, voss, history, board) {
   const out = [];
@@ -185,24 +171,11 @@ function historyChecks(text, voss, history, board) {
       : pieces.some((p) => !pieceMoves(history, p.sq, p.color).some(moved));
     out.push({ token: `${np.text} ${m[0]}`.trim(), ok, via: ok ? 'game record' : null });
   }
-  // "Nf3, the knight's first move" / "for the first time": the piece that just moved has no earlier move
-  for (const m of text.matchAll(/\b(?:for\s+the\s+first\s+time|(?:its|his|her|the\s+\w+'s)\s+first\s+move)\b/gi)) {
-    const tok = extractSanTokens(text.slice(0, m.index)).at(-1);
-    if (/^for/i.test(m[0]) && tok && !/^[ ,]*$/.test(text.slice(tok.index + tok.token.length, m.index))) continue;
-    const sqM = tok && /([a-h][1-8])/.exec(tok.token.replace(/=.*/, '').slice(-2));
-    if (!sqM) continue;
-    const to = sqM[1];
-    const last = [...history].reverse().find((h) => h.uci?.slice(2, 4) === to);
-    if (!last) continue;
-    const ok = pieceMoves(history, to, last.color).length <= 1;
-    out.push({ token: `${tok.token} ${m[0]}`, ok, via: ok ? 'game record' : null });
-  }
   return out;
 }
 
 // Concrete statements about this turn. Do not borrow a legal future move or
 // a candidate line as evidence for a piece already being somewhere.
-const moverType = (h) => /^O-O/.test(h.san) ? 'k' : /^[KQRBN]/.test(h.san) ? h.san[0].toLowerCase() : 'p';
 // Resolve each side of a contrast independently. A game reference can
 // introduce a clause ("in game five, after ...") or follow its claim.
 export function currentClauses(text, past) {
@@ -214,16 +187,6 @@ export function currentClauses(text, past) {
       const ref = resolveRef(m[0], facts, text);
       return ref && !ref.current;
     }) ? ' '.repeat(clause.length) : clause);
-}
-
-// Castling is recorded as a king move, but the rook also changes squares.
-function motion(h, type) {
-  if (!h?.uci) return null;
-  if (type === 'r' && /^O-O/.test(h.san)) {
-    const rank = h.uci[1], short = h.san === 'O-O';
-    return { from: (short ? 'h' : 'a') + rank, to: (short ? 'f' : 'd') + rank };
-  }
-  return moverType(h) === type ? { from: h.uci.slice(0, 2), to: h.uci.slice(2, 4) } : null;
 }
 
 function tradeChecks(text, history, voss, pos, fens, add) {
@@ -336,14 +299,6 @@ function turnChecks(text, voss, history, pos, fens, previous) {
   for (const m of text.matchAll(/\b(?:(my|your|our|the)\s+)?(pawn|knight|bishop|rook|queen|king)(?:'s|\s+is)?\s+(?:still\s+(?:(?:sitting|standing|parked|camped)\s+)?|(?:sitting|standing|parked|camped)\s+)(?:on|at)\s+([a-h][1-8])\b/gi)) {
     const p = pos.after[m[3].toLowerCase()], color = ownerColor(m[1], voss);
     add(m, p?.type === PIECE[m[2].toLowerCase()] && (!color || p.color === color));
-  }
-  // On a reply, "your rook just left" points back one ply, not to
-  // any earlier departure of either rook.
-  for (const m of text.matchAll(/\b(my|your|our)\s+(pawn|knight|bishop|rook|queen|king)\s+(?:has\s+)?(?:just\s+)?(?:left|(?:stepped|moved|came|went)\s+(?:off|from)|vacated)\s+([a-h][1-8])\b/gi)) {
-    const color = ownerColor(m[1], voss);
-    if (m[2].toLowerCase() === 'pawn' && /\b(?:was a queen|queened|promoted to a queen) on [a-h][18]\b/i.test(text.slice(m.index))) continue;
-    const h = history.slice(-2).findLast(h => h.color === color);
-    if (color && last) add(m, motion(h, PIECE[m[2].toLowerCase()])?.from === m[3].toLowerCase());
   }
   for (const m of text.matchAll(/\b([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8])[+#]?\s+(?:sidesteps?|dodges?|evades?|escapes?)\s+(my|your|our)\s+(rook|bishop|knight|queen|king|pawn)\b/gi)) {
     if (!pos.before || !last?.uci) continue;
