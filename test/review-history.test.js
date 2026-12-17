@@ -1930,6 +1930,27 @@ for (const side of ['w', 'b']) {
           'I saw you pinned and', 'I saw you trapped by the rook and', 'You said that someone spotted and', 'You said that I could see it and',
           'You saw that they both spotted and', 'You said I might spot it and', 'I said you might spot it and']
           .map(prefix => prefix + ' ' + count + '.'));
+      // Neither a reporting subject nor its recipient is the defender.
+      const response = lead => lead + ' ' + count + '.';
+      for (const report of ['told me', 'assured him', 'explained to us', 'informed them']) {
+        for (const marker of ['', ' that']) {
+          const lead = 'You ' + report + marker;
+          paired(ctx, [lead + ' you read the plan and', lead + ' Voss read it but you'].map(response),
+            [lead + ' Voss read the plan and', lead + ' someone else both spotted and',
+              lead + ' I read the plan and', lead + ' you never spotted and'].map(response));
+        }
+      }
+      paired(ctx, ['I told her you read the plan and', 'I never told him that you noticed and',
+        'You saw my knight and', 'You saw my pinned knight and', 'You noticed the discovered attack and',
+        'You saw a forced move and', 'You saw my badly trapped rook and',
+        'You showed me the pinned knight and', 'You told the coach you read the plan and'].map(response),
+        ['I told her Voss read the plan and', 'You told me the other player spotted it and',
+          'You saw my knight was pinned and', 'I saw your pinned knight and',
+          'You never saw the discovered attack and', 'You saw my pinned knight but I'].map(response));
+      const object = response('You saw my pinned knight and');
+      const report = 'You told me that you read the plan and parried most of the serious threats.';
+      await surfaces(t, rec, others, 'review', [[object, object], [report, report],
+        [report.replace('that you', 'that someone else'), ''], [report.replace('that you', 'Voss'), '']]);
       const method = 'You ' + count + ' by advancing your pawn.';
       const embedded = 'I saw that you ' + count + '.';
       const agent = 'One serious threat was parried this time by you.';

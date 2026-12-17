@@ -47,9 +47,50 @@ const adverbs = /^(?:(?:both|now|already|just|still|also|even|really|first|once|
 const irregularPast = new Set([
   'saw', 'knew', 'thought', 'made', 'put', 'took', 'gave', 'got', 'felt', 'found', 'said', 'kept', 'caught',
   'held', 'left', 'won', 'lost', 'met', 'sought', 'read', 'understood', 'stood', 'broke', 'cut', 'set', 'hit',
-  'told', 'chose', 'drew', 'brought', 'ran', 'went', 'came', 'led', 'spent', 'heard', 'dealt', 'built', 'struck',
+  'told', 'chose', 'drew', 'brought', 'wrote', 'taught', 'ran', 'went', 'came', 'led', 'spent', 'heard', 'dealt', 'built', 'struck',
 ]);
-const reportingVerb = /\b(?:saw|see|know|knew|think|thought|said|say|noticed|believe|realized|heard|felt|told me|remember|recall|agreed|admitted|claimed|confirmed|explained|reported|noted) $/i;
+const perception = /^(?:saw|see|know|knew|noticed|realized|heard|felt|remember|recall|noted)$/i;
+const communication = /^(?:tell|told|say|said|think|thought|believe|agreed|admitted|claimed|confirmed|explained|reported|informed|assured|reminded|warned|convinced|showed|advised|promised|asked|suggested|mentioned|texted|messaged|wrote|emailed|notified|taught|confessed|announced|replied|whispered)$/i;
+const recipient = /^(?:me|him|her|us|them|you)$/i;
+const determiner = /^(?:a|an|the|my|your|our|his|her|their|its|this|these|those)$/i;
+
+// A report can introduce a subject directly or after a recipient
+// (“told him”, “explained to us”). Use the same boundary whether
+// the embedded subject is known or missing.
+function reportComplement(verb, words) {
+  if (perception.test(verb)) return words;
+  if (!communication.test(verb)) return null;
+  const start = words[0] === 'to' ? 1 : 0;
+  return recipient.test(words[start]) ? words.slice(start + 1) : words;
+}
+
+function introducesSubject(lead) {
+  const words = lead.trim().split(/ +/);
+  if (/^that$/i.test(words.at(-1))) return true;
+  const i = words.findLastIndex(word => perception.test(word) || communication.test(word));
+  if (i < 0) return false;
+  const rest = reportComplement(words[i], words.slice(i + 1));
+  if (!rest.length) return true;
+  // A named recipient may sit immediately before an explicit subject.
+  return communication.test(words[i]) && ((rest.length === 1 && /^[A-Z]/.test(rest[0]))
+    || simpleObject(rest.map(word => word.toLowerCase())));
+}
+
+function simpleObject(words) {
+  // A determiner and prenominal modifiers need a head noun. Only a
+  // participle before that noun can be an adjective. In “the opponent
+  // spotted the plan” a second determiner starts another phrase.
+  if (!determiner.test(words[0]) || words.length < 2) return false;
+  const head = words.at(-1);
+  if (/ed$/.test(head) || /^(?:it|me|him|her|them|us|someone|somebody)$/.test(head)) return false;
+  // An -ed modifier precedes the head. Once a noun has appeared,
+  // another past form may start a predicate with that noun as subject.
+  const modifier = words.findIndex(word => /ed$/.test(word));
+  if (modifier > 1 && !words.slice(1, modifier).every(word => /ly$/.test(word))) return false;
+  return words.slice(1).every(word => !determiner.test(word) && !irregularPast.has(word)
+    && !/^(?:that|did|have|had|was|were|is|are|has|can|could|would|might)$/.test(word));
+}
+
 function coordinatedVerb(phrase, lead = '') {
   const predicate = phrase.trim().replace(/^['’]ve +/i, '').replace(adverbs, '');
   const [verb, ...rest] = predicate.toLowerCase().split(/ +/);
@@ -59,12 +100,16 @@ function coordinatedVerb(phrase, lead = '') {
   if (/\b(?:saw|see|noticed|heard|felt) $/i.test(lead) &&
       /^(?:pinned|trapped|cornered|attacked|checked|blocked|defeated|surrounded)$/.test(verb) &&
       (!rest.length || /^(?:by|in|on|at|against)$/.test(rest[0]))) return false;
-  // An unresolved reported clause must not inherit its reporter. A
-  // simple object (“saw the threat”) has no second predicate.
-  if (reportingVerb.test(verb + ' ') && rest.length) {
-    if (/^(?:said|thought|claimed|explained|confirmed|admitted|reported)$/.test(verb) || rest[0] === 'that') return false;
-    if (/^(?:me|him|her|us|them)$/.test(rest[0])) return true;
-    if (rest.some(word => irregularPast.has(word) || /ed$/.test(word))) return false;
+  // An embedded pronoun would already have won subject selection.
+  // Never let an unresolved report inherit the speaker. In particular,
+  // the “me” in “told me someone spotted” is not the whole object.
+  const complement = reportComplement(verb, rest);
+  if (complement?.length) {
+    if (complement[0] === 'that') return false;
+    if (simpleObject(complement)) return true;
+    if (communication.test(verb)) return false;
+    if (recipient.test(complement[0]) && complement[1] !== 'that') return true;
+    return !complement.some(word => irregularPast.has(word) || /ed$/.test(word));
   }
   return true;
 }
@@ -91,7 +136,7 @@ function humanSubject(before) {
       // subject. A pronoun with an object complement (“caught you
       // pinned”) is not evidence of a change of subject.
       const lead = part.slice(0, subject.index);
-      if (subjects.length > 1 && !/\bthat $/i.test(lead) && !reportingVerb.test(lead)) return false;
+      if (subjects.length > 1 && !introducesSubject(lead)) return false;
       return coordinatedVerb(phrase, lead);
     }
     // Skip intervening modifiers and bare coordinated verbs only.
