@@ -1002,3 +1002,50 @@ test('comparison modifiers preserve each option unless they describe the square'
     }
   }
 });
+
+test('a covered square can also be proposed on the same turn as its sibling', () => {
+  for (const [score, past, first, sibling] of [
+    [b, 'Last game you played Ba6', 'Qd2'],
+    [c, 'Two games ago I played exf3', 'exf3', 'gxf3'],
+  ]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (sibling) prior.push(game(b, 5, 'b').rec);
+    const g = game(score, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const [actor, responder] = g.chess.turn() === seat ? ['you', 'I'] : ['I', 'you'];
+    const prefix = sibling ? 'if ' + actor + ' play exf3 now, ' + responder + ' can reply with gxf3'
+      : actor + ' can play ' + first;
+    const board = sibling ? game(score + ' ' + first, g.rec.num, seat) : g;
+    for (const sq of ['e3', 'a3']) for (const [description, assertion, denied] of [
+      ['is under better cover and ', 'is legal to play'],
+      ['is under better cover and ' + sq + ' ', 'is a legal move'],
+      ['is under better protection and ' + sq + ' ', 'is not permitted', true],
+      ['is under better cover and ', 'can legally be played now'],
+      ['is better defended but ', 'cannot be played', true],
+      ['is under better cover and ', 'legal to play'],
+      ['is under better cover even though the alternative is legal'],
+      ['is under better cover and the other move is playable'],
+      ['is under better cover'],
+    ]) for (const text of orders(past, prefix + ' and ' + sq + ' ' + description + (assertion || ''))) {
+      const v = verifyText(text, ctx);
+      const ok = !assertion || (sq === 'a3') !== !!denied;
+      assert.equal(v.ok, ok, text);
+      assert.deepEqual(v.bad, ok ? [] : [sq], text);
+      assert.equal(v.checked.length, (sibling ? 3 : 2) + Number(!!assertion), text);
+      const historical = v.checked.find(x => x.record);
+      assert.deepEqual([historical.record.game, historical.record.ply], [4, sibling ? 12 : 19]);
+      const live = v.checked.filter(x => !x.record);
+      assert.equal(live[0].origin, g.fen);
+      if (sibling) assert.equal(live[1].origin, board.fen);
+      if (!assertion) continue;
+      const check = live.at(-1), start = text.lastIndexOf(sq);
+      assert.deepEqual(check.span, [start, start + 2], text);
+      assert.equal(check.after, sibling ? '7...exf3' : undefined);
+      assert.equal(check.origin, !denied && ok ? board.fen : undefined);
+      assert.equal(check.deniedFrom, denied ? board.fen : undefined);
+      const [from, to] = check.annotation.span;
+      assert.equal(from, text.indexOf(assertion), text);
+      assert.equal(text.slice(from, to), check.annotation.token);
+      assert.ok(assertion.startsWith(check.annotation.token));
+    }
+  }
+});

@@ -162,7 +162,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     const predicate = live?.predicate;
     if (predicate?.preference) {
       const end = live.end + predicate.length;
-      const start = predicate.recommendation ? live.end + text.slice(live.end, end).search(/\S/) : tokenStart;
+      const from = live.end + (predicate.offset || 0);
+      const start = predicate.recommendation ? from + text.slice(from, end).search(/\S/) : tokenStart;
       if (!rankedEnds.has(live.end)) unsupported.push({ text: text.slice(start, end), span: [start, end], kind: 'move preference' });
       if (!predicate.recommendation) continue;
     }
@@ -202,7 +203,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       } catch {}
       const after = parent && { after: parent.label };
       const end = live.end + (predicate?.length || 0);
-      const token = text.slice(live.end, end).trimStart();
+      const token = text.slice(live.end + (predicate?.offset || 0), end).trimStart();
       const qualification = token && !predicate.recommendation && { annotation: { token, span: [end - token.length, end] } };
       if (legal == null && (denied || predicate?.exclusive)) {
         unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move legality' });

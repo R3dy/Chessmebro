@@ -107,7 +107,7 @@ function variations(text, moves) {
       m.ref = null;
     }
     if (!next || next.ref?.start >= next.end) continue;
-    const list = choiceJoin.test(right);
+    const list = next.listed || choiceJoin.test(right);
     const play = /^\s*(?:now|here)?\s*,?\s*(?:(?<join>and|or)\s+)?(?:independently\s+)?(?<then>then\s+)?(?<actor>I|you) can (?:also )?(?<verb>play|reply with)\s*$/i.exec(right)?.groups;
     // A conditional comma introduces the responder even without an
     // intervening "you can reply with" or a named sibling.
@@ -193,10 +193,32 @@ function describesSquare(verb, phrase, following, comparison, move) {
 // A bare square can inherit a play verb, start a separate description,
 // or assert permission in its own right. Read the governing predicate
 // before a time phrase or a dependent clause can introduce another move.
+// A description can share its subject with another predicate. Require
+// the next conjunct itself to start with a predicate. A new subject
+// ("the alternative is legal") must supply its own evidence.
+const conjunct = /^[^,;—–.!?]*?(?:,\s*)?\b(?:and|but|yet|or)\s+/i;
 export function squarePredicate(tail) {
+  const first = predicateClause(tail);
+  if (!first?.description) return first;
+  const join = conjunct.exec(tail);
+  if (!join) return first;
+  const start = join[0].length;
+  const rest = tail.slice(start);
+  // A coordinated adjective can share the copula as well.
+  const copula = /^(?:(?:also|still|not|\w+ly)\s+)*(?:legal|illegal|playable|permitted|allowed|forbidden)\b/i.test(rest) ? 'is ' : '';
+  const next = predicateClause(copula + rest);
+  if (!next?.length || next.preference && !next.recommendation) return first;
+  return { ...next, comparative: first.comparative, offset: start, length: start + next.length - copula.length };
+}
+
+function predicateClause(tail) {
   const clause = tail.split(boundary, 1)[0].split(/\bor\b|[.!?]/i, 1)[0];
   const verb = /^\s*(?:(?:now|still|already|also|\w+ly)\s+)*(?:is|was|isn['’]t|wasn['’]t|has|had|holds|contains|remains|looks|seems|stays|becomes|(?:can|could|might|would|will) be)\s+/i.exec(clause);
-  if (!verb) return null;
+  if (!verb) {
+    const playable = /^\s*(?:can(?:not|['’]t| not)?|could(?: not|n['’]t)?)\s+(?:\w+ly\s+)*be\s+(?:\w+ly\s+)*played\b/i.exec(clause);
+    if (playable) return { length: playable[0].length, denied: /not\b|['’]t\b/i.test(playable[0]) };
+    return null;
+  }
   // Keep partitives ("one of the legal replies") and adverbial
   // interjections inside the complement. Other prepositions end it.
   const complement = clause.slice(verb[0].length);
@@ -250,7 +272,7 @@ export function pastMoves(text, tokens, facts, history) {
   // "e3" is a square in ordinary prose, but a pawn push in an
   // explicit list of moves. Keep it even when the push is illegal.
   const moves = [];
-  let choosing = false, cursor = 0;
+  let choosing = false, cursor = 0, described;
   for (const t of tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(cursor, start);
@@ -259,7 +281,12 @@ export function pastMoves(text, tokens, facts, history) {
     const tail = text.slice(end);
     const predicate = (t.bareSquare || moves.at(-1)?.condition) && squarePredicate(tail);
     const option = !t.bareSquare || t.numbered || !predicate?.description;
-    choosing = introduced || choosing && choiceJoin.test(gap) && option;
+    // If a square is named again, the second mention owns its
+    // predicate. Bridge only the intervening description so this
+    // option shares the preceding sibling's mover and parent.
+    const listed = described === t.token && !!predicate?.length && conjunct.exec(gap)?.[0] === gap;
+    described = choosing && choiceJoin.test(gap) && !option ? t.token : undefined;
+    choosing = introduced || listed || choosing && choiceJoin.test(gap) && option;
     // A numbered score entry can have a predicate of its own ("was
     // the engine's top choice") without proposing a move on this turn.
     const response = predicate?.length && moves.at(-1)?.condition &&
@@ -267,7 +294,7 @@ export function pastMoves(text, tokens, facts, history) {
     const direct = predicate?.length && (response ||
       /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
     if (t.numbered || !t.bareSquare || choosing || direct) {
-      moves.push({ t, start, end, condition, response, predicate: (choosing || direct) && predicate });
+      moves.push({ t, start, end, condition, response, listed, predicate: (choosing || direct) && predicate });
     }
     cursor = end;
   }
