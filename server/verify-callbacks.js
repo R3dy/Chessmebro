@@ -6,7 +6,7 @@
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
-import { verifiedMove } from './verify-record.js';
+import { verifiedGame, verifiedMove } from './verify-record.js';
 import { hangingOutcome, positionAt } from './callback-history.js';
 import { Chess } from 'chess.js';
 import { SAN_RE } from './chess/motifs.js';
@@ -1070,7 +1070,7 @@ function verifiedCapture(g, move, human, victim) {
 
 // "I let it walk" says more than "I didn't take it right away". Match the
 // player's hung piece in the game named, not just any visit to that square.
-function outcomeChecks(text, toks, facts, games = namedGames(facts, text, text)) {
+function outcomeChecks(text, toks, facts, games = namedGames(facts, text, text), shared = null) {
   if (!games?.length) return [];
   const past = text.split(/;\s*(?:that|today|tonight)|\b(?:today|tonight|this game)\b/i)[0];
   const escape = /\b(?:let\s+(?:it|him|her|that|the|your|my)\b[^,;.]{0,45}\b(?:walk|escape|go|get away|off the hook|slip away|live)|spared|escaped|got lucky|got away|walked (?:away|free)|survived|went free|never (?:took|captured|ate)|did(?:n't| not) (?:take|capture|eat))\b/i.exec(past)
@@ -1082,7 +1082,7 @@ function outcomeChecks(text, toks, facts, games = namedGames(facts, text, text))
   const refs = took && captureQualifiers(past, took, humanTook);
   const anchor = toks.find((t) => !refs?.classified.has(t.start)
     && games.some((g) => g.moves.get(t.key)?.human === !humanTook));
-  const taker = /\bwith (my|your|a|the) (knight|rook|bishop|queen|pawn|king)\b/i.exec(past);
+  const taker = /\bwith (my|your|a|the) (knight|rook|bishop|queen|pawn|king)\b/i.exec(past) || shared?.taker;
   const object = took && took[2].toLowerCase() !== 'it' ? past.slice(took.index + took[0].length - took[2].length) : past;
   const who = /\b(my|your|a|the|that) (knight|rook|bishop|queen|pawn)\b/i.exec(object.split(/\bwith\b/i)[0]);
   const victim = who?.[2].toLowerCase();
@@ -1240,7 +1240,9 @@ function historyChecks(text, toks, facts) {
 // active verb with an unrecognized subject cannot default to the player.
 const MODIFIERS = "(?:(?:also|actually|really|finally|even|just|still|then|again|never|not|did|had|have|has|(?:did|had|have|has)n['’]t)\\s+)*";
 const ACTIVE_LOSS = new RegExp('\\b(?:(I|you)\\s+)?' + MODIFIERS + '(?:lost|lose|losing) (?:(your|my|a|the|that|' + NW + ') )?(knight|rook|bishop|queen|pawn)s?\\b', 'i');
-const PASSIVE_LOSS = new RegExp("\\b(your|my|a|the|that) (?:knight|rook|bishop|queen|pawn)s?(?: (?:on|at) [a-h][1-8])? " + MODIFIERS
+const VICTIM = new RegExp('\\b(my|your|the|a|that|' + NW + ') (knight|rook|bishop|queen|pawn)s?\\b', 'i');
+const TAKER = /\b(?:to|by|with) (?:(my|your|a|the) )?(knight|rook|bishop|queen|pawn|king)s?\b/i;
+const PASSIVE_LOSS = new RegExp(VICTIM.source + "(?: (?:on|at) [a-h][1-8])? " + MODIFIERS
   + "(?:was|were|got|wasn['’]t|weren['’]t) " + MODIFIERS + "(?:taken|captured|lost|eaten|picked off|snapped up)\\b", 'i');
 
 // A negative loss needs a witnessed departure by that very occupant.
@@ -1258,7 +1260,7 @@ function verifiedEscape(g, piece, square, human) {
 // A cited move and a real exposure do not by themselves establish a loss.
 // Bind the victim to the original opportunity, including stationary pieces,
 // and follow it only until it moves, disappears or the record runs out.
-function historicalOutcomeChecks(text, toks, facts, scope = null, inherited = null) {
+function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null, history = []) {
   const refs = (scope || refsIn(text, facts)).filter((w) => !w.current);
   const current = scope && !refs.length && scope.some((w) => w.current);
   const every = /\b(?:every|each) (?:single )?(?:one of (?:our|the) )?games?\b/i.test(text);
@@ -1273,47 +1275,64 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, inherited = nu
   }
   const active = ACTIVE_LOSS.exec(text);
   const passive = PASSIVE_LOSS.exec(text);
+  const inherited = shared?.inherited;
   const loss = inherited || active || passive || /\b(?:(?:lost|losing) (?:your |the |a |my )?pieces?|(?:was |were |got )(?:taken|captured|lost|eaten|picked off|snapped up)|(?:bishop|rook|knight|queen|pawn)(?: on [a-h][1-8])? (?:fell|died|went down))\b/i.exec(text);
   const exposed = /\b(?:hanging|hung|en prise|exposed)\b/i.exec(text);
   if ((!loss && !exposed) || (!current && !refs.length && !(loss && every))) return [];
   const anchors = toks.filter((t) => t.where && !t.where.current && t.game?.moves.get(t.key)?.human);
   const location = new RegExp('\\b(my|your|the|a|that|' + NW + ') (knight|rook|bishop|queen|pawn)s? (?:(?:wandered|walked|moved|went|landed|jumped|hopped) )?(?:on|at|to|onto) ([a-h][1-8])\\b', 'i').exec(text);
   if (!anchors.length && !location && !loss) return [];
-  const predicate = inherited ? location : loss || exposed;
+  const object = inherited && VICTIM.exec(text);
+  const predicate = inherited ? location || object : loss || exposed;
   if (!predicate) return [];
-  const taker = loss && /\b(?:to|by) (?:(my|your|a|the) )?(knight|rook|bishop|queen|pawn|king)s?\b/i.exec(text);
+  const localTaker = loss && TAKER.exec(text);
+  const taker = localTaker || shared?.taker;
   const first = inherited && /^so (?:was|were)\b/i.test(text) ? 0 : Math.min(predicate.index, location?.index ?? Infinity);
   const end = Math.max(predicate.index + predicate[0].length, location ? location.index + location[0].length : 0,
-    taker ? taker.index + taker[0].length : 0);
+    localTaker ? localTaker.index + localTaker[0].length : 0);
   const claim = { index: first, 0: text.slice(first, end) };
-  const piece = (active?.[3] || location?.[2] || loss?.[0].match(/knight|rook|bishop|queen|pawn/i)?.[0]
+  const piece = (active?.[3] || passive?.[2] || object?.[2] || location?.[2] || loss?.[0].match(/knight|rook|bishop|queen|pawn/i)?.[0]
     || /\b(knight|rook|bishop|queen|pawn) (?:was |is )?(?:hanging|en prise|exposed|taken|captured|eaten)\b/i.exec(text)?.[1])?.toLowerCase();
-  const owner = active?.[2] || passive?.[1] || location?.[1];
+  const owner = active?.[2] || passive?.[1] || object?.[1] || location?.[1];
   // Coordinated objects share the active subject, never the first object's
   // owner or quantity. A passive clause has its own grammatical subject.
   const subject = active || (inherited && ACTIVE_LOSS.exec(inherited));
-  const count = subject ? numOf(owner) : null;
-  const humanLost = subject ? /^you$/i.test(subject[1]) : !/^my$/i.test(owner);
+  const count = loss ? numOf(owner) : null;
+  const actor = subject ? /^you$/i.test(subject[1]) : shared?.captureVictim;
+  const namedOwner = /^(my|your)$/i.test(owner) ? /^your$/i.test(owner) : null;
+  const humanLost = actor ?? namedOwner ?? shared?.humanLost ?? !/^your$/i.test(taker?.[1]);
   const negative = /\b(?:never|not)\b|n['’]t\b/i.test(inherited || predicate[0]);
   const wrongOwner = (subject && !subject[1]) || (count == null && !owns(owner, humanLost)) || !owns(taker?.[1], !humanLost);
   const byTaker = (m) => !taker || pieceOf(m.san) === taker[2].toLowerCase();
   const matches = (c, id) => c.gameId === id && c.human !== humanLost && (!location || c.square === location[3])
     && (!piece || c.victim === piece) && byTaker(c.move);
   if (current) {
-    if (!location || !loss) return [];
+    if (!piece || !loss) return [];
     const taken = facts.captures.filter((c) => matches(c, facts.current.id));
-    const ok = !wrongOwner && !negative && (count == null ? taken.length > 0 : taken.length === count);
+    const ok = !wrongOwner && !negative && (count == null ? taken.length > 0
+      : count > 0 && taken.length === count && history.length > 0 && history.every((m, i) => m.ply === i + 1));
     return [{ ...check(claim, ok, 'no matching capture in this game'), kind: 'capture', via: ok ? 'game record' : null }];
   }
   const games = every ? facts.games : refs.flatMap((w) => w.games);
   if (negative || count != null) {
+    let reason = negative ? 'no matching escape on record' : 'the number of recorded captures differs';
     const ok = !wrongOwner && games.length > 0 && refs.every((r) => r.games.length) && games.every((g) => {
-      const taken = facts.captures.filter((c) => matches(c, g.id));
-      if (negative) return !taken.length && !taker && location && (count == null || count === 1)
-        && verifiedEscape(g, piece, location[3], humanLost);
-      return count > 0 && taken.length === count && taken.every((c) => verifiedCapture(g, c.move, c.human, piece));
+      if (negative && location) return !taker && (count == null || count === 1)
+        && !facts.captures.some((c) => matches(c, g.id)) && verifiedEscape(g, piece, location[3], humanLost);
+      const moves = verifiedGame(g);
+      if (!moves) {
+        reason = 'the complete move record could not be verified';
+        return false;
+      }
+      const taken = moves.filter((m) => m.captured && (m.color === g.humanColor) !== humanLost
+        && pieceOf(m.captured.toUpperCase()) === piece && byTaker(m)
+        && (!location || location[3] === (m.isEnPassant() ? m.to[0] + m.from[1] : m.to)));
+      if (negative) return !taker && !taken.length && (count == null || count === 1)
+        && moves.some((m) => (m.color === g.humanColor) === humanLost && pieceOf(m.san) === piece
+          && verifiedEscape(g, piece, m.to, humanLost));
+      return count > 0 && taken.length === count;
     });
-    return [check(claim, ok, negative ? 'no matching escape on record' : 'the number of recorded captures differs')];
+    return [check(claim, ok, reason)];
   }
   const instances = facts.habits.filter((h) => h.tag === 'hung_piece' || (piece === 'pawn' && h.tag === 'dropped_pawn')).flatMap((h) => h.instances);
   const opportunity = (g, anchor) => instances.some((x) => x.gameId === g.id && (!anchor || norm(x.label) === anchor.key)
@@ -1346,8 +1365,7 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, inherited = nu
 // Keep outcomes with their own time reference and subject. A coordinated
 // object can inherit a verb ("lost the rook ... and the bishop ..."), but
 // it never inherits another victim's square or its capture.
-const VICTIM = new RegExp('\\b(?:my|your|the|a|that|' + NW + ') (?:knight|rook|bishop|queen|pawn)s?\\b', 'i');
-const RESULT = /\b(?:lost|lose|taken|captured|took|escaped|got lucky|got away|en prise|hanging|exposed|fell|spared)\b/i;
+const RESULT = /\b(?:lost|lose|losing|taken|captured|took|eaten|picked off|snapped up|escaped|got lucky|got away|en prise|hanging|exposed|fell|spared)\b/i;
 const refsIn = (s, facts) => [...s.matchAll(REF_RE)].map((m) => resolveRef(m[0], facts, s)).filter(Boolean);
 
 function outcomeParts(text, facts) {
@@ -1359,7 +1377,6 @@ function outcomeParts(text, facts) {
     const right = text.slice(m.index + m[0].length);
     const nextVictim = VICTIM.exec(right);
     if (!VICTIM.test(left) || !nextVictim) continue;
-    if (!RESULT.test(left) && !RESULT.test(right)) continue;
     if (nextVictim.index !== 0 && !/^(?:(?:this|last|prior|previous) game|today|tonight|so (?:was|were)|I|you|\w+ games ago|after \d+\.)\b/i.test(right)) continue;
     parts.push({ body: left, start });
     start = m.index + m[0].length;
@@ -1368,20 +1385,55 @@ function outcomeParts(text, facts) {
   return parts;
 }
 
+// Group bare objects with their governing predicate before evaluating any
+// victim. An active verb leads its list, a passive verb can close it. An
+// explicit new predicate or time reference starts a separate group.
+function coordinatedLosses(parts, facts) {
+  const groups = new Map();
+  const predicates = parts.map(({ body }) => ACTIVE_LOSS.exec(body)?.[0] || PASSIVE_LOSS.exec(body)?.[0]
+    || /\b(?:I|you|(?:my|your) (?:knight|rook|bishop|queen|pawn|king)) (?:took|captured)\b/i.exec(body)?.[0]);
+  for (const [i, part] of parts.entries()) {
+    let head = i;
+    if (!RESULT.test(part.body)) {
+      let next = i + 1;
+      while (next < parts.length && !RESULT.test(parts[next].body) && !refsIn(parts[next].body, facts).length) next++;
+      if (next < parts.length && PASSIVE_LOSS.test(parts[next].body) && !refsIn(parts[next].body, facts).length
+        && !/^so (?:was|were)\b/i.test(part.body)) head = next;
+      else {
+        while (head && !RESULT.test(parts[head].body) && !refsIn(parts[head].body, facts).length) head--;
+      }
+    }
+    if (!predicates[head]) continue;
+    if (!groups.has(head)) groups.set(head, []);
+    groups.get(head).push(part);
+  }
+  for (const [head, group] of groups) {
+    if (group.length < 2) continue;
+    const verb = predicates[head];
+    const takers = group.map(({ body }) => TAKER.exec(body)).filter(Boolean);
+    const capture = /^(I|you|my|your)(?: (knight|rook|bishop|queen|pawn|king))? (?:took|captured)$/i.exec(verb);
+    const captureVictim = capture ? /^(I|my)$/i.test(capture[1]) : undefined;
+    const owners = group.map(({ body }) => VICTIM.exec(body)?.[1]).filter((o) => /^(my|your)$/i.test(o));
+    const humanLost = owners.length && owners.every((o) => o === owners[0]) ? /^your$/i.test(owners[0]) : undefined;
+    for (const part of group) {
+      part.shared = { inherited: part === parts[head] ? null : verb, humanLost, captureVictim,
+        taker: capture?.[2] ? capture : takers.length === 1 ? takers[0] : null };
+    }
+  }
+}
+
 function scopedOutcomes(text, toks, facts, history) {
   const parts = outcomeParts(text, facts);
   if (parts.length === 1) return [...historicalOutcomeChecks(text, toks, facts), ...outcomeChecks(text, toks, facts)];
-  let scope, verb;
-  return parts.flatMap(({ body, start }, i) => {
+  coordinatedLosses(parts, facts);
+  let scope;
+  return parts.flatMap(({ body, start, shared }) => {
     const refs = refsIn(body, facts);
-    if (refs.length) { scope = refs; verb = null; }
+    if (refs.length) scope = refs;
     scope ||= refsIn(text, facts);
-    const explicit = RESULT.test(body);
-    const inherited = !explicit && (verb || /\b(?:was|were) (?:taken|captured)\b/i.exec(parts[i + 1]?.body)?.[0]);
-    if (explicit) verb = ACTIVE_LOSS.exec(body)?.[0] || PASSIVE_LOSS.exec(body)?.[0] || /\b(?:lost|taken|took|captured)\b/i.exec(body)?.[0];
     const local = attribute(body, facts, history);
-    const checks = [...historicalOutcomeChecks(body, local, facts, scope, inherited),
-      ...outcomeChecks(body, local, facts, scope.filter((w) => !w.current).flatMap((w) => w.games))];
+    const checks = [...historicalOutcomeChecks(body, local, facts, scope, shared, history),
+      ...outcomeChecks(body, local, facts, scope.filter((w) => !w.current).flatMap((w) => w.games), shared)];
     return checks.map((c) => ({ ...c, span: c.span.map((at) => start + at) }));
   });
 }

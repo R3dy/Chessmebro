@@ -9,6 +9,7 @@
 //   }
 // A claim whose move or side cannot be pinned down is not checked; it is listed as unchecked instead.
 import { Chess } from 'chess.js';
+import { NW } from './numwords.js';
 import { extractSanTokens } from './chess/motifs.js';
 
 const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
@@ -77,6 +78,8 @@ function bestClaims(text, engine) {
 // ---- evaluation claims ------------------------------------------------------------------------
 const SIDE = "(i|i'm|i\\s+am|we|we're|you|you're|you\\s+are|white|black)";
 const EVAL_RE = new RegExp(`\\b${SIDE}(?:'s|\\s+is|\\s+are|\\s+am)?\\s+((?:not\\s+|still\\s+|now\\s+|clearly\\s+|completely\\s+|totally\\s+|just\\s+|already\\s+|so\\s+|basically\\s+|objectively\\s+|the\\s+one\\s+)*)(winning|losing|lost|better|worse)\\b(?!\\s+(?:a|an|the|my|your|his|that|this|material|on|by|move|moves|piece|pieces|pawn|pawns|exchange|trade|game|games|it|one|line|plan|square))`, 'gi');
+// A counted loss describes material, not an evaluation of the position.
+const COUNTED_PIECES = new RegExp('^\\s+' + NW + '\\s+(?:knight|rook|bishop|queen|pawn|piece)s?\\b', 'i');
 const EQUAL_RE = /\b(?:it's|it\s+is|this\s+is|that's|the\s+position(?:'s|\s+is|\s+feels|\s+looks)|we're|we\s+are|things\s+are|everything's|everything\s+is)\s+((?:not\s+|still\s+|now\s+|dead\s+|basically\s+|roughly\s+|about\s+|completely\s+|just\s+)*)(equal|level|even)\b(?!\s+(?:if|though|when|more|less|worse|better))/gi;
 // "Still losing." / "Best move, still lost though." / "Still winning.": no subject; in Voss's mouth winning is him,
 // losing / lost is the player
@@ -96,7 +99,7 @@ function evalClaims(text, engine, voss) {
     return (s === 'white') === (voss === 'w') ? cp : -cp;
   };
   for (const m of text.matchAll(EVAL_RE)) {
-    if (HYPO.test(text.slice(0, m.index))) continue;
+    if (HYPO.test(text.slice(0, m.index)) || COUNTED_PIECES.test(text.slice(m.index + m[0].length))) continue;
     if (cp == null) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'no engine evaluation in context' }); continue; }
     const v = sideCp(m[1]);
     if (v == null) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'side unclear' }); continue; }
@@ -106,7 +109,7 @@ function evalClaims(text, engine, voss) {
     out.push({ token: m[0].trim(), ok, via: ok ? 'engine evaluation' : null, span: [m.index, m.index + m[0].length] });
   }
   for (const m of text.matchAll(BARE_RE)) {
-    if (HYPO.test(text.slice(0, m.index))) continue;
+    if (HYPO.test(text.slice(0, m.index)) || COUNTED_PIECES.test(text.slice(m.index + m[0].length))) continue;
     if (cp == null) { unchecked.push({ text: m[0].replace(/^[,;:—–\s]+/, ''), kind: 'evaluation', why: 'no engine evaluation in context' }); continue; }
     const word = m[1].toLowerCase();
     const holds = word === 'winning' ? cp >= 150 : word === 'losing' ? -cp <= -150 : -cp <= -300;

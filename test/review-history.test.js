@@ -187,7 +187,49 @@ test('a recorded trade proves a loss but cannot establish a decisive result or a
 });
 
 const priorA = game(4, 'w', 'e4 c5 h4 e5 Nf3 Bd6 Ng5 Nf6 Nf3 Bc7 a4 Nxe4 Nc3 Nd6 Nd5 Nf5 Ng5 h6 Nxf7 Kxf7 Bc4 Ba5 Qf3 d6 Ba6 Nc6 Bc4', 'Ba6');
+const wholeA = game(4, 'w', priorA.moves.map((m) => m.san).join(' ') +
+  ' Kf8 c3 Rb8 g4 e4 Qf4 Ne5 d3 Ng6 Qxe4 Nfe7 Rh3 Nxd5 Qxg6 Qe8+ Qxe8+ Kxe8', 'Ba6');
 const currentB = game(5, 'b', 'e4 d5 Nc3 h5 d4 Nf6 e5 Ng4 a3 Nf6 exf6 a5');
+
+async function reviewCases(t, others, yes, no, receipts) {
+  const games = new Map(others.map((g) => [g.id, g]));
+  await runWithContext({ games, saved: new Set() }, async () => {
+    const g = new Game(structuredClone(currentB));
+    const text = [...yes, ...no].join(' ');
+    const data = { headline: text, summary: text, key_moments: [{ ply: 10, comment: text }],
+      strengths: [{ text, plies: [10] }], improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [10] }], spoken: text };
+    t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
+    const events = [];
+    await g.review((e) => events.push(structuredClone(e)));
+    assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), yes);
+    const saved = games.get(currentB.id);
+    const review = events.find((e) => e.type === 'review').review;
+    assert.deepEqual(saved.review, review);
+    const i = review.improvements[0];
+    for (const field of [review.headline, review.summary, review.keyMoments[0].comment,
+      review.strengths[0].text, i.focus, i.why, i.habit, review.spoken]) assert.equal(field, yes.join(' '));
+    const verify = () => {
+      const e = saved.transcript.at(-1);
+      assert.equal(e.text, yes.join(' '));
+      assert.deepEqual(e.verification.removed.map((x) => x.sentence), no);
+      const { shown, withheld } = assignChecks(yes, e.verification);
+      for (const [sets, sentences, show] of [[shown, yes, true], [withheld, no, false]]) {
+        sets.forEach((cs, index) => {
+          const checks = cs.filter((c) => c.span);
+          assert.ok(checks.some((c) => c.ok === show), sentences[index]);
+          for (const c of checks) assert.deepEqual(locate(sentences[index], c), c.span, c.token);
+        });
+      }
+      receipts(shown, withheld);
+    };
+    verify();
+    saved.review.summary = saved.review.spoken = text;
+    saved.verifiedWith = 'old';
+    reverifyRecord(saved, { others });
+    assert.deepEqual(saved.review, review);
+    verify();
+  });
+}
 
 for (const format of ['full', 'compact']) {
   const records = (...gs) => format === 'compact' ? gs.map(compact) : structuredClone(gs);
@@ -268,55 +310,63 @@ for (const format of ['full', 'compact']) {
   });
 
   test(format + ' each review field, spoken sentence and reloaded receipt keeps its own evidence', async (t) => {
-    const games = new Map(others.map((g) => [g.id, g]));
-    await runWithContext({ games, saved: new Set() }, async () => {
-      const g = new Game(structuredClone(currentB));
-      const text = [...yes, ...no].join(' ');
-      const data = { headline: text, summary: text, key_moments: [{ ply: 10, comment: text }],
-        strengths: [{ text, plies: [10] }], improvements: [{ focus: text, why: text, habit_or_drill: text, plies: [10] }], spoken: text };
-      t.mock.method(deps, 'llmJson', async () => ({ data, meta: {} }));
-      const events = [];
-      await g.review((e) => events.push(structuredClone(e)));
-      assert.deepEqual(events.filter((e) => e.type === 'speech_part').map((e) => e.text), yes);
-      const saved = games.get(currentB.id);
-      const review = events.find((e) => e.type === 'review').review;
-      assert.deepEqual(saved.review, review);
-      const i = review.improvements[0];
-      for (const field of [review.headline, review.summary, review.keyMoments[0].comment,
-        review.strengths[0].text, i.focus, i.why, i.habit, review.spoken]) assert.equal(field, yes.join(' '));
-      const verify = () => {
-        const e = saved.transcript.at(-1);
-        assert.equal(e.text, yes.join(' '));
-        assert.deepEqual(e.verification.removed.map((x) => x.sentence), no);
-        const { shown, withheld } = assignChecks(yes, e.verification);
-        for (const [sets, sentences, show] of [[shown, yes, true], [withheld, no, false]]) {
-          sets.forEach((cs, index) => {
-            const checks = cs.filter((c) => c.span);
-            assert.ok(checks.some((c) => c.ok === show), sentences[index]);
-            for (const c of checks) assert.deepEqual(locate(sentences[index], c), c.span, c.token);
-          });
-        }
-        for (const [set, token, ok] of [
-          [shown, 'you never lost your bishop on a6', true],
-          [withheld, 'you never lost your knight on f7', false],
-          [shown, 'you also lost one knight on f7', true],
-          [withheld, 'I also lost one knight on f7', false],
-          [withheld, 'I also lost a knight on f7', false],
-          [withheld, 'so was your bishop on a6', false],
-          [shown, 'You played h4 in all four previous games', true],
-          [shown, 'this game you played h5', true],
-          [shown, 'you lost your knight on f6 to my pawn', true],
-          [withheld, 'you lost your knight on f6 to my rook', false],
-        ]) assert.ok(set.flat().some((c) => c.token === token && c.ok === ok), token);
-        const losses = withheld[4].filter((c) => c.kind === 'earlier position');
-        assert.deepEqual(losses.map((c) => [c.token, c.ok]), [['your knight on f7 was taken', true], ['your bishop on a6 was taken', false]]);
-      };
-      verify();
-      saved.review.summary = saved.review.spoken = text;
-      saved.verifiedWith = 'old';
-      reverifyRecord(saved, { others });
-      assert.deepEqual(saved.review, review);
-      verify();
+    await reviewCases(t, others, yes, no, (shown, withheld) => {
+      for (const [set, token, ok] of [
+        [shown, 'you never lost your bishop on a6', true],
+        [withheld, 'you never lost your knight on f7', false],
+        [shown, 'you also lost one knight on f7', true],
+        [withheld, 'I also lost one knight on f7', false],
+        [withheld, 'I also lost a knight on f7', false],
+        [withheld, 'so was your bishop on a6', false],
+        [shown, 'You played h4 in all four previous games', true],
+        [shown, 'this game you played h5', true],
+        [shown, 'you lost your knight on f6 to my pawn', true],
+        [withheld, 'you lost your knight on f6 to my rook', false],
+      ]) assert.ok(set.flat().some((c) => c.token === token && c.ok === ok), token);
+      const losses = withheld[4].filter((c) => c.kind === 'earlier position');
+      assert.deepEqual(losses.map((c) => [c.token, c.ok]), [['your knight on f7 was taken', true], ['your bishop on a6 was taken', false]]);
+    });
+  });
+
+  for (const gap of [0, 40]) test(format + ' coordinated captures and exact totals ' + (gap ? 'without ply 40' : 'on a complete score'), async (t) => {
+    const [prior] = records(wholeA);
+    if (gap && prior.compact) delete prior.humanMoves.find((m) => m.ply === gap - 1).reply;
+    else if (gap) prior.moves = prior.moves.filter((m) => m.ply !== gap);
+    const both = (a, b, end, lead = '') => [[a, b], [b, a]].map(([x, y]) => `Last game ${lead}${x} and ${y}${end}.`);
+    const knight = 'your knight on f7', pawn = 'your pawn on e4', bishop = 'your bishop on a6';
+    const byKnight = ' were taken by my knight';
+    const verified = [
+      'Last game you lost your knight on f7.',
+      'Last game you lost your queen on e8.',
+      ...both(knight, 'a pawn', '', 'you lost '),
+      ...both(bishop, 'your queen on f3', ' were never taken'),
+      ...both(knight + ' was taken by my king', pawn + ' was taken by my knight', ''),
+      ...both(knight + ' to my king', 'a pawn to my knight', '', 'you lost '),
+      ...both('a pawn', 'a queen', '', 'I lost '),
+    ];
+    const rejected = [
+      'Last game you lost one knight.',
+      ...both(knight, pawn, byKnight),
+      ...both(knight, pawn, '', 'my knight took '),
+      'Last game your pawn on e4, your knight on f7 and your knight on d5 were taken by my knight.',
+      ...both(knight, pawn, ' to my knight', 'you lost '),
+      ...both(knight, pawn, ' with my knight', 'I took '),
+      ...both(knight, bishop, ' were never taken'),
+      ...both(knight, 'a rook', '', 'you lost '),
+      ...both('a pawn', 'a rook', '', 'I lost '),
+    ];
+    (gap ? rejected : verified).push('Last game you lost two knights.',
+      'Last game your pawn on e4, your knight on f7 and your knight on d5 were taken.',
+      ...both('your knight on d5', pawn, '', 'my knight took '),
+      ...both('your knight on d5', pawn, byKnight), ...both('your knight on d5', pawn, ' to my knight', 'you lost '));
+    await reviewCases(t, [prior], verified, rejected, (shown, withheld) => {
+      const outcomes = (text) => withheld[rejected.indexOf(text)].filter((c) => c.kind === 'earlier position').map((c) => [c.token, c.ok]);
+      assert.deepEqual(outcomes(both(knight, pawn, byKnight)[0]), [[knight, false], [pawn + byKnight, true]]);
+      assert.deepEqual(outcomes(both(knight, pawn, byKnight)[1]), [[pawn, true], [knight + byKnight, false]]);
+      assert.deepEqual(outcomes(both(knight, 'a rook', '', 'you lost ')[0]), [['you lost ' + knight, true], ['a rook', false]]);
+      const counts = (gap ? withheld : shown)[(gap ? rejected : verified).indexOf('Last game you lost two knights.')];
+      assert.deepEqual(counts.map((c) => [c.token, c.ok]), [['you lost two knights', !gap]]);
+      if (gap) assert.match(counts[0].why, /complete move record/);
     });
   });
 

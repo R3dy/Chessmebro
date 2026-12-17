@@ -12,6 +12,47 @@ function entries(g, ply) {
   return [...moves.filter((m) => m.ply === ply), ...humanMoves.filter((m) => m.ply === ply), ...replies];
 }
 
+function playRecorded(g, x, board) {
+  const color = board.turn();
+  const label = board.moveNumber() + (color === 'w' ? '.' : '...') + x.san;
+  if (x.ply !== 2 * board.moveNumber() - (color === 'w' ? 1 : 0) || x.human !== (color === g.humanColor) || norm(x.label) !== norm(label)) return null;
+  const rows = entries(g, x.ply);
+  if (!rows.length || rows.some((r) => (r.ply != null && r.ply !== x.ply)
+    || (r.human != null && r.human !== x.human) || (r.color && r.color !== color) || (r.by && r.by !== (x.human ? 'human' : 'ai'))
+    || r.san !== x.san || norm(r.label) !== norm(label) || (r.fenBefore && !sameBoard(r.fenBefore, board)))) return null;
+  const played = board.move(x.san);
+  if (norm(played.san) !== norm(x.san) || rows.some((r) =>
+    (r.uci && r.uci !== played.lan) || (r.fenAfter && !sameBoard(r.fenAfter, board)))) return null;
+  return played;
+}
+
+// A saved position can establish later events after a gap. Exact totals
+// need every transition from the start of the game.
+export function verifiedGame(g) {
+  if (g.rec.status !== 'over' || !g.rec.startFen || !['w', 'b'].includes(g.humanColor)) return null;
+  if (g.rec.aiColor && g.rec.aiColor !== (g.humanColor === 'w' ? 'b' : 'w')) return null;
+  const moves = [...g.moves.values()];
+  const rows = g.rec.moves?.length || g.rec.humanMoves?.reduce((n, m) => n + (m.reply ? 2 : 1), 0);
+  if (!rows || moves.length !== rows || g.rec.humanMoves?.some((m) => m.ply > moves.at(-1).ply)) return null;
+  const played = [];
+  try {
+    const board = new Chess(g.rec.startFen);
+    // Compact Black records begin with the player's first turn. Accept
+    // the omitted opening only if its saved position identifies the move.
+    if (g.rec.compact && g.humanColor === 'b' && moves[0]?.ply === 2) {
+      const opening = board.moves({ verbose: true }).filter((m) => m.after === moves[0].fenBefore);
+      if (opening.length !== 1) return null;
+      played.push(board.move(opening[0].san));
+    }
+    for (const x of moves) {
+      const move = playRecorded(g, x, board);
+      if (!move) return null;
+      played.push(move);
+    }
+    return played;
+  } catch { return null; }
+}
+
 // A saved FEN after a gap can establish a position again. For a capture
 // following a known move, also check the transition into that position.
 export function verifiedMove(g, m, human) {
@@ -34,16 +75,8 @@ export function verifiedMove(g, m, human) {
     let played;
     for (let i = start; i <= index; i++) {
       const x = moves[i];
-      const color = board.turn();
-      const label = board.moveNumber() + (color === 'w' ? '.' : '...') + x.san;
-      if (x.ply !== 2 * board.moveNumber() - (color === 'w' ? 1 : 0) || x.human !== (color === g.humanColor) || norm(x.label) !== norm(label)) return null;
-      const rows = entries(g, x.ply);
-      if (!rows.length || rows.some((r) => (r.ply != null && r.ply !== x.ply)
-        || (r.human != null && r.human !== x.human) || (r.color && r.color !== color) || (r.by && r.by !== (x.human ? 'human' : 'ai'))
-        || r.san !== x.san || norm(r.label) !== norm(label) || (r.fenBefore && !sameBoard(r.fenBefore, board)))) return null;
-      played = board.move(x.san);
-      if (norm(played.san) !== norm(x.san) || rows.some((r) =>
-        (r.uci && r.uci !== played.lan) || (r.fenAfter && !sameBoard(r.fenAfter, board)))) return null;
+      played = playRecorded(g, x, board);
+      if (!played) return null;
     }
     if (entries(g, m.ply + 1).some((r) => r.fenBefore && !sameBoard(r.fenBefore, board))) return null;
     return played;
