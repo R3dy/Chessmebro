@@ -343,10 +343,36 @@ export function matchesRankSubject(r, h, voss) {
     (!/[+#]$/.test(r.t.token) || h.label.endsWith(r.t.token));
 }
 
+// "A was played, but B and C were first" needs no grade at A.
+// "A was not first" or "unlike A" makes its own negative claim.
+// Keep this separate from the positive list and its field links.
+function checkContrasts(text, context, put) {
+  const { refs, voss, positions, engine } = context;
+  const played = /\bwere played\b/i.test(text);
+  const ranked = /\bwere (?:both |all )?(?:the )?(?:(?:engine|computer|stockfish)['’]s )?(?:first|top) choices?\b/i.test(text);
+  for (const r of refs) {
+    const unlike = /\b(?:unlike|in contrast to)\s+(?:(?:my|your)\s+)?$/i.exec(r.lead);
+    const denied = /^\s+was not first(?=\s*[,;.!?]|$)/i.exec(r.tail);
+    if (!denied && !(unlike && (played || ranked))) continue;
+    const move = rankMove(r, { ...context, links: null });
+    const start = unlike?.index ?? r.start;
+    const phrase = { index: start, 0: text.slice(start, r.end + (denied?.[0].length ?? 0)) };
+    if (unlike && played && !ranked && !denied) {
+      if (move) put(phrase, move, false, move.label + ' was also played');
+      continue;
+    }
+    const top = move?.fenBefore && engine?.positions?.find(p => p.fen === move.fenBefore)?.top?.[0];
+    const ok = top && matchesRankSubject(r, move, voss) && norm(top) !== move.san &&
+      hasLegalSan(positions.board(move.fenBefore).moves(), top);
+    put(phrase, move, ok, ok ? move.label + ', recorded first choice ' + top : 'missing or conflicting contrast');
+  }
+}
+
 export function choiceChecks(text, context) {
   const { refs, subject, linked, links, voss, positions, add } = context;
   const put = (m, turn, ok, detail) => add(m[0], turn, { ok: !!ok, ...(ok ? { via: detail } : { why: detail }),
     span: [m.index, m.index + m[0].length] });
+  if (/\b(?:unlike|in contrast to|was not first)\b/i.test(text)) checkContrasts(text, context, put);
   for (const re of [exclusive, rank]) {
     for (const m of text.matchAll(re)) {
       const lead = text.slice(0, m.index);

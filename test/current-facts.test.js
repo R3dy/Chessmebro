@@ -353,3 +353,24 @@ test('links resolve a repeated SAN before the grade is considered', () => {
   checkReview(review, ctx);
   assert.deepEqual(review.strengths.map(x => x.text), ['',s,'']);
 });
+
+test('independent play needs no grade but an explicit denial does', () => {
+  const ctx = game('e4 c5 Nf3 d6 d4', 'b');
+  const grades = [0,2,4].map(i => ({ fen: ctx.history[i].fenBefore, top: [ctx.history[i].san] }));
+  ctx.engine = { positions: grades };
+  const pair = '2.Nf3 and 3.d4 were both top choices.';
+  for (const top of [['d4'], ['e4'], []]) {
+    grades[0].top = top;
+    for (const prefix of ['1.e4 was played, but ', '1.e4 was not first, but ', 'Unlike 1.e4, ']) {
+      const s = prefix + pair;
+      const ok = prefix.includes('played') || top[0] === 'd4';
+      const v = verifyText(s, ctx);
+      assert.equal(v.ok, ok, s);
+      assert.equal(v.checked.at(-1).via, 'recorded first choices 2.Nf3, 3.d4');
+      const r = { strengths: [{ text: s, refs: [{ ply: 3 }, { ply: 5 }] }] };
+      checkReview(r, ctx);
+      assert.equal(r.strengths[0].text, ok ? s : '');
+    }
+  }
+  assert.equal(verifyText('2.Nf3 and 3.d4 were played, unlike 1.e4.', ctx).ok, false);
+});
