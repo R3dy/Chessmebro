@@ -386,7 +386,7 @@ export function alternativeMove(text, tok, { source, history = [], past = null, 
   const i = history.findIndex((h) => h.num === num && h.color === color);
   if (i >= 0) {
     const fen = replay(history)[i];
-    if (source && source !== fen) return false;
+    if (source && (source !== fen || /[+#]$/.test(tok.token) && !new Chess(source).moves().includes(tok.token))) return false;
     where.push(fen);
   }
   for (const g of namedGames(past?.callbacks, cl.text, text) || past?.callbacks?.games || []) for (const mv of g.moves.values()) if (mv.fenBefore && parseInt(mv.label, 10) === num && /\.\.\./.test(mv.label) === (color === 'b')) where.push(mv.fenBefore);

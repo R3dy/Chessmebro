@@ -75,6 +75,13 @@ function variations(text, moves) {
     const clause = prefix + ' ' + (replaced ? tail : right).split(boundary)[0];
     const dates = [...clause.matchAll(REF_RE)];
     const datedHere = dates.length && dates.every(r => /^this game$/i.test(r[0]));
+    // A historical date governs the proposal too. The score
+    // can establish what was played there, not a hypothetical move.
+    if (replaced && dates.length && !datedHere && next.ref && !next.ref.where?.current) {
+      m.ref = next.ref;
+      m.hypothetical = true;
+      continue;
+    }
     // A contrast with an explicit replacement also identifies the turn.
     // A bare "could have played" without a date is still ambiguous.
     const pair = replaced && !dates.length && (!m.ref || /\bbut\b/i.test(left));
@@ -172,6 +179,10 @@ export function pastMoves(text, tokens, facts, history) {
     if (!ref || ref.where?.current) {
       if (item.current || item.legalHere || item.alternative || item.replacement) present.set(start, item);
       anchor = null;
+      continue;
+    }
+    if (item.hypothetical) {
+      scoped.set(start, { token: t.raw, span: [start, end] });
       continue;
     }
     const games = ref.where?.games || [];

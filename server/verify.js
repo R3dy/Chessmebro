@@ -172,7 +172,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         const turn = history.find(h => h.num === num && h.color === color);
         const linked = !reviewLinks?.length || reviewLinks.some(r => r.ply === turn?.ply);
         const actor = !live.actor || (voss && /^you$/i.test(live.actor) === (color !== voss));
-        const matches = !live.replaces || norm(live.replaces.replace(/\s/g, '')) === norm(turn?.label);
+        const named = live.replaces?.replace(/\s/g, '');
+        const matches = !named || named === turn?.label || named === norm(turn?.label);
         const ok = !!(turn?.fenBefore && turn.san !== san && linked && actor && matches &&
           alternativeMove(text, t, { history, engine, source: turn.fenBefore }));
         if (ok && live.replaces) replacements.add(tokenStart);

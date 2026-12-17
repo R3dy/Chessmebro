@@ -415,6 +415,7 @@ test('dated quiet moves and captures bind the replacement, seat, board and mappe
     for (const [actor, choice, ok] of [
       [who, '5.a3 instead of 5.Nf3', true], [who, '5. exf6 rather than 5. Nf3', true],
       [who, '5.a3 instead of 6.c4', false], [who, '5. exf6 rather than 6. c4', false],
+      [who, '5.a3+ instead of 5.Nf3', false], [who, '5.a3 instead of 5.Nf3+', false],
       [who, '5.a3 instead of 5...fxe5', false], [who, '5.exf6 instead of 5.Nc3', false],
       [seat === 'w' ? 'I' : 'you', '5.a3 instead of 5.Nf3', false],
       [seat === 'w' ? 'I' : 'you', '5.exf6 instead of 5.Nf3', false],
@@ -440,5 +441,15 @@ test('dated quiet moves and captures bind the replacement, seat, board and mappe
     assert.deepEqual(review.keyMoments.map(x => x.comment), [text, '']);
     ctx.history[8].fenBefore = ctx.history[10].fenBefore;
     assert.equal(verifyText(text, ctx).ok, false);
+  }
+});
+
+test('the historical date on a replacement cannot produce a current proposal receipt', () => {
+  const ctx = context(game(c, 6).rec, [game(a, 4).rec, game(b, 5, 'b').rec]);
+  for (const text of orders('Two games ago you played 6.d4', 'you could have played 5.a3 instead of 5.Nf3 in game 4')) {
+    const v = verifyText(text, ctx);
+    assert.ok(!v.checked.some(x => x.token === '5.a3' && x.ok));
+    assert.ok(v.unchecked.some(x => x.text === '5.a3'));
+    assert.equal(v.checked.find(x => x.token === '5.Nf3').record.game, 4);
   }
 });
