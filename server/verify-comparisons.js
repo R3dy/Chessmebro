@@ -446,7 +446,7 @@ function recordedResult(moves, humanColor, ago, record, startFen) {
 
 // A standalone result for this game depends on its score alone. Prior
 // games are needed only for a running total, streak or dated comparison.
-function results(facts, history, review) {
+function results(facts, history, review, replay = evidence(facts, history)) {
   const unknown = { current: null, list: [] };
   if (!facts?.current) return unknown;
   const { humanColor, aiColor, startFen, finished } = facts.current;
@@ -454,7 +454,7 @@ function results(facts, history, review) {
   const atEnd = review || finished?.atEnd;
   let current = null;
   if (history.length || (atEnd && finished?.ply === 0)) {
-    const moves = currentMoves(history, startFen);
+    const moves = replay.current;
     if (moves.length !== history.length) return unknown;
     const record = finished?.ply === history.length && (atEnd || moves.at(-1)?.san.endsWith('#')) ? finished : null;
     if (record && !aiColor) return unknown;
@@ -462,14 +462,14 @@ function results(facts, history, review) {
     if (record && !current) return unknown;
   }
   let list;
-  return { current, get list() { return list ??= Object.freeze(allResults(facts, current)); } };
+  return { current, get list() { return list ??= Object.freeze(allResults(facts, current, replay)); } };
 }
 
-function allResults(facts, current) {
+function allResults(facts, current, replay) {
   if (!completeHistory(facts)) return [];
   const list = current ? [current] : [];
   for (const g of facts.games) {
-    const moves = verifiedGame(g);
+    const moves = replay.game(g);
     if (!moves?.length || !g.rec.aiColor) return [];
     const result = recordedResult(moves, g.humanColor, g.ago, g.rec);
     if (!result) return [];
@@ -478,13 +478,33 @@ function allResults(facts, current) {
   return list;
 }
 
+// Exact tallies and results share only complete, verified scores. Keep
+// negative results too. A new pass starts with empty maps even if its
+// inputs are the same objects as a previous request.
+export function evidence(facts, history) {
+  const games = new Map(), defenses = new Map();
+  let current;
+  return Object.freeze({
+    get current() { return current ??= Object.freeze(currentMoves(history, facts?.current?.startFen)); },
+    game(g) {
+      if (!games.has(g)) games.set(g, Object.freeze(verifiedGame(g)));
+      return games.get(g);
+    },
+    defense(g, read) {
+      if (!defenses.has(g)) defenses.set(g, Object.freeze(read()));
+      return defenses.get(g);
+    },
+  });
+}
+
 // Each pass owns a lazy result list. No state is written to the source
 // context or retained across lines, edits, or a forced re-verification.
 export function withResults(ctx) {
   if (ctx.readResults) return ctx;
   const { past, history = [], review } = ctx;
+  const replay = evidence(past?.callbacks, history);
   let snapshot;
-  return Object.freeze({ ...ctx, readResults: () => snapshot ??= Object.freeze(results(past?.callbacks, history, review)) });
+  return Object.freeze({ ...ctx, replay, readResults: () => snapshot ??= Object.freeze(results(past?.callbacks, history, review, replay)) });
 }
 
 const occurrences = (text, re) => text.matchAll(new RegExp(re.source, 'gi'));
@@ -608,7 +628,7 @@ export function resultChecks(text, facts, history, review, readResults) {
   }
   // Board-only contexts have no historical referent. They cannot
   // generate a replacement and still check the current clause separately.
-  if (!facts?.games) return out;
+  if (!facts || !('games' in facts)) return out;
   for (const m of occurrences(text, gameResult)) {
     const claim = m.groups;
     const date = claim.date || claim.lateDate || claim.leadingDate || claim.drawDate;

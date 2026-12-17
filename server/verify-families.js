@@ -346,7 +346,7 @@ function notLosing(fen, san, engine) {
 function tacticChecks(text, { fens = [], history = [], past, engine }) {
   const out = [];
   if (!fens.length && !history.length) return out;
-  const hfens = history.length ? replay(history) : [];
+  let hfens;
   for (const t of extractSanTokens(text)) {
     if (t.bareSquare) continue;
     const at = text.indexOf(t.raw, Math.max(0, t.index - t.raw.length));
@@ -360,7 +360,7 @@ function tacticChecks(text, { fens = [], history = [], past, engine }) {
       const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(mm[1]), color = mm[2] ? 'b' : 'w';
       const i = history.findIndex((h) => h.num === num && h.color === color);
-      if (i >= 0) where.push(hfens[i]);
+      if (i >= 0) where.push((hfens ??= replay(history))[i]);
       for (const g of past?.callbacks?.games || []) for (const mv of g.moves.values()) if (mv.fenBefore && parseInt(mv.label, 10) === num && /\.\.\./.test(mv.label) === (color === 'b')) where.push(mv.fenBefore);
     } else {
       for (const f of fens) { where.push(f); const p = f.split(' '); p[1] = other(p[1]); p[3] = '-'; where.push(p.join(' ')); }

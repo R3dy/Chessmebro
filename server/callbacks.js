@@ -133,18 +133,46 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
   }
   uncastled.total = uncastled.instances.length + (uncastled.live ? 1 : 0);
   uncastled.games = uncastled.total;
+  return { games, uncastled, repeats, captures, current: current && { ...currentRecord(current, ply), num: curNum },
+    habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
+    liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
+    tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
+}
+
+function currentRecord(current, ply) {
   // Imported scores can keep the line in playedMoves with an empty moves
   // array. An unscoped snapshot describes the completed record, whereas
   // a line at its last ply may still precede resignation.
   const endPly = current?.moves?.length || current?.playedMoves?.length || 0;
-  return { games, uncastled, repeats, captures, current: current ? { id: current.id, num: curNum, humanColor: current.humanColor,
+  return current ? { id: current.id, humanColor: current.humanColor,
     aiColor: current.aiColor, startFen: current.startFen,
     finished: current.status === 'over' && (ply == null || ply >= endPly - 1)
       ? { ply: endPly, atEnd: ply == null, result: current.result, termination: current.termination } : null,
-    date: String(current.createdAt || '').slice(0, 10) } : null,
-    habits: [...habits.values()], liveTags: [...liveTags], livePiece: liveList.some((t) => t.tag === 'hung_piece') ? pieceOfTag(liveList.find((t) => t.tag === 'hung_piece'), san) : san ? pieceOfSan(san) : null,
-    liveSan: san || null, liveLabel: label || null, liveMoveNo: label ? parseInt(label, 10) || null : null,
-    tentative: tentative.filter((t) => TAG_INFO[t.tag]?.polarity < 0).map((t) => TAG_INFO[t.tag].label) };
+    date: String(current.createdAt || '').slice(0, 10) } : null;
+}
+
+// A game-end utterance already knows the result. Resolve the earlier
+// records only if a claim needs them, once within this emission.
+export function endPast(rec, readEarlier, ply = null) {
+  let earlier, callbacks, refs;
+  const records = () => earlier ??= readEarlier();
+  const facts = () => callbacks ??= callbackFacts(records(), rec, { ply });
+  const played = () => refs ??= playedRefs(records());
+  return {
+    text: '',
+    get labels() { return played().labels; },
+    get sans() { return played().sans; },
+    get games() { return played().games; },
+    callbacks: {
+      current: { ...currentRecord(rec, ply), get num() { return facts().current.num; } },
+      liveTags: [], livePiece: null, liveSan: null, liveLabel: null, liveMoveNo: null, tentative: [],
+      get games() { return facts().games; },
+      get uncastled() { return facts().uncastled; },
+      get habits() { return facts().habits; },
+      get repeats() { return facts().repeats; },
+      get captures() { return facts().captures; },
+    },
+  };
 }
 
 const colorOf = (g) => (/^b/.test(String(g?.humanColor || 'w')) ? 'b' : 'w');

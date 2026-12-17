@@ -35,9 +35,9 @@ export const REF_RE = new RegExp([
 
 export function resolveRef(text, facts, sentence) {
   const t = text.toLowerCase();
+  if (/\b(?:this|tonight's|today's)\s+game\b/.test(t)) return { current: true, games: [] };
   const games = facts.games;
   const byNum = (n) => games.filter((g) => g.num === n);
-  if (/\b(?:this|tonight's|today's)\s+game\b/.test(t)) return { current: true, games: [] };
   if (/\b(?:today|tonight)\b/.test(t)) {
     const today = facts.current?.date || games[0]?.date;
     return { current: true, games: games.filter((g) => today && g.date === today) };
@@ -713,14 +713,13 @@ function pieceChecks(text) {
 // earlier game, or earlier in this one. A question still takes the repeat for granted, so it is checked too.
 function againChecks(text, facts, history) {
   const out = [];
-  const human = facts.current ? (facts.games[0]?.humanColor || null) : null;
   for (const m of text.matchAll(new RegExp(`(${SAN_RE.source})\\s+again\\b`, 'g'))) {
     const raw = m[1].trim();
     const num = raw.match(/^(\d+)\.(\.\.)?\s?/);
     const san = norm(raw.replace(/^\d+\.(\.\.)?\s?/, ''));
     if (!/^(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h](?:x[a-h])?[1-8](?:=[QRBN])?|O-O(?:-O)?)$/.test(san)) continue;
     // only the player's own move: the one just played, or a numbered move of their colour
-    const mine = num ? (num[2] ? 'b' : 'w') === (facts.current?.humanColor || human) : !!facts.liveSan && norm(facts.liveSan) === san;
+    const mine = num ? (num[2] ? 'b' : 'w') === (facts.current?.humanColor || (facts.current && facts.games[0]?.humanColor)) : !!facts.liveSan && norm(facts.liveSan) === san;
     if (!mine) continue;
     const earlier = facts.games.some((g) => [...g.moves.values()].some((mv) => mv.human && norm(mv.san) === san && (!num || norm(mv.label) === `${num[1]}${num[2] ? '...' : '.'}${san}`)));
     const color = facts.current?.humanColor;
@@ -829,12 +828,12 @@ function overFiveChecks(text) {
   return out;
 }
 
-export function verifyCallbacks(sentence, { review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
+export function verifyCallbacks(sentence, { review, readResults, replay, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
-  out.push(...resultChecks(text, facts, history, review, readResults), ...tallyChecks(text, facts, history));
-  if (!facts?.games) return out;
+  out.push(...resultChecks(text, facts, history, review, readResults), ...tallyChecks(text, facts, history, replay));
+  if (!facts || !('games' in facts)) return out;
   const refs = [...text.matchAll(REF_RE)];
   for (const m of refs) {
     const ref = resolveRef(m[0], facts, text);
@@ -850,9 +849,9 @@ export function verifyCallbacks(sentence, { review, readResults, previous = '', 
     // "You've also reached move ten without castling three times now, so here's my question: can ...?")
     const cut = text.lastIndexOf(':');
     if (cut < 0) return out;
-    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens)];
+    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens, replay)];
   }
-  return [...out, ...claimChecks(text, facts, history, voss, fens)];
+  return [...out, ...claimChecks(text, facts, history, voss, fens, replay)];
 }
 // ---- repeats with no number (#84, item 3): "You keep doing this", "Party snacks, again", "You've hung a bishop
 // again", "another game uncastled at move ten", "you keep leaving pieces en prise". Arbiter (21b9bb5) found 28 of 47
@@ -863,7 +862,7 @@ export function verifyCallbacks(sentence, { review, readResults, previous = '', 
 const REPEAT_RE = /\b(?:again|once\s+more|yet\s+again|as\s+usual|like\s+always|(?:keep|keeps|kept)\s+(?!all\b|your\b|my\b|it\b|them\b|that\b|this\b|the\b|a\b|an\b)\w+ing|still\s+(?:doing|at\s+it)|same\s+(?:mistake|habit|story|old|thing|problem)|another\s+(?:game\s+uncastled|one|piece|pawn|knight|bishop|rook|queen|hung|hanging|loose|dropped|early|bishop|gift|freebie)|(?:that|this|your|the)\s+(?:[\w-]+\s+)?habit)\b/gi;
 const PIECE_LETTER = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n', pawn: 'p' };
 const toSeeBoard = (fen) => { const b = new Array(64).fill(null); for (const [sq, p] of Object.entries(boardOf(fen))) b[idx(sq)] = { t: p.type, c: p.color }; return b; };
-function repeatChecks(text, toks, facts, history, fens = []) {
+function repeatChecks(text, toks, facts, history, fens = [], replay) {
   const out = [];
   for (const m of text.matchAll(REPEAT_RE)) {
     const cl = clauseOf(text, [m.index, m.index + m[0].length]);
@@ -888,7 +887,7 @@ function repeatChecks(text, toks, facts, history, fens = []) {
     if (/\b(?:parried|stopped|answered|met)\b[^,;]*\bthreats?\b/i.test(cl.text) && /\bgames\b/i.test(cl.text)) {
       // Positive responses aren't in the negative habit list. A repeated
       // parry must not be scored by the number of threats missed.
-      ok = repeatedDefense(facts);
+      ok = repeatedDefense(facts, replay);
     } else if (kindUnc && facts.uncastled) {
       const u = facts.uncastled;
       // in a reaction: this move makes it another game uncastled at move ten, or (before move ten) the player has not
@@ -1604,7 +1603,7 @@ function scopedOutcomes(text, toks, facts, history) {
   });
 }
 
-function claimChecks(text, facts, history, voss, fens = []) {
+function claimChecks(text, facts, history, voss, fens = [], replay) {
   const out = [];
   const toks = attribute(text, facts, history);
   const games = namedGames(facts, text, text) || [];
@@ -1613,7 +1612,7 @@ function claimChecks(text, facts, history, voss, fens = []) {
   out.push(...positions, ...offers);
   const outcomes = scopedOutcomes(text, toks, facts, history);
   out.push(...historyChecks(text, toks, facts), ...outcomes, ...placementChecks(text, toks, facts));
-  out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
+  out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens, replay), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
       ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks),
     ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions]));
@@ -1629,8 +1628,10 @@ function claimChecks(text, facts, history, voss, fens = []) {
 // The earlier games a clause names ("last game", "two games ago", "game 3"), or null when it names none or the facts
 // do not have it (then nothing on record can say).
 export function namedGames(facts, clause, sentence) {
-  if (!facts?.games?.length) return null;
-  const named = [...String(clause).matchAll(REF_RE)].map((m) => resolveRef(m[0], facts, sentence)).filter((w) => w && !w.current);
+  if (!facts) return null;
+  const refs = [...String(clause).matchAll(REF_RE)];
+  if (!refs.length) return null;
+  const named = refs.map((m) => resolveRef(m[0], facts, sentence)).filter((w) => w && !w.current);
   const games = named.flatMap((w) => w.games);
   return games.length ? games : null;
 }

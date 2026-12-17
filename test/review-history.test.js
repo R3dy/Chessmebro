@@ -1874,3 +1874,49 @@ for (const side of ['w', 'b']) {
     }
   });
 }
+
+test('end speech reads prior records only for a callback and captures the result at emission', async () => {
+  const { endPast } = await import('../server/callbacks.js');
+  const rec = game(2, 'w', 'e4 e5');
+  const ctx = lineContext(rec, { kind: 'gameover', ply: 2 });
+  let reads = 0;
+  ctx.past = endPast(rec, () => {
+    reads++;
+    return [compact(game(1, 'w', 'e4 e5'))];
+  });
+  const result = 'I won this game by resignation.';
+  const past = 'I won last game by resignation.';
+  assert.equal(scrubText('Good game. ' + result, ctx).text, 'Good game. ' + result);
+  assert.equal(reads, 0);
+  assert.equal(scrubText(past + ' Two wins for me.', ctx).text, past + ' Two wins for me.');
+  assert.equal(reads, 1);
+  rec.status = 'active';
+  const before = lineContext(rec, { kind: 'move', ply: 2 });
+  rec.status = 'over';
+  assert.equal(scrubText(result, before).text, '');
+});
+
+test('one review shares verified scores and defenses without carrying evidence to a new pass', async t => {
+  const prior = game(1, 'w', 'e4 d5 e5');
+  const current = game(2, 'w', 'e4 e5');
+  const tag = { tag: 'parried_threat', detail: '2.e5 dealt with my threat of dxe4' };
+  prior.humanMoves.at(-1).tags = [tag];
+  const ctx = lineContext(current, { kind: 'review', ply: 2 }, { others: [prior] });
+  const majority = 'You parried most of my serious threats.';
+  const review = { headline: majority, summary: majority, strengths: [{ text: 'Two wins for me.' }] };
+  const moves = t.mock.method(Chess.prototype, 'move');
+  checkReview(review, ctx);
+  assert.equal(review.headline, majority);
+  assert.equal(review.summary, majority);
+  assert.equal(review.strengths[0].text, 'Two wins for me.');
+  assert.equal(moves.mock.calls.filter(c => c.arguments[0] === 'd5').length, 1);
+  tag.detail = '2.e5 dealt with my threat of Qh4';
+  assert.equal(scrubText(majority, ctx).text, '');
+  tag.detail = '2.e5 dealt with my threat of dxe4';
+  assert.equal(scrubText(majority, ctx).text, majority);
+  prior.humanColor = 'b';
+  assert.equal(scrubText(majority, ctx).text, '');
+  prior.humanColor = 'w';
+  prior.moves.at(-1).ply = 9;
+  assert.equal(scrubText(majority, ctx).text, '');
+});
