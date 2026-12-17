@@ -32,23 +32,44 @@ function castleOwner(text, m) {
 const directSubject = new RegExp(String.raw`\b(I|you|we|they|he|she)${modifiers}$`, 'i');
 const modifiersOnly = new RegExp(String.raw`^${modifiers}$`, 'i');
 const joint = /(?:\b(?:I|me|we|they)|(?:^|,) *\w+) (?:and|or) $/i;
+// An inverted auxiliary belongs to the following subject. A negative
+// observer ("I never said that ...") ends before the embedded subject.
+const invertedDenial = /\b(?:(?:never|not(?! only)|no)(?: +\w+){0,3},? +(?:have|had|did|do|has|can|could|would)|\w+n['’]t) $/i;
+function assertsHuman(lead, subject) {
+  return /^you$/i.test(subject) && !joint.test(lead) && !invertedDenial.test(lead)
+    && !/\b(?:not|by|for|to|with|from|against) $/i.test(lead);
+}
+
+// For coordination, find a finite predicate after the pronoun. An object
+// with an adjunct ("you closely") or participle ("you coming") cannot
+// supply a new subject. Keep the polarity of the shared verb phrase.
+const finiteVerb = /^(?:['’]ve | +)(?:(?:now|already|just|still|also|even|really|\w+ly) +)*(\w+ed|saw|knew|thought|made|put|took|gave|got|felt|found|said|did|have|had|was|were|never|not|\w+n['’]t)\b/i;
+const denied = /\b(?:not|never)\b|n['’]t\b/i;
 function humanSubject(before) {
   const clause = before.split(/[.!?;:]/).at(-1).trimEnd();
   const direct = directSubject.exec(clause);
-  if (direct) {
-    const lead = clause.slice(0, direct.index);
-    return /^you$/i.test(direct[1]) && !joint.test(lead) && !/\b(?:not|by|for|to|with|from|against) $/i.test(lead);
-  }
+  if (direct) return assertsHuman(clause.slice(0, direct.index), direct[1]);
+
   const parts = clause.split(/,|\b(?:and|but|then|while)\b/i);
   const tail = parts.pop().trim();
   if (!parts.length || (tail && !modifiersOnly.test(' ' + tail))) return false;
   for (const part of parts.reverse()) {
-    // The object in “I saw you” has no predicate following it.
-    const subjects = [...part.matchAll(/\b(I|you|we|they|he|she)\b(?=['’]\w+| +\w+)/gi)];
-    const subject = subjects.at(-1);
-    if (!subject) continue;
-    const start = clause.lastIndexOf(part) + subject.index;
-    return /^you$/i.test(subject[1]) && !joint.test(clause.slice(0, start));
+    const subjects = [...part.matchAll(/\b(I|you|we|they|he|she)\b/gi)];
+    for (const subject of subjects.reverse()) {
+      const phrase = part.slice(subject.index + subject[0].length);
+      const verb = finiteVerb.exec(phrase)?.[1];
+      if (!verb) continue;
+      // A bare -ed complement can describe the object ("I caught
+      // you pinned"). Require a clause boundary or reporting verb.
+      const lead = part.slice(0, subject.index);
+      if (/ed$/i.test(verb) && subjects.length > 1 && lead.trim()
+        && !/\b(?:that|know|knew|think|thought|said|noticed|believe|realized|heard) $/i.test(lead)) return false;
+      const start = clause.lastIndexOf(part) + subject.index;
+      return assertsHuman(clause.slice(0, start), subject[1]) && !denied.test(phrase);
+    }
+    // Skip intervening modifiers and bare coordinated verbs only.
+    if (subjects.length || denied.test(part) ||
+      (part.trim() && !modifiersOnly.test(' ' + part.trim()) && !finiteVerb.test(' ' + part.trim()))) return false;
   }
   return false;
 }

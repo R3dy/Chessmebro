@@ -1885,6 +1885,28 @@ for (const side of ['w', 'b']) {
       await surfaces(t, rec, others, 'review', [[majority, majority], ['I very easily parried one serious threat.', '']]);
       const ctx = lineContext(rec, { kind: 'review', ply: 2 }, { others });
       const count = 'parried one serious threat';
+      const coordinated = 'You watched me closely and ' + count + '.';
+      const inverted = 'Only once have you ' + count + '.';
+      await surfaces(t, rec, others, 'review', [[coordinated, coordinated], [inverted, inverted],
+        ['I watched you closely and ' + count + '.', ''], ['Not once have you ' + count + '.', '']]);
+      for (const text of [coordinated, inverted]) {
+        const check = scrubText(text, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(text.slice(...check.span), count);
+        assert.equal(check.token, count);
+      }
+      paired(ctx, ['You saw me coming and', 'You attacked me first and then',
+        'I watched you closely but you', 'I never said you', 'I never said that you spotted and',
+        'Only once have you spotted and', "You've already spotted and"]
+        .map(s => s + ' answered one serious threat.'),
+        ['I saw you coming and', 'I attacked you first and then', 'You watched me closely but I',
+          'You never said I', 'You never said that I spotted and', 'Never once have you',
+          'Never have you', 'Not once have you spotted and', 'You have never spotted and',
+          "You haven't spotted and", 'You never spotted and', 'Someone watched you closely and',
+          'I caught you pinned and', 'You watched but someone reacted and']
+          .map(s => s + ' answered one serious threat.'));
+      paired(ctx, ['Across our games you watched me closely and parried most of the serious threats.'],
+        ['Across our games I watched you closely and parried most of the serious threats.',
+          'Across our games never have you parried most of the serious threats.']);
       const method = 'You ' + count + ' by advancing your pawn.';
       const embedded = 'I saw that you ' + count + '.';
       const agent = 'One serious threat was parried this time by you.';
