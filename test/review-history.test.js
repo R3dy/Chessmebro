@@ -628,3 +628,133 @@ for (const format of ['full', 'compact']) {
     }
   });
 }
+
+const { checkReview } = await import('../server/verify-review.js');
+const { scrubText } = await import('../server/verify.js');
+
+function paired(ctx, yes, no) {
+  for (const s of [...yes, ...no]) {
+    const v = verifyText(s, ctx);
+    assert.equal(v.ok, yes.includes(s), s + JSON.stringify(v.checked));
+    const item = { why: s };
+    checkReview({ improvements: [item] }, ctx);
+    assert.equal(item.why, yes.includes(s) ? s : '', s);
+    const saved = reverifyLine({ text: s }, ctx);
+    assert.equal(saved?.text ?? s, item.why);
+  }
+}
+
+for (const format of ['full', 'compact']) {
+  const records = (...gs) => format === 'compact' ? gs.map(compact) : structuredClone(gs);
+  const prior = game(3, 'w', 'e4 c5 Nc3 Nc6 Nf3 e6 d4 Na5 d5 b6 Bg5 Qc7 Bh6 gxh6 Qd2 Bb7 Nb5 Qb8 O-O-O Nf6 d6 Bc6 Ng5 Bg7 Qe1 Qd8 Bc4 hxg5', 'Bh6');
+  const trade = game(4, 'w', 'e3 e5 d4 Nc6 dxe5 d6 Nf3 Nxe5 Nc3 Be7 Nxe5 dxe5 Qxd8+ Bxd8 Bc4 f5 Bd2 h5 e4 c6 f4 Nf6 O-O-O b5 Bb3 b4 Na4 Nxe4 Bxb4 a5 Bd6 Nf2 Nc5 Nxd1 Rxd1', 'Nc5');
+  const live = game(5, 'w', 'Nf3 Nf6 h4 a6 Ng5 h6 Nf3 c5 d4 e6 e3 Qc7 Be2 d5 b3 Be7 Ba3 O-O Ng5 cxd4 Nh3 dxe3 Bb5 Bxa3 Bd3', 'Bb5');
+  const at = (g, others, ply = g.moves.length, kind = 'review') => lineContext(g, { kind, ply }, { others });
+
+  test(format + ' follows both original pieces, distinguishing pawn origin and capture square', () => {
+    const ctx = at(live, records(prior, trade), 19, 'reaction');
+    const claim = 'Two games ago the pawn that took your knight on g5 started on g7.';
+    const exact = 'My h6-pawn is still standing right there, and two games ago that exact knight on g5 ended up eaten by that exact pawn.';
+    paired(ctx, [claim, 'Two games ago my h6 pawn took your knight on g5.'],
+      [claim.replace('g7', 'h7'), claim.replace('knight', 'bishop'), exact, 'Two games ago my h7 pawn took your knight on g5.']);
+    const same = game(5, 'w', 'd4 e6 Bh6 gxh6 Nf3 Nc6 Ng5');
+    paired(at(same, records(prior, trade), 7, 'reaction'), [exact], []);
+    const otherKnight = game(5, 'w', 'd4 e6 Bh6 gxh6 Nc3 Nc6 Ne4 a6 Ng5');
+    paired(at(otherKnight, records(prior, trade), 9, 'reaction'), [], [exact]);
+  });
+
+  test(format + ' binds a follow-up to the landing piece, including after a color change', () => {
+    const rec = game(6, 'b', 'e4 d5');
+    const ctx = at(rec, records(live));
+    paired(ctx, [], ['Last game you played 12.Bb5 and I immediately won that bishop.']);
+    const echo = "This has come up in earlier games as well, including last game's 12.Bb5.";
+    const lead = 'A piece went to a square with no defender';
+    for (const [end, ok] of [['.', true], [' and I took it straight away.', false], [' and it escaped.', true]]) {
+      const text = lead + end + ' ' + echo;
+      const review = { summary: text };
+      checkReview(review, ctx);
+      assert.equal(review.summary, ok ? text : lead + end);
+      assert.equal(scrubText(text, ctx).text, review.summary);
+    }
+    const taken = game(5, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const text = lead + ' and I took it straight away. ' + echo.replace('12.Bb5', '2.Bg5');
+    assert.equal(scrubText(text, at(rec, records(taken))).text, text);
+  });
+
+  test(format + ' verifies the exchange, immediate win, delayed denial and escape', () => {
+    const exchange = 'Last game I took your rook with 17...Nxd1 and you played 18.Rxd1.';
+    paired(at(currentB, records(trade)), [exchange], [exchange.replace('you played', 'I played'), exchange.replace('rook', 'queen')]);
+    const immediate = 'Last game you played 13.Ba6 and I immediately won that bishop.';
+    paired(at(currentB, records(priorA)), ['Last game your bishop escaped from a6.'], [immediate, 'Every time we meet, I win your bishop on a6.']);
+    const win = game(4, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    paired(at(currentB, records(win)), [immediate.replace('13.Ba6', '2.Bg5'), 'Every time we meet, I win your bishop on g5.'], []);
+    const denial = 'Last game I never got your knight on g5.';
+    paired(at(trade, records(prior)), [], [denial]);
+    paired(at(trade, records(game(3, 'w', 'Nf3 e5 Ng5 a6 Nf3'))), [denial], []);
+  });
+
+  test(format + ' scopes castling deadlines, ordinals and named opening comparisons', () => {
+    const score = 'e4 c5 h4 g6 Nf3 Nc6 Ng5 h6 Nf3 d5 Bc4 dxc4 Qe2 Nf6 e5 Nd5 h5 Nf4 Qxc4 g5';
+    const gs = [1, 2, 3, 4, 5].map(n => game(n, n === 5 ? 'b' : 'w', score, 'Bc4'));
+    const all = "You've now reached move ten without castling in all 5 of our games, and the early knight wanderings also cost the d5 pawn.";
+    paired(at(gs[4], records(...gs.slice(0, 4))), [all], [all.replace('5', '4'), 'You castled by move ten in all 5 of our games.']);
+    const ctx = at(gs[2], records(gs[0], gs[1]), 3, 'reaction');
+    const ordinal = '2.h4, your third game opening with it.';
+    const games = '2.h4, straight out of game 1 and game 2?';
+    paired(ctx, [ordinal, games], [ordinal.replace('third', 'fifth'), games.replace('game 2', 'game 25')]);
+    const home = "Your b1 knight and c1 bishop are still home and your king's uncastled at move ten, same story as game 1.";
+    paired(at(gs[2], records(gs[0], gs[1]), 19, 'reaction'), [home], [home.replace('b1', 'g1')]);
+  });
+
+  test(format + ' binds each hang to the right game and piece independently of the total', () => {
+    const old = game(3, 'w', 'e4 e5 Nc3 d6 h4 Nf6 Nge2 d5 Ng3 d4 Nb1 Be6 Bb5+ c6 Be2 h5 Nc3 dxc3', 'Nc3');
+    const a = game(4, 'w', 'e4 c5 h4 g6 Nf3 Nc6 Ng5 h6 Nf3 d5 Bc4 dxc4', 'Bc4');
+    const b = game(5, 'b', 'e4 d5');
+    const c = game(6, 'w', 'd4 f5 h4 Nf6 Nf3 b6 Ng5 d5 Nf3 Ba6 c4 dxc4 e3 c5 Ng5 cxd4 exd4 e5 Be2 Qxd4 Nf7', 'Nf7');
+    const all = "6.Bc4 dropped a bishop to a pawn, and you've hung a piece in every game we've played, including the knight on c3 last game.";
+    paired(at(a, records(old)), [all], [all.replace('knight', 'rook'), all.replace('a piece', 'a bishop')]);
+    const echo = "That's a knight hung on f7 to go with the one on c3 three games ago.";
+    paired(at(c, records(old, a, b), 21, 'reaction'), [echo], [echo.replace('c3', 'd3'), echo.replace('three', 'two')]);
+  });
+
+  test(format + ' verifies offers independently of acceptance and the example independently of the total', () => {
+    const offered = game(2, 'w', 'd4 e6 Nd2 a5 e3 Be7 e4 Nf6 e5 Nd5 Ne4 d6 Nf3 Nc6 a3 f5 exf6 Nxf6 Bh6 Nxe4 Bxg7', 'Bh6');
+    const intro = at(live, records(offered, prior, trade), 0, 'intro');
+    const line = 'The free pieces you keep leaving out for me, bishops on h6 twice now.';
+    paired(intro, [line], [line.replace('twice', 'thrice'), line.replace('h6', 'a6')]);
+    const total = "You've left pieces hanging in every game we've played, including the rook on d1 after 17.Nc5 last game.";
+    paired(at(live, records(offered, prior, trade)), [total], [total.replace('rook', 'queen'), total.replace('pieces', 'bishops')]);
+  });
+
+  test(format + ' rephrases only verified long streaks on live speech, in reviews and after reload', async t => {
+    const rec = game(6, 'w', 'f3 e5 g4 Qh4#');
+    const others = records(...[1, 2, 3, 4, 5].map(n => game(n, 'w', 'e4 e5')));
+    const ctx = at(rec, others, 4, 'move');
+    const intro = at(rec, others, 0, 'intro');
+    paired(intro, ['Five games, five wins for me.'], ['Five games, five wins for you.', 'Five games, five wins for me, and the last two ended with your king in a net.']);
+    const text = 'Six for six, and you can put your king back in the box.';
+    const expected = 'My winning streak continues, and you can put your king back in the box.';
+    assert.equal(verifyText(text, ctx).ok, false);
+    assert.equal(scrubText('That makes six games and six wins, and the streak is still mine.', ctx).text, 'My winning streak continues.');
+    assert.equal(scrubText('Six consecutive wins.', ctx).text, 'My winning streak continues.');
+    assert.equal(scrubText(text, intro).text, '');
+    const changed = structuredClone(others);
+    changed[2].result = '1-0';
+    assert.equal(scrubText(text, at(rec, changed)).text, '');
+    t.mock.method(deps, 'llmStream', async (role, opts, { onText }) => { onText(text); return { text, meta: {} }; });
+    await runWithContext({ games: new Map(), saved: new Set() }, async () => {
+      const parts = [];
+      await new Game(rec).speak({ kind: 'move', ply: 4, verifyCtx: ctx, emit(e) { if (e.type === 'speech_part') parts.push(e.text); } });
+      assert.deepEqual(parts, [expected]);
+    });
+    rec.review = { summary: text };
+    rec.transcript = [{ speaker: 'ai', kind: 'move', ply: 4, text, verification: {} }];
+    reverifyRecord(rec, { others });
+    assert.equal(rec.review.summary, expected);
+    const e = rec.transcript[0];
+    assert.equal(e.text, expected);
+    assert.ok(e.verification.checks.some(c => c.ok && c.shownIndex === 0 && c.kind === 'count'));
+    delete rec.verifiedWith;
+    assert.equal(reverifyRecord(rec, { others }), 0);
+  });
+}

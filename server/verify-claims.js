@@ -824,10 +824,14 @@ function captureChecks(text, voss, history, past, pos) {
     const start = starts.length ? starts.at(-1) : 0;
     const endM = /[;:]|\bbut\b/i.exec(text.slice(m.index + m[0].length));
     const clause = text.slice(start, endM ? m.index + m[0].length + endM.index : text.length);
-    const labels = extractSanTokens(clause).filter((t) => t.numbered).map((t) => {
+    // A subsequent recapture is checked as a continuation by outcomeChecks.
+    // It isn't the move to which the speaker replied.
+    const lead = isPast ? clause.split(/\band (?:you|I) played\s+/i)[0] : clause;
+    const named = isPast && namedGames(past?.callbacks, clause, text);
+    const labels = extractSanTokens(lead).filter((t) => t.numbered).map((t) => {
       const mm = t.raw.match(/^(\d+)\.(\.\.)?/);
       return { raw: t.raw, num: Number(mm[1]), color: mm[2] ? 'b' : 'w', san: t.token.replace(/[+#!?]/g, '') };
-    }).filter((l) => l.color === human);
+    }).filter((l) => named ? named.some(g => g.humanColor === l.color) : l.color === human);
     const type = (m[1] || '').toLowerCase();
     let ok = null;
     // the earlier game's own record (callback facts): did my reply take that piece

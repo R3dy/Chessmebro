@@ -1,3 +1,4 @@
+import { phraseStreak } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
 // every stated material balance must match the board (see verifyMaterial below), and every stated
@@ -147,8 +148,8 @@ export function verifyText(text0, { previous = '', fens = [], moveFens = fens, a
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
-  const cb = verifyCallbacks(text, { history, past, voss, fens })
-    .map((c) => (!c.ok && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
+  const cb = verifyCallbacks(text, { previous, history, past, voss, fens })
+    .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });
   checked.push(...eng.checked); bad.push(...eng.bad);
@@ -283,7 +284,8 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
 // Remove sentences that contain unverifiable move claims.
 export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
-  for (const s of splitSentences(text)) {
+  for (const raw of splitSentences(text)) {
+    const s = phraseStreak(raw, ctx);
     const v = verifyText(s, { ...ctx, previous: kept.at(-1) });
     if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
