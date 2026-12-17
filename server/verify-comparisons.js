@@ -342,11 +342,17 @@ function prospective(text, match) {
   const before = text.slice(0, match.index), after = text.slice(match.index + match[0].length);
   if (/\b(?:need|needs|want|wants|aim for|aiming for|hoping for|would like|going for|if (?:I|you) get) (?:just )?$/i.test(before)) return true;
   if (/^ (?:would|will|could|might|should|away|to go)\b/i.test(after)) return true;
-  // "One more win and I get ..." introduces a condition. A conjunction
-  // following a past total ("I picked up ... and you ...") does not.
-  return /\bmore wins?\b/i.test(match[0])
-    && /(?:^|[,;:]\s*|\b(?:and|but) )(?:just )?$/i.test(before)
-    && /^,? and (?:I|you|we)(?:['’]ll| (?:will|can|get|win|take|earn|have to|become)\b)/i.test(after);
+  // A freestanding "one more win" can introduce a condition. Its
+  // consequence starts a new clause and need not use the future tense.
+  // A count governed by "I racked up ..." stays with its past clause.
+  if (match[1] || !/\bmore wins?\b/i.test(match[0])
+    || !/(?:^|[,;:]\s*|\b(?:and|but)\s+)(?:just\s+)?$/i.test(before)) return false;
+  if (!match[3] && numOf(match[2]) === 1 && /^[.!?…]*$/.test(after)) return true;
+  const consequence = /^,?\s+and\s+(?:I|you|we)\b(.+)/i.exec(after);
+  if (!consequence) return false;
+  // A parallel score ("six more wins and you have none") contrasts
+  // two totals. Any later explicit counts are checked independently.
+  return !/^\s+(?:have|had)\s+(?:none|zero|no wins?)\b/i.test(consequence[1]);
 }
 
 export function mentionsResults(text) {

@@ -1137,6 +1137,38 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     await surfaces(t, wins[4], prior(wins.slice(0, 4)), 'review', [[exact, exact], [exact.replace('five', 'four'), '']]);
   });
 
+  test(label + 'a conditional win goal has no historical receipt, including after a streak rewrite', async t => {
+    const rec = wins.at(-1), others = prior(wins.slice(0, -1));
+    const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });
+    const subject = side === 'w' ? 'I' : 'you';
+    const contracted = side === 'w' ? "I'm" : "you're";
+    const goals = [
+      'One more win.', 'One more win and we are even.',
+      'One more win and ' + subject + ' make it seven.',
+      'One more win and ' + subject + ' will make it seven.',
+      'One more win and ' + subject + '’ll make it seven.',
+      'One more win and ' + contracted + ' the champion.',
+      'One more win, and ' + subject + ' claim the crown.',
+    ];
+    const lead = side === 'w' ? 'Six for six' : "You're six for six";
+    const replacement = (side === 'w' ? 'My' : 'Your') + ' winning streak continues';
+    const pairs = goals.map(s => [s, s, true]);
+    for (const ending of [contracted + ' at seven.', subject + ' make it seven.']) {
+      const suffix = ', and one more win and ' + ending;
+      const input = lead + suffix, expected = replacement + suffix;
+      const { shown } = assignChecks([expected], scrubText(input, ctx));
+      assert.deepEqual(shown[0].map(c => expected.slice(...locate(expected, c))), [replacement.split(' continues')[0]]);
+      pairs.push([input, expected]);
+    }
+    pairs.push(['Six more wins and you have none.', ''],
+      ['I need one more win, and ' + winner + ' racked up seven more wins and ' + loser + ' have none.', ''],
+      [lead + ', and one more win and we celebrate, but ' + winner + ' picked up six more wins.', '']);
+    await surfaces(t, rec, others, 'review', pairs);
+
+    const earned = 'One more win and we celebrate, but ' + winner + ' picked up five more wins.';
+    await surfaces(t, wins[4], prior(wins.slice(0, 4)), 'review', [[earned, earned], [earned.replace('five', 'four'), '']]);
+  });
+
   test(label + 'square and relative pronoun belong to the material object, not the result', async t => {
     const rec = { ...game(2, side, 'd4 h6 Bg5 hxg5 e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#'), result: '1-0', termination: 'checkmate' };
     // White lost a bishop and won the game.
