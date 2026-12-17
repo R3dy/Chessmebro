@@ -125,7 +125,7 @@ function attributionChecks(toks, facts, text, scoped) {
     const ok = inNamed || (!!tk.where.current && tk.inCurrent);
     // Keep contradictory dates and actors as failures. The replayed
     // occurrence owns the positive receipt, including its exact ply.
-    if (scoped?.has(tk.start) && (ok || scoped.get(tk.start).contradiction)) continue;
+    if (ok && scoped?.has(tk.start)) continue;
     const g = tk.where.games.find((x) => x.moves.has(tk.key));
     out.push({ token, ok, via: ok ? (g ? `earlier game record (game ${g.num}, ${agoText(g.ago)})` : 'history') : null, span, kind: 'which game' });
   }

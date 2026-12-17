@@ -218,6 +218,9 @@ test('suffixes, modifiers and changed speakers preserve the date and actor of ea
     'Last game I actually played 10. Ba6, but Qd2 works now.']) {
     assert.equal(verifyText(text, ctx).ok, false, text);
   }
+  const conflict = verifyText('9.Ba6 last game, but 9.Ba6 works now.', ctx);
+  assert.deepEqual(conflict.checked.filter(x => !x.ok).map(x => x.token), ['9.Ba6 … last game']);
+  assert.equal(conflict.checked.find(x => x.ok)?.via, 'legal');
   assert.deepEqual(verifyText('Last game you played Ba6 and I replied with bxa6.', ctx).checked.map(x => x.record?.ply), [19, 20]);
   assert.ok(!verifyText('Last game you played Ba6 and I answered with Qxd1+.', ctx).ok);
   assert.ok(verifyText('Last game you played Ba6 and I played Qxd1+ earlier.', ctx).ok);

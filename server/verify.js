@@ -98,6 +98,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const { scoped, present } = pastMoves(text, tokens, past?.callbacks, history);
   const unsupported = [];
   const more = verifyClaims(text, { scoped, previous, fens, lines, history, past, voss, engine, review, subject: baseline });
+  const callbacks = verifyCallbacks(text, { scoped, review, readResults, previous, history, past, voss, fens });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {
     const san = norm(t.token);
@@ -115,6 +116,10 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
         if (!ok) bad.push(t.raw);
       } else if (earlier.contradiction) {
+        // Prefer the failure that also names the conflicting date.
+        if (callbacks.some(c => !c.ok && c.kind === 'which game' && c.span &&
+            (c.span[0] === tokenStart && c.token.startsWith(t.raw + ' … ') ||
+             c.span[1] === earlier.span[1] && c.token.endsWith(' … ' + t.raw)))) continue;
         if (more.checked.some(c => !c.ok && c.span?.[0] === tokenStart && c.token === t.raw)) continue;
         checked.push({ token: t.raw, span: earlier.span, ok: false, via: null, kind: 'which game' });
         bad.push(t.raw);
@@ -201,7 +206,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
-  const cb = verifyCallbacks(text, { scoped, review, readResults, previous, history, past, voss, fens })
+  const cb = callbacks
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(text, { engine, voss });
