@@ -1947,6 +1947,29 @@ for (const side of ['w', 'b']) {
         ['I told her Voss read the plan and', 'You told me the other player spotted it and',
           'You saw my knight was pinned and', 'I saw your pinned knight and',
           'You never saw the discovered attack and', 'You saw my pinned knight but I'].map(response));
+      // Omitting “that” cannot turn a third party's action into the
+      // observer's object. A later explicit subject starts a new claim.
+      for (const report of ['said', 'told me', 'explained to him']) {
+        for (const marker of ['', ' that']) {
+          const prefix = 'You ' + report + marker + ' ';
+          paired(ctx, ['you fought back and', 'the other player withdrew but you']
+            .map(s => response(prefix + s)),
+            ['your opponent fought back and', 'the other player withdrew and',
+              'a rival slept and', 'someone else won and', 'Voss retreated and',
+              'your opponent fought back but I', 'you never fought back and']
+              .map(s => response(prefix + s)));
+        }
+      }
+      for (const topic of ['told me about the pin', 'warned me about the fork',
+        'warned her of the threat', 'explained the plan to me',
+        'showed me the bishop on the long diagonal', 'showed me the bishop on c4']) {
+        paired(ctx, [response('You ' + topic + ' and')],
+          [response('I ' + topic + ' and'), response('You never ' + topic + ' and')]);
+      }
+      const about = response('You told me about the pin and');
+      const opponent = 'You said your opponent fought back and parried most of the serious threats.';
+      await surfaces(t, rec, others, 'review', [[about, about], [opponent, ''],
+        [opponent.replace('said', 'said that'), '']]);
       const object = response('You saw my pinned knight and');
       const report = 'You told me that you read the plan and parried most of the serious threats.';
       await surfaces(t, rec, others, 'review', [[object, object], [report, report],

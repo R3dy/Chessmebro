@@ -47,9 +47,9 @@ const adverbs = /^(?:(?:both|now|already|just|still|also|even|really|first|once|
 const irregularPast = new Set([
   'saw', 'knew', 'thought', 'made', 'put', 'took', 'gave', 'got', 'felt', 'found', 'said', 'kept', 'caught',
   'held', 'left', 'won', 'lost', 'met', 'sought', 'read', 'understood', 'stood', 'broke', 'cut', 'set', 'hit',
-  'told', 'chose', 'drew', 'brought', 'wrote', 'taught', 'ran', 'went', 'came', 'led', 'spent', 'heard', 'dealt', 'built', 'struck',
+  'told', 'chose', 'drew', 'brought', 'wrote', 'taught', 'ran', 'went', 'came', 'led', 'spent', 'heard', 'dealt', 'built', 'struck', 'fought', 'withdrew', 'fell',
 ]);
-const perception = /^(?:saw|see|know|knew|noticed|realized|heard|felt|remember|recall|noted)$/i;
+const perception = /^(?:saw|see|know|knew|noticed|realized|heard|felt|remember|remembered|recall|recalled|noted)$/i;
 const communication = /^(?:tell|told|say|said|think|thought|believe|agreed|admitted|claimed|confirmed|explained|reported|informed|assured|reminded|warned|convinced|showed|advised|promised|asked|suggested|mentioned|texted|messaged|wrote|emailed|notified|taught|confessed|announced|replied|whispered)$/i;
 const recipient = /^(?:me|him|her|us|them|you)$/i;
 const determiner = /^(?:a|an|the|my|your|our|his|her|their|its|this|these|those)$/i;
@@ -73,22 +73,31 @@ function introducesSubject(lead) {
   if (!rest.length) return true;
   // A named recipient may sit immediately before an explicit subject.
   return communication.test(words[i]) && ((rest.length === 1 && /^[A-Z]/.test(rest[0]))
-    || simpleObject(rest.map(word => word.toLowerCase())));
+    || (rest.length === 2 && determiner.test(rest[0]) && /^(?:coach|player|opponent|team|class|audience)$/i.test(rest[1])));
 }
 
-function simpleObject(words) {
-  // A determiner and prenominal modifiers need a head noun. Only a
-  // participle before that noun can be an adjective. In “the opponent
-  // spotted the plan” a second determiner starts another phrase.
-  if (!determiner.test(words[0]) || words.length < 2) return false;
-  const head = words.at(-1);
-  if (/ed$/.test(head) || /^(?:it|me|him|her|them|us|someone|somebody)$/.test(head)) return false;
-  // An -ed modifier precedes the head. Once a noun has appeared,
-  // another past form may start a predicate with that noun as subject.
-  const modifier = words.findIndex(word => /ed$/.test(word));
-  if (modifier > 1 && !words.slice(1, modifier).every(word => /ly$/.test(word))) return false;
-  return words.slice(1).every(word => !determiner.test(word) && !irregularPast.has(word)
-    && !/^(?:that|did|have|had|was|were|is|are|has|can|could|would|might)$/.test(word));
+// Inherit a reporter only when the whole complement is an object or
+// topic. A determiner alone cannot distinguish a noun phrase from the
+// subject of a new clause. Consume a chess noun and its modifiers, then
+// require each preposition to introduce another complete object.
+const chessNoun = /^(?:pawns?|knights?|bishops?|rooks?|queens?|kings?|pieces?|squares?|files?|ranks?|diagonals?|boards?|centers?|centres?|pins?|forks?|skewers?|threats?|attacks?|checks?|mates?|plans?|ideas?|moves?|openings?|positions?|lines?|tactics?|combinations?|traps?|dangers?|weakness(?:es)?|mistakes?|blunders?|sacrifices?|captures?|defen[cs]es?|pressure|material)$/;
+const modifier = /^(?:\w+ed|\w+ly|long|short|open|weak|strong|loose|other|first|last|next|only|own|white|black|dark|light|back|double|serious|direct|real|immediate|possible|main|natural|quiet|central|[a-h]-file)$/;
+function topic(words, perceptionObject) {
+  let i = /^(?:about|of|regarding)$/.test(words[0]) ? 1 : 0;
+  while (i < words.length) {
+    if (/^[a-h][1-8]$/.test(words[i])) i++;
+    else {
+      if (!determiner.test(words[i++])) return false;
+      while (i < words.length && modifier.test(words[i])) i++;
+      if (!chessNoun.test(words[i++])) return false;
+    }
+    if (i === words.length) return true;
+    if (words[i] === 'to' && recipient.test(words[i + 1])) return i + 2 === words.length;
+    // Seeing a piece move is different from reporting another actor.
+    if (perceptionObject && i + 1 === words.length && /^(?:move|escape|fall|advance|retreat)$/.test(words[i])) return true;
+    if (!/^(?:on|in|at|along|of|with|from|to|against|behind|near|by|for)$/.test(words[i++])) return false;
+  }
+  return false;
 }
 
 function coordinatedVerb(phrase, lead = '') {
@@ -106,10 +115,8 @@ function coordinatedVerb(phrase, lead = '') {
   const complement = reportComplement(verb, rest);
   if (complement?.length) {
     if (complement[0] === 'that') return false;
-    if (simpleObject(complement)) return true;
-    if (communication.test(verb)) return false;
-    if (recipient.test(complement[0]) && complement[1] !== 'that') return true;
-    return !complement.some(word => irregularPast.has(word) || /ed$/.test(word));
+    if (perception.test(verb) && (recipient.test(complement[0]) || complement[0] === 'it')) return true;
+    return topic(complement, perception.test(verb));
   }
   return true;
 }
