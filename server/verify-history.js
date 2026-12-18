@@ -399,8 +399,15 @@ function completedPlay(ref, prose, separator) {
   if (/^(?:is|was|has|had|did)$/.test(verb)) return !!tail;
   if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
   const timed = /\b(?:earlier|later|ago|before|after|previously|then|here|there|above|below)\b/.exec(tail);
-  const complement = timed ? tail.slice(0, timed.index).trimEnd() : tail;
-  if (timed && (!complement || /\b(?:just|only|much|long|shortly|well|aside|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/.test(complement))) return false;
+  // Strip the whole duration or manner modifier. What precedes it
+  // can still be a real object ("advanced a pawn two moves earlier").
+  let complement = tail;
+  if (timed) {
+    const duration = /(?:^| )(?:(?:a|an|some|quite|few|several|many|full|couple of|\d+|one|two|three|four|five|six|seven|eight|nine|ten) )*(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/;
+    complement = tail.slice(0, timed.index).trimEnd().replace(duration, '')
+      .replace(/(?:^| )(?:just|much|long|well|aside|\w+ly)$/, '');
+    if (!complement) return false;
+  }
   if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
   // A motion verb takes paths, origins and distances as complements.
   // A preposition on a citation ("highlighted by ...") is different.
@@ -450,7 +457,7 @@ function defenseClause(text, refs, offset, end) {
   for (let i = 1; i < candidates.length; i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
     if (threatObject.test(gap)) continue;
-    const separator = /[,;—–]|\b(?:and|but|while|whereas|then)\b/i.exec(gap);
+    const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while|whereas|then)\b/i.exec(gap);
     if (!separator) continue;
     // A square or reply inside the predicate ("attacks d5", "stopped
     // Qh1#") is an object. Read from the clause head through that object.

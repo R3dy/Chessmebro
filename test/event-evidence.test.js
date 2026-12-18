@@ -532,6 +532,8 @@ for (const voice of ['w', 'b']) {
       for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier',
         'highlighted earlier in the game', 'highlighted in red', 'considered a mistake', 'rated a mistake',
         'once considered a mistake', 'marked a mistake', 'made earlier', 'made several moves earlier',
+        'made some time earlier', 'made a while earlier', 'made quite a while ago', 'made a little earlier',
+        'made a bit earlier', 'discussed briefly earlier', 'examined closely earlier',
         'left on the board', 'set aside earlier', 'highlighted just moments earlier',
         'played a few moves earlier', 'played the turn before', 'played a full seven moves earlier',
         'played several turns earlier', 'listed a minute ago', 'played that turn', 'described above', 'discussed a few turns earlier']) {
@@ -543,6 +545,8 @@ for (const voice of ['w', 'b']) {
       const origin = opening.at(-2) + '2';
       for (const action of ['advanced from ' + origin, 'started on ' + origin, 'advanced to ' + opening.slice(-2),
         'advanced from ' + origin + ' to ' + opening.slice(-2), 'advanced by two squares', 'advances by 2 squares',
+        'advanced a pawn two moves earlier', 'advanced two squares much earlier',
+        'advanced two squares just before that', 'moved a pawn just before that',
         'advanced two squares earlier', 'advanced by two squares earlier', 'earlier advanced two squares',
         'claimed central space earlier', 'opened a line earlier in the game', 'moved a pawn earlier in the game',
         'opened with a pawn', 'advances a pawn', 'advanced a pawn', 'starts it all', 'started it all',
