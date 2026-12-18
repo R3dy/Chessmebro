@@ -1770,3 +1770,62 @@ test('fronted and trailing facts belong to the independent proposal beside an op
     }
   }
 });
+
+test('the complete player and date prefix belongs only to the following proposal', () => {
+  for (const seat of ['w', 'b']) {
+    const g = game(b, 5, seat), ctx = context(g.rec, [game(a, 4).rec]);
+    const [white, black] = seat === 'w' ? ['you', 'me'] : ['me', 'you'];
+    for (const [other, legal] of [
+      ['for ' + black + ' personally, Qd2 is legal', false],
+      ['for ' + white + ' personally Qd2 is legal', true],
+      ['Qd2 is legal for ' + white + ' personally', true],
+      ['for White on move 20 Qd2 is legal', false],
+      ['at ply 17, for White, on move 9, Qd2 is legal', true],
+      ['on move 9 for Black Qd2 is a legal move', false],
+      ['for White at ply 19 Qd2 is legal', false],
+      ['Qd2 is legal, at ply 19', false],
+      ['for White on move 9 Qd2 is not legal', false],
+      ['on move 9 Black can play Qd2', false],
+    ]) {
+      const label = 'engine’s top choice for White at ply 17';
+      const rank = '9.a3 is the ' + label;
+      ctx.engine.positions = [{ fen: g.fen, top: ['a3'] }];
+      for (const live of [rank + ' and ' + other, other + ' and ' + rank]) {
+        for (const text of orders('Last game you played Ba6', live)) {
+          const v = verifyText(text, ctx);
+          assert.deepEqual(v.bad, legal ? [] : ['Qd2'], text);
+          assert.equal(v.checked.length, 4, text);
+          const q = v.checked.find(c => c.token === 'Qd2');
+          assert.equal(q.ok, legal);
+          assert.equal(q.origin || q.checkedFrom || q.deniedFrom, g.fen);
+          assert.equal(text.slice(...q.annotation.span), q.annotation.token);
+          assert.ok(other.includes(q.annotation.token));
+          const first = v.checked.find(c => c.token === label);
+          assert.deepEqual(first.span, [text.indexOf(label), text.indexOf(label) + label.length]);
+          assert.equal(first.ply, 17);
+          assert.ok(first.ok);
+          assert.equal(v.checked.find(c => c.token === '9.a3').origin, g.fen);
+          assert.equal(v.checked.find(c => c.token === 'Ba6').record.ply, 19);
+        }
+      }
+    }
+  }
+});
+
+test('stacked proposal facts cannot mask an absent or contrary grade', () => {
+  const g = game(b, 5, 'b'), ctx = context(g.rec, [game(a, 4).rec]);
+  const label = 'engine’s top choice for me personally at ply 17';
+  for (const top of ['a3', 'Qd2', null]) for (const denied of [false, true]) {
+    ctx.engine.positions = top ? [{ fen: g.fen, top: [top] }] : [];
+    const rank = '9.a3 is ' + (denied ? 'not ' : '') + 'the ' + label;
+    const other = 'for White, on move 20, at ply 17, Qd2 is legal';
+    for (const live of [rank + ' and ' + other, other + ' and ' + rank]) {
+      const text = 'Last game you played Ba6, but ' + live + '.';
+      const v = verifyText(text, ctx);
+      const ok = !!top && (top === 'a3') !== denied;
+      assert.equal(v.checked.find(c => c.token === label).ok, ok, text);
+      assert.deepEqual(v.bad.sort(), (ok ? ['Qd2'] : ['Qd2', label]).sort());
+      assert.equal(v.checked.find(c => c.token === 'Qd2').annotation.token, other);
+    }
+  }
+});

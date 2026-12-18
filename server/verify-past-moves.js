@@ -13,16 +13,33 @@ const proposalVerb = /\b(I|you|White|Black)\s+(?:can(?:not|['’]t)?|could(?:n['
 const proposalJoin = /^\s*(?:now|here)?\s*,?\s*(?:(?:and|but|yet|or)\s+)?(?:(?:now|here|independently|also)\s+)*(then\s+)?$/i;
 // A player or turn can precede a sibling ("for Black Qd2 is legal")
 // or follow it. Stop at the adjacent assertion in either direction.
-const liveFact = /\b(?:(?:for|by|as)\s+(White|Black|me|you)|(?:at|on|in)\s+(move|ply)\s+(\d+))\b/gi;
+const liveFact = /\b(?:(?:for|by|as)\s+(White|Black|me|you)(?:\s+personally)?|(?:at|on|in)\s+(move|ply)\s+(\d+))\b/gi;
 const fronted = new RegExp('(?:^|[,;]|\\b(?:and|but|yet|or)\\b)\\s*((?:' + liveFact.source + ',?\\s+)+)$', 'i');
-const trailing = new RegExp('^(?:\\s+' + liveFact.source + ')+', 'i');
+const trailing = new RegExp('^(?:,?\\s+' + liveFact.source + ')+', 'i');
+const legalityVerb = /^\s*(?:is|isn['’]t|remains)\s+(?:(?:not|also|still|\w+ly)\s+)*(?:an?\s+)?(?:legal|illegal|playable)\b/i;
 
-function qualifyProposal(gap, proposal, t, tail, claim) {
-  const prefix = proposal ? gap.slice(0, proposal.index) : gap;
-  const before = fronted.exec(prefix)?.[1] || '';
-  const after = proposal && trailing.exec(tail)?.[0] || '';
+// Reserve the whole prefix before reading the preceding nomination.
+// A run of facts without a following proposal still belongs to the rank.
+function proposalPrefixes(text, tokens) {
+  const prefixes = new Map();
+  let previous = 0;
+  for (const t of tokens) {
+    const end = t.index + t.token.length, start = end - t.raw.length;
+    const gap = text.slice(previous, start);
+    previous = end;
+    const proposal = proposalVerb.exec(gap);
+    if (!proposal && !legalityVerb.test(text.slice(end))) continue;
+    const prefix = fronted.exec(proposal ? gap.slice(0, proposal.index) : gap)?.[1];
+    if (prefix) prefixes.set(t, { prefix, start: start - prefix.length - (proposal?.[0].length || 0) });
+  }
+  return prefixes;
+}
+
+function qualifyProposal(before, proposal, t, tail, claim) {
+  const length = claim?.length || 0;
+  const after = trailing.exec(tail.slice(length))?.[0] || '';
   if (!before && !after) return claim;
-  const result = { ...claim, length: Math.max(claim?.length || 0, after.length) };
+  const result = { ...claim, length: length + after.length };
   if (before) result.offset = -before.length - (proposal?.[0].length || 0) - t.raw.length;
   for (const [, actor, unit, number] of (before + after).matchAll(liveFact)) {
     if (actor) (result.actors ??= []).push(actor);
@@ -202,7 +219,7 @@ function variations(text, moves) {
 
     m.legalHere = next.legalHere = true;
     m.ref = next.ref = null;
-    next.actor = response ? response[1] : named?.[1] || next.actor || next.play?.[1] || m.actor;
+    next.actor = response ? response[1] : named?.[1] || next.actor || next.play?.[1] || (next.predicate?.rank ? undefined : m.actor);
     const answer = response || named || link && (after || m.conditional || link[1] || /reply/i.test(next.play[2]));
     next.replyTo = answer ? m.start : m.replyTo;
     if (answer) m.hasReply = true;
@@ -432,7 +449,7 @@ function predicateClause(tail) {
     return m && m[1].toLowerCase() === destinationPiece;
   });
   const scope = explicit ? unit : qualified;
-  const qualifiers = [...scope.matchAll(/\b(?:for|by)\s+(you|me|White|Black)\b/gi)];
+  const qualifiers = [...scope.matchAll(/\b(?:for|by)\s+(you|me|White|Black)(?:\s+personally)?\b/gi)];
   const turns = [...scope.matchAll(/\b(?:on|at|in) move (\d+)\b/gi)];
   const plies = [...scope.matchAll(/\b(?:on|at|in) ply (\d+)\b/gi)];
   const sources = destinationPiece ? [...scope.matchAll(/\b(?:on|from|at)\s+(?:the\s+)?([a-h][1-8])\b(?:\s+square\b)?/gi)] : [];
@@ -474,9 +491,10 @@ export function pastMoves(text, tokens, facts, history) {
       !/\b(?:if (?:I|you|White|Black) plays?|(?:White|Black) can|cannot play)\b/i.test(text)) return { scoped, present };
   // "e3" is a square in ordinary prose, but a pawn push in an
   // explicit list of moves. Keep it even when the push is illegal.
+  const prefixes = proposalPrefixes(text, tokens);
   const moves = [];
   let choosing = false, cursor = 0, described = false;
-  for (const t of tokens) {
+  for (const [i, t] of tokens.entries()) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     // A route named inside a destination claim ("landing square via
     // Bd3") belongs to that predicate, never to a separate game.
@@ -490,7 +508,7 @@ export function pastMoves(text, tokens, facts, history) {
     const condition = conditionalVerb.test(gap);
     const proposal = proposalVerb.exec(gap);
     const introduced = !!proposal || condition;
-    const tail = text.slice(end);
+    const tail = text.slice(end, prefixes.get(tokens[i + 1])?.start);
     // A separate SAN can assert its own legality, including "illegal".
     // A past-tense account or evaluation does not start a new option.
     const skipped = described && conjunct.exec(gap)?.[0];
@@ -499,7 +517,7 @@ export function pastMoves(text, tokens, facts, history) {
     const link = proposal && proposalJoin.exec(connector.slice(0, -proposal[0].length));
     const joined = choosing && /^\s*(?:,|,?\s*(?:and|but|or|yet))\s*$/i.test(connector);
     const nominationHere = historical && (t.numbered || joined) && nomination(tail, end, t.numbered);
-    const legality = historical && /^\s*(?:is|isn['’]t|remains)\s+(?:(?:not|also|still|\w+ly)\s+)*(?:legal|illegal|playable)\b/i.test(tail);
+    const legality = historical && legalityVerb.test(tail);
     const predicate = nominationHere || (t.bareSquare || previous?.condition ? squarePredicate(tail)
       : (joined || legality) && /^\s*(?:is|isn['’]t|remains|looks|can be)\b/i.test(tail) && predicateClause(tail));
     const assertion = joined && nominationHere || (joined || legality) && predicate?.permission;
@@ -525,7 +543,7 @@ export function pastMoves(text, tokens, facts, history) {
         if (denied) claim = { denied, length: 0, offset: -proposal[0].length - t.raw.length };
       }
       if ((proposal || legality) && !claim?.rank && !claim?.destinationPiece) {
-        claim = qualifyProposal(gap, proposal, t, tail, claim);
+        claim = qualifyProposal(prefixes.get(t)?.prefix || '', proposal, t, tail, claim);
       }
       const predicates = (claim?.destinationPiece || claim?.relation) && coordinated(tail, claim);
       if (predicates) cursor += predicates.at(-1).length;
