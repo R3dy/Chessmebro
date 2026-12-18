@@ -424,7 +424,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
       span: [m.index, m.index + m[0].length] });
   }
-  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|unlike|in contrast to)\b/i.test(text)) {
+  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|top move|best move|unlike|in contrast to)\b/i.test(text)) {
     choiceChecks(text, { history, refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
   }
   for (const m of text.matchAll(/\b(?:shut|shuts|shutting) (my|your) (knight|bishop|rook|king|queen|pawn) out of ([a-h][1-8])\b/gi)) {

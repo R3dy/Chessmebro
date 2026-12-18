@@ -63,3 +63,17 @@ test('fallback distinguishes a precise top choice from other best moves', async 
   engine.positions.push({ fen: board.fen(), top: ['e4'] });
   assert.deepEqual(check('1.e4 was the top choice.'), []);
 });
+
+test('a date selects a single fallback board before testing ambiguity', async () => {
+  const { verifyEngineClaims } = await import('../server/verify-engine.js');
+  const board = new Chess();
+  const early = { fen: board.fen(), top: ['e4'] };
+  board.move('Nf3');
+  board.move('Nc6');
+  const later = { fen: board.fen(), top: ['d4', 'e4'] };
+  const check = text => verifyEngineClaims(text, { engine: { positions: [early, later] } }).checked.map(c => c.ok);
+  assert.deepEqual(check('The top choice was 1.e4.'), [true]);
+  assert.deepEqual(check('2.e4 was the top move.'), [false]);
+  assert.deepEqual(check('The best move was 2.e4.'), [true]);
+  assert.deepEqual(check('e4 was the top move.'), []);
+});

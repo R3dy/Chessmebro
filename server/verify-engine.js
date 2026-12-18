@@ -70,7 +70,18 @@ function bestClaims(text, engine, covered) {
     let san = after?.[1] || ((pronoun || opens) && subject) || before?.token || (!tokens.length && subject) || null;
     if (!san) { unchecked.push({ text: m[0], kind: 'best move', why: 'no move named' }); continue; }
     const exact = /\b(?:top|first[- ]choice)\b/i.test(m[0]);
-    const where = engine.positions.filter((p) => (exact || p.top?.length) && legalIn(p.fen, san));
+    // The fallback also runs without history. A numbered nomination
+    // still fixes the active color and fullmove number in the FEN.
+    const named = after ? tokens.find(t => t.at >= m.index + m[0].length) :
+      (pronoun || opens) && subject ? null : before;
+    const date = named?.numbered && /^(\d+)\.(\.\.)?/.exec(named.raw);
+    const where = engine.positions.filter(p => {
+      if (date) {
+        const [, color, , , , number] = p.fen.split(' ');
+        if (color !== (date[2] ? 'b' : 'w') || +number !== +date[1]) return false;
+      }
+      return (exact || p.top?.length) && legalIn(p.fen, san);
+    });
     if (!where.length || !where.some(p => p.top?.[0])) { unchecked.push({ text: `${san} … ${m[0]}`, kind: 'best move', why: 'no engine verdict for that position' }); continue; }
     const neg = NEG_BEFORE.test(lead.slice(-30));
     // A near tie may count as best but never establishes first place.

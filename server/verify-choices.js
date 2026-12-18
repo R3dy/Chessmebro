@@ -3,7 +3,7 @@
 import { other } from './chess/board.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
-const rank = /\b(?:(?:first|top|last) choices|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
+const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|best move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
 const norm = s => s?.replace(/[+#!?]/g, '');
 const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;
 
@@ -222,6 +222,11 @@ function rankClaim(m, text, context, put) {
   const { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous } = rankParts(m, text, refs);
   const options = [...new Set([ref, contrast, replacement, recorded, actual, ...actions.map(a => a.target)].filter(Boolean))];
   const dates = [...wording.matchAll(rankDate)];
+  // Generic praise can be personal, or have no identifiable board. Only
+  // resolve a named, dated nomination here. Leave shorthand to the
+  // reaction verifier, which also knows the owner of the last move.
+  if (/^(?:top|best|first) /i.test(m[0]) && (!ref || !ref.t.numbered && !dates.length ||
+      /\b(?:my|your|our|their|his|her) $/i.test(text.slice(0, m.index)))) return;
   const color = word => /^white/i.test(word) ? 'w' : /^black/i.test(word) ? 'b' : voss && side(word, voss);
   for (const play of plays) checkPlay(play, context, color);
   const matches = h => datedTurn(h, dates) &&
@@ -258,7 +263,8 @@ function rankClaim(m, text, context, put) {
     return put(m, null, false, 'rank has no matching mover, date and position');
   }
   const board = positions.board(turn.fenBefore);
-  const top = engine?.positions?.find(p => p?.fen === turn.fenBefore)?.top?.[0];
+  const candidates = engine?.positions?.find(p => p?.fen === turn.fenBefore)?.top;
+  const top = candidates?.[0];
   const named = ref?.t.token ?? (actions.length ? top : turn.san);
   const legal = board.moves();
   const available = san => hasLegalSan(legal, san);
@@ -286,7 +292,10 @@ function rankClaim(m, text, context, put) {
   const gap = turn.bestCpHuman - turn.playedCpHuman;
   const measured = played && Number.isFinite(turn.bestCpHuman) && Number.isFinite(turn.playedCpHuman) &&
     Math.max(Math.abs(turn.bestCpHuman), Math.abs(turn.playedCpHuman)) < 9000;
-  const verdict = near ? measured && gap >= 0 && gap <= 10 : first;
+  // Only 'best' admits the recorded tie band. First place is ordered.
+  const best = /^best move$/i.test(m[0]);
+  const verdict = near ? measured && gap >= 0 && gap <= 10 :
+    best ? candidates.some(s => norm(s) === norm(named)) : first;
   const earlier = refs.find(r => r.start > m.index && /\bfollow[- ]up to\s*$/i.test(r.lead));
   const follows = !earlier || (!earlier.invalid && earlier.move?.ply < turn.ply &&
     earlier.move.color === turn.color && earlier.move.san === norm(earlier.t.token));
@@ -300,8 +309,9 @@ function rankClaim(m, text, context, put) {
       add(r.t.raw, turn, { ok: true, via: 'history', span: [r.start, r.end] });
     }
   }
+  const detail = best && !first && verdict ? ', among recorded best moves' : ', recorded first choice ' + top;
   put(m, turn, ok, last && !ok ? 'last place is not established by the recorded candidates' :
-    turn.label + ', recorded first choice ' + top + (near && measured ? ', difference ' + gap + ' cp' : ''));
+    turn.label + detail + (near && measured ? ', difference ' + gap + ' cp' : ''));
 }
 
 const joinsMoves = /^\s*,?\s*(?:and(?: then| also)?|or|then|as well as|(?:along|together) with|plus)\s+(?:(?:my|your|white's|black's)\s+)?$/i;
@@ -391,12 +401,20 @@ const declaration = /^\s+(?:was|were)(n['’]t| not)?\s+(?:both |all )?(?:also |
 function afterPremise(lead) {
   const marker = /\b(?:if|whether|suppose|supposing|imagine)\b/i.exec(lead);
   if (!marker) return lead;
-  const comma = lead.indexOf(',', marker.index);
+  // A comma directly after the marker opens an aside. It cannot end
+  // a condition that has no subject yet. Mask the aside at equal width
+  // so the end of the actual premise still maps to the original text.
+  const start = marker.index + marker[0].length;
+  const body = lead.slice(start).replace(/^\s*,[^,;]*,/, s => ' '.repeat(s.length))
+    .replace(/,\s*[^,;]+,(?=\s*(?:was|were|is|are|ranked|rated|the (?:engine|top|first))\b)/gi, s => ' '.repeat(s.length));
+  if (/^\s*,/.test(body)) return lead;
+  lead = lead.slice(0, start) + body;
+  const comma = lead.indexOf(',', start);
   if (comma < 0) return lead;
   const conclusion = lead.slice(comma + 1);
   // "If A, B and C were all ..." still has a single subject list.
   if (!/^\s*then\b/i.test(conclusion) &&
-      /^(?:if|whether|suppose|imagine)\s+(?:(?:my|your) )?(?:\d+\.(?:\.\.)?\s*)?(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?)[+#]?$/i.test(lead.slice(marker.index, comma))) return lead;
+      /^(?:if|whether|suppose|supposing|imagine)\s+(?:(?:my|your) )?(?:\d+\.(?:\.\.)?\s*)?(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?)[+#]?$/i.test(lead.slice(marker.index, comma))) return lead;
   return /^\s*(?:which|who|and|or|on move|at ply|for example|say)\b/i.test(conclusion) ? lead : conclusion;
 }
 
@@ -412,6 +430,10 @@ export function afterRankClause(gap, lead) {
 // Apply modality to the local assertion. A question at the end need
 // not put an earlier statement in doubt ("A was first, but was B?").
 export function assertedRank(text, index) {
+  // A coordinated premise may itself contain a contrast before the
+  // question starts ("If A was first, but B was second, would ...?").
+  if (/^\s*if\b[^;]*,\s*(?:but|and)\b/i.test(text.slice(0, index)) &&
+      /,\s*(?:would|could|should)\b.*\?$/i.test(text.slice(index))) return false;
   const lead = afterPremise(text.slice(0, index)).split(/;|,\s*(?=(?:but|and|yet|then|was|were|did|do|is|what|why|how)\b)|\b(?:but|whereas|although|yet)\b/i).at(-1);
   if (/\b(?:if|whether|suppose|supposing|imagine|never said|didn['’]t say)\b/i.test(lead)) return false;
   if (!/\?\s*$/.test(text)) return true;
@@ -451,7 +473,9 @@ function checkContrasts(text, context, put) {
     if (!assertedRank(text, ref.end)) {
       // An unplayed option in a question may still be legal here.
       // Identify its board without making any claim about the grade.
-      if (match && ref.t.numbered && !ref.move && !ref.invalid) {
+      const option = match || /^\s+(?:was|is) (?:the )?(?:top|best) move\b/i.test(ref.tail) || /^\s*,[^;]*?,\s*(?:was|were|is|are)\b/i.test(ref.tail) ||
+        /\b(?:choice|move) (?:was|is) $/i.test(ref.lead);
+      if (option && ref.t.numbered && !ref.move && !ref.invalid) {
         const turn = context.history.find(h => datedTurn(h, [], ref.t));
         if (turn?.fenBefore && hasLegalSan(positions.board(turn.fenBefore).moves(), ref.t.token)) {
           context.add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
@@ -532,7 +556,7 @@ export function choiceChecks(text, context) {
   const { refs, subject, linked, links, voss, positions, add } = context;
   const put = (m, turn, ok, detail) => add(m[0], turn, { ok: !!ok, ...(ok ? { via: detail } : { why: detail }),
     span: [m.index, m.index + m[0].length] });
-  const covered = /\b(?:unlike|in contrast to|first|second|top)\b/i.test(text) && checkContrasts(text, context, put);
+  const covered = /\b(?:unlike|in contrast to|first|second|top|best move)\b/i.test(text) && checkContrasts(text, context, put);
   for (const re of [exclusive, rank]) {
     for (const m of text.matchAll(re)) {
       const lead = text.slice(0, m.index);

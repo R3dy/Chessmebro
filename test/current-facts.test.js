@@ -560,3 +560,49 @@ for (const voice of ['w', 'b']) {
     }
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('dated nominations use their own grade through asides, voice ' + voice, () => {
+    for (const color of ['w', 'b']) {
+      const ctx = game('Nf3 Nc6 d3 g6 Nc3 Nf6', voice);
+      const [early, target, later] = ctx.history.filter(h => h.color === color);
+      const other = color === 'w' ? 'd4' : 'd5';
+      const alternative = target.label.replace(target.san, other);
+      const grade = { fen: target.fenBefore };
+      const unrelated = [{ fen: early.fenBefore, top: [target.san] }, { fen: later.fenBefore, top: [later.san] }];
+      function check(text, ok, ply) {
+        const v = verifyText(text, ctx);
+        assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+        const review = { summary: text, strengths: [[target, later], [ply === later.ply ? later : target]].map(moves =>
+          ({ text, refs: moves.map(h => ({ ply: h.ply })) })) };
+        checkReview(review, ctx);
+        for (const out of [review.summary, ...review.strengths.map(s => s.text)]) assert.equal(out, ok ? text : '', text);
+        const ranks = v.checked.filter(c => /choice|first|top move|best move/.test(c.token));
+        assert.deepEqual(ranks.map(r => r.ply), ply ? [ply] : [], text);
+        for (const r of ranks) assert.equal(text.slice(...r.span), r.token);
+      }
+      for (const top of [[other], [target.san], [other, target.san], []]) {
+        grade.top = top;
+        for (const positions of [[grade], [...unrelated, grade]]) {
+          ctx.engine = { positions };
+          for (const [san, name] of [[target.san, target.label], [other, alternative]]) {
+            for (const phrase of ['top move', 'top choice', 'engine’s top move', 'best move']) {
+              const best = phrase === 'best move' ? top.includes(san) : top[0] === san;
+              check(name + ' was the ' + phrase + '.', best, target.ply);
+              check('The ' + phrase + ' was not ' + name + '.', !!top.length && !best, target.ply);
+            }
+          }
+        }
+        const lead = 'If, as you suggest, ' + target.label + ' was ranked first, ';
+        check(lead + 'I would be surprised.', true);
+        check('I wonder whether, with another minute, ' + alternative + ' was the top choice.', true);
+        check('If ' + target.label + ' was, in your view, ranked first, I would be surprised.', true);
+        check('I wonder whether, given more time, ' + alternative + ' was the top move.', true);
+        check('If ' + target.label + ', as you said, was ranked first, why hesitate?', true);
+        check('I wonder whether ' + alternative + ', rather than ' + target.label + ', was the engine’s top choice.', true);
+        check(lead + later.label + ' was the engine’s top choice.', true, later.ply);
+        check(lead + later.label + ' was not the top move.', false, later.ply);
+      }
+    }
+  });
+}
