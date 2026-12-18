@@ -339,6 +339,7 @@ const gainQualifier = new RegExp([
   String.raw`\b(?:with|by playing)\s+(?<move>${SAN_RE.source})`,
   String.raw`\b(?<offset>${NW}) moves? later\b`,
   String.raw`\blater\b`,
+  String.raw`\b(?<comparison>exactly|precisely|only|just|strictly (?:more|less|fewer) than|at (?:least|most)|(?:(?:no|not) )?(?:more|less|fewer) than|over|under|up to|about|roughly|approximately|nearly|almost)\s+(?=${NW}|an?\b)`,
   String.raw`\b(?:also|still|even|just|right away|already|straight away|(?!nearly|hardly|barely|only)[a-z]{2,}ly)\b`,
 ].join('|'), 'gi');
 const gainVerb = new RegExp([
@@ -356,7 +357,8 @@ function gainPredicate(text, end, claim) {
   const match = gainVerb.exec(gap);
   if (!match) return;
   const tail = text.slice(claim.index + claim[0].length);
-  let cursor = 0, comma = null;
+  const suffix = /^\s+or (more|fewer|less)\b/i.exec(tail);
+  let cursor = suffix?.[0].length ?? 0, comma = null;
   for (const part of tail.matchAll(gainQualifier)) {
     const separator = tail.slice(cursor, part.index).trim();
     if (separator && separator !== ',') break;
@@ -372,7 +374,10 @@ function gainPredicate(text, end, claim) {
     const start = q.input === tail ? claim.index + claim[0].length : claim.index - before.length;
     return { raw: q.groups.move, end: start + q.index + q[0].length };
   });
-  return { actor, recipient, count, qualifiers, refs, denied: /\b(?:not|never)\b|n't\b/i.test(gap),
+  const comparisons = qualifiers.filter(q => q.groups.comparison).map(q => q.groups.comparison.toLowerCase().replace(/^strictly /, ''));
+  if (suffix) comparisons.push(/^more$/i.test(suffix[1]) ? 'at least' : 'at most');
+  const comparison = comparisons.length > 1 ? 'ambiguous' : (comparisons[0] ?? 'at least');
+  return { actor, recipient, count, comparison, qualifiers, refs, denied: /\b(?:not|never)\b|n't\b/i.test(gap),
     recorded: (/^(?:won|gained)$/i.test(verb) && !auxiliary) || /^did$/i.test(auxiliary) };
 }
 
@@ -409,15 +414,15 @@ function gainEvents(gain, nomination, history, voss) {
   else if (token) turns = turns.filter(h => gain.recorded ? h.san === norm(token) : h.ply === nomination.turn.ply);
   else {
     // A deadline covers all of this player's turns through the limit.
-    // Duplicate or missing plies cannot establish a negative count.
+    // Equality, upper bounds and denials require a complete interval.
     const end = Math.min(...dates.map(([, , unit, value]) => /^ply$/i.test(unit)
       ? numOf(value) : 2 * numOf(value)));
     const first = color === 'w' ? 1 : 2;
     turns = turns.filter(h => h.ply <= end);
     if (turns.some(h => h.ply !== 2 * h.num - Number(color === 'w')) ||
         new Set(turns.map(h => h.ply)).size !== turns.length) return [];
-    if (gain.denied && (turns.length !== Math.floor((end - first) / 2) + 1 ||
-        turns.some((h, i) => h.ply !== first + 2 * i))) return [];
+    if (gain.complete && (turns.length !== Math.floor((end - first) / 2) + 1 ||
+        turns.some((h, i) => h.ply !== first + 2 * i || !h.fenAfter))) return [];
     return turns.map(turn => ({ turn, token: turn.san }));
   }
   return turns.length === 1 ? [{ turn: turns[0], token: token || turns[0].san }] : [];
@@ -467,11 +472,21 @@ function nominatedGain(text, claim, nominations, type, voss, history, offers) {
 
 function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
   const failure = why => ({ ok: false, why });
-  const events = gainEvents(gain, nomination, history, voss);
-  if (!events.length) return failure('no unique gain event or complete interval');
   const plural = type && new RegExp(type + 's\\b', 'i').test(claim[0]);
   const required = gain.count ? numOf(gain.count) : plural ? 2 : 1;
-  if (!required) return failure('missing gain count');
+  if (!Number.isSafeInteger(required)) return failure('missing gain count');
+  let min = 0, max = Infinity;
+  switch (gain.comparison) {
+    case 'exactly': case 'precisely': case 'only': case 'just': min = max = required; break;
+    case 'at least': case 'no fewer than': case 'no less than': case 'not less than': case 'not fewer than': min = required; break;
+    case 'at most': case 'up to': case 'no more than': case 'not more than': max = required; break;
+    case 'over': case 'more than': min = required + 1; break;
+    case 'under': case 'less than': case 'fewer than': max = required - 1; break;
+    default: return failure('uncertain gain count');
+  }
+  const complete = gain.denied || Number.isFinite(max);
+  const events = gainEvents({ ...gain, complete }, nomination, history, voss);
+  if (!events.length) return failure('no unique gain event or complete interval');
   const witnesses = [];
   let result;
   for (const { turn, token } of events) {
@@ -495,14 +510,14 @@ function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
       offers.set(gain.refs[0].end - token.length, { move, origin: move.before });
     result = gainOnBoard(gain, type, voss, turn, board, move, nomination);
     if (result.ok) witnesses.push(turn.label);
-    if (witnesses.length >= required) break;
+    if (!complete && witnesses.length >= min) break;
   }
   // Apply polarity once, after counting distinct captures that satisfy
   // all the qualifiers. A singular claim still needs only one witness.
-  if (required > 1 || events.length > 1) {
+  if (min !== 1 || Number.isFinite(max) || events.length > 1) {
     const evidence = witnesses.length + (witnesses.length === 1 ? ' qualifying capture' : ' qualifying captures') +
       (witnesses.length ? ' (' + witnesses.join(', ') + ')' : '');
-    result = witnesses.length >= required ? { ok: true, via: evidence } : failure(evidence);
+    result = witnesses.length >= min && witnesses.length <= max ? { ok: true, via: evidence } : failure(evidence);
   }
   if (gain.denied) result = result.ok ? failure(result.via) : { ok: true, via: result.why };
   return result;

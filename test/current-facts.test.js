@@ -917,6 +917,9 @@ test('a current material denial and an earlier game count retain separate eviden
   ctx.engine = { positions: [{ fen: ctx.history[8].fenBefore, top: ['Bxb5+'] }] };
   const prior = { id: 'first', num: 1, status: 'over', humanColor: 'w', moves: game('d4 d5', 'b').history };
   ctx.past = { callbacks: callbackFacts([prior]) };
+  const exact = verifyText('5.Bxb5+ was the best move, and White won exactly two free pawns by move 5, and last game you dropped six free pawns.', ctx);
+  assert.deepEqual(exact.checked.filter(c => c.token.includes('free pawns')).map(c => [c.kind, c.ok]),
+    [['free material', true], ['count', false]]);
   const current = '5.Bxb5+ was the best move and did not win two free pawns';
   const unknown = verifyText('5.Bxb5+ was the best move, and White did not win two free pawns by move 99.', ctx);
   assert.deepEqual(unknown.checked.filter(c => c.token.includes('free pawns')).map(c => [c.token, c.ok]),
@@ -927,5 +930,61 @@ test('a current material denial and an earlier game count retain separate eviden
     assert.equal(v.ok, false);
     assert.deepEqual(v.checked.filter(c => c.kind === 'free material').map(c => [c.token, c.ok]), [['two free pawns', true]]);
     assert.ok(v.checked.some(c => c.kind === 'count' && !c.ok && c.span[0] > current.length));
+  }
+});
+
+for (const voice of ['w', 'b']) {
+  test('exact free captures include the last eligible turn before negation, voice ' + voice, () => {
+    for (const [score, ply] of [
+      ['e4 d5 Nf3 Qd6 h3 Qg6 exd5 b5 Bxb5+ Nd7 Bc6 Rb8 d6 h5 dxc7', 5],
+      ['h3 e5 d4 Nf6 Qd3 h6 Qg3 exd4 b4 Bxb4+ Nd2 Bc3 Rb1 d3 h4 dxc2', 6],
+    ]) {
+      const ctx = game(score, voice), turn = ctx.history[ply - 1];
+      const who = turn.color === voice ? 'I' : 'you', other = who === 'I' ? 'you' : 'me';
+      const check = (claim, expected, denied = false) => checkRankAndGain(ctx, turn, turn.san,
+        who + (denied ? ' did not win ' : ' won ') + claim, expected);
+      for (const denied of [false, true]) {
+        for (const [amount, total] of [['two', 2], ['3', 3], ['four', 4]]) {
+          for (const [limit, actual] of [[ply + 9, 2], [ply + 10, 3]]) {
+            const proof = check('exactly ' + amount + ' free pawns by ply ' + limit, (actual === total) !== denied, denied);
+            assert.equal(proof.token, amount + ' free pawns');
+            assert.match(proof.via || proof.why, new RegExp('^' + actual + ' qualifying captures'));
+          }
+        }
+        check('precisely 2 free pawns without check by move eight', !denied, denied);
+        check('exactly one free pawn with check by move 8', !denied, denied);
+        check('exactly three free pawns for ' + other + ' by move 8', denied, denied);
+        check('exactly three free pawns by move 99', false, denied);
+      }
+      check('two free pawns by move 8', true);
+      check('at least two free pawns by move 8', true);
+      check('more than three free pawns by move 8', false);
+      check('at most two free pawns by move 8', false);
+      check('fewer than four free pawns by move 8', true);
+      check('no more than three free pawns by move 8', true);
+      check('only two free pawns by move 8', false);
+      check('two free pawns or fewer by move 7', true);
+      check('two free pawns or fewer by move 8', false);
+      check('roughly two free pawns by move 8', false);
+      check('exactly one free pawn by move 5', false);
+      const saved = ctx.history;
+      for (const corrupt of [
+        h => h.pop(), h => h.splice(ply + 1, 1), h => h.push(h.at(-1)),
+        h => delete h.at(-1).fenBefore, h => delete h.at(-1).fenAfter,
+        h => h.at(-1).fenBefore = h.at(-3).fenBefore, h => h.at(-1).uci = 'a1a8',
+      ]) {
+        ctx.history = structuredClone(saved);
+        corrupt(ctx.history);
+        for (const denied of [false, true]) check('precisely two free pawns by move 8', false, denied);
+      }
+    }
+  });
+}
+
+test('a recapturable pawn does not contribute to an exact total', () => {
+  for (const [first, count] of [['a3', 'one free pawn'], ['h3', 'two free pawns']]) {
+    const ctx = game(first + ' e5 d4 Nf6 Qd3 h6 Qg3 exd4 b4 Bxb4+', 'w');
+    checkRankAndGain(ctx, ctx.history[5], 'h6', 'Black won exactly ' + count + ' by move 5', true);
+    checkRankAndGain(ctx, ctx.history[5], 'h6', 'Black did not win precisely ' + count + ' by move 5', false);
   }
 });
