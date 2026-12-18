@@ -114,7 +114,10 @@ function rankParts(m, source, refs) {
     return ' '.repeat(phrase.length);
   });
   const clauseStart = m.index - afterPremise(text.slice(0, m.index)).split(boundary).at(-1).length;
-  const right = text.slice(end).split(boundary)[0];
+  // Dates and locations in a trailing gain qualify the capture,
+  // not the engine verdict or a forward nomination.
+  const right = text.slice(end).split(boundary)[0]
+    .split(/,\s*(?:which\s+)?(?:\w+ly\s+)*(?:(?:would|could|might) (?:have )?)?(?:won|wins?|winning|gains?|gaining|gained)\b/i)[0];
   const stop = end + right.length;
   const when = whenPlayed(text, refs, clauseStart, stop, m.index);
   const start = when?.front ? when.to + 1 : clauseStart;

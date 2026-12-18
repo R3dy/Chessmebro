@@ -125,7 +125,7 @@ function offeredMove(text, tokens, claim, links) {
     const played = !pair && !links.has(before) && /\bwhich\s+won\b/i.test(rest)
       && PLAYED_MOVE.exec(text.slice(0, tokenStart(before)));
     if ((before.token.includes('x') || links.has(before) || suggested || played) &&
-        /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|winning|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
+        /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|winning(?: (?:white|black|me|you))?|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
       const comparison = links.get(before);
       // In "I played B instead of A, which won ...", only B happened.
       // A hypothetical gain ("would win") can still describe A.
@@ -329,31 +329,82 @@ function captureGain({ board, move, why }, type) {
     : { ok: true, via: move.san + ' wins material on ' + move.to };
 }
 
-// A coordinated gain describes the nominated option even across an
-// intervening comparison. A new subject or clause ends that association.
+// Collect constraints on either side of the material noun. The suffix
+// must start at the noun and stops at the first unrelated clause.
+const gainQualifier = new RegExp([
+  OFFER_DATE.source,
+  String.raw`\b(?:on|at)\s+([a-h][1-8])\b`,
+  String.raw`\bfor (white|black|me|you|my opponent|your opponent|the other side)\b`,
+  String.raw`\bwith (check|mate)\b`,
+  String.raw`\b(?:also|still|even|just|right away|already|straight away|(?!nearly|hardly|barely|only)[a-z]{2,}ly)\b`,
+].join('|'), 'gi');
+const gainVerb = new RegExp([
+  /^(?:(white|black|I|you) )?/.source,
+  /(?:(would|could|can|might|did)(?:n't| not)? )?(?:have )?(?:never |not )?/.source,
+  /(wins?|won|winning|gains?|gained|gaining)(?: (white|black|me|you))?/.source,
+  `(?: (?:an?|another|(${NW})))?$`,
+].join(''), 'i');
+
+function gainPredicate(text, end, claim) {
+  const before = text.slice(end, claim.index)
+    .replace(/^\s*for (?:white|black|me|you)\s*(?=,|and\b)/i, '');
+  const qualifiers = [...before.matchAll(gainQualifier)];
+  const gap = before.replace(gainQualifier, ' ').replace(/[,\s]+/g, ' ').trim().replace(/^(?:and|which) /i, '');
+  const match = gainVerb.exec(gap);
+  if (!match) return;
+  const tail = text.slice(claim.index + claim[0].length);
+  let cursor = 0;
+  for (const part of tail.matchAll(gainQualifier)) {
+    const separator = tail.slice(cursor, part.index).trim();
+    // A comma can introduce an independent dated action. Only take
+    // a comma-separated qualifier when it completes this sentence.
+    if (separator && !(separator === ',' && /^\s*[.!?]?\s*$/.test(tail.slice(part.index + part[0].length)))) break;
+    qualifiers.push(part);
+    cursor = part.index + part[0].length;
+  }
+  const [, actor, auxiliary, verb, recipient, count] = match;
+  return { actor, recipient, count, qualifiers, denied: /\b(?:not|never)\b|n't\b/i.test(gap),
+    recorded: (/^(?:won|gained)$/i.test(verb) && !auxiliary) || /^did$/i.test(auxiliary) };
+}
+
+// An attached gain uses the same move and board as the nomination,
+// never a capture elsewhere in history or a piece hanging now.
 function nominatedGain(text, claim, nominations, type, voss) {
   const nomination = nominations?.findLast(n => n.end <= claim.index);
   if (!nomination) return;
   const { turn, token, end } = nomination;
-  const gap = text.slice(end, claim.index).replace(OFFER_DATE, '').trim()
-    .replace(/^for (?:white|black|me|you)\b/i, '').replace(/^\s*,?\s*(?:and |which )?(?:also |still |even |just )?/i, '');
-  const match = /^(?:(would|could|can|might) (?:have )?)?(wins?|won|winning|gains?|gained|gaining)(?: (white|black|me|you))?(?: an?| another)?$/i.exec(gap);
-  if (!match) return;
-  const [, modal, verb, recipient] = match;
-  const tail = text.slice(claim.index + claim[0].length);
-  const beneficiary = /^\s+for (white|black|me|you)\b/i.exec(tail)?.[1];
+  const gain = gainPredicate(text, end, claim);
+  if (!gain) return;
   const failure = why => ({ ok: false, why });
-  if ([recipient, beneficiary].some(w => w && owner(w, voss) !== turn.color))
-    return failure('the gain belongs to the other player');
   const board = new Chess(turn.fenBefore);
   let move;
   try { move = board.move(token); } catch { return failure('no such option on this turn'); }
   if (norm(move.san) !== norm(token) || (/[+#]$/.test(token) && !move.san.endsWith(token.at(-1))))
     return failure('the named move does not match this position');
-  if (!modal && /^(?:won|gained)$/i.test(verb) && (norm(turn.san) !== norm(token) ||
+  if (gain.recorded && (norm(turn.san) !== norm(token) ||
       turn.uci && turn.uci !== move.lan || turn.fenAfter && turn.fenAfter !== move.after))
     return failure('the nominated move was not played');
-  return captureGain({ board, move }, type);
+  const recipients = [gain.actor, gain.recipient];
+  for (const [, prep, unit, value, square, player, check] of gain.qualifiers) {
+    if (unit) {
+      const actual = /^ply$/i.test(unit) ? turn.ply : turn.num;
+      if (!actual || (/^by$/i.test(prep) ? actual > numOf(value) : actual !== numOf(value)))
+        return failure('the capture does not match the stated ' + unit + ' ' + value);
+    }
+    if (square && square.toLowerCase() !== move.to) return failure('the capture lands on ' + move.to);
+    if (check && !(/^mate$/i.test(check) ? board.isCheckmate() : board.isCheck()))
+      return failure('the capture does not give ' + check);
+    if (player) recipients.push(player);
+  }
+  for (const player of recipients.filter(Boolean)) {
+    const side = /^my opponent$/i.test(player) ? other(voss) : /^your opponent$/i.test(player) ? voss : owner(player, voss);
+    if (side !== turn.color) return failure('the gain belongs to the other player');
+  }
+  if ((gain.count && numOf(gain.count) !== 1) || (type && new RegExp(type + 's\\b', 'i').test(claim[0])))
+    return failure('one capture cannot establish a multiple gain');
+  const result = captureGain({ board, move }, type);
+  if (!gain.denied) return result;
+  return result.ok ? failure(result.via) : { ok: true, via: result.why };
 }
 
 export function freeChecks(text, ctx) {
@@ -378,13 +429,13 @@ export function freeChecks(text, ctx) {
   }
   const human = other(voss);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
-    if (negatedBefore(text, m.index)) continue;
     const type = (m[1] || '').toLowerCase() || null;
     const gain = nominatedGain(current, m, ctx.nominations, type, voss);
     if (gain) {
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });
       continue;
     }
+    if (negatedBefore(text, m.index)) continue;
     const { proposal: candidate, credited, playedBy } = offeredMove(current, tokens, m, links) ?? {};
     const clause = candidate && (links.get(candidate)?.clause ?? captureClause(current, candidate, { claim: m }));
     const proposal = clause && !EARLIER_GAME.test(clause) && current[m.index] !== ' ' && candidate;
@@ -398,7 +449,7 @@ export function freeChecks(text, ctx) {
     const deadline = new RegExp(`\\bby\\s+move\\s+(${NW})`, 'i');
     const tail = text.slice(m.index + m[0].length, cl.end).replace(deadline, '');
     const recipient = /^\s+for\s+(me|you|us|white|black)\b/i.exec(tail)?.[1]
-      || /\b(?:got|gave|handed|won|gifted)\s+(me|you|us|white|black)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1]
+      || /\b(?:got|gave|handed|won|winning|gifted)\s+(me|you|us|white|black)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1]
       || /\b(I|you|white|black)\s+(?:just\s+)?(?:gets?|got|grabs?|grabbed|takes?|took|wins?|won|ate|collects?|collected|pockets?|pocketed)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1];
     const by = deadline.exec(cl.text) || new RegExp(`${deadline.source}\\s*,\\s*$`, 'i').exec(text.slice(0, cl.start));
     const limit = by && numOf(by[1]);

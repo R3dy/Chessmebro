@@ -714,3 +714,58 @@ for (const voice of ['w', 'b']) {
     }
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('a free gain has its own deadline, square and beneficiary, voice ' + voice, () => {
+    for (const [score, ply, san, other, square, free] of [
+      ['Nf3 Nf6 g3 d5 Bg2 e6 O-O c5 d4 cxd4 c4 dxc3 Nxc3', 13, 'Nxc3', 'a3', 'c3', true],
+      ['d4 c5 Qd3 Nc6 Qa3 cxd4 h3', 6, 'cxd4', 'g6', 'd4', true],
+      ['e4 d5 Nf3 Qd6 h3 Qg6 exd5 h6', 7, 'exd5', 'e5', 'd5', true],
+      ['d4 c5 Qd3 Nc6 Qa3 g6 h3 Bg7', 6, 'cxd4', 'g6', 'd4', true],
+      ['e4 c5 Nf3 Nc6 d4 cxd4 Nxd4', 6, 'cxd4', 'g6', 'd4', false],
+    ]) {
+      const ctx = game(score, voice), h = ctx.history[ply - 1];
+      const a = h.label.replace(h.san, san), b = h.label.replace(h.san, other);
+      ctx.engine = { positions: [{ fen: h.fenBefore, top: [san] }] };
+      const lead = a + ', unlike ' + b + ', was the best move';
+      const [right, wrong] = h.color === voice ? ['me', 'you'] : ['you', 'me'];
+      const won = free && h.san === san;
+      function check(tail, ok) {
+        const text = lead + tail + '.';
+        const v = verifyText(text, ctx);
+        const review = { summary: text, strengths: [{ refs: [{ ply }], text }], keyMoments: [{ ply, comment: text }] };
+        checkReview(review, ctx);
+        assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+        for (const result of [review.summary, review.strengths[0].text, review.keyMoments[0].comment])
+          assert.equal(result, ok ? text : '', text);
+        assert.ok(v.checked.some(c => c.token === 'best move' && c.ok && c.ply === ply), text);
+        const gain = v.checked.filter(c => c.kind === 'free material');
+        assert.equal(gain.length, 1, text);
+        assert.equal(gain[0].ok, ok, text);
+        assert.equal(text.slice(...gain[0].span), 'free pawn');
+        assert.equal(v.checked.find(c => c.origin).origin, h.fenBefore);
+      }
+      check(' and immediately won a free pawn', won);
+      check(' and won a free pawn by move two', false);
+      check(' and won a free pawn by move ' + (h.num - 1), false);
+      check(' and won a free pawn by move ' + h.num, won);
+      check(' and won a free pawn by move ' + (h.num + 1), won);
+      check(', winning a free pawn on move ' + (h.num + 1), false);
+      check(' and would have won a free pawn for ' + right + ' on ' + square + ' at ply ' + ply, free);
+      check(' and would win a free pawn on ' + square + ' for ' + wrong, false);
+      check(' and would win a free pawn at ply ' + (ply - 1), false);
+      check(' and would win a free pawn by ply ' + (ply + 1), free);
+      check(' and would immediately win a free pawn on e6', false);
+      check(' and would not win a free pawn', !free);
+      if (ply === 13) {
+        check(' and won a free pawn by move six', false);
+        check(' and won a free pawn on move seven', true);
+        check(' and won a free pawn on ply thirteen', true);
+      }
+      if (ply === 6 && won) {
+        check(' and on ply five won a free pawn', false);
+        check(' and won a free pawn on d4, but White played 4.h3 on move 4', true);
+      }
+    }
+  });
+}
