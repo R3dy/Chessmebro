@@ -399,14 +399,21 @@ function completedPlay(ref, prose, separator) {
   if (/^(?:is|was|has|had|did)$/.test(verb)) return !!tail;
   if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
   const timed = /\b(?:earlier|later|ago|before|after|previously|then|here|there|above|below)\b/.exec(tail);
-  // Strip the whole duration or manner modifier. What precedes it
-  // can still be a real object ("advanced a pawn two moves earlier").
   let complement = tail;
   if (timed) {
-    const duration = /(?:^| )(?:(?:a|an|some|quite|few|several|many|full|couple of|\d+|one|two|three|four|five|six|seven|eight|nine|ten) )*(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/;
-    complement = tail.slice(0, timed.index).trimEnd().replace(duration, '')
-      .replace(/(?:^| )(?:just|much|long|well|aside|\w+ly)$/, '');
-    if (!complement) return false;
+    complement = tail.slice(0, timed.index).trimEnd();
+    // Treat a measure as one adjunct, regardless of the number of words
+    // in its quantifier. Only split off a predicate if there is evidence
+    // of an object or destination before it ("advanced two squares ...").
+    const unit = /\b(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|(?:(?:pawn|piece|knight|bishop|rook|queen|king) )?moves?|ply|plies|rounds?)$/.exec(complement);
+    if (unit) {
+      // In "a handful of pawn moves" the piece modifies the unit.
+      const before = complement.slice(0, unit.index);
+      const object = /\b(?:[a-h][1-8]|squares?|pawns?|pieces?|knights?|bishops?|rooks?|queens?|kings?|lines?|diagonals?|files?|ranks?|cent(?:er|re)|space|game|opening)\b/.exec(before);
+      if (!object) return false;
+      complement = complement.slice(0, object.index + object[0].length);
+    }
+    if (!complement || complement.split(' ').every(word => /^(?:just|much|very|quite|long|well|aside|\w+ly)$/.test(word))) return false;
   }
   if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
   // A motion verb takes paths, origins and distances as complements.
@@ -457,7 +464,7 @@ function defenseClause(text, refs, offset, end) {
   for (let i = 1; i < candidates.length; i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
     if (threatObject.test(gap)) continue;
-    const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while|whereas|then)\b/i.exec(gap);
+    const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(gap);
     if (!separator) continue;
     // A square or reply inside the predicate ("attacks d5", "stopped
     // Qh1#") is an object. Read from the clause head through that object.

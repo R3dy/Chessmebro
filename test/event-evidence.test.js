@@ -529,11 +529,26 @@ for (const voice of ['w', 'b']) {
         assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text],
           Array(4).fill(expected), s);
       }
+      for (const duration of ['a few moves', 'a number of moves', 'a handful of moves',
+        'half a dozen moves', 'a handful of pawn moves', 'moments', 'several short moves', 'a good while', 'some time', 'a couple of turns']) {
+        const when = ' ' + duration + ' earlier';
+        const prefix = opening + ' advanced two squares' + when;
+        for (const middle of [first, other]) {
+          const pair = middle.label + ' and ' + last.label;
+          const list = miss.label + ' made' + when + ', ' + pair + ' all' + end;
+          const pairProof = [[middle.ply, middle === first], [last.ply, true]];
+          assert.deepEqual(proof(list).map(c => [c.ply, c.ok]), [[miss.ply, false], ...pairProof], list);
+          fields(list, '');
+          const independent = prefix + ', and ' + pair + ' both' + end;
+          assert.deepEqual(proof(independent).map(c => [c.ply, c.ok]), pairProof, independent);
+          fields(independent, middle === first ? independent : prefix + '.');
+        }
+      }
       for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier',
         'highlighted earlier in the game', 'highlighted in red', 'considered a mistake', 'rated a mistake',
         'once considered a mistake', 'marked a mistake', 'made earlier', 'made several moves earlier',
         'made some time earlier', 'made a while earlier', 'made quite a while ago', 'made a little earlier',
-        'made a bit earlier', 'discussed briefly earlier', 'examined closely earlier',
+        'made a bit earlier', 'discussed briefly earlier', 'examined closely earlier', 'examined very closely earlier',
         'left on the board', 'set aside earlier', 'highlighted just moments earlier',
         'played a few moves earlier', 'played the turn before', 'played a full seven moves earlier',
         'played several turns earlier', 'listed a minute ago', 'played that turn', 'described above', 'discussed a few turns earlier']) {
