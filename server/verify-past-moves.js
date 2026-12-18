@@ -27,6 +27,13 @@ function proposalPrefixes(text, tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(previous, start);
     previous = end;
+    if (t.numbered && recordedRank.test(text.slice(end))) {
+      const leading = recordedPrefix(gap);
+      if (leading && /(?:^|[,;]|\b(?:and|but|yet|whereas))\s*$/i.test(gap.slice(0, -leading.length))) {
+        prefixes.set(t, { start: start - leading.length });
+      }
+      continue;
+    }
     const proposal = proposalVerb.exec(gap);
     if (!proposal && !legalityVerb.test(text.slice(end))) continue;
     const prefix = fronted.exec(proposal ? gap.slice(0, proposal.index) : gap)?.[1];
@@ -54,7 +61,29 @@ function qualifyProposal(before, proposal, t, tail, claim) {
 // is personal even if the option has a move number.
 const rankPredicate = /\s+(?:(?:not|never|also|still|\w+ly)\s+)*(?:the\s+)?((?:(?:engine|computer|stockfish)['’]s\s+)?(?:top (?:choice|move)|best move|first choice))\b/.source;
 const optionRank = new RegExp(/^\s*(?:is|isn['’]t|remains)/.source + rankPredicate, 'i');
-const recordedRank = new RegExp(/^\s*was(?:n['’]t)?/.source + rankPredicate, 'i');
+// A recorded nomination can carry its own date and player on either
+// side of the verb. Read only contiguous qualifiers, never an explanation
+// or another assertion. The SAN itself is a separate occurrence proof.
+const rankFact = `(?:${liveFact.source}|(?:(?:in|during|from)\\s+)?(?:${REF_RE.source}|that game\\b))`;
+const rankFacts = `(?:,?\\s+(?:and\\s+)?${rankFact})*`;
+const recordedRank = new RegExp(`^${rankFacts},?\\s+was(?:n['’]t|\\s+(?:not|never))?${rankFacts},?${rankPredicate}${rankFacts}`, 'i');
+const rankPrefix = new RegExp(`\\b${rankFact}${rankFacts},?\\s+$`, 'i');
+
+function recordedPrefix(gap) {
+  const clause = /\bwas(?:n['’]t)?\b/i.test(gap) ? gap.split(/\b(?:but|and|yet|whereas)\b/i).at(-1) : gap;
+  return rankPrefix.exec(clause)?.[0];
+}
+
+function rankAgrees(facts, ply, color, human) {
+  for (const [, actor, unit, number] of facts.matchAll(liveFact)) {
+    if (!actor) {
+      if (Number(number) !== (/ply/i.test(unit) ? ply : Math.ceil(ply / 2))) return false;
+    } else if (/^(me|you)$/i.test(actor)) {
+      if (human !== /^you$/i.test(actor)) return false;
+    } else if (color !== actor[0].toLowerCase()) return false;
+  }
+  return true;
+}
 
 const qualifier = new RegExp(/,?\s+(?:and\s+)?/.source + '(?:' + [
   /(?<date>(?:at|on|in)\s+(?:ply|move)\s+\d+)/,
@@ -125,37 +154,43 @@ function reference(text, refs, move, prev, next) {
     !/['’]s$/i.test(text.slice(r.start, r.end)) && !/^['’]s\b/.test(text.slice(r.end)) &&
     /^\s*(?:(?:collected|took|captured) it|cost (?:you|me) (?:a|the) \w+)?\s*,?\s*(?:(?:back )?(?:from|in|during) )?$/i.test(
       text.slice(end, r.start).replace(passive, '')));
-  if (after && !after.where?.current) {
-    if (before && before.end > prev && !boundary.test(text.slice(before.end, start)) && !sameGame(before, after)) move.conflict = true;
-    return after;
-  }
-
   const gap = text.slice(Math.max(prev, before?.end || 0), start);
   const left = gap.split(boundary).at(-1);
   const right = text.slice(end, next).split(boundary)[0];
   const contrast = /\b(?:but|whereas|yet|unlike)\b/i.test(gap);
   // Read the entire recorded nomination before defaulting a contrast to
   // this game. A date on another assertion must not travel across "but".
-  const ranked = move.t.numbered && recordedRank.exec(right);
+  const ranked = move.t.numbered && recordedRank.exec(text.slice(end, next));
   if (ranked) {
-    const prefix = before && before.end > prev && !contrast ? before : null;
+    const front = recordedPrefix(text.slice(prev, start));
+    const from = front ? start - front.length : start;
     const stop = end + ranked[0].length;
-    const that = /^\s*,?\s*(?:in\s+)?(that game)\b/i.exec(text.slice(stop, next));
-    const suffix = that ? { start: stop + that[0].length - that[1].length, end: stop + that[0].length, where: before?.where }
-      : refs.find(r => r.start >= stop && r.end <= next &&
-        /^\s*,?\s*(?:(?:in|during|from)\s+)?$/i.test(text.slice(stop, r.start)));
-    const date = suffix || prefix;
-    if (prefix && suffix && !sameGame(prefix, suffix)) move.conflict = true;
-    if (date && (!date.where?.current || move.conflict)) {
-      const at = end + ranked[0].search(/\S/);
-      move.rank = { token: text.slice(at, stop), span: [at, stop] };
-      return move.conflict ? (prefix.where?.current ? suffix : prefix) : date;
+    const dates = refs.filter(r => r.start >= from && r.end <= stop);
+    if (before && before.end > prev && !contrast && !dates.includes(before) &&
+        !/\b(?:and|was)\b/i.test(gap)) dates.unshift(before);
+    const that = /\bthat game\b/i.exec(ranked[0]);
+    if (that) dates.push({ start: end + that.index, end: end + that.index + that[0].length, where: before?.where });
+    const date = dates.find(r => !r.where?.current);
+    const at = ranked[0].search(/\w/) + end;
+    move.rank = { token: text.slice(at, stop), span: [at, stop], facts: text.slice(from, stop) };
+    if (front && front.match(liveFact)) {
+      const token = front.replace(/,?\s+$/, '');
+      move.rank.annotation = { token, span: [from, from + token.length] };
     }
-    if (date || (contrast && !left.trim())) {
+    if (date) {
+      move.conflict = dates.some(r => !sameGame(date, r));
+      return date;
+    }
+    if (dates.length || (contrast && !left.trim())) {
       move.current = true;
       return null;
     }
   }
+  if (after && !after.where?.current) {
+    if (before && before.end > prev && !boundary.test(text.slice(before.end, start)) && !sameGame(before, after)) move.conflict = true;
+    return after;
+  }
+
   const here = /\bhere\b/i;
   const live = current.test(text.slice(before?.end || prev, start)) || current.test(right) || here.test(left) ||
     (here.test(right) && !/\b(?:was|were|left|played|collected|took)\b/i.test(right));
@@ -581,7 +616,8 @@ export function pastMoves(text, tokens, facts, history) {
   // an explicit date or a clause boundary, even for identical SAN.
   for (let i = moves.length - 1; i >= 0; i--) {
     const m = moves[i], next = moves[i + 1];
-    m.ref = reference(text, refs, m, moves[i - 1]?.end || 0, next?.start ?? text.length);
+    const limit = prefixes.get(next?.t)?.start ?? next?.start ?? text.length;
+    m.ref = reference(text, refs, m, moves[i - 1]?.end || 0, limit);
     if (m.legalHere) continue;
     if (next?.ref && next.t.numbered && /^\s+after\s+$/i.test(text.slice(m.end, next.start))) {
       if (m.ref && !sameGame(m.ref, next.ref)) m.conflict = true;
@@ -599,6 +635,16 @@ export function pastMoves(text, tokens, facts, history) {
     const { t, start, end, ref } = item;
     const next = moves[i + 1]?.start ?? text.length;
     if (!ref || ref.where?.current) {
+      // Current rankings still use the normal engine checker. Reject an
+      // incompatible qualifier before it can borrow this turn's grade.
+      if (item.current && item.rank) {
+        const [, num, black] = /^(\d+)\.(\.\.)?/.exec(t.raw);
+        const color = black ? 'b' : 'w';
+        const seat = facts?.current?.humanColor;
+        if (!rankAgrees(item.rank.facts, 2 * num - (black ? 0 : 1), color, seat && color === seat)) {
+          priorRanks.push({ ...item.rank, grades: [] });
+        }
+      }
       if (item.current || item.legalHere || item.alternative || item.replacement) present.set(start, item);
       anchor = null;
       continue;
@@ -628,8 +674,9 @@ export function pastMoves(text, tokens, facts, history) {
     scoped.set(start, result);
     if (item.rank) {
       result.annotation = { token: text.slice(ref.start, ref.end), span: [ref.start, ref.end] };
-      const grade = move?.human && game.rec.humanMoves.find(h => h.ply === move.ply);
-      priorRanks.push({ ...item.rank, grade, game: game?.num });
+      const grades = move?.human && rankAgrees(item.rank.facts, move.ply, move.played.color, move.human)
+        ? game.rec.humanMoves.filter(h => h.ply === move.ply) : [];
+      priorRanks.push({ ...item.rank, grades, game: game?.num });
     }
     if (!move) {
       // A different move recorded at an exact turn contradicts the

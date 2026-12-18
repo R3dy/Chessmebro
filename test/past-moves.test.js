@@ -1885,7 +1885,7 @@ test('a contrasted recorded rank takes its own leading or trailing game date', (
     const ctx = context(now, [old], 'review');
     ctx.engine = { positions: [{ fen: now.moves[3].fenBefore, top: ['Nc6'] }] };
     for (const date of ['last game', 'this game']) {
-      for (const clause of [date + ' ' + rank, rank + ' ' + date]) {
+      for (const clause of [date + ' ' + rank, rank + ' ' + date, rank + ' for Black ' + date, rank + ' at ply 4 ' + date]) {
         for (const text of [first + ', but ' + clause, clause + ', but ' + first]) {
           const v = verifyText(text, ctx);
           const current = date === 'this game';
@@ -1930,5 +1930,73 @@ test('historical location, castling and exposure remain three distinct facts', (
     const wrong = verifyText(text.replace('e7', 'a1'), ctx);
     assert.ok(wrong.checked.some(c => c.ok && c.record?.ply === 10));
     assert.ok(wrong.checked.some(c => !c.ok && c.token.includes('hanging')));
+  }
+});
+
+test('recorded ranks bind local dates, seats and turns independently of occurrence and polarity', () => {
+  const old = game('e4 c5 Nf3 Nc6', 5, 'b').rec;
+  Object.assign(old.humanMoves[1], { bestSan: 'Nc6' });
+  const now = game('e4 e5 Nf3 d6', 6).rec;
+  for (const prior of [old, compact(old)]) {
+    const ctx = context(now, [prior], 'review');
+    for (const [fact, matches] of [
+      ['for Black', true], ['for White', false], ['for you', true], ['for me', false],
+      ['at ply 4', true], ['at ply 6', false], ['on move 2', true], ['on move 20', false],
+    ]) {
+      for (const text of [
+        `Last game 2...Nc6 was the best move ${fact}.`,
+        `2...Nc6 was the best move ${fact} last game.`,
+        `2...Nc6 was the best move last game ${fact}.`,
+        `2...Nc6 ${fact} last game was the best move.`,
+        `2...Nc6 was ${fact} last game the best move.`,
+        `${fact} last game, 2...Nc6 was the best move.`,
+      ]) {
+        const v = verifyText(text, ctx);
+        const rank = v.checked.find(c => c.token.includes('best move'));
+        assert.equal(v.ok, matches, text + JSON.stringify(v.checked));
+        assert.equal(v.checked.length, 2, text);
+        assert.equal(v.checked.find(c => c.record?.game === 5)?.record.ply, 4);
+        assert.equal(rank.ok, matches);
+        assert.ok([rank, rank.annotation].some(c => c && text.slice(...c.span).includes(fact)), text);
+      }
+    }
+  }
+});
+
+test('recorded ranks keep a following nomination and its game separate', () => {
+  const old = game('e4 c5 Nf3 Nc6', 5, 'b').rec;
+  Object.assign(old.humanMoves[1], { bestSan: 'Nc6' });
+  const now = game('e4 e5 Nf3 d6', 6).rec;
+  const ctx = context(now, [old], 'review');
+  ctx.engine = { positions: [{ fen: now.moves[2].fenBefore, top: ['Nf3'] }] };
+  const earlier = 'last game 2...Nc6 was the best move for Black';
+  for (const date of ['last game', 'this game']) {
+    for (const fact of ['for White', 'at ply 3', 'for Black']) {
+      const live = `2.Nf3 was the best move ${fact} ${date}`;
+      const prefix = `${fact} ${date} 2.Nf3 was the best move`;
+      for (const text of [earlier + ', but ' + live, live + ', but ' + earlier, earlier + ' and ' + prefix]) {
+        const v = verifyText(text + '.', ctx);
+        assert.equal(v.ok, date === 'this game' && fact !== 'for Black',
+          text + JSON.stringify(v.checked));
+        assert.equal(v.checked.filter(c => c.via === 'recorded grade in game 5, ply 4').length, 1, text + JSON.stringify(v.checked));
+      }
+    }
+  }
+});
+
+test('recorded rank denials need agreeing grades and a matching turn in either order', () => {
+  const now = game('e4 e5', 6).rec;
+  for (const grades of [['c5', 'c5'], ['e5', 'e5'], ['e5', 'c5'], ['c5', 'e5'], ['c5', null], [null]]) {
+    const old = game('e4 c5', 5, 'b').rec;
+    old.humanMoves = grades.map(bestSan => ({ ...old.humanMoves[0], bestSan, cpLoss: 80 }));
+    const ctx = context(now, [old], 'review');
+    for (const neg of ['', ' not']) {
+      for (const actor of ['Black', 'White']) {
+        const text = `1...c5 was${neg} the best move for ${actor} at ply 2 last game.`;
+        const v = verifyText(text, ctx);
+        assert.equal(v.ok, actor === 'Black' && grades.every(g => g === (neg ? 'e5' : 'c5')), JSON.stringify(v.checked));
+        assert.equal(v.checked.find(c => c.record)?.record.ply, 2);
+      }
+    }
   }
 });

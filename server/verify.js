@@ -111,13 +111,20 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   let remaining = text;
   // An earlier rank needs that turn's own grade. Neither the current
   // engine context nor a review link can supply it.
-  for (const { token, span, grade, game } of priorRanks) {
+  for (const { token, span, annotation, grades, game } of priorRanks) {
     const [a, b] = span;
     remaining = remaining.slice(0, a) + ' '.repeat(b - a) + remaining.slice(b);
+    // A denial needs the same positive evidence of a consistent ranking.
+    const [grade] = grades;
     const position = enginePosFromHuman(grade);
+    const consistent = position && grades.every(g => {
+      const other = enginePosFromHuman(g);
+      return other && other.top.length === position.top.length &&
+        other.top.every((san, i) => norm(san) === norm(position.top[i]));
+    });
     const denied = /\b(?:not|never|wasn['’]t)\b/i.test(token);
-    const ok = !!position && position.top.some(s => norm(s) === norm(grade.san)) !== denied;
-    checked.push({ token, span, kind: 'which game', ok, via: ok ? `recorded grade in game ${game}, ply ${grade.ply}` : null });
+    const ok = !!consistent && position.top.some(s => norm(s) === norm(grade.san)) !== denied;
+    checked.push({ token, span, annotation, kind: 'which game', ok, via: ok ? `recorded grade in game ${game}, ply ${grade.ply}` : null });
     if (!ok) bad.push(token);
   }
   const rankedEnds = new Set();
