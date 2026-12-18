@@ -383,6 +383,27 @@ const denial = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorre
 const ownership = /\b(?:my|your|white['’]s|black['’]s)\s+$/i;
 const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i;
 
+// Read a trailing measure from its unit back to its own quantifier.
+// "two steps some time" has two quantities. Only the second belongs to
+// the time adjunct. In "a number of quiet moves" the whole phrase does.
+function beforeDuration(phrase) {
+  const words = phrase.split(' ');
+  const unit = words.pop();
+  if (!/^(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/.test(unit)) return phrase;
+  const quantity = /^(?:a|an|some|few|several|many|half|dozen|couple|\d+|one|two|three|four|five|six|seven|eight|nine|ten)$/;
+  let start = words.length;
+  for (let i = start - 1; i >= 0; i--) {
+    if (quantity.test(words[i])) {
+      start = i;
+      break;
+    }
+    // A plural head before the measure can finish the preceding object.
+    if (words[i].endsWith('s')) break;
+  }
+  while (start && (quantity.test(words[start - 1]) || /^(?:or|and|full|just|quite|nearly|almost|only)$/.test(words[start - 1]))) start--;
+  return words.slice(0, start).join(' ');
+}
+
 // Only a complete assertion can supply a recoverable prefix. In particular
 // a reduced relative ("played earlier", "followed by ...") describes the
 // move. It does not say that the move itself performed an action.
@@ -398,21 +419,10 @@ function completedPlay(ref, prose, separator) {
   const tail = rest.join(' ');
   if (/^(?:is|was|has|had|did)$/.test(verb)) return !!tail;
   if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
-  const timed = /\b(?:earlier|later|ago|before|after|previously|then|here|there|above|below)\b/.exec(tail);
+  const timed = /\b(?:earlier|later|ago|back|before|after|previously|then|here|there|above|below)\b/.exec(tail);
   let complement = tail;
   if (timed) {
-    complement = tail.slice(0, timed.index).trimEnd();
-    // Treat a measure as one adjunct, regardless of the number of words
-    // in its quantifier. Only split off a predicate if there is evidence
-    // of an object or destination before it ("advanced two squares ...").
-    const unit = /\b(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|(?:(?:pawn|piece|knight|bishop|rook|queen|king) )?moves?|ply|plies|rounds?)$/.exec(complement);
-    if (unit) {
-      // In "a handful of pawn moves" the piece modifies the unit.
-      const before = complement.slice(0, unit.index);
-      const object = /\b(?:[a-h][1-8]|squares?|pawns?|pieces?|knights?|bishops?|rooks?|queens?|kings?|lines?|diagonals?|files?|ranks?|cent(?:er|re)|space|game|opening)\b/.exec(before);
-      if (!object) return false;
-      complement = complement.slice(0, object.index + object[0].length);
-    }
+    complement = beforeDuration(tail.slice(0, timed.index).trimEnd());
     if (!complement || complement.split(' ').every(word => /^(?:just|much|very|quite|long|well|aside|\w+ly)$/.test(word))) return false;
   }
   if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
