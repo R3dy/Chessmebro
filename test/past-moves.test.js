@@ -2000,3 +2000,16 @@ test('recorded rank denials need agreeing grades and a matching turn in either o
     }
   }
 });
+
+test('an independent last-game count cannot date the preceding current rank', () => {
+  const old = game('e4 c5 Nf3 d6', 5, 'b').rec;
+  const now = game('e4 e5 Nf3 Nc6', 6, 'b').rec;
+  const ctx = context(now, [old], 'review');
+  ctx.engine = { positions: [{ fen: now.moves[3].fenBefore, top: ['Nc6'] }] };
+  for (const join of [' and ', ', and ', ', but ', ', ']) {
+    const v = verifyText('2...Nc6 was the best move' + join + 'last game White won two free pawns.', ctx);
+    assert.equal(v.checked.find(c => c.token === '2...Nc6')?.via, 'history');
+    assert.deepEqual(v.checked.filter(c => c.token.includes('best move')).map(c => c.ok), [true]);
+    assert.equal(v.checked.find(c => c.token === 'two free pawns')?.ok, false);
+  }
+});

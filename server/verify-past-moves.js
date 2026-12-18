@@ -64,8 +64,10 @@ const optionRank = new RegExp(/^\s*(?:is|isn['’]t|remains)/.source + rankPredi
 // A recorded nomination can carry its own date and player on either
 // side of the verb. Read only contiguous qualifiers, never an explanation
 // or another assertion. The SAN itself is a separate occurrence proof.
-const rankFact = `(?:${liveFact.source}|(?:(?:in|during|from)\\s+)?(?:${REF_RE.source}|that game\\b))`;
-const rankFacts = `(?:,?\\s+(?:and\\s+)?${rankFact})*`;
+const rankFact = `(?:${liveFact.source}|(?:(?:in|during|from)\\s+)?(?:${REF_RE.source}|that game\\b)(?!\\s+(?:White|Black|you|I)\\b))`;
+// A coordinated date may open a new assertion ("and last game White
+// won ..."). Only join a player or turn directly across a conjunction.
+const rankFacts = `(?:,?\\s+(?:${rankFact}|and\\s+${liveFact.source}))*`;
 const recordedRank = new RegExp(`^${rankFacts},?\\s+was(?:n['’]t|\\s+(?:not|never))?${rankFacts},?${rankPredicate}${rankFacts}`, 'i');
 const rankPrefix = new RegExp(`\\b${rankFact}${rankFacts},?\\s+$`, 'i');
 
