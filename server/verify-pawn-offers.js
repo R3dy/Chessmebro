@@ -25,7 +25,15 @@ const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
 const pawnName = /\b(?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8])|(?:take|takes|capture|captures) (?:on )?([a-h][1-8]))\b/g;
 // An exception narrows its own offer. Keep the argument even when it
 // is parenthetical or follows a comma. Negated verbs stay in the clause.
-const excludedArgument = /\b(?:instead of|rather than|not) (?:(?:taking |capturing )?(?:(?:your |the )?pawn on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?|(?:by )?(?:my|the) (king|rook|bishop|queen|knight|pawn))\b/g;
+const pawnObject = /(?:(?:(?:your |the )?pawn|the one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
+const alternativeObject = new RegExp('^' + pawnObject.source);
+const excludedArgument = new RegExp(
+  String.raw`\b(?:(?:instead of|rather than) (?:(?:take|capture|taking|capturing) )?|not )` +
+  '(?:' + pawnObject.source + '|(?:by |with )?(?:my|the) (king|rook|bishop|queen|knight|pawn)\\b)', 'g');
+// A separate action with no capture argument cannot change the witness.
+// Keep deictic alternatives ("that one") unresolved on their own offer.
+const unresolved = Symbol('unresolved capture exception');
+const otherAction = /\b(?:instead of|rather than) (?!king\b|tak(?:e|ing)\b|captur(?:e|ing)\b)(?:[a-z]+ing|retreat|wait|castle|move|resign)(?: [a-z]+ly)*$/;
 const parenthetical = new RegExp(', (' + excludedArgument.source + '),', 'g');
 const sharedVerb = /^(?:it )?(?:(?:can|could|may|will|would|still|also|even|now|only|[a-z]+ly|cannot|can't|not) )*$/;
 const dismissed = /\b(?:not|never|cannot|forget|ignore|disregard|instead of|rather than|\w+n't)\b/;
@@ -45,13 +53,17 @@ function offerReference(prefix) {
     // attacker. A fronted explanation ends at the clause boundary.
     const main = raw.split(/\b(?:because|since|given that)\b/)[0];
     const exclusions = [];
-    const clause = main.replace(excludedArgument, (_, square, name) => {
+    const clause = main.trim().replace(otherAction, '').replace(excludedArgument, (_, square, name) => {
       exclusions.push(square || attackers[name]);
       return '';
     }).trim().replace(/ +/g, ' ');
-    // An unresolved exception is not permission to try every capture.
-    if (/\b(?:instead of|rather than|not (?:it|that one|that pawn|this one))\b/.test(clause)) return null;
-    if (!clause) {
+    if (/\b(?:instead of|rather than|not (?:it|that one|that pawn|this one|the one))\b/.test(clause)) {
+      exclusions.push(unresolved);
+    }
+    const action = capture.exec(clause);
+    const pieces = [...clause.matchAll(pieceName)].filter(m => m[0] !== 'the pawn');
+    // A focus adverb left after an exception is not a new predicate.
+    if (!clause || (exclusions.length && !action && !pieces.length)) {
       // “Instead of e6, ...” qualifies the coming predicate, while
       // “..., but not e6” limits the one just asserted.
       if (offer) offer.excluded.push(...exclusions);
@@ -60,16 +72,16 @@ function offerReference(prefix) {
     }
     if (contrast.test(separator)) reset = true;
     // “Take not e6 but g2” supplies a target for the same predicate.
-    const alternative = separator === 'but' && offer && !offer.target && offer.excluded.length
-      && /^(?:(?:your |the )?pawn on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?$/.exec(clause);
-    if (alternative) {
+    if (separator === 'but' && offer && !offer.target && offer.excluded.length && !action) {
+      const alternative = alternativeObject.exec(clause);
+      // Match the object before any trailing adjunct. Never leave the
+      // target open when a contrast supplies an unresolved alternative.
+      if (!alternative || pieces.length || /\b(?:or|[a-h][1-8])\b/.test(clause.slice(alternative[0].length))) return null;
       offer.target = alternative[1];
       offer.excluded.push(...exclusions);
       continue;
     }
     const targets = [...clause.matchAll(pawnName)].map(m => m[1] || m[2] || m[3]);
-    const action = capture.exec(clause);
-    const pieces = [...clause.matchAll(pieceName)].filter(m => m[0] !== 'the pawn');
     const predicate = action && clause.slice(0, action.index);
     const shared = action && !pieces.length && sharedVerb.test(predicate);
     // Even a denied predicate has a subject. Keep just that subject for
@@ -117,7 +129,7 @@ function offerReference(prefix) {
 
 function liveTargets(m, prefix, grade) {
   const offer = offerReference(prefix);
-  if (!offer) return new Set();
+  if (!offer || offer.excluded?.includes(unresolved)) return new Set();
   const { piece, target, excluded = [] } = offer;
   const board = new Chess(m.after);
   const targets = new Set();
