@@ -416,7 +416,30 @@ const timeBoundary = /^(?:before|after|ago|earlier|later|today|yesterday|tomorro
 // owned group. Look only at the continuation of this unit, so a later
 // offset cannot take over a complete location such as “home rank”.
 const distanceUnit = /^(?:squares?|files?|ranks?|diagonals?)$/;
-const distanceRelation = /^ +(?:(?:further|farther|more|directly|straight|diagonally|vertically|horizontally) +){0,3}(?:away|apart|over|back(?:wards?)?|forwards?|ahead|behind|above|below|higher|lower|closer|beyond|from|up|down|left|right|to +(?:(?:the|my|your) +)?(?:left|right|north|south|east|west)|in +front +of)\b/i;
+const distanceModifier = /^(?: +(?:further|farther|more|directly|straight|diagonally|vertically|horizontally)\b){1,3}/i;
+const distanceRelation = /^ +(?:away|apart|over|back(?:wards?)?|forwards?|ahead|behind|above|below|higher|lower|closer|beyond|up|down|to +(?:(?:the|my|your) +)?(?:left|right|north|south|east|west)|in +front +of)\b/i;
+
+const sideOffset = new RegExp(String.raw`^ +(?:left|right)(?:$|[,.!?;:]| +of\b|(?: +(?:only|exactly))? +${NW} +(?:moves?|turns?|plies)\b)`, 'i');
+
+// “Right” can intensify a time clause, “left” can describe the
+// files, and “from” can introduce a time or a spatial reference.
+// Require a directional use before discarding an owned group.
+function measuredOffset(text) {
+  const tail = text.replace(distanceModifier, '');
+  if (distanceRelation.test(tail) || sideOffset.test(tail)) return true;
+  if (!/^ +from +/i.test(tail)) return false;
+  if (/^ +from +(?:me|you|here|there)\b/i.test(tail)) return true;
+  const words = tail.trimStart().toLowerCase().split(/ +/, 7);
+  for (const word of words.slice(1)) {
+    const token = word.match(/^[\w-]+/)?.[0];
+    if (!token) break;
+    if (boardHead.test(token) || actorNoun.test(token) || /^(?:edge|corner|rim|border)$/.test(token)) return true;
+    if (determiner.test(token)) continue;
+    if (token !== word || preposition.test(token) || phraseBoundary.test(token) ||
+      timeBoundary.test(token) || /^(?:moves?|turns?|start|beginning|opening|end)$/.test(token)) break;
+  }
+  return false;
+}
 
 function ownedLocationEnd(text) {
   const word = new RegExp(String.raw` +(?:(${OW})|(${NW})|[a-z][\w-]*)\b`, 'iy');
@@ -427,7 +450,9 @@ function ownedLocationEnd(text) {
     if (!match) break;
     const token = match[0].trim().toLowerCase();
     if (boardHead.test(token)) {
-      if (afterQuantity && distanceUnit.test(token) && distanceRelation.test(text.slice(word.lastIndex))) return 0;
+      // “First two ranks” is already an ordered group, even if a
+      // directional word follows it.
+      if (!ordered && afterQuantity && distanceUnit.test(token) && measuredOffset(text.slice(word.lastIndex))) return 0;
       return word.lastIndex;
     }
     // “Near e4” is a prepositional phrase, unlike “near flank”.

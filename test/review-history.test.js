@@ -2226,9 +2226,30 @@ for (const side of ['w', 'b']) {
         ['You ' + count + ' all on my own two moves ago on the back rank.',
           'You ' + count + ' on my own before you opened my rook file.',
           'You ' + count + ' on my own near the home rank.']);
+      // An ordinal owns the entire group. For bare counts, distinguish
+      // a time clause or reduced passive from a spatial complement.
+      for (const place of ['first two ranks', 'two files', 'two central files']) {
+        for (const tail of ['just after the exchange', 'right after the exchange', 'right before I castled',
+          'from the very start', 'from move one', 'left unguarded', 'left open only two moves ago']) {
+          const where = ' on my own ' + place + ' ' + tail + '.';
+          for (const [lead, ok] of [['You ' + count, true], [passiveCount + ' by you', true],
+            ['I ' + count, false], ['You never ' + count, false], [passiveCount + ' by me', false]]) {
+            const checks = scrubText(lead + where, ctx).checks;
+            assert.equal(checks.length, 1, lead + where);
+            assert.equal(checks[0].ok, ok, lead + where);
+            if (lead.startsWith('You parried')) assert.deepEqual(checks[0].span, [4, 30]);
+          }
+        }
+      }
+      paired(ctx, ['You ' + count + ' on your own first two ranks right after the exchange.',
+        'You ' + count + ' on my own first two ranks from my king.'],
+      ['You ' + count + ' on my own first two ranks all on my own.',
+        passiveCount + ' on my own first two ranks all on your own.']);
       // An offset can follow a solo cue with or without a comma.
       // It neither supplies a passive agent nor changes who defended.
-      for (const distance of ['two squares away', 'just one square away', 'two files over',
+      for (const distance of ['two files to the left', 'two files left of my king',
+        'two squares from your rook', 'two files from the edge of the board',
+        'two squares away', 'just one square away', 'two files over',
         'three squares to the left', 'one rank further back', '2 ranks higher', 'near e4']) {
         for (const join of [' ', ', ']) {
           for (const lead of [' on ', ' all on ']) {
