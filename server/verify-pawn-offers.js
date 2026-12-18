@@ -19,10 +19,10 @@ function offered(m, target, reply) {
 // can neither supply a missing argument nor override a complete assertion.
 const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
-const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
+const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b(?: (?:on|from) ([a-h][1-8])\b)?/g;
 // Parse the same object whether it is asserted, excluded or supplied
 // after "but". An unlabelled square needs a governing capture verb.
-const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:the|that|this) one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
+const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:(?:the|that|this) )?one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
 const captureVerb = /\b(?:take|takes|capture|captures) $/;
 const pawnName = new RegExp('\\b' + pawnObject.source, 'g');
 const alternativeObject = new RegExp('^' + pawnObject.source);
@@ -36,7 +36,7 @@ function pawnTargets(clause) {
 // is parenthetical or follows a comma. Negated verbs stay in the clause.
 const excludedArgument = new RegExp(
   String.raw`\b(?:(?:instead of|rather than) (?:(?:take|capture|taking|capturing) )?|not )` +
-  '(?:' + pawnObject.source + '|(?:by |with )?(?:my|the) (king|rook|bishop|queen|knight|pawn)\\b)', 'g');
+  '(?:' + pawnObject.source + '|(?:by |with )?' + pieceName.source + ')', 'g');
 // A separate action with no capture argument cannot change the witness.
 // Keep deictic alternatives ("that one") unresolved on their own offer.
 const unresolved = Symbol('unresolved capture exception');
@@ -53,10 +53,14 @@ const boundary = /([,;:—]|\b(?:but|yet|and|whereas|while|however|instead(?! of
 function replacementTarget(clause) {
   clause = clause.replace(/^(?:(?:only|just|[a-z]+ly) )+/, '');
   const object = alternativeObject.exec(clause);
-  const reference = object || /^(?:it|(?:that|this|the) one|(?:another|that|this|the|a|your|my) pawn|either)\b/.exec(clause);
+  const reference = object ||
+    /^(?:it|(?:(?:that|this|the) )?one|(?:the other|(?:a|an) (?:[a-z]+ly )?different) (?:one|pawn)|(?:another|that|this|the|a|your|my) pawn|either)\b/.exec(clause);
   if (!reference) return /\b[a-h][1-8]\b/.test(clause) ? unresolved : undefined;
   const rest = clause.slice(reference[0].length).trim();
-  if (/^(?:is|was|has|had|can|could|will|would|isn't|wasn't|can't|won't)\b/.test(rest)) return undefined;
+  // A singular subject can govern a lexical verb as well as an
+  // auxiliary, with adverbs between the subject and its predicate.
+  const predicate = rest.replace(/^(?:(?:still|also|even|now|[a-z]+ly) )+/, '');
+  if (/^(?!this\b|as\b|across\b)(?:[a-z]+s|had|can|could|will|would|isn't|wasn't|can't|won't)\b/.test(predicate)) return undefined;
   return !object || /\b(?:or|[a-h][1-8])\b/.test(rest) ? unresolved : object[1];
 }
 
@@ -74,16 +78,16 @@ function offerReference(prefix) {
     const main = raw.split(/\b(?:because|since|given that)\b/)[0];
     const exclusions = [];
     let excludedObject = false;
-    const clause = main.trim().replace(otherAction, '').replace(excludedArgument, (_, square, name, index, source) => {
+    const clause = main.trim().replace(otherAction, '').replace(excludedArgument, (_, square, name, from, index, source) => {
       if (square && captureVerb.test(source.slice(0, index))) excludedObject = true;
-      exclusions.push(square || attackers[name]);
+      exclusions.push(square || { piece: attackers[name], from });
       return '';
     }).trim().replace(/ +/g, ' ');
     if (/\b(?:instead of|rather than|not (?:it|that one|that pawn|this one|the one))\b/.test(clause)) {
       exclusions.push(unresolved);
     }
     const action = capture.exec(clause);
-    const pieces = [...clause.matchAll(pieceName)].filter(m => m[0] !== 'the pawn');
+    const pieces = [...clause.matchAll(pieceName)].filter(m => !/^the pawn\b/.test(m[0]));
     // A focus adverb left after an exception is not a new predicate.
     if (!clause || (exclusions.length && !action && !pieces.length)) {
       // “Instead of e6, ...” qualifies the coming predicate, while
@@ -116,7 +120,7 @@ function offerReference(prefix) {
     const actor = pieces[0];
     if (!shared) {
       subject = action && pieces.length === 1 && actor.index < action.index
-        && !dismissed.test(clause.slice(0, actor.index)) ? attackers[actor[1]] : undefined;
+        && !dismissed.test(clause.slice(0, actor.index)) ? actor : undefined;
     }
     if (!targets.length && !pieces.length && !action) continue;
     const excluded = pending.concat(exclusions);
@@ -142,13 +146,14 @@ function offerReference(prefix) {
     if (action && !actor && !shared && !/^(?:taken|captured)$/.test(action[0])
       && !/^i\b/.test(predicate)) return null;
     if (actor && (!action || (actor.index > action.index && !/\bby $/.test(clause.slice(0, actor.index))))) return null;
-    const piece = shared ? subject : actor && attackers[actor[1]], target = targets[0];
+    const attacker = shared ? subject : actor;
+    const piece = attacker && attackers[attacker[1]], from = attacker?.[2], target = targets[0];
     // A pronoun with competing antecedents is not a fresh target.
     // Two coordinated offers cannot be resolved by trying both captures.
     if (previous && !target && !(excluded.length && /\b(?:another|the other) pawn\b/.test(clause))) return null;
-    if (offer && !reset && (offer.piece !== piece || offer.target !== target)) return null;
+    if (offer && !reset && (offer.piece !== piece || offer.from !== from || offer.target !== target)) return null;
     if (offer && !reset) offer.excluded.push(...excluded);
-    else offer = { piece, target, excluded, needsTarget: excludedObject && !target };
+    else offer = { piece, from, target, excluded, needsTarget: excludedObject && !target };
     reset = false;
   }
   return offer || (mentioned || pending.length ? null : {});
@@ -157,14 +162,14 @@ function offerReference(prefix) {
 function liveTargets(m, prefix, grade) {
   const offer = offerReference(prefix);
   if (!offer || offer.needsTarget || offer.excluded?.includes(unresolved)) return new Set();
-  const { piece, target, excluded = [] } = offer;
+  const { piece, from, target, excluded = [] } = offer;
   const board = new Chess(m.after);
   const targets = new Set();
   for (const x of board.moves({ verbose: true })) {
-    if (x.captured !== 'p' || (piece && piece !== x.piece) || (target && x.to !== target)) continue;
+    if (x.captured !== 'p' || (piece && piece !== x.piece) || (from && x.from !== from) || (target && x.to !== target)) continue;
     // Filter moves before collecting squares. Two attackers can take
     // the same pawn and only one of them may have been ruled out.
-    if (excluded.includes(x.piece) || excluded.includes(x.to)) continue;
+    if (excluded.some(e => e === x.to || (e.piece === x.piece && (!e.from || e.from === x.from)))) continue;
     // Without a named witness, don't promote a standing opportunity
     // on an unrelated turn to a fresh gift. Use the drop threshold
     // from analysis, or the pawn actually moved on this turn.

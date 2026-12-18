@@ -154,6 +154,41 @@ for (const side of ['w', 'b']) {
   const [fen, step, promote, king, rook] = side === 'w'
     ? ['8/2bPk3/K3P3/8/8/6r1/6P1/8 w - - 0 1', 'Ka7', 'd8=N', 'e6', 'g2']
     : ['8/6p1/6R1/8/8/k3p3/2BpK3/8 b - - 0 1', 'Ka2', 'd1=N', 'e3', 'g7'];
+  test('a pawn offer needs one immediate move with the stated origin and target as ' + side, () => {
+    const [r, k, wrongR, wrongK] = side === 'w' ? ['g3', 'e7', 'h3', 'f7'] : ['g6', 'e2', 'h6', 'f2'];
+    const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
+    for (const line of [step, promote, promote + later]) {
+      const g = score(2, side, line, fen);
+      const leads = [
+        [`My king on ${k} can take your ${king} pawn`, line === step],
+        [`My king on ${wrongK} can take your ${king} pawn`, false],
+        [`My rook on ${k} can take your ${rook} pawn`, false],
+        [`My king on ${r} can take your ${rook} pawn`, false],
+        [`My rook on ${wrongR} cannot take ${king} but it can take ${rook}`, false],
+        [`My rook on ${r} cannot take ${king} but it can take ${rook}`, true],
+        ...[r, wrongR].flatMap(from => [
+          [`My rook on ${from} can take your ${rook} pawn`, from === r],
+          [`My rook on ${from} can take a pawn, not the one on ${king} but the one on ${rook}`, from === r],
+        ]),
+        ...['one', 'the one'].flatMap(noun => [
+          [`My rook can take a pawn, not ${king} but ${noun} on ${rook}`, true],
+          [`My rook can take not ${king} but ${noun} on d4`, false],
+          [`My rook can take a pawn, not ${king} but ${noun} on d4 this turn`, false],
+          [`My rook can take a pawn, not ${king} but ${noun} on ${rook} or d4`, false],
+        ]),
+        [`My rook can take a pawn, not ${king} but the other one`, false],
+        [`My rook can take a pawn, not ${king} but a different pawn`, false],
+        // After promotion the new knight guards the pawn independently.
+        ...(line === step ? ['is undefended', 'remains undefended', 'still hangs', 'also looks weak'].map(predicate =>
+          [`My rook can take another pawn instead of ${king}, but your ${king} pawn ${predicate}`, true]) : []),
+      ];
+      for (const [lead, ok] of leads) for (const p of [prior(), compact(prior())]) {
+        check(g, 1, [p], lead + ", and that's " + claim, ok);
+        check(g, 1, [p], lead + ", and that isn't " + claim.replace('second', 'third'), ok);
+      }
+    }
+  });
+
   test('a contrast specifies the pawn even after a generic object as ' + side, () => {
     const multiple = side === 'w' ? '8/4k3/K3P1r1/8/8/8/6P1/8 w - - 0 1' : '8/6p1/8/8/8/k3p1R1/4K3/8 b - - 0 1';
     for (const [board, move] of [[fen, step], [fen, promote], [multiple, step]]) {
@@ -310,7 +345,7 @@ test('an excluded attacker cannot erase a different legal capture of the same pa
     const g = score(2, 'w', 'Ka7', '8/4k3/' + rank + '/8/8/8/8/8 w - - 0 1');
     for (const p of [prior(), compact(prior())]) {
       const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [p] });
-      for (const [agent, ok] of [['king', valid], ['rook', true]]) {
+      for (const [agent, ok] of [['king', valid], ['rook', true], ['king on e7', valid], ['king on f7', true]]) {
         for (const ending of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
           const text = "Your e6 pawn can be taken, but not by my " + agent + ", and " + ending;
           const checks = scrubText(text, ctx).checks.filter(c => c.kind === 'count');
