@@ -1,3 +1,5 @@
+import { nameAfterCut } from './verify-position.js';
+import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects } from './verify-choices.js';
 import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
@@ -30,10 +32,15 @@ export function checkReview(review, ctx) {
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
     let antecedents = [];
+    let prior, cut;
     for (const raw of sentences) {
+      // Only adjacent accepted sentences can supply an implied subject.
+      const previous = prior;
+      prior = undefined;
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
-      let named = raw;
+      let named = nameAfterCut(raw, cut);
+      cut = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
         const moves = links?.map(l => history.find(h => h.ply === l.ply));
         const labels = moves?.map(h => h?.label);
@@ -51,10 +58,13 @@ export function checkReview(review, ctx) {
       let sentence = phraseStreak(narrower, ctx);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
-      const group = /, and (?=\d+\.(?:\.\.)?\S+[^;!?]*\b(?:each|both|all) (?:parried|stopped|answered)\b)/i.exec(sentence);
-      if (group && consequenceChecks(currentClauses(sentence, past), { history, voss, subject, linked, engine: ctx.engine,
-        links, written: true, positions }).some(c => !c.ok && /\b(?:each|both|all)\b/i.test(c.token))) {
-        sentence = sentence.slice(0, group.index) + '.';
+      if (/\b(?:each|both|all)\b.*\bthreats?\b/i.test(sentence)) {
+        const clause = currentClauses(sentence, past);
+        const refs = moveReferences(clause, history, voss);
+        const group = parrySubjects(clause, refs.refs);
+        if (group?.cut != null && consequenceChecks(clause, { history, voss, subject, linked, engine: ctx.engine,
+          links, written: true, positions, resolved: refs }).some(c => !c.ok && c.span?.[0] === group.predicate.index))
+          sentence = sentence.slice(0, group.cut) + '.';
       }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
@@ -67,18 +77,20 @@ export function checkReview(review, ctx) {
       const nominations = [];
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;
-      } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
+        if (!verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: links }).ok) continue;
+      } else if (consequenceChecks(current, { history, voss, subject, linked, previous,
         engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
         continue;
       }
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
       if ((mentionsGainMove(current) || nominations.length) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, links, nominations, previous: kept.at(-1), proposalsOnly: true,
+        history, voss, subject: linked ?? subject, links, nominations, previous, proposalsOnly: true,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
+      prior = sentence;
+      cut = undefined;
     }
     if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');
   }

@@ -373,6 +373,29 @@ function pickClaim(text, first, last) {
   return { start, best, actor, named };
 }
 
+// Read a coordinated list backwards from its predicate. A serial comma
+// joins moves just as a bare conjunction does. A preceding independent
+// predicate (including its named threat) belongs to the earlier clause.
+export function parrySubjects(text, refs) {
+  const predicate = /\b(?:each|both|all) (?:correctly |successfully )?(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/i.exec(text);
+  if (!predicate || hypothetical(text.slice(0, predicate.index))) return;
+  const group = [];
+  let end = predicate.index;
+  for (const ref of refs.slice().reverse()) {
+    if (ref.end > end) continue;
+    const gap = text.slice(ref.end, end).replace(/\(pl(?:y|ies) [\d, and]+\)/gi, '').trim();
+    if (!/^(?:[,;:&—–-]\s*)?(?:(?:and|then|and then|as well as|plus)\s*)?$/i.test(gap)) break;
+    if (/\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i.test(ref.lead)) break;
+    group.unshift(ref);
+    end = ref.start;
+  }
+  const prefix = text.slice(0, end);
+  const boundary = /\s*(?:[,;—–]\s*(?:(?:and|but|while)\s+)?|\s+and\s+)$/i.exec(prefix);
+  const cut = group.length && boundary && /\b(?:was|is|stopped|parried|answered|prevented|neutralized|defused)\b/i.test(prefix)
+    ? boundary.index : null;
+  return { predicate, group, cut };
+}
+
 export function historyChecks(text, { history, h, voss, engine, previous, links, refs, stopped, add }) {
   if (!history.length || !voss) return;
   // Attack durations count completed plies, not the number of boards
@@ -453,17 +476,20 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
     }
   }
 
-  const defence = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text)
-    || /\b(?:each|both|all) (?:correctly |successfully )?(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/i.exec(text);
+  const coordinated = parrySubjects(text, refs);
+  const defence = coordinated?.predicate ?? /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text);
   if (defence && /\bthreats?\b/i.test(text) && !hypothetical(text.slice(0, defence.index))) {
-    // An earlier independent defense has its own predicate.
-    const start = text.slice(0, defence.index).split(/,\s+(?:but|and|while)\s+(?=\d+\.)/i).at(-1);
-    const group = numbered.filter(r => r.start >= defence.index - start.length);
-    const moves = group.length ? group.map(r => r.move) : links?.length
-      ? links.map(l => history.find(x => x.ply === l.ply)) : [h];
+    const group = coordinated?.group ?? numbered;
+    const moves = group.length ? group.map(r => {
+      if (r.t.numbered) return r.move;
+      const matches = history.filter(x => x.san === norm(r.t.token));
+      return matches.length === 1 ? matches[0] : null;
+    }) : links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h];
     for (const move of moves) {
-      if (move || group.length || links?.length) add(defence[0], move, move?.realThreat === false
-        ? evidence(false, 'the recorded idea was not a real threat') : stopped(move, move?.threat, voss));
+      if (!move && !group.length && !links?.length) continue;
+      const verdict = move?.realThreat === false ? evidence(false, 'the recorded idea was not a real threat')
+        : stopped(move, move?.threat, move ? other(move.color) : voss);
+      add(defence[0], move, { ...verdict, span: [defence.index, defence.index + defence[0].length] });
     }
   }
 }

@@ -15,7 +15,7 @@ import { buildProfile, profileSummaryText, tendencyMatches, outcomeDetail } from
 import { saveGame, loadGame, listGames } from './store.js';
 import { getSettings } from './settings.js';
 import { STATELESS } from './runtime.js';
-import { answerBoards, buildHistory, verifyText, recordSentence, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
+import { answerBoards, buildHistory, sentenceVerifier, recordSentence, splitSentences, scrubText, takeSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
 import { callbackFacts, callbacksText, nextGameNumber, gameNumbers } from './callbacks.js';
 import { usedCallbackPhrases, callbackVoiceText, introVoiceText, resultsText } from './voice.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
@@ -266,17 +266,20 @@ export class Game {
       emit({ type: 'speech_part', id, kind, ply, text });
     };
     verifyCtx = withResults(verifyCtx);
+    let verify = sentenceVerifier(verifyCtx);
     const say = (s) => {
-      s = phraseStreak(s, verifyCtx);
+      if (revisionPending) verify = sentenceVerifier(verifyCtx);
+      s = verify.prepare(phraseStreak(s, verifyCtx));
       const n = P.countWords(s);
       // A replacement gets a fresh budget. Keep the verified line until a candidate fits and passes verification.
       if (wordCeiling && spoken.length && (revisionPending ? n > wordCeiling : overCeiling || words + n > wordCeiling)) {
         if (!revisionPending) overCeiling = true;
+        verify.skip();
         dropped.push({ sentence: s, reason: 'over the word ceiling' });
         return;
       }
       // A replacement starts a new line. Its discarded draft cannot anchor a claim.
-      const v = verifyText(s, { ...verifyCtx, previous: revisionPending ? undefined : spoken.at(-1) });
+      const v = verify(s);
       if (v.ok && revisionPending) {
         // Keep the withheld sentences and their checks, but discard all
         // evidence from the draft being replaced.
@@ -805,6 +808,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       }
     };
     reactionGate.then(sayQueued);
+    const verifyCommentary = sentenceVerifier();
     const feedCommentary = (text, final) => {
       if (text.length > talk.raw.length && text.startsWith(talk.raw)) { talk.buf += text.slice(talk.raw.length); talk.raw = text; }
       const { ready, rest } = takeSentences(talk.buf, final);
@@ -815,8 +819,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
         const { text: draft, meta: selfNote } = selfTalk(raw);
         if (selfNote || !draft) continue;
         const ctx = withResults(verifyCtx());
-        const sentence = phraseStreak(draft, ctx);
-        const v = verifyText(sentence, { ...ctx, previous: talk.spoken.at(-1) });
+        const v = verifyCommentary(phraseStreak(draft, ctx), ctx), sentence = v.sentence;
         if (!recordSentence(talk, sentence, talk.spoken.length, v)) continue;
         talk.spoken.push(sentence);
         talk.queue.push(sentence);

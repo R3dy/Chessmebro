@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import { buildHistory, scrubText, verifyText } from '../server/verify.js';
+import { reverifyLine } from '../server/saved-lines.js';
 import { checkReview } from '../server/verify-review.js';
 
 function game(score, voss, fen) {
@@ -125,6 +126,17 @@ test('a mating rook can defend the queen without having changed hands', () => {
   c.history[28].threat = 'Nxd3';
   c.history[28].realThreat = false;
   c.history[32].threat = 'Qg4+';
+  c.history[32].realThreat = false;
+  for (const list of ['15.Be3, 17.Na3, and 13.Rxf3', '13.Rxf3, 17.Na3 and 15.Be3', '17.Na3, 13.Rxf3, and 15.Be3']) {
+    const text = list + ' each parried a real threat.';
+    const v = verifyText(text, c);
+    assert.deepEqual(v.checked.filter(x => x.token.startsWith('each')).map(x => [x.ply, x.ok]).sort(),
+      [[25, true], [29, false], [33, false]]);
+    const r = { summary: text, strengths: [{ refs: [{ ply: 25 }], text }] };
+    checkReview(r, c);
+    assert.equal(r.summary, '');
+    assert.equal(r.strengths[0].text, '');
+  }
   c.engine = { positions: [{ fen: c.history[24].fenBefore, top: ['Rxf3'] }] };
   const prefix = "13.Rxf3 was the engine's top choice and stopped Qh1#";
   const r = { summary: prefix + ', and 15.Be3 and 17.Na3 both parried a real threat.' };
@@ -169,5 +181,86 @@ test('future plans cannot take a legal illustration from before the move', () =>
     assert.equal(v.ok,true);
     assert.ok(v.unchecked.some(x => x.kind === 'future plan'));
     assert.ok(!v.checked.some(x => x.token === 'Nf3'));
+  }
+});
+
+for (const voice of ['w', 'b']) {
+  test('all coordinated defenses require separate evidence as ' + voice, () => {
+    const ctx = game('e4 d5 e5 f6 e6', voice);
+    ctx.history[2].threat = 'dxe4';
+    ctx.history[4].threat = 'fxe5';
+    for (const list of ['2.e5 and 3.e6', '3.e6, and 2.e5', '2.e5, 3.e6']) {
+      const line = list + ' both parried a real threat.';
+      ctx.history[2].realThreat = true;
+      const v = verifyText(line, ctx);
+      assert.equal(v.ok, true, JSON.stringify(v.checked));
+      assert.deepEqual(v.checked.filter(c => c.token.startsWith('both')).map(c => c.ply).sort(), [3, 5]);
+      ctx.history[2].realThreat = false;
+      const r = { summary: line };
+      checkReview(r, ctx);
+      assert.equal(r.summary, '');
+    }
+  });
+
+  test('legal king totals include each legal castle, steps do not as ' + voice, () => {
+    for (const [score, fen, count, steps] of [
+      ['e4 e5 Nf3 Nc6 Bc4 Bc5', undefined, 3, 2],
+      ['e4 e5 Nf3 Nc6 Bc4 Bc5 Ke2 d6 Ke1 Nf6', undefined, 2, 2],
+      ['e4 e5 Nc3 Nf6 Nf3 Bc5 h3', undefined, 3, 2],
+      ['e4 e5 Nc3 Nf6 Nf3 Bc5 h3 Ke7 d3 Ke8 Be2', undefined, 2, 2],
+      ['Kb7', '1k6/8/8/8/8/8/8/R3K2R b KQ - 0 1', 7, 5],
+      ['Kb7', '1k3r2/8/8/8/8/8/8/R3K2R b KQ - 0 1', 4, 3],
+      ['Kb2', 'r3k2r/8/8/8/8/8/8/1K6 w kq - 0 1', 7, 5],
+    ]) {
+      const c = game(score, voice, fen);
+      const whose = new Chess(c.fens[1]).turn() === voice ? 'My' : 'Your';
+      const line = (n, unit) => whose + ' king has ' + n + ' legal ' + unit + '.';
+      paired(c, line(count, 'moves'), line(count === steps ? count + 1 : steps, 'moves'));
+      paired(c, line(steps, 'steps'), line(steps + 1, 'steps'));
+    }
+  });
+
+  test('a rejected nomination breaks the dependent gain as ' + voice, () => {
+    const c = game('exd5 Kg7 d6', voice, '7k/8/8/3p4/4P3/8/8/7K w - - 0 1');
+    c.engine = { positions: c.history.map(m => ({ fen: m.fenBefore, top: [m.san] })) };
+    const first = '1.exd5 was the best move.';
+    for (const middle of ['', ' 2.d6 was the worst move.', ' 2.Kg2 was the best move.']) {
+      const text = first + middle + ' It won a free pawn.';
+      const expected = middle ? first : text;
+      const r = { summary: text, keyMoments: [{ ply: 1, comment: text }] };
+      checkReview(r, c);
+      assert.equal(r.summary, expected);
+      assert.equal(r.keyMoments[0].comment, expected);
+      assert.equal(scrubText(text, c).text, expected);
+      if (middle) {
+        const saved = scrubText(first + ' It won a free pawn.', c);
+        saved.checks.splice(saved.checks.findIndex(x => x.shownIndex === 1), 0, { token: middle, ok: false, removedIndex: 0 });
+        saved.removed.push({ sentence: middle.trim(), bad: [middle] });
+        const corrected = reverifyLine({ text: saved.text, verification: saved }, c);
+        assert.equal(corrected.text, first);
+      }
+    }
+  });
+
+  test('a cut preserves the named pawn only with fresh adjacency and defense checks as ' + voice, () => {
+    const c = game('Ka7', voice, '8/1K1Pk3/4P3/8/8/8/8/8 w - - 0 48');
+    const side = voice === 'b' ? 'My' : 'Your', pawn = voice === 'b' ? 'your' : 'my';
+    const follow = side + ' king is standing right next to it, nothing of ' + (voice === 'b' ? 'yours' : 'mine') + ' guards it.';
+    const line = square => pawn + ' ' + square + ' pawn just lost its last friend. ' + follow;
+    const result = scrubText(line('e6'), c);
+    assert.equal(result.text, follow.replace('next to it', 'next to ' + pawn + ' e6 pawn'));
+    assert.equal(result.checks.filter(x => x.ok && x.span && result.text.slice(...x.span) === x.token).length, 2);
+    assert.equal(scrubText(line('d7'), c).text, '');
+    assert.equal(scrubText(line('d7').replace('d7', 'e6 pawn and ' + pawn + ' d7'), c).text, '');
+  });
+}
+
+test('one receipt per matching occupancy occurrence, preserving failures', () => {
+  const c = game('e4', 'w');
+  for (const [square, count] of [['e8', 1], ['f8', 2]]) {
+    const s = 'Your king is still on ' + square + '.';
+    const v = verifyText(s, c);
+    assert.equal(v.ok, square === 'e8');
+    assert.equal(v.checked.filter(x => x.token === s.slice(0, -1)).length, count);
   }
 });

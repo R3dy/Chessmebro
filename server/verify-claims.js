@@ -1096,16 +1096,21 @@ export function verifyClaims(sentence, { nominations, engine, links, previous = 
     const original = sentence.slice(...c.span);
     if (original.replace(/’/g, "'") === c.token) c.token = original;
   }
+  const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past));
   const results = [
     ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...historyChecks(text, voss, history, pos.after),
-    ...turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past)),
+    ...turns,
     ...castleChecks(text, voss, history),
     ...doubledChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
-    ...consequences,
+    // Keep the record check when occupancy independently confirms the
+    // same occurrence on the same board. Never hide conflicting checks.
+    ...consequences.filter(c => !(c.ok && c.via?.startsWith('occupant of ') &&
+      history.find(h => h.ply === c.ply)?.fenAfter === fens.at(-1) &&
+      turns.some(t => t.ok && t.token === c.token && t.span[0] === c.span[0] && t.span[1] === c.span[1]))),
     ...pastGameChecks(text, voss, past),
     // A resolved pronoun has a specific victim and a specific reply.
     ...captureChecks(text, voss, history, past, pos).filter(c => !consequences.some(r => r.captureSpan &&

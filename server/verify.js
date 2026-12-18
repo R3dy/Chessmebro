@@ -1,3 +1,4 @@
+import { nameAfterCut } from './verify-position.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
@@ -349,18 +350,24 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
   return result.ok;
 }
 
-// Keep the same review context across live scrubbing and saved-line
-// rechecks. A rejected sentence changes neither the text nor the turn.
+// A cut leaves the review turn intact, but breaks adjacency. Never
+// resolve a dependent gain through it to an older accepted sentence.
 export function sentenceVerifier(ctx) {
-  let previous = '', reviewTurn = null;
-  return sentence => {
-    const result = verifyText(sentence, { ...ctx, previous, reviewTurn });
+  let previous = '', reviewTurn = null, cut;
+  function verify(raw, current = ctx) {
+    const sentence = verify.prepare(raw);
+    const result = verifyText(sentence, { ...current, previous, reviewTurn });
     if (result.ok) {
       previous = sentence;
-      if (ctx.review) reviewTurn = retainedTurn(currentClauses(sentence, ctx.past), ctx.history ?? [], reviewTurn, ctx.voss) ?? null;
-    }
-    return result;
-  };
+      cut = undefined;
+      if (current.review) reviewTurn = retainedTurn(currentClauses(sentence, current.past),
+        current.history ?? [], reviewTurn, current.voss) ?? null;
+    } else verify.skip(raw);
+    return { ...result, sentence };
+  }
+  verify.prepare = raw => nameAfterCut(raw, cut);
+  verify.skip = raw => { previous = ''; cut = raw; };
+  return verify;
 }
 
 // Remove sentences that contain unverifiable move claims.
@@ -369,8 +376,7 @@ export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
   const verify = sentenceVerifier(ctx);
   for (const raw of splitSentences(text)) {
-    const s = phraseStreak(raw, ctx);
-    const v = verify(s);
+    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };

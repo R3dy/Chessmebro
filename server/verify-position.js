@@ -5,6 +5,15 @@ import { other } from './chess/board.js';
 
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', pawn: 'p', king: 'k' };
 
+// Preserve an explicit subject, never infer it from whichever nearby
+// piece would make the follow-up true. The replacement is verified anew.
+export function nameAfterCut(text, cut) {
+  if (!cut || !/\bking (?:is |was )?(?:standing )?(?:right )?next to it\b/i.test(text)) return text;
+  const names = [...cut.matchAll(/\b(?:my|your) (?:[a-h][1-8] (?:pawn|rook|knight|bishop|queen)|(?:pawn|rook|knight|bishop|queen) on [a-h][1-8])\b/gi)];
+  if (names.length !== 1) return text;
+  return text.replace(/(\bking (?:is |was )?(?:standing )?(?:right )?next to )it\b/i, '$1' + names[0][0].toLowerCase());
+}
+
 export function positionFacts(text, h, voss, positions, add, refs = []) {
   if (!h?.fenAfter || !voss) return;
   const color = w => /^you/i.test(w) ? other(voss) : voss;
@@ -19,6 +28,19 @@ export function positionFacts(text, h, voss, positions, add, refs = []) {
   }
 
   const distance = (a, b) => Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(a[1] - b[1]));
+  for (const m of text.matchAll(/\b(my|your) king (?:is |was )?(?:standing )?(?:right )?next to (it|(my|your) (?:([a-h][1-8]) (pawn|rook|knight|bishop|queen)|(pawn|rook|knight|bishop|queen) on ([a-h][1-8])))\b/gi)) {
+    const square = m[4] || m[7], name = m[5] || m[6];
+    const king = board().findPiece({ color: color(m[1]), type: 'k' })[0];
+    const target = square && has(square, name, color(m[3]));
+    const guard = /^[,; ]+(?:and )?(nothing of (mine|yours) guards it)\b/i.exec(text.slice(m.index + m[0].length));
+    if (!square && !guard) continue;
+    check(m, target && king && distance(king, square) === 1, 'king on ' + king + ' next to ' + square);
+    if (guard && target) {
+      const index = m.index + m[0].length + guard[0].indexOf(guard[1]);
+      const side = color(guard[2]);
+      check({ 0: guard[1], index }, side === color(m[3]) && !board().isAttacked(square, side), 'no defender of ' + square);
+    }
+  }
   // A piece standing on a square and a piece controlling it have
   // different witnesses. Keep any named source and side in both cases.
   for (const m of text.matchAll(/\b(my|your) (king|queen|rook|bishop|knight|pawn)(?: on ([a-h][1-8]))? (?:is (?:now |still )?(?:on|at)|occupies|sits on|stands on) ([a-h][1-8])\b/gi)) {
@@ -31,8 +53,8 @@ export function positionFacts(text, h, voss, positions, add, refs = []) {
   for (const m of text.matchAll(/\b(my|your) (queen|rook|knight|pawn|bishop|king)(?:'s| is)? (?:poking at|pokes at) ([a-h][1-8])\b/gi)) {
     check(m, attacks(m[2], color(m[1]), m[3]), 'attack on ' + m[3]);
   }
-  for (const m of text.matchAll(/\b(my|your) king has (one|two|three|four|five|six|seven|eight|\d+) legal moves?\b|\b(?:pick|choose) a corner,? either one\b/gi)) {
-    const moves = positions.legal(h.fenAfter, 'k').filter(x => !x.isKingsideCastle() && !x.isQueensideCastle());
+  for (const m of text.matchAll(/\b(my|your) king has (one|two|three|four|five|six|seven|eight|\d+) legal (moves?|steps?)\b|\b(?:pick|choose) a corner,? either one\b/gi)) {
+    const moves = positions.legal(h.fenAfter, 'k').filter(x => /^move/i.test(m[3]) || (!x.isKingsideCastle() && !x.isQueensideCastle()));
     const ok = m[1] ? board().turn() === color(m[1]) && moves.length === numOf(m[2])
       : new Set(moves.filter(x => /^[ah][18]$/.test(x.to)).map(x => x.to)).size >= 2;
     check(m, ok, 'legal king destinations ' + moves.map(x => x.to).join(', '));

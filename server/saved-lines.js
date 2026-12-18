@@ -135,10 +135,21 @@ export function reverifyLine(e, ctx) {
     ? [] : removed.map(r => r.sentence));
   const checks = [], unchecked = [], spoken = [];
   const verify = sentenceVerifier(ctx);
-  for (const raw of splitSentences(e.text || '')) {
-    if (legacyRemoved.has(raw)) continue;
-    const s = phraseStreak(raw, ctx);
-    const v = verify(s);
+  // Streamed checks retain ordering even when the rejected text was
+  // already deleted. Never let a later gain jump back over that cut.
+  const cuts = new Map();
+  let pending;
+  for (const c of old.checks || []) {
+    if (c.removedIndex != null) pending = removed[c.removedIndex]?.sentence;
+    if (pending && c.shownIndex != null) {
+      cuts.set(c.shownIndex, pending);
+      pending = undefined;
+    }
+  }
+  for (const [i, raw] of splitSentences(e.text || '').entries()) {
+    if (legacyRemoved.has(raw)) { verify.skip(raw); continue; }
+    if (cuts.has(i)) verify.skip(cuts.get(i));
+    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const text = spoken.join(' ').trim();
