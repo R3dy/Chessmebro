@@ -180,6 +180,39 @@ for (const side of ['w', 'b']) {
     }
   });
 
+  test('a participle describes the replacement while a finite predicate starts a clause as ' + side, () => {
+    const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
+    for (const line of [step, promote, promote + later]) {
+      const g = score(2, side, line, fen);
+      for (const [name, p] of [['the one on ', prior()], ['your ', compact(prior())]]) {
+        const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [p] });
+        for (const ending of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+          function verify(lead, ok) {
+            const text = lead + ', and ' + ending;
+            const v = scrubText(text, ctx);
+            const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
+            assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
+              [[token, [at, at + token.length], ok]], text);
+            return v;
+          }
+          for (const sq of ['d4', rook]) {
+            const target = name + sq + (name === 'your ' ? ' pawn' : '');
+            for (const description of ['left hanging by your last move', 'still left completely hanging', 'left en prise']) {
+              verify(`My rook can take a pawn, not the one on ${king} but ${target} ${description}`, sq === rook);
+            }
+          }
+          const lead = `My rook can take your ${rook} pawn instead of ${king}, but your ${king} pawn `;
+          verify(lead + 'is left hanging', true);
+          for (const idiom of ['hangs on by a thread', 'still hangs in the balance']) {
+            const v = verify(lead + idiom, true);
+            assert.deepEqual(v.checks.map(c => c.kind), ['count']);
+            assert.ok(v.text);
+          }
+        }
+      }
+    }
+  });
+
   test('a reason or condition preserves the replacement target as ' + side, () => {
     const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
     const [source, empty] = side === 'w' ? ['g3', 'h3'] : ['g6', 'h6'];

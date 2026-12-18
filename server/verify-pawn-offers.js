@@ -1,4 +1,3 @@
-import { exposurePredicate } from './verify-exposure.js';
 import { Chess } from 'chess.js';
 import { PAWN_DROP_LOSS, TAG_INFO } from './chess/analysis.js';
 import { idx, parseFen, see } from './chess/board.js';
@@ -58,13 +57,12 @@ function replacementTarget(clause) {
     /^(?:it|(?:(?:that|this|the) )?one|(?:the other|(?:a|an) (?:[a-z]+ly )?different) (?:one|pawn)|(?:another|that|this|the|a|your|my) pawn|either)\b/.exec(clause);
   if (!reference) return /\b[a-h][1-8]\b/.test(clause) ? unresolved : undefined;
   const rest = clause.slice(reference[0].length).trim();
-  // Only a positive predicate after the pawn reference can turn it
-  // into the subject of a new assertion. Adjuncts such as "thanks to"
-  // and "unless ..." leave the object (even an unresolved one) intact.
+  // Decide clause structure independently of what the board can prove.
+  // "Left hanging" modifies the pawn. "Is left hanging" and even the
+  // idiom "hangs on" have a finite verb with that pawn as its subject.
   const predicate = rest.replace(/^(?:(?:still|also|even|now|[a-z]+ly) )+/, '');
-  if (exposurePredicate(predicate)
-    || /^(?:falls|stands|survives|escapes|attacks|guards|defends)\b/.test(predicate)
-    || /^(?:is|was|has|had|can|could|will|would|isn't|wasn't|can't|won't|remains|looks|seems|stays) \S/.test(predicate)) return undefined;
+  if (/^(?:hangs|falls|sits|stands|lies|goes|survives|escapes|attacks|guards|defends)\b/.test(predicate)
+    || /^(?:is|was|has|had|can|could|will|would|isn't|wasn't|can't|won't|remains|looks|seems|stays|keeps|needs|lacks) \S/.test(predicate)) return undefined;
   return !object || /\b(?:or|[a-h][1-8])\b/.test(rest) ? unresolved : object[1];
 }
 

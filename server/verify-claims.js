@@ -1,4 +1,3 @@
-import { hanging, noDefender } from './verify-exposure.js';
 import { castleDate, castleRun } from './verify-tallies.js';
 // More claim forms for the speech verifier (issue #25 regression set). Each finds one kind of statement in a
 // sentence and checks it against the board, the game record or the earlier-game evidence:
@@ -460,7 +459,7 @@ function defenderChecks(text, voss, pos, history, fens, current) {
     }
   }
   // no defender at all: "with zero backup", "undefended"
-  for (const m of text.matchAll(noDefender)) {
+  for (const m of text.matchAll(/\b(?:with\s+)?(?:zero|no)\s+(?:backup|support|protection|defenders?|guards?)\b|\b(?:undefended|unprotected|unguarded)\b/gi)) {
     if (/\b(?:not|n't|never|no\s+longer)\s*$/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
     const after = /^\s+(?:\w+\s+)?/.exec(text.slice(m.index + m[0].length));
     // "f4's still unguarded": a square right before is the subject, not a piece named earlier in the sentence
@@ -629,8 +628,9 @@ const EARLIER_GAME = /\b(?:games?\s+ago|(?:last|previous|prior|other)\s+(?:game|
 function hangingChecks(text, voss, pos, fens, history, past) {
   const out = [];
   const nps = nounPhrases(text, voss);
+  const RE = /\b(?:(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)|(?:(?:still|now|just|simply|already)\s+)*(hangs|hang)(?!\s+(?:on|in|around|out|back|together|tough|over|onto|by)\b))\b/gi;
   const claims = [];
-  for (const m of text.matchAll(hanging)) {
+  for (const m of text.matchAll(RE)) {
     if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
     claims.push({ at: m.index, end: m.index + m[0].length, np: subjectBefore(text, nps, m.index), past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
   }
