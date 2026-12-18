@@ -429,14 +429,22 @@ function measuredOffset(text) {
   if (distanceRelation.test(tail) || sideOffset.test(tail)) return true;
   if (!/^ +from +/i.test(tail)) return false;
   if (/^ +from +(?:me|you|here|there)\b/i.test(tail)) return true;
-  const words = tail.trimStart().toLowerCase().split(/ +/, 7);
-  for (const word of words.slice(1)) {
+  const words = tail.trimStart().toLowerCase().split(/ +/, 12);
+  for (let i = 1; i < words.length; i++) {
+    const word = words[i];
+    // A boundary takes its meaning from its immediate complement.
+    // Continue through “end of the file”, stopping at “game” even
+    // when another board reference follows in the same clause.
+    if (/^(?:end|start|beginning)$/.test(word) && words[i + 1] === 'of') {
+      i++;
+      continue;
+    }
     const token = word.match(/^[\w-]+/)?.[0];
     if (!token) break;
     if (boardHead.test(token) || actorNoun.test(token) || /^(?:edge|corner|rim|border)$/.test(token)) return true;
     if (determiner.test(token)) continue;
     if (token !== word || preposition.test(token) || phraseBoundary.test(token) ||
-      timeBoundary.test(token) || /^(?:moves?|turns?|start|beginning|opening|end)$/.test(token)) break;
+      timeBoundary.test(token) || /^(?:moves?|turns?|games?|matches?|rounds?|start|beginning|opening|end)$/.test(token)) break;
   }
   return false;
 }

@@ -2230,7 +2230,8 @@ for (const side of ['w', 'b']) {
       // a time clause or reduced passive from a spatial complement.
       for (const place of ['first two ranks', 'two files', 'two central files']) {
         for (const tail of ['just after the exchange', 'right after the exchange', 'right before I castled',
-          'from the very start', 'from move one', 'left unguarded', 'left open only two moves ago']) {
+          'from the very start', 'from the end of the game', 'from the end of the game on the board',
+          'from move one', 'left unguarded', 'left open only two moves ago']) {
           const where = ' on my own ' + place + ' ' + tail + '.';
           for (const [lead, ok] of [['You ' + count, true], [passiveCount + ' by you', true],
             ['I ' + count, false], ['You never ' + count, false], [passiveCount + ' by me', false]]) {
@@ -2249,6 +2250,8 @@ for (const side of ['w', 'b']) {
       // It neither supplies a passive agent nor changes who defended.
       for (const distance of ['two files to the left', 'two files left of my king',
         'two squares from your rook', 'two files from the edge of the board',
+        'just two squares from the far end of the board', 'one square from the end of my open file',
+        'two squares from the opposite end of the long diagonal', 'two squares from the end of your home rank',
         'two squares away', 'just one square away', 'two files over',
         'three squares to the left', 'one rank further back', '2 ranks higher', 'near e4']) {
         for (const join of [' ', ', ']) {
