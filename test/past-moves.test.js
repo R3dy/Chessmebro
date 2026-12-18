@@ -1561,3 +1561,46 @@ test('independent proposals after landing routes retain the choice board and the
     }
   }
 });
+
+test('a numbered live nomination checks the next grade independently of the preceding choice', () => {
+  for (const seat of ['w', 'b']) {
+    const g = game(b, 5, seat), ctx = context(g.rec, [game(a, 4).rec]);
+    const lead = (seat === 'w' ? 'you' : 'I') + ' can play Qd2 and ';
+    for (const top of [null, 'Qd2', 'a3']) {
+      ctx.engine.positions = [{ fen: g.rec.moves.at(-1).fenBefore, top: ['Rh6'] }];
+      if (top) ctx.engine.positions.push({ fen: g.fen, top: [top] });
+      for (const label of ['top move', 'best move', 'first choice', 'engine’s top choice']) {
+        for (const denied of [false, true]) {
+          const phrase = '9.a3 is ' + (denied ? 'not ' : '') + 'the ' + label + ' here';
+          const ok = !!top && (top === 'a3') !== denied;
+          for (const text of orders('Last game you played Ba6', lead + phrase)) {
+            const v = verifyText(text, ctx);
+            assert.deepEqual(v.bad, ok ? [] : [label], text);
+            assert.equal(v.checked.length, 4, text);
+            assert.equal(v.checked.find(x => x.token === 'Ba6').record.ply, 19);
+            assert.equal(v.checked.find(x => x.token === 'Qd2').origin, g.fen);
+            const [option, rank] = v.checked.filter(x => x.ply === 17);
+            assert.equal(option.token, '9.a3');
+            assert.equal(option.origin, g.fen);
+            assert.equal(rank.ok, ok);
+            assert.equal(text.slice(...rank.span), label);
+            assert.equal(text.slice(...option.span), option.token);
+            if (top) assert.match(rank.via || rank.why, new RegExp('first choice ' + top));
+            const review = { summary: text, keyMoments: [{ ply: 16, comment: text }] };
+            checkReview(review, ctx);
+            assert.equal(review.summary, ok ? text : '');
+            assert.equal(review.keyMoments[0].comment, review.summary);
+          }
+        }
+      }
+      for (const personal of ['9.a3 is my first choice', '9.a3 is not your first choice', 'a3 is not the best move']) {
+        for (const text of orders('Last game you played Ba6', lead + personal + ' here')) {
+          const v = verifyText(text, ctx);
+          assert.deepEqual(v.unchecked.map(x => x.text), [personal], text);
+          assert.equal(v.checked.length, 2);
+          assert.ok(v.ok);
+        }
+      }
+    }
+  }
+});

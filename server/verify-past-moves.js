@@ -11,6 +11,10 @@ const choiceJoin = /^\s*(?:,|,?\s*(?:or|and))\s*$/i;
 const conditionalVerb = /\bif\s+(I|you|White|Black)\s+plays?\s*$/i;
 const proposalVerb = /\b(I|you|White|Black)\s+(?:can(?:not|['’]t)?|could(?:n['’]t)?)\s+(?:\w+\s+){0,3}(play|reply with)\s*$/i;
 const proposalJoin = /^\s*(?:now|here)?\s*,?\s*(?:(?:and|but|yet|or)\s+)?(?:(?:now|here|independently|also)\s+)*(then\s+)?$/i;
+// A joined live option can name an objective rank. An unnumbered
+// preference needs an explicit engine attribution. "My first choice"
+// is personal even if the option has a move number.
+const optionRank = /^\s*(?:is|isn['’]t|remains)\s+(?:(?:not|never|also|still|\w+ly)\s+)*(?:the\s+)?((?:(?:engine|computer|stockfish)['’]s\s+)?(?:top (?:choice|move)|best move|first choice))\b/i;
 const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
 const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally|actually|\w+ly)\s+){0,3}(?:(?:played|chose|tried|moved|went(?: for)?|answered with|replied with|took with|captured with)\s+)?$/i;
 const piece = { k: 'king', p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
@@ -444,6 +448,13 @@ export function pastMoves(text, tokens, facts, history) {
         const date = /^\s+(?:at|on|in) move (\d+)\b/i.exec(tail);
         if (denied || date) claim = { denied, length: date?.[0].length || 0,
           offset: denied ? -proposal[0].length - t.raw.length : 0, turns: date && [Number(date[1])] };
+      }
+      if (historical && joined && claim?.preference && !claim.dated) {
+        const rank = optionRank.exec(tail);
+        if (rank && (t.numbered || /^(?:engine|computer|stockfish)/i.test(rank[1]))) {
+          const at = end + rank[0].length;
+          claim.rank = { token: rank[1], span: [at - rank[1].length, at], denied: claim.denied };
+        }
       }
       const predicates = (claim?.destinationPiece || claim?.relation) && coordinated(tail, claim);
       if (predicates) cursor += predicates.at(-1).length;

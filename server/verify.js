@@ -116,7 +116,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   let remaining = text;
   const rankedEnds = new Set();
   for (const { end, predicate } of present.values()) {
-    if (predicate?.preference && namesEngineRank(text.slice(end, end + predicate.length))) {
+    if (predicate?.preference && !predicate.rank && namesEngineRank(text.slice(end, end + predicate.length))) {
       rankedEnds.add(end);
       continue;
     }
@@ -168,14 +168,15 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     }
     const offer = offers.get(t.index);
     const predicate = live?.predicate;
-    if (predicate?.preference) {
+    const rank = predicate?.rank;
+    if (predicate?.preference && !rank) {
       const end = live.end + predicate.length;
       const from = live.end + (predicate.offset || 0);
       const start = predicate.recommendation ? from + text.slice(from, end).search(/\S/) : tokenStart;
       if (!rankedEnds.has(live.end)) unsupported.push({ text: text.slice(start, end), span: [start, end], kind: 'move preference' });
       if (!predicate.recommendation) continue;
     }
-    if (offer && !predicate?.destinationPiece && !predicate?.exclusive && !predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
+    if (offer && !rank && !predicate?.destinationPiece && !predicate?.exclusive && !predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
       const end = t.index + t.token.length;
       const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
       checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
@@ -189,7 +190,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const parent = continuations.get(live.replyTo);
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
       for (const predicate of live.predicates || [live.predicate]) {
-        const denied = predicate?.denied;
+        const denied = !rank && predicate?.denied;
         const destinationPiece = predicate?.destinationPiece;
         const origins = predicate?.origins || [];
         const source = origins.length === 1 ? origins[0] : undefined;
@@ -242,7 +243,24 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         }
         const ok = predicate?.exclusive ? legal && (denied ? legalCount > 1 : legalCount === 1)
           : denied ? !legal : !!legal;
-        if (destinationPiece) {
+        if (rank) {
+          // The option belongs to this exact live position. A missing
+          // grade fails the nomination, without erasing legal SAN or
+          // using a grade for an adjacent move in the same sentence.
+          const event = subject ?? history.at(-1);
+          const linked = !reviewLinks?.length || reviewLinks.some(l => l.ply === event?.ply);
+          const turn = event?.ply != null && event.fenAfter === origin && linked ? event.ply + 1 : undefined;
+          const top = turn && engine?.positions?.find(p => p?.fen === origin)?.top?.[0];
+          const known = ok && top && legalOptions(origin, board).some(m => m.san === top || norm(m.san) === top);
+          const matches = !!known && (norm(top) === san) !== rank.denied;
+          const detail = known ? 'after ' + event.label + ', recorded first choice ' + top
+            : 'no legal option and recorded first choice at this turn';
+          checked.unshift({ ...span, token: t.raw, kind: 'consequence', ply: turn, ok,
+            ...(ok ? { origin, via: 'legal' } : { why: conflict || 'illegal option' }) });
+          checked.push({ token: rank.token, span: rank.span, kind: 'consequence', ply: turn, ok: matches,
+            ...(matches ? { via: detail } : { why: detail }) });
+          if (!matches) bad.push(rank.token);
+        } else if (destinationPiece) {
           checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality',
             destinationPiece, ...(source && { source }), ...(origins.length > 1 && { origins }), routes, checkedFrom: origin,
             ...(conflict ? { why: conflict } : { legal }), ok, via: ok ? 'legal destinations' : null });
