@@ -535,7 +535,7 @@ for (const voice of ['w', 'b']) {
         fields(s, '');
         fields(s.replace(first.label, other.label), '');
       }
-      for (const action of ['advances a pawn', 'advanced a pawn']) {
+      for (const action of ['advances a pawn', 'advanced a pawn', 'starts it all', 'started it all']) {
         const prefix = opening + ' ' + action;
         fields(prefix + ', and ' + miss.label + ' and ' + last.label + ' both' + end, prefix + '.');
       }

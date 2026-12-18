@@ -394,7 +394,7 @@ function completedPlay(ref, prose, separator) {
   // decision licenses a written cut, so a modifier must never suffice.
   if (/^(?:open|start|help|work|fail|succeed|matter)(?:s|ed)$|^(?:came|went|began|won|lost)$/i.test(action)) return true;
   if (/^(?:is|was|has|had|did|came|went|began|led|made|gave|left|kept|took|put|set|broke|won|lost|looks?)\s+\S/i.test(action)) return true;
-  return /^[a-z]{2,}(?:ed|s)\s+(?:(?:a|an|the|my|your|our|its|that|this)\s+\S|[a-h][1-8]\b|[KQRBN][a-h1-8]?x?[a-h][1-8]\b|(?:space|control|time|material|nothing|sense|pressure|tempo|initiative|development)\b)/i.test(action);
+  return /^[a-z]{2,}(?:ed|s)\s+(?:(?:a|an|the|my|your|our|its|that|this)\s+\S|[a-h][1-8]\b|[KQRBN][a-h1-8]?x?[a-h][1-8]\b|(?:it|them|us|me|you|him|her|something|everything|space|control|time|material|nothing|sense|pressure|tempo|initiative|development)\b)/i.test(action);
 }
 
 function defenseClause(text, refs, offset, end) {
