@@ -915,12 +915,24 @@ for (const voice of ['w', 'b']) {
 test('a current material denial and an earlier game count retain separate evidence', () => {
   const ctx = game('e4 d5 Nf3 Qd6 h3 Qg6 exd5 b5 Bxb5+', 'b');
   ctx.engine = { positions: [{ fen: ctx.history[8].fenBefore, top: ['Bxb5+'] }] };
-  const prior = { id: 'first', num: 1, status: 'over', humanColor: 'w', moves: game('d4 d5', 'b').history };
-  ctx.past = { callbacks: callbackFacts([prior]) };
+  const moves = game('d4 d5', 'b').history;
+  const prior = { id: 'first', num: 1, status: 'over', humanColor: 'w', moves, humanMoves: [moves[0]] };
+  ctx.past = { callbacks: callbackFacts([prior], { id: 'second', num: 2, humanColor: 'w', moves: ctx.history }) };
   const exact = verifyText('5.Bxb5+ was the best move, and White won exactly two free pawns by move 5, and last game you dropped six free pawns.', ctx);
   assert.deepEqual(exact.checked.filter(c => c.token.includes('free pawns')).map(c => [c.kind, c.ok]),
     [['free material', true], ['count', false]]);
   const current = '5.Bxb5+ was the best move and did not win two free pawns';
+  for (const voice of ['w', 'b']) {
+    for (const text of ['Last game you dropped six free pawns, but ' + current + '.',
+      current + ', but last game you dropped six free pawns.']) {
+      const v = verifyText(text, { ...ctx, voss: voice });
+      assert.deepEqual(v.bad, ['six free pawns']);
+      assert.equal(v.checked.length, 4);
+      assert.equal(v.checked.find(c => c.token === '5.Bxb5+').via, 'history');
+      assert.equal(v.checked.find(c => c.token === 'best move').ply, 9);
+      assert.equal(v.checked.find(c => c.token === 'two free pawns').kind, 'free material');
+    }
+  }
   const unknown = verifyText('5.Bxb5+ was the best move, and White did not win two free pawns by move 99.', ctx);
   assert.deepEqual(unknown.checked.filter(c => c.token.includes('free pawns')).map(c => [c.token, c.ok]),
     [['two free pawns', false]]);

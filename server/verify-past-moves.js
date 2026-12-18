@@ -132,6 +132,13 @@ function reference(text, refs, move, prev, next) {
   const left = gap.split(boundary).at(-1);
   const right = text.slice(end, next).split(boundary)[0];
   const contrast = /\b(?:but|whereas|yet|unlike)\b/i.test(gap);
+  // A contrasted score evaluation opens its own recorded turn. A date
+  // attached to the earlier count cannot also date the new subject.
+  if (contrast && move.t.numbered && !left.trim() &&
+      /^\s*was\b/i.test(right) && optionRank.test(right.replace(/^\s*was\b/i, 'is'))) {
+    move.current = true;
+    return null;
+  }
   const here = /\bhere\b/i;
   const live = current.test(text.slice(before?.end || prev, start)) || current.test(right) || here.test(left) ||
     (here.test(right) && !/\b(?:was|were|left|played|collected|took)\b/i.test(right));
