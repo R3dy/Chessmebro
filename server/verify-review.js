@@ -1,4 +1,5 @@
 import { matchesRankSubject, rankSubjects } from './verify-choices.js';
+import { mentionsTally } from './verify-tallies.js';
 import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
@@ -11,7 +12,7 @@ import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from '
 
 function mentionsHistory(text, past) {
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
-  return named || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
+  return named || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
 }
 
 // Walk the mapped fields once. Neither a current-game failure nor a

@@ -31,6 +31,7 @@ export function buildHistory(rec) {
   const worries = new Map((rec.decisions || []).map(d => [d.ply + 1, d.intent?.predictions?.worry?.map(p => norm(p.move))]));
   const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
   return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
+    tags: grades.get(m.ply)?.tags,
     worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
@@ -71,7 +72,7 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { readResults, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { readResults, replay, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -146,7 +147,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
-  const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
+  const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, replay, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {
@@ -488,7 +489,7 @@ const CB_KINDS = ['which game', 'count', 'earlier position', 'earlier location',
 const CB_VIA = /earlier game|earlier position|game \d|positions of the earlier|count|habit on record|position before/i;
 function earlierDetailGuard(text0, checked, past) {
   const facts = past?.callbacks;
-  if (!facts?.games) return [];
+  if (!facts || !('games' in facts)) return [];
   let text = String(text0).replace(/[’]/g, "'");
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // Match the assertion prefix used by verifyCallbacks. A question

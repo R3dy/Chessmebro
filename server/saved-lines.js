@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import * as V from './verify.js';
 import * as VE from './verify-engine.js';
 import { answerBoards, buildHistory, sentenceVerifier, recordSentence, splitSentences, pastRefs, pastWith, playedRefs, bothSides } from './verify.js';
-import { callbackFacts } from './callbacks.js';
+import { callbackFacts, endPast } from './callbacks.js';
 import { enginePosFromCands, enginePosFromHuman } from './verify-engine.js';
 
 const norm = (s) => String(s || '').replace(/[+#!?]/g, '');
@@ -51,7 +51,7 @@ function answerAfterEnd(rec, entry) {
 // The context a saved line was checked against when it was spoken (mirrors the Game.speak callers in game.js).
 // `others` are the other recorded games; `profileText` the profile summary Voss had for this game.
 export function lineContext(rec, e, { others = [], profileText = '', tendencyText = () => '' } = {}) {
-  const earlier = playedRefs(others);
+  const earlier = ['resign', 'gameover'].includes(e.kind) ? null : playedRefs(others);
   const byPly = new Map(rec.moves.map((m) => [m.ply, m]));
   const fenAt = (ply) => (ply <= 0 ? rec.startFen : byPly.get(ply)?.fenAfter) || null;
   const history = buildHistory({ ...rec, moves: rec.moves.filter((m) => m.ply <= e.ply) });
@@ -96,7 +96,8 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
       const f = fenAt(e.ply);
       // the evaluation at that point (#84: "a dead-level position" at +2.55)
       const atEnd = { ...rec, evals: (rec.evals || []).filter((x) => x.ply <= e.ply) };
-      return { fens: f ? bothSides(f) : [], lines: [], history, voss, engine: reviewEngine(atEnd) };
+      return { fens: f ? bothSides(f) : [], lines: [], history, voss,
+        past: endPast(rec, () => others, over ? null : e.ply + 1), engine: reviewEngine(atEnd) };
     }
     default:
       return null; // lessons and anything else are not fact-checked lines

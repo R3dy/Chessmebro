@@ -996,6 +996,10 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     assert.ok(checked.checks.some(c => !c.ok && c.removedIndex === 0 && c.token.includes('our last game')));
     value = '1-0';
     assert.equal(scrubText(yes, ctx).text, '');
+    assert.equal(reads, 2);
+    // An inconsistent result is still one verdict for this entire pass.
+    assert.equal(scrubText(no + ' ' + yes, ctx).text, '');
+    assert.equal(reads, 3);
     const fresh = lineContext(rec, { kind: 'review', ply: 4 }, { others: records(wins.slice(0, -1)) });
     assert.equal(scrubText(yes, fresh).text, expected);
     assert.equal(scrubText(yes, ctx).text, '');
@@ -1685,3 +1689,966 @@ for (const format of ['full', 'compact']) for (const side of ['w', 'b']) {
     }
   });
 }
+
+for (const side of ['w', 'b']) for (const format of ['full', 'compact']) {
+  const label = 'callback totals ' + side + ' ' + format + ': ';
+  const other = side === 'w' ? 'b' : 'w';
+  const prior = (...gs) => format === 'compact' ? gs.map(compact) : gs;
+  const win = (i, color) => ({ ...game(i, color, color === 'w' ? 'f3 e5 g4 Qh4#' : 'e4 e5 Bc4 Nc6 Qh5 Nf6 Qxf7#'),
+    termination: 'checkmate', result: color === 'w' ? '0-1' : '1-0' });
+
+  test(label + 'checks each past clause after a goal or a verified replacement', async t => {
+    const wins = Array.from({ length: 6 }, (_, i) => win(i + 1, i % 2 ? side : other));
+    const current = wins.pop();
+    const cases = [];
+    for (const [lead, kept] of [['One more win and I make it seven', 'One more win and I make it seven'],
+      ['Six straight wins', 'My winning streak continues']]) {
+      const suffix = ', but you won zero games.';
+      cases.push([lead + suffix, kept + suffix], [lead + ', but you won two games.', ''],
+        [lead + ', but I won six games.', ''], [lead + ', but last game you easily beat me.', '']);
+    }
+    await surfaces(t, current, prior(...wins), 'review', cases);
+    const two = 'One more win and I make it seven, but you won two games.';
+    const humanWins = [win(1, side), win(2, other)].map(g => ({
+      ...game(g.num, g.aiColor, g.moves.map(m => m.san).join(' ')), result: g.result, termination: 'checkmate',
+    }));
+    await surfaces(t, win(8, side), prior(...humanWins, ...[3, 4, 5, 6, 7].map(i => win(i, other))), 'review', [[two, two]]);
+  });
+
+  test(label + 'binds the winner, date and method despite intervening modifiers', async t => {
+    const last = { ...game(1, other, 'e4 e5'), result: other === 'w' ? '0-1' : '1-0' };
+    const current = win(2, side);
+    const text = 'Last game I easily beat you by resignation.';
+    const tail = 'I really beat you by checkmate this game.';
+    const split = 'Two wins for me, one by resignation and one by checkmate.';
+    await surfaces(t, current, prior(last), 'review', [[text, text], [tail, tail], [split, split],
+      [text.replace('I easily beat you', 'you just beat me'), ''], [text.replace('resignation', 'checkmate'), ''],
+      [tail.replace('this', 'last'), ''], [split.replace('checkmate', 'resignation'), '']]);
+    delete last.termination;
+    await surfaces(t, current, prior(last), 'review', [[text, ''], [tail, tail]]);
+  });
+
+  test(label + 'distinguishes a method split from an aggregate draw total', async t => {
+    const repeat = (n, color) => ({ ...game(n, color, 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'),
+      result: '1/2-1/2', termination: 'threefold repetition' });
+    const stale = { ...game(2, side, 'd4 d6 Qd2 e5 a4 e4 Qf4 f5 h3 Be7 Qh2 Be6 Ra3 c5 Rg3 Qa5+ Nd2 Bh4 f3 Bb3 d5 e3 c4 f4'),
+      result: '1/2-1/2', termination: 'stalemate' };
+    const split = 'Two draws, one by repetition and one by stalemate.';
+    const both = 'Two draws, both by repetition.';
+    const verb = 'We drew both games by repetition.';
+    for (const rec of [stale, repeat(2, side)]) {
+      await surfaces(t, rec, prior(repeat(1, other)), 'review', [[split, rec === stale ? split : ''],
+        [verb, rec === stale ? '' : verb], [both, rec === stale ? '' : both], ['Two draws, both by stalemate.', '']]);
+    }
+  });
+
+  test(label + 'uses the tenth human move in each game, even if the opponent castled', async t => {
+    const score = color => color === 'w'
+      ? 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 Nc3 O-O a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2'
+      : 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 O-O d6 a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7';
+    const earlier = [1, 2, 3, 4].map(i => game(i, i % 2 ? side : other, score(i % 2 ? side : other)));
+    const current = game(5, side, score(side));
+    const text = "Move ten, and I'm collecting on my opening bet: fifth game running, king still uncastled.";
+    for (const kind of ['reaction', 'review']) await surfaces(t, current, prior(...earlier), kind,
+      [[text, text], [text.replace('fifth', 'fourth'), ''], [text.replace('fifth', 'sixth'), ''], [text.replace('king', 'my king'), '']]);
+    const opening = lineContext(current, { kind: side === 'b' ? 'move' : 'reaction', ply: 1 }, { others: prior(...earlier) });
+    paired(opening, ['Four games, zero castles by move ten.'], ['Five games, zero castles by move ten.']);
+    earlier[2] = game(3, side, score(other) + (side === 'b' ? ' Qe7' : ''));
+    const fraction = "Three of our four games, you've hit move ten with your king still uncastled.";
+    const together = 'Four games together, and in all four your king reached move ten without castling.';
+    const castles = 'Four games, one castle by move ten.';
+    const intro = lineContext(current, { kind: 'intro', ply: 0 }, { others: prior(...earlier) });
+    paired(intro, [fraction, castles], [together, castles.replace('one castle', 'zero castles'), fraction.replace('Three', 'Two')]);
+    const two = text.replace('fifth', 'second');
+    await surfaces(t, current, prior(...earlier), 'review', [[text, ''], [two, two]]);
+  });
+
+  test(label + 'replays each graded threat and counts only verified defenses', async t => {
+    const threat = (n, color, stops) => {
+      const white = color === 'w';
+      const g = game(n, color, (white ? 'e4 d5 ' : 'd4 e5 a3 ') + (stops ? white ? 'e5' : 'e4' : white ? 'a3' : 'a6'));
+      const m = g.humanMoves.at(-1);
+      m.aiThreatBefore = { san: white ? 'dxe4' : 'dxe5' };
+      m.tags = [{ tag: 'parried_threat', detail: m.label + ' dealt with my threat of ' + m.aiThreatBefore.san }];
+      return g;
+    };
+    const all = 'You stopped every serious threat across our games.';
+    const most = 'Across our games you parried most of my serious threats.';
+    const exact = 'You parried two of three serious threats across our games.';
+    const passive = 'Two of three serious ones parried across our games.';
+    const first = threat(1, other, true), last = threat(3, side, true);
+    for (const stops of [true, false]) {
+      const middle = threat(2, side, stops);
+      await surfaces(t, last, prior(first, middle), 'review', [[most, most], [all, stops ? all : ''],
+        [exact, stops ? '' : exact], [passive, stops ? '' : passive], [passive.replace('Two of three', '29 of 34'), '']]);
+    }
+    delete first.humanMoves.at(-1).aiThreatBefore;
+    delete first.humanMoves.at(-1).tags[0].detail;
+    const lower = 'You stopped at least two serious threats across our games.';
+    const upper = 'You stopped at most two serious threats across our games.';
+    await surfaces(t, last, prior(first, threat(2, other, true)), 'review',
+      [[most, most], [all, ''], [exact, ''], [lower, lower], [upper, '']]);
+  });
+}
+
+for (const side of ['w', 'b']) test('gameover stream and reload use resignation only after emission ' + side, async t => {
+  let text;
+  t.mock.method(deps, 'llmStream', async (_, opts, { onText }) => { onText(text); return { text, meta: {} }; });
+  for (const ai of [false, true]) {
+    const rec = { ...game(1, side, 'e4 e5 Nf3'), status: 'active', result: null, termination: null };
+    const good = (ai ? 'You' : 'I') + ' won this game by resignation.';
+    text = good + ' ' + good.replace('resignation', 'checkmate');
+    const parts = [];
+    await runWithContext({ games: new Map(), saved: new Set() }, async () => {
+      const g = new Game(rec);
+      t.mock.method(g, 'review', async () => {});
+      const emit = e => { if (e.type === 'speech_part') parts.push(e.text); };
+      if (ai) await g.aiResign(emit);
+      else await g.playResign(emit);
+    });
+    assert.equal(parts.join(' '), good);
+    const before = lineContext(rec, { kind: side === 'w' ? 'reaction' : 'move', ply: 3 });
+    assert.equal(scrubText(good, before).text, '');
+    delete rec.verifiedWith;
+    reverifyRecord(rec);
+    assert.equal(rec.transcript.at(-1).text, good);
+  }
+});
+
+for (const side of ['w', 'b']) {
+  const late = 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 d6 Nc3 Nf6 a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7 O-O' + (side === 'b' ? ' O-O' : '');
+  test('turn ten versus the present after a late castle ' + side, async t => {
+    const current = game(2, side, late);
+    const prior = game(1, side, late);
+    const line = 'second game running, your king still uncastled.';
+    const dated = 'Move ten, ' + line;
+    for (const earlier of [prior, compact(prior)]) {
+      const others = [earlier];
+      const atTen = lineContext(current, { kind: 'reaction', ply: side === 'w' ? 19 : 20 }, { others });
+      paired(atTen, [line, dated], ['Move eleven, ' + line]);
+      const queen = side === 'w' ? 'Qe2' : 'Qe7';
+      const now = 'On move ten you played ' + queen + ', and now, ' + line;
+      const suffix = line.slice(0, -1) + ' at move ten.';
+      const present = 'second game running, your king is still uncastled';
+      const action = ', on move ten you played ' + queen + ' instead.';
+      const trailing = present + ' at move ten.';
+      await surfaces(t, current, others, 'reaction', [
+        ['Now, ' + present + action, ''], [present + action, ''],
+        [line.slice(0, -1) + action, ''], [trailing, trailing],
+        ['At move ten, ' + present + '.', 'At move ten, ' + present + '.'],
+        [present + ' at move eleven.', ''],
+        ['On move ten, ' + present + ', even now.', ''],
+        [present + ' at move ten, before you castled.', present + ' at move ten, before you castled.'],
+      ]);
+      await surfaces(t, current, others, 'reaction', [[line, ''], ['Move eleven, ' + line, ''], [dated, dated],
+        [suffix, suffix], [now, ''], ['Move ten came and went, and now, ' + line, '']]);
+      paired(lineContext(current, { kind: 'review', ply: current.moves.length }, { others }), [dated, suffix],
+        [now, 'You played ' + queen + ' on move ten, and ' + line, suffix.replace('ten', 'eleven')]);
+    }
+  });
+
+  test('tally owners follow the seat in each game ' + side, () => {
+    const other = side === 'w' ? 'b' : 'w';
+    const score = color => color === 'w'
+      ? 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 Nc3 O-O a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7'
+      : 'e4 e5 Nf3 Nc6 Bc4 Bc5 d3 Nf6 O-O d6 a3 a6 h3 h6 b3 b6 Bb2 Bb7 Qe2 Qe7';
+    const prior = [game(1, side, score(side)), game(2, other, score(other)), game(3, side, late),
+      game(4, other, late), game(5, side, late)];
+    const current = game(6, side, late);
+    for (const others of [prior, prior.map(compact)]) {
+      const intro = lineContext(current, { kind: 'intro', ply: 0 }, { others });
+      const zero = 'Five games, zero castles by move ten';
+      const two = 'Five games, two castles by move ten';
+      paired(intro, [zero + '.', zero + ' for you.', two + ' for me.', 'For me, ' + two + '.'],
+        [two + ' for you.', zero + ' for me.', 'For me, ' + zero + '.']);
+      paired(intro, [two + ' on my side.', 'On my side, ' + two + '.', zero + ' on your side.'],
+        [zero + ' on my side.', 'On my side, ' + zero + '.', two + ' on your side.', 'For me, ' + zero + ' for you.']);
+    }
+  });
+
+  test('browser history keeps empty grades and never transfers a defense to the AI ' + side, async t => {
+    const storage = new Map();
+    globalThis.localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v),
+      removeItem: k => storage.delete(k), key: i => [...storage.keys()][i], get length() { return storage.size; } };
+    t.after(() => { delete globalThis.localStorage; });
+    const store = await import('../public/js/store.js');
+    const prior = game(1, side, side === 'w' ? 'e4 d5 e5' : 'd4 e5 a3 e4');
+    const h = prior.humanMoves.at(-1);
+    h.tags = [{ tag: 'parried_threat', detail: h.label + ' dealt with my threat of ' + (side === 'w' ? 'dxe4' : 'dxe5') }];
+    const rec = game(2, side, 'e4 e5');
+    const wire = () => JSON.parse(JSON.stringify(store.history(rec.id)));
+    const majority = "Across our games you've parried most of the serious threats I've made.";
+    for (const saved of [prior, compact(prior)]) {
+      store.put(saved);
+      const others = wire();
+      assert.deepEqual(others[0].humanMoves[0].tags, []);
+      await surfaces(t, rec, others, 'review', [[majority, majority], ['I very easily parried one serious threat.', '']]);
+      const ctx = lineContext(rec, { kind: 'review', ply: 2 }, { others });
+      const count = 'parried one serious threat';
+      const coordinated = 'You watched me closely and ' + count + '.';
+      const inverted = 'Only once have you ' + count + '.';
+      await surfaces(t, rec, others, 'review', [[coordinated, coordinated], [inverted, inverted],
+        ['I watched you closely and ' + count + '.', ''], ['Not once have you ' + count + '.', '']]);
+      for (const text of [coordinated, inverted]) {
+        const check = scrubText(text, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(text.slice(...check.span), count);
+        assert.equal(check.token, count);
+      }
+      paired(ctx, ['You saw me coming and', 'You attacked me first and then',
+        'You kept me busy and', 'You first spotted and then',
+        'I watched you closely but you', 'I never said you', 'I never said that you spotted and',
+        'Only once have you spotted and', "You've already spotted and"]
+        .map(s => s + ' answered one serious threat.'),
+        ['I saw you coming and', 'I attacked you first and then', 'You watched me closely but I',
+          'I kept you busy and', 'I first spotted and then', 'Never in any of our games have you',
+          'You never said I', 'You never said that I spotted and', 'Never once have you',
+          'Never have you', 'Not once have you spotted and', 'You have never spotted and',
+          "You haven't spotted and", 'You never spotted and', 'Someone watched you closely and',
+          'I caught you pinned and', 'You watched but someone reacted and']
+          .map(s => s + ' answered one serious threat.'));
+      paired(ctx, ['Across our games you watched me closely and parried most of the serious threats.'],
+        ['Across our games I watched you closely and parried most of the serious threats.',
+          'Across our games never have you parried most of the serious threats.']);
+      // The observer cannot supply evidence for the embedded defender.
+      for (const report of ['saw that', 'said']) {
+        for (const predicate of ['both spotted', 'quickly read the position', 'understood the plan']) {
+          const response = ' ' + predicate + ' and ' + count + '.';
+          paired(ctx, ['I ' + report + ' you' + response, 'You ' + report + ' you' + response],
+            ['You ' + report + ' I' + response, 'I ' + report + ' I' + response]);
+        }
+      }
+      const nested = 'I saw that you both spotted and parried most of the serious threats.';
+      await surfaces(t, rec, others, 'review', [[nested, nested],
+        ['You saw that I both spotted and parried most of the serious threats.', '']]);
+      paired(ctx, ['You read my plan and', 'I never said you read the position and',
+        'You said I read the position but you', 'I waited, but you both noticed and',
+        'I saw that you spotted that fork and', 'I saw you pinned my knight and',
+        'You saw me trapped and'].map(prefix => prefix + ' ' + count + '.'),
+        ['I read your plan and', 'I said you never read the position and',
+          'I said you read the position but I', 'You waited, but I both noticed and',
+          'You said Voss read the plan and', 'You saw the opponent read the plan and',
+          'I saw you pinned and', 'I saw you trapped by the rook and', 'You said that someone spotted and', 'You said that I could see it and',
+          'You saw that they both spotted and', 'You said I might spot it and', 'I said you might spot it and']
+          .map(prefix => prefix + ' ' + count + '.'));
+      // Neither a reporting subject nor its recipient is the defender.
+      const response = lead => lead + ' ' + count + '.';
+      for (const report of ['told me', 'assured him', 'explained to us', 'informed them']) {
+        for (const marker of ['', ' that']) {
+          const lead = 'You ' + report + marker;
+          paired(ctx, [lead + ' you read the plan and', lead + ' Voss read it but you'].map(response),
+            [lead + ' Voss read the plan and', lead + ' someone else both spotted and',
+              lead + ' I read the plan and', lead + ' you never spotted and'].map(response));
+        }
+      }
+      paired(ctx, ['I told her you read the plan and', 'I never told him that you noticed and',
+        'You saw my knight and', 'You saw my pinned knight and', 'You noticed the discovered attack and',
+        'You saw a forced move and', 'You saw my badly trapped rook and',
+        'You showed me the pinned knight and', 'You told the coach you read the plan and'].map(response),
+        ['I told her Voss read the plan and', 'You told me the other player spotted it and',
+          'You saw my knight was pinned and', 'I saw your pinned knight and',
+          'You never saw the discovered attack and', 'You saw my pinned knight but I'].map(response));
+      // Omitting “that” cannot turn a third party's action into the
+      // observer's object. A later explicit subject starts a new claim.
+      for (const report of ['said', 'told me', 'explained to him']) {
+        for (const marker of ['', ' that']) {
+          const prefix = 'You ' + report + marker + ' ';
+          paired(ctx, ['you fought back and', 'the other player withdrew but you']
+            .map(s => response(prefix + s)),
+            ['your opponent fought back and', 'the other player withdrew and',
+              'a rival slept and', 'someone else won and', 'Voss retreated and',
+              'your opponent fought back but I', 'you never fought back and']
+              .map(s => response(prefix + s)));
+        }
+      }
+      for (const topic of ['told me about the pin', 'warned me about the fork',
+        'warned her of the threat', 'explained the plan to me',
+        'showed me the bishop on the long diagonal', 'showed me the bishop on c4']) {
+        paired(ctx, [response('You ' + topic + ' and')],
+          [response('I ' + topic + ' and'), response('You never ' + topic + ' and')]);
+      }
+      for (const marker of ['', ' that']) {
+        for (const action of ['spotted', 'read the plan', 'fought back']) {
+          const report = actor => response('You knew' + marker + ' it was ' + actor + ' who ' + action + ' and');
+          paired(ctx, [report('you'), response('I noticed' + marker + ' it was you who ' + action + ' and')],
+            ['me', 'Voss', 'your opponent', 'someone else', 'not you', 'you and I'].map(report));
+        }
+      }
+      paired(ctx, ['You saw it and', 'You saw it coming and', 'You saw the king and', 'You saw it was me who read it but you',
+        'I never said it was you who spotted and', 'It was you who'].map(response),
+        ['You saw it was you who never spotted and', 'You saw it was you who read it but I',
+          'You saw it fall apart when Voss fought back and', 'You saw it was my turn and',
+          'You saw the hanging knight was lost and', 'You knew it was me who'].map(response));
+      for (const object of ['the hanging knight', 'a mating threat', 'the obvious threat',
+        'my badly pinned bishop', 'the dangerous fork on c4']) {
+        paired(ctx, [response('You noticed ' + object + ' and')],
+          [response('I noticed ' + object + ' and'), response('You never noticed ' + object + ' and')]);
+      }
+      // The focused actor, not the object of a shared verb, parried.
+      for (const marker of ['', ' that']) {
+        for (const state of ['pinned', 'busy']) {
+          const prefix = 'You knew' + marker + ' it was ';
+          const shared = actor => response(prefix + actor + ' who kept you ' + state + ' and');
+          paired(ctx, [response(prefix + 'you who kept me ' + state + ' and'),
+            response(prefix + 'me who kept you ' + state + ' but you')],
+            ['me', 'Voss', 'your opponent', 'someone else', 'you and I', 'not you'].map(shared));
+        }
+      }
+      paired(ctx, ['You saw it immediately and', 'You saw it coming early and',
+        'You noticed it right away and', 'You saw the threat in time and',
+        'It was you, not me, who left me trapped and', 'You knew it was me who left you trapped but you spotted and',
+        'I knew it was you who kept me busy and caught me pinned and'].map(response),
+        ['I saw it immediately and', 'You never saw it coming early and',
+          'You saw it happened immediately and', 'You noticed it was Voss who read the plan and',
+          'It was me, not you, who kept you busy and', 'You knew it was you who left me trapped but I spotted and',
+          'It was you who never kept me busy and', 'You saw it was Voss who left you trapped and',
+          'It was your opponent who had you cornered and', 'I kept you busy and left you trapped and',
+          'It was me who spotted it and had you cornered and'].map(response));
+      // A finite embedded predicate binds its own subject, including
+      // after verbs outside the reporting vocabulary and without “that”.
+      for (const report of ['assumed', 'believed', 'insisted', 'reckoned', 'suspected']) {
+        for (const marker of ['', ' that']) {
+          const lead = actor => 'It was ' + actor + ' who ' + report + marker + ' ';
+          paired(ctx, [lead('me') + 'you both spotted and', lead('me') + 'you had already read the plan and',
+            lead('you') + 'I fought back but you', 'I ' + report + marker + ' you quickly fought back and'].map(response),
+            [lead('you') + 'I both spotted and', lead('you') + 'I had already read the plan and',
+              lead('me') + 'you fought back but I', lead('you') + 'you never spotted and',
+              lead('you') + 'Voss both spotted and', lead('you') + 'someone else fought back and',
+              lead('you') + 'I and you both spotted and', lead('you') + 'Voss and you both spotted and'].map(response));
+        }
+      }
+      for (const pause of ['', ',']) {
+        paired(ctx, ['When I attacked your king' + pause + ' you', 'After I moved' + pause + ' you both spotted and'].map(response),
+          ['When you attacked my king' + pause + ' I', 'After you moved' + pause + ' I both spotted and'].map(response));
+      }
+      paired(ctx, ['It was you who kept me pinned and', 'It was you who left me rattled and',
+        'I guessed you pinned my knight and'].map(response),
+        ['It was me who kept you pinned and', 'It was me who left you rattled and',
+          'It was you who assumed someone else might spot it and'].map(response));
+      // Result states stay with the object, even inside a relative
+      // clause. An embedded action can take its own direct object.
+      for (const [verb, state] of [['got', 'boxed in'], ['found', 'outnumbered'],
+        ['found', 'stranded'], ['caught', 'badly pinned by the rook'], ['left', 'completely rattled']]) {
+        const object = verb + ' you ' + state;
+        const inverse = verb + ' me ' + state;
+        paired(ctx, ['You ' + inverse + ' and', 'I ' + object + ' but you',
+          'It was you who ' + inverse + ' and'].map(response),
+          ['I ' + object + ' and', 'You ' + inverse + ' but I', 'You never ' + inverse + ' and',
+            ...['me', 'someone else', 'not you', 'Voss and you'].map(actor =>
+              'You knew it was ' + actor + ' who ' + object + ' and')].map(response));
+      }
+      for (const marker of ['', ' that']) {
+        paired(ctx, ['I knew' + marker + ' you boxed in my king and',
+          'I found' + marker + ' you both spotted and'].map(response),
+          ['You knew' + marker + ' I boxed in your king and',
+            'You found' + marker + ' someone boxed in my king and'].map(response));
+      }
+      // A modifier after the object does not change the embedded
+      // subject. The same applies to an action without an object.
+      for (const marker of ['', ' that']) {
+        const saw = 'I saw' + marker + ' you ';
+        const inverse = 'You saw' + marker + ' I ';
+        paired(ctx, ['advanced your pawn', 'advanced your pawn one square', 'pushed your pawn past mine',
+          'pinned my knight twice', 'played well', 'counterattacked on the queenside']
+          .map(action => response(saw + action + ' and')),
+          ['advanced my pawn one square', 'pushed my pawn past yours', 'pinned your knight twice',
+            'played well', 'counterattacked on the queenside'].map(action => response(inverse + action + ' and')));
+        paired(ctx, [inverse + 'advanced my pawn one square but you',
+          'I never saw' + marker + ' you advanced your pawn one square and'].map(response),
+          [saw + 'advanced your pawn one square but I', saw + 'never advanced your pawn one square and',
+            'You saw' + marker + ' someone else counterattacked on the queenside and'].map(response));
+      }
+      paired(ctx, ['You noticed me held out of play and', 'I noticed you held the file twice and',
+        'I noticed you held out of play but you'].map(response),
+        ['I noticed you held out of play and', 'Someone noticed you held out of play and',
+          'You noticed I held the file twice and'].map(response));
+      for (const state of ['pushed to the brink', 'attacked from all sides', 'pushed back into the corner',
+        'pushed to the brink by the rook']) {
+        paired(ctx, ['You saw me ' + state + ' and', 'I noticed you ' + state + ' but you'].map(response),
+          ['I saw you ' + state + ' and', 'I never saw you ' + state + ' and',
+            'You never saw me ' + state + ' and', 'You spotted me ' + state + ' but I'].map(response));
+      }
+      paired(ctx, ['I saw you pushed my pawn back and', 'I saw that you pushed my pawn back and',
+        'You saw him pushed against the wall and'].map(response),
+        ['You saw me pushed your pawn back and', 'You saw that I pushed your pawn back and',
+          'Someone saw you pushed to the brink and'].map(response));
+      for (const state of ['trapped near safety', 'trapped one square from safety',
+        'pinned two squares from the king', 'isolated a file away from the rook',
+        'blocked three ranks behind the pawn by the bishop']) {
+        paired(ctx, ['You saw me ' + state + ' and', 'I found you ' + state + ' but you'].map(response),
+          ['I saw you ', 'I never saw you ', 'Someone noticed you ', 'We spotted you ',
+            'You never saw me '].map(lead => response(lead + state + ' and')));
+      }
+      for (const marker of ['', ' that']) {
+        paired(ctx, ['moved one square', 'advanced two steps', 'pinned my knight twice',
+          'advanced your pawn one square'].map(action => response('I saw' + marker + ' you ' + action + ' and')),
+          ['moved one square', 'advanced my pawn one square']
+            .map(action => response('You saw' + marker + ' I ' + action + ' and')));
+      }
+      for (const marker of ['', ' that']) {
+        const saw = 'I saw' + marker + ' you ';
+        const inverse = 'You saw' + marker + ' I ';
+        paired(ctx, ['occupied a square in the center', 'controlled two squares with the pawn',
+          'considered a move', 'selected one quiet move', 'claimed one central square', 'blocked a file', 'moved a square']
+          .map(action => response(saw + action + ' and')),
+          ['occupied a square in the center', 'controlled two squares', 'considered a move']
+            .map(action => response(inverse + action + ' and')));
+        paired(ctx, [response(inverse + 'occupied a square but you'),
+          response('I never saw' + marker + ' you considered a move and')],
+          [response(saw + 'never occupied a square and'), response(saw + 'considered one move but I'),
+            saw + 'occupied a square and parried two serious threats.']);
+      }
+      paired(ctx, [response('You saw me trapped a square from safety and')],
+        [response('I saw you trapped a square from safety and')]);
+      for (const state of ['immobilized one square in front of the pawn',
+        'immobilized one square in front of the pawn by the rook',
+        'moved one square to the left by the rook',
+        'paralyzed by the bishop two squares behind the pawn', 'restrained a file to the left of the king']) {
+        paired(ctx, ['You saw me ' + state + ' and', 'I noticed you ' + state + ' but you'].map(response),
+          ['I saw you ' + state + ' and', 'You never saw me ' + state + ' and',
+            'I never spotted you ' + state + ' and', 'Someone saw you ' + state + ' and',
+            'You saw me ' + state + ' but I'].map(response));
+      }
+      for (const marker of ['', ' that']) {
+        paired(ctx, ['controlled a square in front of the pawn', 'moved one square forward',
+          'immobilized my rook'].map(action => response('I saw' + marker + ' you ' + action + ' and')),
+          ['controlled a square in front of the pawn', 'immobilized your rook']
+            .map(action => response('You saw' + marker + ' I ' + action + ' and')));
+      }
+      // Moving an agent across a measured offset must not reassign the
+      // coordinated defense. “Both” can quantify the pieces, too.
+      for (const verb of ['attacked', 'protected']) {
+        for (const [offset, agent] of [['one square away', 'by the rook'],
+          ['two squares away from the king', 'by both rooks at once'],
+          ['one square in front of the pawn', 'by the bishop alone']]) {
+          for (const order of [offset + ' ' + agent, agent + ' ' + offset]) {
+            const state = verb + ' ' + order;
+            paired(ctx, ['You saw me ' + state + ' and', 'I saw you ' + state + ' but you'].map(response),
+              ['I saw you ' + state + ' and', 'You saw me ' + state + ' but I',
+                'You saw me ' + state + ' and never', 'You never saw me ' + state + ' and'].map(response));
+          }
+        }
+        for (const marker of ['', ' that']) {
+          const actions = ['my rook', 'two squares with the pawn by mine',
+            'a square by moving the rook', 'a square near the pawn by the king'];
+          paired(ctx, actions.map(obj => response('I saw' + marker + ' you ' + verb + ' ' + obj + ' and')),
+            actions.map(obj => response('You saw' + marker + ' I ' + verb + ' ' + obj + ' and')));
+        }
+      }
+      const defended = response('You saw me attacked one square away by your rook and');
+      const unsupported = response('I saw you attacked one square away by my rook and');
+      await surfaces(t, rec, others, 'review', [[defended, defended], [unsupported, '']]);
+      for (const text of [defended, unsupported]) {
+        const proofs = scrubText(text, ctx).checks.filter(c => c.kind === 'count');
+        assert.equal(proofs.length, 1);
+        assert.equal(text.slice(...proofs[0].span), count);
+        assert.equal(proofs[0].ok, text === defended);
+      }
+      // The noun after “by” can vary without changing what the
+      // preposition modifies. Compare a located target with an offset.
+      for (const pieces of ['my rook', 'my two rooks', 'one of my rooks', 'both my active bishops',
+        'each of my two remaining knights']) {
+        const target = 'a square near the pawn by ' + pieces;
+        const nested = 'I saw you vacated ' + target;
+        const offset = 'one square away by ' + pieces;
+        const line = lead => lead + ' ' + count + ' yourself.';
+        paired(ctx, [line(nested + ' and'), response(nested + ' and'),
+          line('I saw that you controlled ' + target + ' and'),
+          line('I saw you attacked ' + target + ' and'),
+          line('I saw you protected one square beside the bishop by ' + pieces + ' and'),
+          line('You saw me attacked ' + offset.replace('my ', 'your ') + ' and'),
+          line('I saw you attacked ' + offset + ' but you')],
+          [line('I saw you attacked ' + offset + ' and'),
+            response('I saw you attacked by ' + pieces + ' one square away and'),
+            response('You saw I vacated ' + target + ' and'), response(nested + ' and never'),
+            nested + ' and ' + count + ' myself.', nested + ' but I ' + count + ' myself.']);
+      }
+      const locatedTarget = 'I saw you vacated a square near the pawn by my two rooks and '
+        + count + ' yourself.';
+      await surfaces(t, rec, others, 'review', [[locatedTarget, locatedTarget]]);
+      const targetChecks = scrubText(locatedTarget, ctx).checks;
+      assert.equal(targetChecks.length, 1);
+      assert.equal(locatedTarget.slice(...targetChecks[0].span), count);
+      assert.equal(targetChecks[0].ok, true);
+      // “Own” can modify the location of a defense. Read through the
+      // modifiers to its noun, then check any independent defender cue.
+      const locatedCount = 'You ' + count + ' on my own newly opened file.';
+      const missing = lineContext(rec, { kind: 'review', ply: 2 }, { others: [] });
+      for (const place of ['opened file', 'newly opened file', 'weakly defended back rank',
+        'recently weakened flank', 'very poorly protected queenside', 'heavily guarded diagonal',
+        'recently established forward camp']) {
+        for (const possessor of ['my', 'your']) {
+          const location = ' on ' + possessor + ' own ' + place;
+          const active = 'You ' + count + location;
+          const passive = 'One serious threat was parried by you' + location;
+          paired(ctx, [active + '.', passive + '.', active + ' yourself.',
+            active + ' all on your own.', active + ' while I defended on my own.'],
+          [active + ' myself.', passive + ' on my own.', 'I ' + count + location + '.',
+            'You parried two serious threats' + location + '.', 'One serious threat was parried by me' + location + '.']);
+        }
+      }
+      const conflicting = 'You ' + count + ' on my own yesterday.';
+      paired(ctx, ['You ' + count + ' on your own yesterday.', 'You ' + count + ' all on your own under pressure.'],
+        [conflicting, 'You ' + count + ' all on my own under pressure.',
+          'You ' + count + ' on my own quickly, then I opened the file.',
+          'You ' + count + ' on my own quietly while I defended the back rank.',
+          'You ' + count + ' on your own on my own.']);
+      assert.equal(scrubText(locatedCount, missing).checks.find(c => c.kind === 'count').ok, false);
+      await surfaces(t, rec, others, 'review', [[locatedCount, locatedCount], [conflicting, '']]);
+      for (const text of [locatedCount, conflicting]) {
+        const checks = scrubText(text, ctx).checks;
+        assert.equal(checks.length, 1);
+        assert.deepEqual(checks[0].span, [4, 30]);
+        assert.equal(checks[0].ok, text === locatedCount);
+      }
+      // A time adjunct cannot turn a solo cue into a possessed move
+      // or establish a missing passive agent. Keep the receipt local.
+      const passiveCount = 'One serious threat was parried';
+      // Possession of the location or turn group says nothing about who
+      // defended. A duration after that noun must leave the count alone.
+      for (const place of ['back rank', 'home rank', 'newly opened rook file', 'two central files',
+        'first two moves', 'last 3 turns', 'sparsely guarded escape squares']) {
+        for (const owner of ['my', 'your', 'my own', 'your own']) {
+          const where = ' on ' + owner + ' ' + place;
+          for (const time of ['', ' only two moves ago']) {
+            const text = 'You ' + count + where + time + '.';
+            const checks = scrubText(text, ctx).checks;
+            assert.equal(checks.length, 1, text);
+            assert.equal(checks[0].ok, true, text);
+            assert.deepEqual(checks[0].span, [4, 30], text);
+          }
+          paired(ctx, ['I noticed that you ' + count + where + '.', passiveCount + ' by you' + where + '.'],
+            [passiveCount + ' by me' + where + '.', passiveCount + where + ' all on your own.',
+              'You ' + count + where + ' all on my own only two moves ago.']);
+          assert.equal(scrubText(passiveCount + where + '.', missing).checks[0].ok, false);
+        }
+      }
+      paired(ctx, ['You ' + count + ' on my own home rank while I played on my own.'],
+        ['You ' + count + ' all on my own two moves ago on the back rank.',
+          'You ' + count + ' on my own before you opened my rook file.',
+          'You ' + count + ' on my own near the home rank.']);
+      // An ordinal owns the entire group. For bare counts, distinguish
+      // a time clause or reduced passive from a spatial complement.
+      for (const place of ['first two ranks', 'two files', 'two central files']) {
+        for (const tail of ['just after the exchange', 'right after the exchange', 'right before I castled',
+          'from the very start', 'from the end of the game', 'from the end of the game on the board',
+          'from the start of the rook endgame', 'from the beginning of the pawn ending',
+          'from the end of the queen trade', 'from the start of the pawn storm',
+          'from the start of the rook and pawn ending', 'from the start of the promotion race', 'from the very start of the minor piece ending',
+          'from move one', 'left unguarded', 'left open only two moves ago']) {
+          const where = ' on my own ' + place + ' ' + tail + '.';
+          for (const [lead, ok] of [['You ' + count, true], [passiveCount + ' by you', true],
+            ['I ' + count, false], ['You never ' + count, false], [passiveCount + ' by me', false]]) {
+            const checks = scrubText(lead + where, ctx).checks;
+            assert.equal(checks.length, 1, lead + where);
+            assert.equal(checks[0].ok, ok, lead + where);
+            if (lead.startsWith('You parried')) assert.deepEqual(checks[0].span, [4, 30]);
+          }
+        }
+      }
+      paired(ctx, ['You ' + count + ' on my own two files from the start of the pawn storm two moves ago.',
+        passiveCount + ' by you on my own two files from the start of the queen trade all on your own.'],
+        ['You ' + count + ' all on my own two squares from the end of the rook file two moves ago.',
+          'You ' + count + ' on my own two files from the start of the queen trade all on my own.',
+          passiveCount + ' on my own two files from the start of the queen trade all on your own.']);
+      paired(ctx, ['You ' + count + ' on your own first two ranks right after the exchange.',
+        'You ' + count + ' on my own first two ranks from my king.'],
+      ['You ' + count + ' on my own first two ranks all on my own.',
+        passiveCount + ' on my own first two ranks all on your own.']);
+      for (const suffix of ['', ' a moment ago', ' almost two moves ago', ' right then']) {
+        const distance = ' just one square from the far end of the board' + suffix + '.';
+        const files = ' on my own two files from the beginning of the rook and pawn ';
+        paired(ctx, ['You ' + count + ' all on your own' + distance,
+          passiveCount + ' by you' + files + 'ending' + suffix + '.'],
+        ['You ' + count + ' all on my own' + distance,
+          passiveCount + ' by you all on my own' + distance,
+          passiveCount + ' all on your own' + distance,
+          'You ' + count + files + 'file' + suffix + '.']);
+      }
+      // An offset can follow a solo cue with or without a comma.
+      // It neither supplies a passive agent nor changes who defended.
+      for (const distance of ['two files to the left', 'two files left of my king',
+        'two squares from your rook', 'two files from the edge of the board',
+        'just two squares from the near end of the chess board', 'two squares from promotion',
+        'just two squares from the far end of the board', 'one square from the end of my open file',
+        'two squares from the beginning of the rook file', 'one square from the end of my pawn file',
+        'two squares from the opposite end of the long diagonal', 'two squares from the end of your home rank',
+        'two squares away', 'just one square away', 'two files over',
+        'three squares to the left', 'one rank further back', '2 ranks higher', 'near e4']) {
+        for (const join of [' ', ', ']) {
+          for (const lead of [' on ', ' all on ']) {
+            const tail = ' own' + join + distance + ' only two moves ago.';
+            const mine = lead + 'my' + tail, yours = lead + 'your' + tail;
+            for (const [phrase, ok] of [
+              ['You ' + count + mine, false], ['You ' + count + yours, true],
+              ['I noticed that you ' + count + mine, false], ['I ' + count + yours, false],
+              [passiveCount + mine, false], [passiveCount + yours, false],
+              [passiveCount + ' by you' + yours, true], [passiveCount + ' by you' + mine, false],
+            ]) {
+              const checks = scrubText(phrase, ctx).checks;
+              assert.equal(checks.length, 1, phrase);
+              assert.equal(checks[0].ok, ok, phrase);
+              assert.equal(phrase.slice(...checks[0].span).toLowerCase(),
+                phrase.startsWith(passiveCount) ? passiveCount.toLowerCase() : count, phrase);
+            }
+          }
+        }
+      }
+      paired(ctx, [passiveCount + ' two squares away.',
+        'You ' + count + ' on my own home rank two squares away.',
+        'You ' + count + ' on my own two central files behind the rook.'],
+      ['You ' + count + ' on my own home rank all on my own two squares away.',
+        passiveCount + ' on your own two files over on my home rank.']);
+      const targetLead = 'I saw you vacated a square near the pawn by both my rooks';
+      for (const time of ['', ' only two moves ago', ', only two moves ago', ' exactly 2 moves earlier',
+        ' only one move before I resigned', ' 3 turns after you castled', ' just before I resigned']) {
+        const human = ' all on your own' + time + '.';
+        const speaker = ' all on my own' + time + '.';
+        paired(ctx, ['You ' + count + human, passiveCount + ' by you' + human,
+          targetLead + ' and ' + count + human, 'I watched closely but you ' + count + human,
+          'You ' + count + ' on my own newly opened file' + time + '.'],
+        ['You ' + count + speaker, passiveCount + ' by you' + speaker,
+          passiveCount + speaker, passiveCount + human, targetLead + ' and ' + count + speaker,
+          'You watched closely but I ' + count + human, 'You never ' + count + human]);
+      }
+      paired(ctx, ['second move', 'twenty first move', '3rd turn', 'previous move']
+        .map(turn => 'You ' + count + ' on my own ' + turn + '.'),
+        ['You ' + count + ' on my own only 2 moves ago on your newly opened file.',
+          'You ' + count + ' on my own newly opened file all on my own two moves ago.']);
+      // The separate exclusivity claim fails without erasing the count evidence.
+      const onlyMove = scrubText('You ' + count + ' on my own only legal move.', ctx);
+      assert.equal(onlyMove.checks.find(c => c.kind === 'count').ok, true);
+      assert.equal(onlyMove.checks.find(c => c.token === 'only legal move').ok, false);
+      const timedDefense = passiveCount + ' all on my own only two moves ago.';
+      const timedPlayer = 'You ' + count + ' all on your own only two moves ago.';
+      await surfaces(t, rec, others, 'review', [[timedDefense, ''], [timedPlayer, timedPlayer]]);
+      for (const text of [timedDefense, timedPlayer]) {
+        const checks = scrubText(text, ctx).checks;
+        assert.equal(checks.length, 1);
+        assert.deepEqual(checks[0].span, text === timedDefense ? [0, 30] : [4, 30]);
+        assert.equal(checks[0].ok, text === timedPlayer);
+      }
+      // Moving the agent across the offset leaves the observer in
+      // charge of the parry. Explicit cues constrain that reading.
+      for (const pieces of ['my rook', 'both my rooks', 'one of my rooks']) {
+        for (const offset of ['two squares to your right', 'one square away']) {
+          for (const tail of [offset + ' by ' + pieces, 'by ' + pieces + ' ' + offset]) {
+            const observer = 'I saw you attacked ' + tail;
+            const player = 'You saw me attacked ' + tail.replace('my ', 'your ').replace('your right', 'my right');
+            for (const all of ['', 'all ']) {
+              const own = (lead, who) => lead + ' ' + count + ' ' + all + 'on ' + who + ' own.';
+              paired(ctx, [own(player + ' and', 'your'), own(observer + ' but you', 'your')],
+                [response(observer + ' and'), own(observer + ' and', 'my'),
+                  own(player + ' and', 'my'), own(player + ' and never', 'your'),
+                  own(player + ' but I', 'your')]);
+            }
+          }
+        }
+      }
+      paired(ctx, ['You ' + count + ' on my own back rank.', 'I played on my own but you ' + count + '.',
+        'You ' + count + ' while I played on my own.', 'You, all on your own, ' + count + '.',
+        'I saw you vacated a square near the pawn by both my rooks and ' + count + ' on your own.'],
+        ['You ' + count + ' all on my own.', 'You ' + count + ' on my own and I attacked.',
+          'On my own, you ' + count + '.', 'You ' + count + ' on your own myself.',
+          'You ' + count + ' by yourself on my own.', 'You on my own ' + count + '.',
+          'I saw you vacated a square near the pawn by both my rooks and ' + count + ' on my own.']);
+      const solo = 'I saw you attacked two squares to your right by both my rooks and ' + count + ' on my own.';
+      const soloInverse = 'You saw me attacked two squares to my right by both your rooks and ' + count + ' on your own.';
+      await surfaces(t, rec, others, 'review', [[solo, ''], [soloInverse, soloInverse]]);
+      for (const text of [solo, soloInverse]) {
+        const [proof] = scrubText(text, ctx).checks;
+        assert.equal(text.slice(...proof.span), count);
+        assert.equal(proof.ok, text === soloInverse);
+      }
+      // Agent substitutions and word order leave the coordinated
+      // defender unchanged. A reflexive must agree with that defender.
+      for (const agent of ['my two rooks', 'both my rooks', 'both of my rooks', 'one of my rooks',
+        'my remaining rook', 'my two bishops', 'my only remaining rook', 'my active rook',
+        'the enemy queen', 'the two rooks', 'each of my rooks', 'either of my two remaining bishops']) {
+        for (const order of ['one square away by ' + agent, 'by ' + agent + ' one square away']) {
+          const seen = 'You saw me attacked ' + order.replace('my ', 'your ');
+          const seeing = 'I saw you attacked ' + order;
+          const line = (lead, suffix) => lead + ' ' + count + suffix + '.';
+          paired(ctx, [response(seen + ' and'), line(seen + ' and', ' yourself'),
+            line(seeing + ' but you', ' yourself')],
+            [response(seeing + ' and'), line(seeing + ' and', ' myself'),
+              line(seeing + ' and', ' yourself'), line(seen + ' and', ' myself'),
+              line(seen + ' but I', ' yourself'), line(seen + ' and never', ' yourself')]);
+        }
+      }
+      paired(ctx, [response('You yourself'), response('I saw it myself but you')],
+        [response('You myself'), 'You ' + count + ' myself.', 'You ' + count + ' by myself.']);
+      const plural = 'You saw me attacked one square away by your two rooks and ' + count + ' yourself.';
+      const deniedPlural = 'I saw you attacked one square away by my two rooks and ' + count + ' myself.';
+      await surfaces(t, rec, others, 'review', [[plural, plural], [deniedPlural, '']]);
+      for (const text of [plural, deniedPlural]) {
+        const checks = scrubText(text, ctx).checks;
+        assert.equal(checks.length, 1);
+        assert.equal(text.slice(...checks[0].span), count);
+        assert.equal(checks[0].ok, text === plural);
+      }
+      // The same participle can describe a person or an action on
+      // a target. A manner or a nested location supplies no agent.
+      for (const action of ['vacated a square in the center by mistake',
+        'occupied one square in the center by accident',
+        'controlled a square behind the pawn by my king',
+        'attacked a square on the diagonal by mistake',
+        'protected one square next to the pawn by my king',
+        'attacked the square by moving the knight']) {
+        for (const marker of ['', ' that']) {
+          const human = 'I saw' + marker + ' you ' + action;
+          const speaker = 'You saw' + marker + ' I ' + action;
+          paired(ctx, [response(human + ' and'), response(speaker + ' but you'),
+            human + ' and ' + count + ' yourself.'],
+            [response(speaker + ' and'), response(human + ' and never'),
+              human + ' but I ' + count + ' myself.']);
+        }
+      }
+      for (const verb of ['attacked', 'protected']) {
+        for (const where of ['behind the pawn', 'near the pawn', 'next to the pawn']) {
+          const state = 'You saw me ' + verb + ' one square ' + where + ' by your rook';
+          paired(ctx, [response(state + ' and')], [response(state + ' but I')]);
+        }
+      }
+      const mistake = 'I saw you vacated a square in the center by mistake and ' + count + ' yourself.';
+      await surfaces(t, rec, others, 'review', [[mistake, mistake]]);
+      const receipts = scrubText(mistake, ctx).checks;
+      assert.equal(receipts.length, 1);
+      assert.equal(mistake.slice(...receipts[0].span), count);
+      assert.equal(receipts[0].ok, true);
+      const targets = ['vacated a square in the center', 'vacated one central square',
+        'picked a move', 'prepared a quiet move', 'discovered one move',
+        'controlled a square with the pawn by mine', 'occupied a square near the pawn by the king',
+        'controlled one square by advancing the pawn'];
+      for (const marker of ['', ' that']) {
+        const saw = 'I saw' + marker + ' you ';
+        const inverse = 'You noticed' + marker + ' I ';
+        paired(ctx, targets.map(action => response(saw + action + ' and')),
+          targets.map(action => response(inverse + action + ' and')));
+        paired(ctx, [response(inverse + 'picked a move but you'),
+          response('I never saw' + marker + ' you vacated a square and')],
+          [response(saw + 'never vacated a square and'),
+            response(saw + 'controlled a square with the pawn by mine but I'),
+            saw + 'picked a move and parried two serious threats.']);
+      }
+      for (const action of [targets[0], targets[5]]) {
+        const text = response('I saw you ' + action + ' and');
+        await surfaces(t, rec, others, 'review', [[text, text]]);
+        const proof = scrubText(text, ctx).checks.filter(c => c.kind === 'count');
+        assert.equal(proof.length, 1);
+        assert.equal(text.slice(...proof[0].span), count);
+        assert.equal(proof[0].ok, true);
+      }
+      const seen = response('You saw me immobilized one square in front of your pawn by your rook and');
+      const seeing = response('I saw you immobilized one square in front of my pawn by my rook and');
+      await surfaces(t, rec, others, 'review', [[seen, seen], [seeing, '']]);
+      for (const line of [seen, seeing]) {
+        const proof = scrubText(line, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(line.slice(...proof.span), count);
+        assert.equal(proof.ok, line === seen);
+      }
+      const occupied = response('I saw you occupied a square in the center and');
+      await surfaces(t, rec, others, 'review', [[occupied, occupied]]);
+      const objectCheck = scrubText(occupied, ctx).checks.find(c => c.kind === 'count');
+      assert.equal(occupied.slice(...objectCheck.span), count);
+      assert.equal(objectCheck.ok, true);
+      const measuredState = response('You saw me trapped one square from safety and');
+      await surfaces(t, rec, others, 'review', [[measuredState, measuredState],
+        [response('I saw you trapped one square from safety and'), '']]);
+      const observedState = response('You saw me pushed to the brink and');
+      const observer = response('I saw you pushed to the brink and');
+      await surfaces(t, rec, others, 'review', [[observedState, observedState], [observer, '']]);
+      for (const line of [observedState, observer]) {
+        const receipt = scrubText(line, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(line.slice(...receipt.span), count);
+        assert.equal(receipt.ok, line === observedState);
+      }
+      const advanced = response('I saw you advanced your pawn one square and');
+      const reversed = response('You saw I advanced my pawn one square and');
+      await surfaces(t, rec, others, 'review', [[advanced, advanced], [reversed, '']]);
+      const actionCheck = scrubText(advanced, ctx).checks.find(c => c.kind === 'count');
+      assert.equal(advanced.slice(...actionCheck.span), count);
+      assert.equal(actionCheck.ok, true);
+
+      // A location can also modify the state of a person being observed.
+      for (const observer of ['saw', 'spotted', 'noticed']) {
+        for (const state of ['pinned', 'pinned in place', 'badly trapped in the open',
+          'boxed in by the rook', 'completely pinned on the far wing', 'stranded far beyond the pawn chain']) {
+          const player = observer + ' me ' + state;
+          const voss = observer + ' you ' + state;
+          paired(ctx, ['You ' + player + ' and', 'I ' + voss + ' but you',
+            'It was you who ' + player + ' and'].map(response),
+            ['I ' + voss + ' and', 'You never ' + player + ' and', 'You ' + player + ' but I',
+              'It was someone else who ' + voss + ' and'].map(response));
+        }
+        for (const marker of ['', ' that']) {
+          const lead = observer + marker;
+          paired(ctx, ['I ' + lead + ' you pinned my knight and',
+            'I ' + lead + ' you boxed in my king and'].map(response),
+            ['You ' + lead + ' I pinned your knight and', 'You ' + lead + ' I boxed in your king and',
+              'I ' + lead + ' you never pinned my knight and'].map(response));
+        }
+      }
+      paired(ctx, [response('You saw me pinned by the dark-squared bishop and')],
+        ['You saw me pinned by the and', 'You spotted me pinned when someone attacked and',
+          'I saw you pinned when someone attacked and'].map(response));
+      const located = response('I saw you pinned in place and');
+      const observed = response('You spotted me pinned and');
+      await surfaces(t, rec, others, 'review', [[located, ''], [observed, observed]]);
+      for (const sentence of [located, observed]) {
+        const check = scrubText(sentence, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(sentence.slice(...check.span), count);
+        assert.equal(check.ok, sentence === observed);
+      }
+      const boxed = response('I got you boxed in and');
+      const boxInverse = response('You got me boxed in and');
+      await surfaces(t, rec, others, 'review', [[boxed, ''], [boxInverse, boxInverse]]);
+      for (const sentence of [boxed, boxInverse]) {
+        const check = scrubText(sentence, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(sentence.slice(...check.span), count);
+        assert.equal(check.ok, sentence === boxInverse);
+      }
+      const bound = response('It was you who assumed I both spotted and');
+      const inverse = response('It was me who assumed you both spotted and');
+      await surfaces(t, rec, others, 'review', [[bound, ''], [inverse, inverse]]);
+      const focused = response('You knew it was me who kept you pinned and');
+      const timely = response('You saw it coming early and');
+      await surfaces(t, rec, others, 'review', [[focused, ''], [timely, timely]]);
+      const receipt = scrubText(timely, ctx).checks.find(c => c.kind === 'count');
+      assert.equal(timely.slice(...receipt.span), count);
+      const cleft = response('You knew it was you who spotted and');
+      await surfaces(t, rec, others, 'review', [[cleft, cleft], [cleft.replace('was you', 'was me'), '']]);
+      const about = response('You told me about the pin and');
+      const opponent = 'You said your opponent fought back and parried most of the serious threats.';
+      await surfaces(t, rec, others, 'review', [[about, about], [opponent, ''],
+        [opponent.replace('said', 'said that'), '']]);
+      const object = response('You saw my pinned knight and');
+      const report = 'You told me that you read the plan and parried most of the serious threats.';
+      await surfaces(t, rec, others, 'review', [[object, object], [report, report],
+        [report.replace('that you', 'that someone else'), ''], [report.replace('that you', 'Voss'), '']]);
+      const method = 'You ' + count + ' by advancing your pawn.';
+      const embedded = 'I saw that you ' + count + '.';
+      const agent = 'One serious threat was parried this time by you.';
+      await surfaces(t, rec, others, 'review', [[method, method], [embedded, embedded],
+        ['You saw that I ' + count + '.', ''], [agent, agent], [agent.replace('by you', 'by me'), '']]);
+      for (const suffix of ['by advancing your pawn', 'by yourself', 'on your own']) {
+        const text = 'You ' + count + ' ' + suffix + '.';
+        const check = scrubText(text, ctx).checks.find(c => c.kind === 'count');
+        assert.equal(check.token, count);
+        assert.equal(text.slice(...check.span), count);
+      }
+      paired(ctx, ['I know you', 'I never said that you', 'You and I noticed it, but you',
+        'I saw you and you', 'You noticed it and then easily', 'I know you spotted and']
+        .map(s => s + ' ' + count + '.'),
+        ['You know I', 'You never said that I', 'You and I noticed it, but I',
+          'I saw you and', 'You noticed it but never', 'You know I spotted and', 'Someone']
+          .map(s => s + ' ' + count + '.'));
+      paired(ctx, ['One serious threat was parried in the opening by you for me.',
+        'One serious threat was parried for me this time by you.', 'You parried one serious threat by yourself.'],
+        ['One serious threat was parried in the opening by me for you.',
+          'One serious threat was parried for you this time by me.',
+          'One serious threat was parried by you and Voss.', 'I parried one serious threat by advancing my pawn.']);
+      const human = "You've now parried one serious threat.";
+      const shared = "You've spotted and parried one serious threat.";
+      const passive = 'One serious threat was parried for me by you.';
+      await surfaces(t, rec, others, 'review', [
+        [shared, shared], ["I've spotted and parried one serious threat.", ''],
+        [passive, passive], ['One serious threat was parried for you by me.', ''],
+      ]);
+      paired(ctx, ['You saw my idea and easily parried one serious threat.',
+        'I saw your idea and you easily parried one serious threat.',
+        'You saw me and then parried one serious threat.',
+        'You parried one serious threat for me.', 'One serious threat was parried by you for me.'],
+        ['I saw your idea and easily parried one serious threat.',
+          'You saw my idea and I easily parried one serious threat.',
+          'I saw you and then parried one serious threat.',
+          'I parried one serious threat for you.', 'One serious threat was parried by me for you.',
+          'One serious threat was parried by you and me.', 'One serious threat was parried by someone.',
+          'One serious threat was parried for you.', 'You and I parried one serious threat.']);
+      await surfaces(t, rec, others, 'review', [[human, human], ["I've now parried one serious threat.", ''],
+        ["I've already parried one serious threat.", '']]);
+      paired(ctx, ["You've already parried one serious threat.", "One serious threat you've now parried."],
+        ["One serious threat I've now parried.", 'One serious threat was easily parried by me.',
+          'I, too, parried one serious threat.', 'I somehow parried one serious threat.']);
+      paired(ctx, ['You easily parried one serious threat.', 'One serious threat was parried by you.'],
+        ['I easily parried one serious threat.', 'One serious threat was parried by me.', 'I have also parried most of the serious threats.']);
+    }
+    for (const tags of [undefined, null, {}, [null], [{}]]) {
+      const broken = structuredClone(prior);
+      broken.humanMoves[0].tags = tags;
+      store.put(broken);
+      const others = wire();
+      assert.equal(others[0].humanMoves[0].tags, undefined);
+      paired(lineContext(rec, { kind: 'review', ply: 2 }, { others }), [], [majority]);
+    }
+  });
+}
+
+test('end speech reads prior records only for a callback and captures the result at emission', async () => {
+  const { endPast } = await import('../server/callbacks.js');
+  const rec = game(2, 'w', 'e4 e5');
+  const ctx = lineContext(rec, { kind: 'gameover', ply: 2 });
+  let reads = 0;
+  ctx.past = endPast(rec, () => {
+    reads++;
+    return [compact(game(1, 'w', 'e4 e5'))];
+  });
+  const result = 'I won this game by resignation.';
+  const past = 'I won last game by resignation.';
+  assert.equal(scrubText('Good game. ' + result, ctx).text, 'Good game. ' + result);
+  assert.equal(reads, 0);
+  assert.equal(scrubText(past + ' Two wins for me.', ctx).text, past + ' Two wins for me.');
+  assert.equal(reads, 1);
+  rec.status = 'active';
+  const before = lineContext(rec, { kind: 'move', ply: 2 });
+  rec.status = 'over';
+  assert.equal(scrubText(result, before).text, '');
+});
+
+test('one review shares verified scores and defenses without carrying evidence to a new pass', async t => {
+  const prior = game(1, 'w', 'e4 d5 e5');
+  const current = game(2, 'w', 'e4 e5');
+  const tag = { tag: 'parried_threat', detail: '2.e5 dealt with my threat of dxe4' };
+  prior.humanMoves.at(-1).tags = [tag];
+  const ctx = lineContext(current, { kind: 'review', ply: 2 }, { others: [prior] });
+  const majority = 'You parried most of my serious threats.';
+  const review = { headline: majority, summary: majority, strengths: [{ text: 'Two wins for me.' }] };
+  const moves = t.mock.method(Chess.prototype, 'move');
+  checkReview(review, ctx);
+  assert.equal(review.headline, majority);
+  assert.equal(review.summary, majority);
+  assert.equal(review.strengths[0].text, 'Two wins for me.');
+  assert.equal(moves.mock.calls.filter(c => c.arguments[0] === 'd5').length, 1);
+  tag.detail = '2.e5 dealt with my threat of Qh4';
+  assert.equal(scrubText(majority, ctx).text, '');
+  tag.detail = '2.e5 dealt with my threat of dxe4';
+  assert.equal(scrubText(majority, ctx).text, majority);
+  prior.humanColor = 'b';
+  assert.equal(scrubText(majority, ctx).text, '');
+  prior.humanColor = 'w';
+  prior.moves.at(-1).ply = 9;
+  assert.equal(scrubText(majority, ctx).text, '');
+});
+
+for (const color of ['w', 'b']) test('immediate result survives a pruned history without certifying the series ' + color, async t => {
+  const rec = { ...game(6, color === 'w' ? 'b' : 'w', 'e4 e5'), result: color === 'w' ? '1-0' : '0-1' };
+  const fourth = game(4, 'w', 'e4 e5');
+  const fifth = { ...game(5, color, 'f3 e5 g4 Qh4#'), termination: 'checkmate' };
+  const win = color === 'w' ? 'I beat you' : 'you beat me';
+  const lose = color === 'w' ? 'you beat me' : 'I beat you';
+  const plain = 'Last game ' + win + ' by checkmate.';
+  const modified = plain.replace('beat', 'easily beat');
+  for (const pack of [g => structuredClone(g), compact]) {
+    const others = [fourth, fifth].map(pack);
+    await surfaces(t, rec, others, 'intro', [[plain, plain], [modified, modified],
+      [plain.replace(win, lose), ''], [modified.replace('checkmate', 'resignation'), ''], ['Two games, two wins for me.', '']]);
+    // Imported numbers survive reordering and clocks that disagree.
+    const later = { ...fifth, createdAt: '2027-01-01' };
+    paired(lineContext(rec, { kind: 'intro', ply: 0 }, { others: [later, fourth].map(pack) }),
+      [plain, modified], ['Two games, two wins for me.']);
+    for (const bad of [[fourth], [fourth, fifth, { ...fifth, id: 'duplicate' }],
+      [fourth, fifth, { ...later, id: 'laterDuplicate' }],
+      [fourth, { ...fifth, result: '1-0' }], [fourth, { ...fifth, status: 'active' }]]) {
+      paired(lineContext(rec, { kind: 'intro', ply: 0 }, { others: bad.map(pack) }), [], [plain, modified]);
+    }
+  }
+});
