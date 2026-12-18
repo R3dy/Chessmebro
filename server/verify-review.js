@@ -1,3 +1,4 @@
+import { matchesRankSubject, rankSubjects } from './verify-choices.js';
 import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
@@ -28,22 +29,46 @@ export function checkReview(review, ctx) {
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
+    let antecedents = [];
     for (const raw of sentences) {
-      const sentence = phraseStreak(raw, ctx);
+      // A cut earlier sentence may have supplied the antecedents. Restore
+      // explicit names from the two links, then check both recorded ranks.
+      let named = raw;
+      if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
+        const moves = links?.map(l => history.find(h => h.ply === l.ply));
+        const labels = moves?.map(h => h?.label);
+        if (labels?.length !== 2 || !labels.every(Boolean) || labels[0] === labels[1]) continue;
+        if (antecedents.length && (antecedents.length !== 2 ||
+            !moves.some((h, i) => matchesRankSubject(antecedents[0], h, voss) &&
+              matchesRankSubject(antecedents[1], moves[1 - i], voss)))) continue;
+        named = raw.replace(/^Both/i, labels.join(' and '));
+      }
+      // A recorded first place can support praise for finding a move,
+      // even when the engine did not evaluate every alternative.
+      const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
+      const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
+        ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
+      const sentence = phraseStreak(narrower, ctx);
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
+      // Keep explicit subjects across short asides, even if the sentence
+      // was cut. Links may supply dates, never substitute different moves.
+      const subjects = rankSubjects(resolved.refs);
+      if (subjects.length) antecedents = subjects;
+
+      const nominations = [];
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;
       } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
-        engine: ctx.engine, links, written: true, positions, resolved }).some(c => !c.ok)) {
+        engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
         continue;
       }
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
-      if (mentionsGainMove(current) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, links, proposalsOnly: true,
+      if ((mentionsGainMove(current) || nominations.length) && freeChecks(lowerPawnMoves(current).text, {
+        history, voss, subject: linked ?? subject, links, nominations, proposalsOnly: true,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);

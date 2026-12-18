@@ -103,7 +103,7 @@ function pinHolds(board, x, y, z) {
   const p1 = walk([x0, x1], y.sq), p2 = walk([y0, y1], z.sq);
   return !!p1 && !!p2 && p1.every((s) => !board[s]) && p2.every((s) => !board[s]);
 }
-function pinChecks(text, voss, boards) {
+function pinChecks(text, voss, boards, before) {
   const out = [];
   const nps = nounPhrases(text, voss);
   // active: "X pins Y to Z"
@@ -113,7 +113,8 @@ function pinChecks(text, voss, boards) {
     if (!y) continue;
     const toM = /^\s+(?:against|to)\s+/i.exec(text.slice(y.end));
     const z = toM ? npAt(nps, y.end + toM[0].length) : null;
-    out.push({ phrase: text.slice((x || y).at, (z || y).end), x, y, z });
+    const past = /\bwas\s+$/i.test(text.slice(0, m.index));
+    out.push({ phrase: text.slice((x || y).at, (z || y).end), x, y, z, past });
   }
   // passive: "Y is pinned (to Z) (by X)"
   for (const m of text.matchAll(/\b(?:is|are|'s|stays|remains)\s+(?:now\s+|still\s+|completely\s+|absolutely\s+)*pinned\b/gi)) {
@@ -127,7 +128,7 @@ function pinChecks(text, voss, boards) {
     out.push({ phrase: text.slice(y.at, (x || z || y).end + (x || z ? 0 : 0)), x, y, z });
   }
   return out.map((c) => {
-    const ok = boards.some((b) => {
+    const ok = (c.past && before ? [boardOf(before)] : boards).some((b) => {
       const ys = piecesFor(c.y, b);
       const xs = c.x ? piecesFor(c.x, b) : Object.entries(b).filter(([, p]) => ['b', 'r', 'q'].includes(p.type)).map(([sq, p]) => ({ sq, ...p }));
       const zs = c.z ? piecesFor(c.z, b) : Object.entries(b).map(([sq, p]) => ({ sq, ...p }));
@@ -181,7 +182,7 @@ function historyChecks(text, voss, history, board) {
 export function currentClauses(text, past) {
   const facts = past?.callbacks || { games: [] };
   // Preserve offsets for checks that also use the original noun phrases.
-  return text.replace(/[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while|yet|now|this game|today|tonight)\b)/gi,
+  return text.replace(/[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while|yet|now|this game|today|tonight|and(?= (?:last|previous) game\b))\b)/gi,
     // A move in a count of earlier games belongs to allGamesMoves.
     clause => clause.match(ALL_GAMES) || [...clause.matchAll(REF_RE)].some(m => {
       const ref = resolveRef(m[0], facts, text);
@@ -351,7 +352,7 @@ function castleChecks(text, voss, history) {
 }
 
 // ---- pawn structure ---------------------------------------------------------------------------
-function doubledChecks(text, voss, boards) {
+function doubledChecks(text, voss, boards, before) {
   const out = [];
   for (const m of text.matchAll(/\b(doubled|tripled)\s+(?:([a-h])-)?pawns\b|\b([a-h])-pawns\s+(?:are\s+)?(doubled|tripled)\b/gi)) {
     if (/\b(?:not|no|n't|never)\b[^,.;]*$/i.test(text.slice(Math.max(0, m.index - 20), m.index))) continue;
@@ -364,9 +365,14 @@ function doubledChecks(text, voss, boards) {
     const w = (tail && (tail[1] || (tail[2] === 'mine' ? 'my' : 'your'))?.toLowerCase())
       || [...text.slice(clauseStart, m.index).matchAll(OWN_W)].at(-1)?.[1]?.toLowerCase();
     const colors = !w || !voss ? ['w', 'b'] : [/^(my|i|i've|i'm|our)$/.test(w) ? voss : /^you/.test(w) ? other(voss) : w === 'white' ? 'w' : 'b'];
+    const split = /^ (?:just )?(?:straightened|untangled|undoubled|split)\b/i.test(text.slice(m.index + m[0].length));
     const ok = boards.some((b) => colors.some((c) => {
       const byFile = {};
       for (const [sq, p] of Object.entries(b)) if (p.type === 'p' && p.color === c) byFile[sq[0]] = (byFile[sq[0]] || 0) + 1;
+      if (split && file) {
+        const prior = before && Object.entries(boardOf(before)).filter(([sq, p]) => sq[0] === file && p.type === 'p' && p.color === c);
+        return prior?.length >= n && byFile[file] === 1;
+      }
       return file ? (byFile[file] || 0) >= n : Object.values(byFile).some((k) => k >= n);
     }));
     out.push({ token: m[0], ok, via: ok ? 'pawns on the board' : null });
@@ -981,6 +987,7 @@ function homeChecks(text, voss, fens) {
   for (const m of text.matchAll(RE)) {
     const color = ownerColor(m[1], voss);
     if (!color) continue;
+    if (/^ on [a-h][1-8]\b/i.test(text.slice(m.index + m[0].length))) continue; // named return, checked by identity
     const type = PIECE[m[2].toLowerCase()], squares = HOME[type][color];
     const atHome = (b) => squares.filter((sq) => b[sq]?.type === type && b[sq].color === color).length;
     const ok = fens.some((f) => { const n = atHome(boardOf(f)); return m[3] ? n === 2 : n >= 1; });
@@ -1062,26 +1069,26 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { nominations, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const checked = [], bad = [];
   const text = String(sentence).replace(/[’]/g, "'");
   if (!fens.length) {
     if (/\b(?:only|engine|computer|stockfish)\b/i.test(text)) {
-      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links });
+      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links, nominations });
       return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
     }
     return { checked, bad };
   }
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // A rhetorical question can presuppose a concrete free capture.
-    if (!/\bhad a free\b/i.test(text)) return { checked, bad };
+    if (!/\b(?:had a free|breathing on)\b/i.test(text)) return { checked, bad };
     const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject })
-      .filter(c => c.kind === 'free capture');
+      .filter(c => c.kind === 'free capture' || /breathing on/i.test(c.token));
     return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
   }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous });
+  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous, nominations });
   // Keep typographic apostrophes in receipt tokens. The normalised text
   // has identical offsets, but the browser locates the original wording.
   if (sentence.includes('’')) for (const c of consequences) {
@@ -1090,11 +1097,11 @@ export function verifyClaims(sentence, { engine, links, previous = '', review = 
     if (original.replace(/’/g, "'") === c.token) c.token = original;
   }
   const results = [
-    ...pinChecks(text, voss, pos.current),
+    ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...historyChecks(text, voss, history, pos.after),
     ...turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past)),
     ...castleChecks(text, voss, history),
-    ...doubledChecks(text, voss, pos.current),
+    ...doubledChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
