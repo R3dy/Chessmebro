@@ -1,3 +1,4 @@
+import { exposurePredicate } from './verify-exposure.js';
 import { Chess } from 'chess.js';
 import { PAWN_DROP_LOSS, TAG_INFO } from './chess/analysis.js';
 import { idx, parseFen, see } from './chess/board.js';
@@ -61,7 +62,8 @@ function replacementTarget(clause) {
   // into the subject of a new assertion. Adjuncts such as "thanks to"
   // and "unless ..." leave the object (even an unresolved one) intact.
   const predicate = rest.replace(/^(?:(?:still|also|even|now|[a-z]+ly) )+/, '');
-  if (/^(?:hangs|falls|stands|survives|escapes|attacks|guards|defends)\b/.test(predicate)
+  if (exposurePredicate(predicate)
+    || /^(?:falls|stands|survives|escapes|attacks|guards|defends)\b/.test(predicate)
     || /^(?:is|was|has|had|can|could|will|would|isn't|wasn't|can't|won't|remains|looks|seems|stays) \S/.test(predicate)) return undefined;
   return !object || /\b(?:or|[a-h][1-8])\b/.test(rest) ? unresolved : object[1];
 }

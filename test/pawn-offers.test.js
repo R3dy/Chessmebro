@@ -154,6 +154,32 @@ for (const side of ['w', 'b']) {
   const [fen, step, promote, king, rook] = side === 'w'
     ? ['8/2bPk3/K3P3/8/8/6r1/6P1/8 w - - 0 1', 'Ka7', 'd8=N', 'e6', 'g2']
     : ['8/6p1/6R1/8/8/k3p3/2BpK3/8 b - - 0 1', 'Ka2', 'd1=N', 'e3', 'g7'];
+  test('a separate pawn observation keeps its own board verdict as ' + side, () => {
+    const source = side === 'w' ? 'g3' : 'g6';
+    const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
+    for (const line of [step, promote, promote + later]) {
+      const g = score(2, side, line, fen);
+      for (const tags of [[], [{ tag: 'endgame_error' }]]) for (const p of [prior(), compact(prior())]) {
+        g.humanMoves[0].tags = tags;
+        const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [p] });
+        for (const offer of [
+          `My rook on ${source} can take your ${rook} pawn instead of your ${king} pawn`,
+          `My rook can take another pawn instead of ${king}`,
+        ]) for (const observation of ['sits undefended', 'goes undefended', 'still lies unguarded', 'remains undefended', 'still hangs']) {
+          for (const ending of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+            const text = `${offer}, but your ${king} pawn ${observation}, and ${ending}`;
+            const v = scrubText(text, ctx);
+            const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
+            assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
+              [[token, [at, at + token.length], true]], text);
+            assert.deepEqual(v.checks.filter(c => c.token.includes(king)).map(c => c.ok), [line === step], text);
+            assert.equal(v.text === text, line === step, text);
+          }
+        }
+      }
+    }
+  });
+
   test('a reason or condition preserves the replacement target as ' + side, () => {
     const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
     const [source, empty] = side === 'w' ? ['g3', 'h3'] : ['g6', 'h6'];
