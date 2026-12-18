@@ -25,7 +25,7 @@ const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
 const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:the|that|this) one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
 const captureVerb = /\b(?:take|takes|capture|captures) $/;
 const pawnName = new RegExp('\\b' + pawnObject.source, 'g');
-const alternativeObject = new RegExp('^(?:only )?' + pawnObject.source);
+const alternativeObject = new RegExp('^' + pawnObject.source);
 function pawnTargets(clause) {
   return [...clause.matchAll(pawnName)]
     .filter(m => /\b(?:pawn|one)\b/.test(m[0]) || captureVerb.test(clause.slice(0, m.index)))
@@ -46,6 +46,19 @@ const sharedVerb = /^(?:it )?(?:(?:can|could|may|will|would|still|also|even|now|
 const dismissed = /\b(?:not|never|cannot|forget|ignore|disregard|instead of|rather than|\w+n't)\b/;
 const contrast = /^(?:but|yet|whereas|however|instead|i )/;
 const boundary = /([,;:—]|\b(?:but|yet|and|whereas|while|however|instead(?! of))\b|\bi (?:said|meant|mean|say)\b)/;
+
+// A contrast can specify an earlier generic object ("a pawn, not X
+// but Y"). A pawn starting a new clause ("but Y is safe") is its
+// subject, not a replacement. Never resolve a choice by board legality.
+function replacementTarget(clause) {
+  clause = clause.replace(/^(?:(?:only|just|[a-z]+ly) )+/, '');
+  const object = alternativeObject.exec(clause);
+  const reference = object || /^(?:it|(?:that|this|the) one|(?:another|that|this|the|a|your|my) pawn|either)\b/.exec(clause);
+  if (!reference) return /\b[a-h][1-8]\b/.test(clause) ? unresolved : undefined;
+  const rest = clause.slice(reference[0].length).trim();
+  if (/^(?:is|was|has|had|can|could|will|would|isn't|wasn't|can't|won't)\b/.test(rest)) return undefined;
+  return !object || /\b(?:or|[a-h][1-8])\b/.test(rest) ? unresolved : object[1];
+}
 
 function offerReference(prefix) {
   let offer, subject, mentioned = false, reset = false;
@@ -80,14 +93,16 @@ function offerReference(prefix) {
       continue;
     }
     if (contrast.test(separator)) reset = true;
-    // “Take not e6 but g2” still needs an object. “Take another pawn
-    // instead of e6” already has one, so a qualification can follow.
-    if (separator === 'but' && offer?.needsTarget && !action) {
-      const alternative = alternativeObject.exec(clause);
-      // Match the object before any trailing adjunct. Never leave the
-      // target open when a contrast supplies an unresolved alternative.
-      if (!alternative || pieces.length || /\b(?:or|[a-h][1-8])\b/.test(clause.slice(alternative[0].length))) return null;
-      offer.target = alternative[1];
+    if (separator === 'but' && offer?.excluded.length && !action) {
+      const target = replacementTarget(clause);
+      // A qualification leaves a complete offer alone, but cannot
+      // supply the missing object in "take not X but ...".
+      if (target === undefined) {
+        if (offer.needsTarget) return null;
+        continue;
+      }
+      if (target === unresolved || pieces.length || (offer.target && offer.target !== target)) return null;
+      offer.target = target;
       offer.needsTarget = false;
       offer.excluded.push(...exclusions);
       continue;

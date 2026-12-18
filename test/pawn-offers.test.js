@@ -151,10 +151,41 @@ test('pawn ordinal binds both a nominated attacker and its target', () => {
 });
 
 for (const side of ['w', 'b']) {
+  const [fen, step, promote, king, rook] = side === 'w'
+    ? ['8/2bPk3/K3P3/8/8/6r1/6P1/8 w - - 0 1', 'Ka7', 'd8=N', 'e6', 'g2']
+    : ['8/6p1/6R1/8/8/k3p3/2BpK3/8 b - - 0 1', 'Ka2', 'd1=N', 'e3', 'g7'];
+  test('a contrast specifies the pawn even after a generic object as ' + side, () => {
+    const multiple = side === 'w' ? '8/4k3/K3P1r1/8/8/8/6P1/8 w - - 0 1' : '8/6p1/8/8/8/k3p1R1/4K3/8 b - - 0 1';
+    for (const [board, move] of [[fen, step], [fen, promote], [multiple, step]]) {
+      const g = score(2, side, move, board);
+      const canKing = move === step;
+      const leads = [
+        ...['', 'a pawn, '].flatMap(object => [
+          [`My rook can take ${object}not the one on ${king} but the one on d4`, false],
+          [`My rook can take ${object}not the one on ${king} but the one on ${rook}`, true],
+          [`My king can take ${object}not ${rook} but d4`, false],
+          [`My king can take ${object}not ${rook} but ${king}`, canKing],
+          [`My rook can take ${object}not your ${king} pawn but your d4 pawn right now`, false],
+          [`My rook can take ${object}not your ${king} pawn but your ${rook} pawn right now`, true],
+          [`My rook can take ${object}not ${king} but that one`, false],
+        ]),
+        [`My rook can take the other pawn, not d4 but ${king}`, board === multiple],
+        [`My rook can take a pawn, not ${king} but ${king}`, false],
+        [`My rook can take a pawn, not ${king} but either d4 or ${rook}`, false],
+        [`My rook can take a pawn, not ${king} but only for now`, true],
+        [`My rook can take a pawn, not ${king} but your d4 pawn is safe`, true],
+        [`My rook can take a pawn, not ${king} but only for one turn`, true],
+        [`My rook can take a pawn, not ${king} but it won't last`, true],
+        [`My rook can take a pawn, not ${king} but my king can take ${rook}`, false],
+      ];
+      for (const [lead, ok] of leads) for (const p of [prior(), compact(prior())]) {
+        check(g, 1, [p], lead + ", and that's " + claim, ok);
+        check(g, 1, [p], lead + ", and that isn't " + claim.replace('second', 'third'), ok);
+      }
+    }
+  });
+
   test('only the asserted capture can witness a pawn ordinal as ' + side, () => {
-    const [fen, step, promote, king, rook] = side === 'w'
-      ? ['8/2bPk3/K3P3/8/8/6r1/6P1/8 w - - 0 1', 'Ka7', 'd8=N', 'e6', 'g2']
-      : ['8/6p1/6R1/8/8/k3p3/2BpK3/8 b - - 0 1', 'Ka2', 'd1=N', 'e3', 'g7'];
     const kingOffer = 'my king can take your ' + king + ' pawn';
     const rookOffer = 'my rook can take the pawn on ' + rook;
     for (const move of [step, promote]) {
