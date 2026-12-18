@@ -98,11 +98,6 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
-  // A named free capture has one board, actor and date for both the
-  // move receipt and the material check. Other move tokens stay independent.
-  const offers = new Map();
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
-    offers, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
@@ -124,7 +119,13 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       remaining = remaining.slice(0, end) + ' '.repeat(predicate.length) + remaining.slice(end + predicate.length);
     }
   }
-  const more = verifyClaims(remaining, { scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
+  const nominations = [];
+  const more = verifyClaims(remaining, { nominations, scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
+  // A named free capture has one board, actor and date for both the
+  // move receipt and the material check. Other move tokens stay independent.
+  const offers = new Map();
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
+    offers, nominations, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
@@ -132,6 +133,13 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     const san = norm(t.token);
     const tokenStart = t.index + t.token.length - t.raw.length;
     const earlier = scoped.get(tokenStart);
+    // A plan for a later turn cannot be illustrated from the board
+    // before the move just made. Leave it unverified until a reply exists.
+    if (!earlier && !t.numbered && /\bnext up,?\s*$/i.test(text.slice(0, t.index)) &&
+        voss && history.at(-1)?.color === voss && !t.bareSquare) {
+      unsupported.push({ text: t.raw, kind: 'future plan' });
+      continue;
+    }
     if (earlier) {
       if (earlier.record) checked.push({ ...earlier, ok: true, via: 'earlier game record', kind: 'which game' });
       // Legacy contexts can lack callback facts. Keep the played-score
@@ -397,7 +405,16 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   }
   const mat = verifyMaterial(text, { fens, lines, voss, answer, branches });
   checked.push(...mat.checked); bad.push(...mat.bad);
-  const rel = verifyRelations(text, { fens: moveFens, lines, voss });
+  // Resolve a coordinated subject once. Reading the second piece in
+  // isolation would discard its owner and could bind it to a later move.
+  let relations = text;
+  for (const c of more.checked) {
+    if (!c.coordinated) continue;
+    const [a, b] = c.span;
+    relations = relations.slice(0, a) + ' '.repeat(b - a) + relations.slice(b);
+    delete c.coordinated;
+  }
+  const rel = verifyRelations(relations, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
   // The receipt illustrates the first eligible move. Prefer the option
   // with the verified rank position over another SAN in the same sentence
@@ -419,6 +436,9 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
   const cb = callbacks.filter(c => c.kind !== 'current move')
+    // A quantified gain already checked on this board isn't a callback tally.
+    .filter(c => !(c.kind === 'count' && c.span && fam.some(f => f.kind === 'free material' &&
+      f.span?.[0] === c.span[0] && f.span[1] === c.span[1])))
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
   const eng = verifyEngineClaims(remaining, { engine, voss, checks: more.checked });

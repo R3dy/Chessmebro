@@ -594,7 +594,19 @@ export function resultChecks(text, facts, history, review, readResults) {
 
 // Only rephrase a supported lead. Every remaining claim, including any
 // second count, still passes through the ordinary verifier with fresh spans.
-export function phraseStreak(text, { past, history = [], review, readResults }) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss }) {
+  // An extra minor for a pawn need not be an extra knight specifically.
+  // Preserve the plan only if that army really has a surplus minor.
+  const minor = /\bthe extra (knight|bishop)\b/i.exec(text);
+  const fen = history.at(-1)?.fenAfter;
+  if (minor && fen && voss && !review && /\b(?:puts me )?ahead on material\b/i.test(text)) {
+    const board = new Chess(fen);
+    const count = (color, type) => board.findPiece({ color, type }).length;
+    const diff = t => count(voss, t) - count(voss === 'w' ? 'b' : 'w', t);
+    const named = /^k/i.test(minor[1]) ? 'n' : 'b';
+    if (diff(named) === 0 && count(voss, named) && diff('n') + diff('b') === 1 &&
+        !diff('r') && !diff('q') && diff('p') >= -1) text = text.replace(minor[0], 'the extra piece');
+  }
   text = narrowChoice(text);
   const lead = perfect.exec(text) || score.exec(text);
   if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;

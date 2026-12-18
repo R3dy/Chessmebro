@@ -1605,6 +1605,52 @@ test('a numbered live nomination checks the next grade independently of the prec
   }
 });
 
+test('numbered current ranks route separately from personal and bare preferences', async () => {
+  const g = game(b, 5, 'b'), ctx = context(g.rec, [game(a, 4).rec]);
+  const fen = g.fen;
+  const before = deps.llmStream;
+  try {
+    for (const first of [null, 'Qd2', 'a3']) {
+      ctx.engine.positions = ctx.engine.positions.filter(p => p.fen !== fen);
+      if (first) ctx.engine.positions.push({ fen, top: [first] });
+      for (const phrase of ['9.a3 is the top move', '9.a3 is the best move', '9.a3 is the first choice',
+        '9.a3 is the engine’s top choice', 'a3 is the engine’s top choice', '9.a3 is my first choice',
+        'a3 is not my first choice', 'a3 is not the best move']) {
+        const preference = phrase.includes('my') || phrase.includes('not the best');
+        const ok = preference || first === 'a3';
+        for (const text of orders('Last game you played Ba6', 'I can play Qd2 and ' + phrase + ' here')) {
+          const v = verifyText(text, ctx);
+          assert.equal(v.ok, ok, text + JSON.stringify(v));
+          assert.equal(v.checked.filter(c => c.token === 'Ba6' && c.via === 'earlier game record').length, 1, text);
+          assert.ok(v.checked.some(c => c.token === 'Qd2' && c.via === 'legal'), text);
+          if (preference) assert.ok(v.unchecked.some(c => c.text === phrase), text);
+          else {
+            const rank = v.checked.filter(c => /choice|move/.test(c.token));
+            assert.equal(rank.length, 1, text);
+            assert.equal(rank[0].ply, 17, text);
+            assert.equal(rank[0].ok, ok);
+            assert.equal(text.slice(...rank[0].span), rank[0].token);
+            assert.equal(v.checked.filter(c => c.token.endsWith('a3')).length, 1, text);
+            assert.ok(v.checked.some(c => c.origin === fen && c.token.endsWith('a3')), text);
+          }
+          const w = { summary: text, keyMoments: [{ ply: 16, comment: text }] };
+          checkReview(w, ctx);
+          assert.equal(w.summary, ok ? text : '', text);
+          assert.equal(w.keyMoments[0].comment, ok ? text : '', text);
+          const parts = [];
+          deps.llmStream = async (_, __, { onText }) => {
+            for (let i = 0; i < text.length; i += 8) onText(text.slice(i, i + 8));
+            return { text, meta: {} };
+          };
+          await new Game({...g.rec, transcript: []}).speak({ kind: 'reaction', ply: 16, fallback: null, verifyCtx: ctx,
+            emit: e => { if (e.type === 'speech_part') parts.push(e.text); } });
+          assert.equal(parts.join(' '), ok ? text : '', text);
+        }
+      }
+    }
+  } finally { deps.llmStream = before; }
+});
+
 test('a live rank owns its date, side and opinion in either order, independently of numbered legality', () => {
   for (const seat of ['w', 'b']) {
     const g = game(b, 5, seat), ctx = context(g.rec, [game(a, 4).rec]);
