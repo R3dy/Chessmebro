@@ -901,7 +901,7 @@ for (const voice of ['w', 'b']) {
       check('won two free pawns by move 5 with check', false);
       check('won two free pawns for ' + other + ' by move 5', false);
       check('won a free pawn with check by move 5', two);
-      check('did not win two free pawns by move 99', false);
+      assert.equal(check('did not win two free pawns by move 99', false).token, 'two free pawns');
       const event = ctx.history[ply + 1];
       ctx.history.push(event);
       check('won two free pawns by move 5', false);
@@ -918,6 +918,9 @@ test('a current material denial and an earlier game count retain separate eviden
   const prior = { id: 'first', num: 1, status: 'over', humanColor: 'w', moves: game('d4 d5', 'b').history };
   ctx.past = { callbacks: callbackFacts([prior]) };
   const current = '5.Bxb5+ was the best move and did not win two free pawns';
+  const unknown = verifyText('5.Bxb5+ was the best move, and White did not win two free pawns by move 99.', ctx);
+  assert.deepEqual(unknown.checked.filter(c => c.token.includes('free pawns')).map(c => [c.token, c.ok]),
+    [['two free pawns', false]]);
   for (const clause of ['but you dropped six free pawns last game', 'and last game you dropped six free pawns']) {
     const text = current + ', ' + clause + '.';
     const v = verifyText(text, ctx);

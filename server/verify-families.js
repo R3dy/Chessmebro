@@ -453,6 +453,19 @@ function nominatedGain(text, claim, nominations, type, voss, history, offers) {
   if (!nomination) return;
   const gain = gainPredicate(text, nomination.end, claim);
   if (!gain) return;
+  const result = evaluateGain(gain, nomination, claim, type, voss, history, offers);
+  // A quantified gain is a single board claim, even if evidence is missing.
+  if (gain.count) {
+    const count = new RegExp(gain.count + '\\s+$', 'i').exec(text.slice(0, claim.index));
+    if (count) {
+      const span = [count.index, claim.index + claim[0].length];
+      return { ...result, span, token: text.slice(...span) };
+    }
+  }
+  return result;
+}
+
+function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
   const failure = why => ({ ok: false, why });
   const events = gainEvents(gain, nomination, history, voss);
   if (!events.length) return failure('no unique gain event or complete interval');
@@ -492,14 +505,6 @@ function nominatedGain(text, claim, nominations, type, voss, history, offers) {
     result = witnesses.length >= required ? { ok: true, via: evidence } : failure(evidence);
   }
   if (gain.denied) result = result.ok ? failure(result.via) : { ok: true, via: result.why };
-  // A quantified gain is a single board claim, including its count.
-  if (gain.count) {
-    const count = new RegExp(gain.count + '\\s+$', 'i').exec(text.slice(0, claim.index));
-    if (count) {
-      const span = [count.index, claim.index + claim[0].length];
-      return { ...result, span, token: text.slice(...span) };
-    }
-  }
   return result;
 }
 
