@@ -45,3 +45,21 @@ test('a best-move claim about the move just played is checked against the engine
   assert.equal(await say("Fine, that's the best move.", { fen: before, top: ['d4'], played: 'e4', only: null }), '');
   assert.equal(await say("Fine, that's the best move.", { fen: before, top: ['e4'], played: 'e4', only: null }), "Fine, that's the best move.");
 });
+
+test('fallback distinguishes a precise top choice from other best moves', async () => {
+  const { verifyEngineClaims } = await import('../server/verify-engine.js');
+  const fen = new Chess().fen();
+  const engine = { positions: [{ fen, top: ['d4', 'e4'] }] };
+  const check = text => verifyEngineClaims(text, { engine }).checked;
+  assert.equal(check('e4 was the best move.')[0].ok, true);
+  assert.equal(check('e4 was the top choice.')[0].ok, false);
+  assert.equal(check('d4 was the top choice.')[0].ok, true);
+  assert.deepEqual(check('If e4 was the top choice, I would be surprised.'), []);
+  engine.positions[0].top = [];
+  assert.deepEqual(check('e4 was the top choice.'), []);
+  const board = new Chess();
+  board.move('Nf3');
+  board.move('Nc6');
+  engine.positions.push({ fen: board.fen(), top: ['e4'] });
+  assert.deepEqual(check('1.e4 was the top choice.'), []);
+});

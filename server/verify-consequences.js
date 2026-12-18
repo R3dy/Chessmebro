@@ -277,7 +277,7 @@ export function moveReferences(text, history, voss) {
     const start = t.index + t.token.length - t.raw.length;
     const lead = text.slice(0, start);
     const gap = text.slice(cursor, start);
-    const clause = afterRankClause(gap).split(/[;—]|\bbut\b/i).at(-1);
+    const clause = afterRankClause(gap, lead).split(/[;—]|\bbut\b/i).at(-1);
     const end = t.index + t.token.length;
     const tail = text.slice(end);
     // A date immediately after SAN belongs to this move, even in a

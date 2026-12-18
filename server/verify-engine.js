@@ -9,6 +9,7 @@
 //   }
 // A claim whose move or side cannot be pinned down is not checked; it is listed as unchecked instead.
 import { Chess } from 'chess.js';
+import { assertedRank } from './verify-choices.js';
 import { NW } from './numwords.js';
 import { extractSanTokens } from './chess/motifs.js';
 
@@ -55,7 +56,7 @@ function bestClaims(text, engine, covered) {
   for (const m of text.matchAll(BEST_RE)) {
     if (covered(m)) continue;
     const lead = text.slice(0, m.index);
-    if (SKIP_BEFORE.test(lead) || /\?\s*$/.test(text)) { unchecked.push({ text: m[0], kind: 'best move', why: 'not an assertion' }); continue; }
+    if (SKIP_BEFORE.test(lead) || !assertedRank(text, m.index)) { unchecked.push({ text: m[0], kind: 'best move', why: 'not an assertion' }); continue; }
     // the move the claim is about: "best move was Nd2" / "best move: Nd2"; "it's / that's the best move" and a
     // sentence that opens with "Best move," are about the move just played; otherwise a move named earlier
     const after = /^\s*(?:(?:was|is|would\s+(?:have\s+)?been|here\s+(?:was|is))\s+|[:,—–-]\s*)(?:\d+\.(?:\.\.)?)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=?[QRBN])?|O-O(?:-O)?)[+#]?\b/.exec(text.slice(m.index + m[0].length));
@@ -68,10 +69,19 @@ function bestClaims(text, engine, covered) {
     const subject = engine.subject && (!owner || owner === engine.subjectOwner) ? engine.subject : null;
     let san = after?.[1] || ((pronoun || opens) && subject) || before?.token || (!tokens.length && subject) || null;
     if (!san) { unchecked.push({ text: m[0], kind: 'best move', why: 'no move named' }); continue; }
-    const where = engine.positions.filter((p) => p.top?.length && legalIn(p.fen, san));
-    if (!where.length) { unchecked.push({ text: `${san} … ${m[0]}`, kind: 'best move', why: 'no engine verdict for that position' }); continue; }
+    const exact = /\b(?:top|first[- ]choice)\b/i.test(m[0]);
+    const where = engine.positions.filter((p) => (exact || p.top?.length) && legalIn(p.fen, san));
+    if (!where.length || !where.some(p => p.top?.[0])) { unchecked.push({ text: `${san} … ${m[0]}`, kind: 'best move', why: 'no engine verdict for that position' }); continue; }
     const neg = NEG_BEFORE.test(lead.slice(-30));
-    const isBest = where.some((p) => p.top.some((t) => norm(t) === norm(san)));
+    // A near tie may count as best but never establishes first place.
+    // The dated checker owns exact positions. Without one, don't borrow
+    // first place from another board where the same option was legal.
+    if (exact && where.length !== 1) {
+      unchecked.push({ text: m[0], kind: 'best move', why: 'ambiguous ranking position' });
+      continue;
+    }
+    const isBest = exact ? norm(where[0].top[0]) === norm(san)
+      : where.some((p) => p.top.some((t) => norm(t) === norm(san)));
     const ok = neg ? !isBest : isBest;
     out.push({ token: `${san}: ${neg ? 'not ' : ''}${m[0].trim()}`.replace(/\s+/g, ' '), ok, via: ok ? 'engine verdict' : null, span: [m.index, m.index + m[0].length] });
   }

@@ -505,3 +505,58 @@ for (const voice of ['w', 'b']) {
     }
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('an introduction does not turn the following rank into a premise, voice ' + voice, () => {
+    for (const color of ['w', 'b']) {
+      const ctx = game('Na3 c5 Nf3 Nc6 e4 g6', voice);
+      const [a,b,c] = ctx.history.filter(h => h.color === color);
+      const other = color === 'w' ? 'Nc3' : 'e5';
+      const option = a.label.replace(a.san, other);
+      const pair = b.label + ' and ' + c.label + ' were both top choices.';
+      const positions = [a,b,c].map(h => ({ fen: h.fenBefore, top: [h.san] }));
+      ctx.engine = { positions };
+      function check(text, ok) {
+        const v = verifyText(text, ctx);
+        assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+        const review = { summary: text, strengths: [{ text, refs: [a,b,c].map(h => ({ ply: h.ply })) }] };
+        checkReview(review, ctx);
+        assert.equal(review.summary, ok ? text : '', text);
+        assert.equal(review.strengths[0].text, ok ? text : '', text);
+        return v.checked;
+      }
+      for (const top of [[other, a.san], [a.san], []]) {
+        positions[0].top = top;
+        for (const intro of ['If anything, ', 'If you examine the score, ', 'Whether you agree or not, ']) {
+          for (const [name, san] of [[a.label, a.san], [option, other]]) {
+            const text = intro + name + ' was the engine’s top choice.';
+            const checks = check(text, top[0] === san);
+            const rank = checks.find(x => x.token === 'engine’s top choice');
+            assert.equal(rank.ply, a.ply);
+            assert.equal(text.slice(...rank.span), rank.token);
+            assert.ok(!checks.some(x => x.via === 'engine verdict'));
+          }
+          check(intro + a.label + ' was ranked first.', top[0] === a.san);
+          check(intro + pair, true);
+          check(intro + pair.replace(b.label, a.label), top[0] === a.san);
+        }
+        const premise = 'If ' + a.label + ' was first, ';
+        check(premise + 'then ' + pair, true);
+        check(premise + c.label + ' was not first.', false);
+        for (const s of [premise + 'why did you hesitate?', 'If ' + a.label + ' was the engine’s top choice, I would be surprised.']) {
+          assert.ok(!check(s, true).some(x => /choice|first/.test(x.token)));
+        }
+      }
+      for (const top of [[b.san], [], [color === 'w' ? 'e4' : 'd6', b.san]]) {
+        positions[1].top = top;
+        const lead = a.label + ' was first, then ' + b.label + ' was ';
+        check(lead + 'second.', true);
+        check(lead + 'second and ' + c.label + ' was third.', true);
+        check(lead + 'second choice.', false);
+        check(lead + 'the second choice.', false);
+        check(lead + 'ranked first.', top[0] === b.san);
+        check(b.label + ' was first, then ' + a.label + ' was second.', false);
+      }
+    }
+  });
+}

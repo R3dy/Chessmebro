@@ -113,7 +113,7 @@ function rankParts(m, source, refs) {
     relatives.push({ index, actor, modifiers, verb });
     return ' '.repeat(phrase.length);
   });
-  const clauseStart = m.index - text.slice(0, m.index).split(boundary).at(-1).length;
+  const clauseStart = m.index - afterPremise(text.slice(0, m.index)).split(boundary).at(-1).length;
   const right = text.slice(end).split(boundary)[0];
   const stop = end + right.length;
   const when = whenPlayed(text, refs, clauseStart, stop, m.index);
@@ -335,7 +335,7 @@ function rankScope(refs, end = Infinity) {
     const nextList = predicate && /\b(?:and|then)\s+(?:(?:my|your)\s+)?$/i.test(gap) &&
       /\b(?:was|were|has|had|did|\w+ed|took|won|met|gave|came|got|dealt)\b/i.test(predicate) &&
       /^\s*(?:,|and\b|as well as\b|(?:along|together) with\b)/i.test(r.tail);
-    const separate = nextList || /\b(?:but(?! also)|whereas|although|yet|however)\b/i.test(gap) ||
+    const separate = nextList || afterPremise(r.lead).length < gap.length || /\b(?:but(?! also)|whereas|although|yet|however)\b/i.test(gap) ||
       /\b(?:was played|(?:came|happened) (?:first|earlier|before))\b/i.test(gap) ||
       declaration.test(gap) ||
       /[a-z].*;/i.test(gap);
@@ -385,15 +385,34 @@ export function matchesRankSubject(r, h, voss) {
 // select a unique occurrence, but a grade can never select the turn.
 const declaration = /^\s+(?:was|were)(n['’]t| not)?\s+(?:both |all )?(?:also |ranked |rated )*(?:a |the )?(?:(?:engine|computer|stockfish)['’]s )?(first|second|top)(?: choices?)?(?=\s*(?:[,;.!?]|$|\b(?:either|and|but|whereas|while|yet|although|then|here|there|instead of|rather than)\b))/i;
 
+// A conditional ends before an independent conclusion.
+// Keep an apposition, a list continuation or a parenthetical date with
+// its subject. Slice only the syntax window, never the receipt text.
+function afterPremise(lead) {
+  const marker = /\b(?:if|whether|suppose|supposing|imagine)\b/i.exec(lead);
+  if (!marker) return lead;
+  const comma = lead.indexOf(',', marker.index);
+  if (comma < 0) return lead;
+  const conclusion = lead.slice(comma + 1);
+  // "If A, B and C were all ..." still has a single subject list.
+  if (!/^\s*then\b/i.test(conclusion) &&
+      /^(?:if|whether|suppose|imagine)\s+(?:(?:my|your) )?(?:\d+\.(?:\.\.)?\s*)?(?:[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?)[+#]?$/i.test(lead.slice(marker.index, comma))) return lead;
+  return /^\s*(?:which|who|and|or|on move|at ply|for example|say)\b/i.test(conclusion) ? lead : conclusion;
+}
+
 // A negated rank is not a hypothetical introduction to the next list.
-export function afterRankClause(gap) {
-  return /\bnot\b/i.test(gap) ? gap.replace(declaration, '') : gap;
+export function afterRankClause(gap, lead) {
+  // The condition can start before a previous SAN. Reset the variation
+  // exactly once, on the first reference in the conclusion.
+  const conclusion = afterPremise(lead);
+  const local = conclusion.length < gap.length ? conclusion : gap;
+  return /\bnot\b/i.test(local) ? local.replace(declaration, '') : local;
 }
 
 // Apply modality to the local assertion. A question at the end need
 // not put an earlier statement in doubt ("A was first, but was B?").
-function assertedRank(text, index) {
-  const lead = text.slice(0, index).split(/;|,\s*(?=(?:but|and|yet|then|was|were|did|do|is|what|why|how)\b)|\b(?:but|whereas|although|yet)\b/i).at(-1);
+export function assertedRank(text, index) {
+  const lead = afterPremise(text.slice(0, index)).split(/;|,\s*(?=(?:but|and|yet|then|was|were|did|do|is|what|why|how)\b)|\b(?:but|whereas|although|yet)\b/i).at(-1);
   if (/\b(?:if|whether|suppose|supposing|imagine|never said|didn['’]t say)\b/i.test(lead)) return false;
   if (!/\?\s*$/.test(text)) return true;
   if (/^\s*(?:do|did|is|are|was|were|can|could|would|what|why|how|which|who)\b/i.test(lead)) return false;
@@ -402,9 +421,10 @@ function assertedRank(text, index) {
 
 // Only an ordinal used to order events describes history. Explicit
 // "ranked first" and "first choice" still require the position grade.
+const bareSecond = /^\s+was second(?=\s*(?:[,;.!?]|$|(?:and|but|then|whereas)\b))/i;
 function sequential(ref, next) {
   return /^\s+was first\s*[,;]?\s*(?:followed by|(?:and )?then)\b/i.test(ref.tail) ||
-    next && /^\s+was first,? and\s+$/i.test(next.lead.slice(ref.end)) && /^\s+was second\b/i.test(next.tail);
+    next && /^\s+was first,? and\s+$/i.test(next.lead.slice(ref.end)) && bareSecond.test(next.tail);
 }
 
 function checkContrasts(text, context, put) {
@@ -443,7 +463,7 @@ function checkContrasts(text, context, put) {
     if (match && sequential(ref, next)) {
       const move = rankMove(ref, context);
       const later = next && rankMove(next, context);
-      if (next && /^\s+was second\b/i.test(next.tail)) ordinal = next;
+      if (next && bareSecond.test(next.tail)) ordinal = next;
       const ok = matchesRankSubject(ref, move, voss) && (!next || matchesRankSubject(next, later, voss) && move.ply < later.ply);
       put({ index: ref.start, 0: ref.t.raw }, move, ok, ok ? 'history' : 'moves are not in this order');
       continue;
