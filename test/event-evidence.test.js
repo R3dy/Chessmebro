@@ -529,19 +529,23 @@ for (const voice of ['w', 'b']) {
         assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text],
           Array(4).fill(expected), s);
       }
-      for (const duration of ['a few moves', 'a number of moves', 'a handful of moves',
+      const estimates = ['eight', 'about eight', 'around eight', 'about 8', 'about a dozen', 'about eight and a half', 'nearly half a dozen',
+        'a little over 8', 'at least eight', 'fewer than ten', 'a mere two', 'almost twenty-one'];
+      for (const duration of [...estimates.map(n => n + ' moves'), 'a few moves', 'a number of moves', 'a handful of moves',
         'half a dozen moves', 'a handful of pawn moves', 'moments', 'several short moves', 'a good while', 'some time', 'a couple of turns']) {
         const when = ' ' + duration + ' earlier';
-        const prefix = opening + ' advanced two squares' + when;
         for (const middle of [first, other]) {
           const pair = middle.label + ' and ' + last.label;
           const list = miss.label + ' made' + when + ', ' + pair + ' all' + end;
           const pairProof = [[middle.ply, middle === first], [last.ply, true]];
           assert.deepEqual(proof(list).map(c => [c.ply, c.ok]), [[miss.ply, false], ...pairProof], list);
           fields(list, '');
-          const independent = prefix + ', and ' + pair + ' both' + end;
-          assert.deepEqual(proof(independent).map(c => [c.ply, c.ok]), pairProof, independent);
-          fields(independent, middle === first ? independent : prefix + '.');
+          for (const action of ['advanced two squares', 'claimed central territory']) {
+            const prefix = opening + ' ' + action + when;
+            const independent = prefix + ', and ' + pair + ' both' + end;
+            assert.deepEqual(proof(independent).map(c => [c.ply, c.ok]), pairProof, independent);
+            fields(independent, middle === first ? independent : prefix + '.');
+          }
         }
       }
       for (const duration of ['', ' some time', ' many moves', ' a number of moves']) {

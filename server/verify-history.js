@@ -390,17 +390,27 @@ function beforeDuration(phrase) {
   const words = phrase.split(' ');
   const unit = words.pop();
   if (!/^(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/.test(unit)) return phrase;
-  const quantity = /^(?:a|an|some|few|several|many|half|dozen|couple|\d+|one|two|three|four|five|six|seven|eight|nine|ten)$/;
+  const number = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|eighteen|(?:four|six|seven|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)$/;
+  const quantity = word => /^(?:a|an|some|few|several|many|half|dozen|couple)$/.test(word) ||
+    word.split('-').every(part => number.test(part));
   let start = words.length;
   for (let i = start - 1; i >= 0; i--) {
-    if (quantity.test(words[i])) {
+    if (quantity(words[i])) {
       start = i;
       break;
     }
     // A plural head before the measure can finish the preceding object.
     if (words[i].endsWith('s')) break;
   }
-  while (start && (quantity.test(words[start - 1]) || /^(?:or|and|full|just|quite|nearly|almost|only)$/.test(words[start - 1]))) start--;
+  // Consume the entire estimate, including multiword bounds. Leaving
+  // "about" or "at least" behind would turn "made" into a predicate.
+  const modifier = /^(?:about|around|roughly|approximately|nearly|almost|only|just|quite|barely|over|under|full|mere|exactly|precisely)$/;
+  while (start) {
+    const prev = words[start - 1];
+    if (quantity(prev) || modifier.test(prev) || /^(?:or|and)$/.test(prev)) start--;
+    else if (start >= 2 && /^(?:at (?:least|most)|(?:more|less|fewer) than|a (?:little|bit)|close to|up to)$/.test(words.slice(start - 2, start).join(' '))) start -= 2;
+    else break;
+  }
   return words.slice(0, start).join(' ');
 }
 
@@ -474,7 +484,7 @@ function defenseClause(text, refs, offset, end) {
   for (let i = 1; i < candidates.length; i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
     if (threatObject.test(gap)) continue;
-    const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(gap);
+    const separator = /[,;—–]|\b(?:and(?! (?:a )?half\b)|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(gap);
     if (!separator) continue;
     // A square or reply inside the predicate ("attacks d5", "stopped
     // Qh1#") is an object. Read from the clause head through that object.
