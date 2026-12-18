@@ -388,20 +388,26 @@ const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defuse
 // move. It does not say that the move itself performed an action.
 function completedPlay(ref, prose, separator) {
   if (/^[,;—–]$/.test(separator) && /\b(?:I|you|white|black) (?:played|chose|made|found|tried)\s*$/i.test(ref.lead)) return true;
-  const action = prose.replace(/^(?:(?:actually|also|then|already|originally|really)\s+)+/i, '');
+  const action = prose.replace(/^(?:(?:actually|also|then|already|originally|really|earlier|previously)\s+)+/i, '');
   // A participle with a time or prepositional adjunct describes the
   // citation. An article can also introduce a duration ("a few moves
   // earlier"), so look through the whole phrase before accepting an object.
   const [verb, ...rest] = action.toLowerCase().split(/\s+/);
-  const complement = rest.join(' ');
-  if (/^(?:is|was|has|had|did)$/.test(verb)) return !!complement;
+  // Keep an object or distance before a time adjunct, but don't count
+  // the duration in "made several moves earlier" as a direct object.
+  const tail = rest.join(' ');
+  if (/^(?:is|was|has|had|did)$/.test(verb)) return !!tail;
   if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
+  const timed = /\b(?:earlier|later|ago|before|after|previously|then|here|there|above|below)\b/.exec(tail);
+  const complement = timed ? tail.slice(0, timed.index).trimEnd() : tail;
+  if (timed && (!complement || /\b(?:just|only|much|long|shortly|well|aside|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/.test(complement))) return false;
   if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
   // A motion verb takes paths, origins and distances as complements.
   // A preposition on a citation ("highlighted by ...") is different.
   if (/^(?:advance[ds]|move[ds]|push(?:es|ed)|start(?:s|ed)|step(?:s|ped)|travel(?:s|led|ed))$/.test(verb) &&
       /^(?:(?:from|on|to) [a-h][1-8]\b|by (?:\d+|one|two|three|four|five|six|seven) squares?\b)/.test(complement)) return true;
   if (/^(?:open|start)(?:s|ed)$/.test(verb) && /^with\b/.test(complement)) return true;
+  if (verb === 'left' && /^(?:on|in|at|by)\b/.test(complement)) return false;
   if (/^(?:led|gave|left|kept|took|put|set|broke|looks?|happened)$/.test(verb)) return true;
   // Reduced descriptions may have an entire adjunct after the time
   // reference or a subject complement ("considered a mistake"). Neither
@@ -410,8 +416,7 @@ function completedPlay(ref, prose, separator) {
   if (/^(?:on|at|in|from|by|with|before|after|during|as|for|to|between|against)\b/.test(complement)) return false;
   if (/^(?:considered|judged|marked|rated|deemed|called|described|regarded|labelled|labeled|classified|evaluated|assessed|highlighted)$/.test(verb)) return false;
   if (verb === 'followed' && /\bby\b/.test(complement)) return false;
-  if (/\b(?:earlier|later|ago|before|after|previously|then|here|there|above|below)\b/.test(complement) ||
-      /^(?:first|last)$/.test(complement)) return false;
+  if (/^(?:first|last)$/.test(complement)) return false;
   if (verb === 'made') return true;
   // Productive present and past forms can take any ordinary object or
   // distance. Exclude plural time nouns and list connectors, which can

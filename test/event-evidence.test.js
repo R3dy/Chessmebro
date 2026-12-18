@@ -532,6 +532,7 @@ for (const voice of ['w', 'b']) {
       for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier',
         'highlighted earlier in the game', 'highlighted in red', 'considered a mistake', 'rated a mistake',
         'once considered a mistake', 'marked a mistake', 'made earlier', 'made several moves earlier',
+        'left on the board', 'set aside earlier', 'highlighted just moments earlier',
         'played a few moves earlier', 'played the turn before', 'played a full seven moves earlier',
         'played several turns earlier', 'listed a minute ago', 'played that turn', 'described above', 'discussed a few turns earlier']) {
         const s = miss.label + ' ' + modifier + ', ' + first.label + ' and ' + last.label + ' all' + end;
@@ -542,6 +543,8 @@ for (const voice of ['w', 'b']) {
       const origin = opening.at(-2) + '2';
       for (const action of ['advanced from ' + origin, 'started on ' + origin, 'advanced to ' + opening.slice(-2),
         'advanced from ' + origin + ' to ' + opening.slice(-2), 'advanced by two squares', 'advances by 2 squares',
+        'advanced two squares earlier', 'advanced by two squares earlier', 'earlier advanced two squares',
+        'claimed central space earlier', 'opened a line earlier in the game', 'moved a pawn earlier in the game',
         'opened with a pawn', 'advances a pawn', 'advanced a pawn', 'starts it all', 'started it all',
         'advanced two squares', 'advances 2 squares', 'claimed central space', 'claims valuable central space',
         'opened lines for the bishop', 'opens lines', 'moved a pawn', 'moved the pawn two squares',
@@ -570,6 +573,8 @@ for (const voice of ['w', 'b']) {
       }
       const lead = deny + 'after ' + opening + ' was played, ';
       delete first.threat;
+      fields(opening + ' advanced two squares earlier, and ' + first.label + ' and ' + last.label + ' both' + end,
+        opening + ' advanced two squares earlier.');
       fields(miss.label + ' considered a mistake, ' + first.label + ' and ' + last.label + ' all' + end, '');
       fields(opening + ' advanced by two squares, and ' + first.label + ' and ' + last.label + ' both' + end,
         opening + ' advanced by two squares.');
