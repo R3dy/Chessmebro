@@ -38,6 +38,24 @@ export function enginePosFromHuman(a) {
     only: typeof a.onlyMoveGap === 'number' ? a.onlyMoveGap >= 0.1 : null };
 }
 
+// Older compact saves retain the leader and the capped loss but omit
+// the re-grade and mate inputs. In that case absence from the top list
+// cannot establish a negative best-move claim. First choice is independent.
+export function recordedRank(g, exact) {
+  if (!g?.fenBefore || typeof g.bestSan !== 'string' || !legalIn(g.fenBefore, g.bestSan)) return null;
+  const leader = norm(g.bestSan);
+  const first = leader === norm(g.san);
+  if (exact || first) return { leader, matches: first };
+  if (g.isBest === true) return { leader, matches: true };
+  if (!Number.isFinite(g.cpLoss) || g.cpLoss < 0 || g.cpLoss > 3000) return null;
+  if (g.cpLoss > 10) return { leader, matches: false };
+  if (!Number.isFinite(g.bestCpHuman) || !Number.isFinite(g.playedCpHuman)) return null;
+  // A forced mate against the mover resolves the tie rule even when
+  // refinement wasn't recorded. Otherwise require an explicit grade.
+  if (g.playedCpHuman > -9000 && typeof g.refined !== 'boolean') return null;
+  return { leader, matches: enginePosFromHuman(g).top.length > 1 };
+}
+
 // "the best move", "your strongest reply", "the engine's top choice", "Best move,"
 const BEST_RE = /\b(?:(?:the|your|my|his|their|its|a|our)\s+)?(?:(?:very|single|clear|objectively|engine's|computer's|stockfish's)\s+)*(?:(best|strongest|top|first[- ]choice)\s+(?:engine\s+)?(?:move|choice|reply|response|option|answer|try|defen[cs]e)\b(?!s)|(engine[- ](?:best|approved|top|perfect))\b|(?<=engine's\s+)(choice|pick|favou?rite|move)\b)/gi;
 const SKIP_BEFORE = /\b(?:if|whether|find|look(?:ing)?\s+for|search(?:ing)?\s+for|what(?:'s|\s+is|\s+was)?|which|try(?:ing)?\s+to|need(?:ed|s)?\s+to|hunt(?:ing)?\s+for)\s+(?:\S+\s+){0,2}$/i;

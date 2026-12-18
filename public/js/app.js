@@ -225,8 +225,8 @@ function requestContext(url) {
     // the safety check reads only the moves and Voss's last plan; it needs no earlier games
     if (action === 'check') return { game: store.forRequest(rec, 'check') };
     // loading a game may re-check its saved lines (#44), which needs the whole record
-    if (action === 'state') return { game: rec, history: store.history(id) };
-    return { game: store.forRequest(rec, 'turn', S.verifier), history: store.history(id) };
+    if (action === 'state') return { game: rec, history: store.history(id, rec) };
+    return { game: store.forRequest(rec, 'turn', S.verifier), history: store.history(id, rec) };
   }
   if (/^\/api\/game\/new/.test(url)) return { history: store.history(), num: store.nextNum() };
   if (/^\/api\/(profile|report)/.test(url)) return { history: store.history() };
