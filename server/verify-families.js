@@ -386,7 +386,16 @@ function gainEvents(gain, nomination, history, voss) {
   const exact = dates.find(q => !/^by$/i.test(q[1]));
   const ref = gain.refs[0]?.raw;
   if (gain.refs.length > 1) return [];
-  if (!ref && !(actor && (exact || offset || (gain.recorded && dates.length)))) return [nomination];
+  // A date on a hypothetical constrains the option. It doesn't replace
+  // it with the different move played on that turn, even in a denial.
+  if (!ref && !gain.recorded) {
+    const { turn } = nomination;
+    if (actor && actor !== turn.color) return [];
+    if (dates.some(([, prep, unit, value]) => !/^by$/i.test(prep) &&
+        (/^ply$/i.test(unit) ? turn.ply : turn.num) !== numOf(value))) return [];
+    return [nomination];
+  }
+  if (!ref && !(actor && (offset || dates.length))) return [nomination];
 
   const label = /^(\d+)\.(\.\.)?/.exec(ref);
   const token = ref && extractSanTokens(ref)[0]?.token;
@@ -399,12 +408,14 @@ function gainEvents(gain, nomination, history, voss) {
   else if (offset) turns = turns.filter(h => h.num === nomination.turn.num + numOf(offset));
   else if (token) turns = turns.filter(h => gain.recorded ? h.san === norm(token) : h.ply === nomination.turn.ply);
   else {
-    // "White won by ..." is existential. A single witness suffices,
-    // but a missing turn cannot establish a denial.
+    // A deadline covers all of this player's turns through the limit.
+    // Duplicate or missing plies cannot establish a negative count.
     const end = Math.min(...dates.map(([, , unit, value]) => /^ply$/i.test(unit)
       ? numOf(value) : 2 * numOf(value)));
     const first = color === 'w' ? 1 : 2;
     turns = turns.filter(h => h.ply <= end);
+    if (turns.some(h => h.ply !== 2 * h.num - Number(color === 'w')) ||
+        new Set(turns.map(h => h.ply)).size !== turns.length) return [];
     if (gain.denied && (turns.length !== Math.floor((end - first) / 2) + 1 ||
         turns.some((h, i) => h.ply !== first + 2 * i))) return [];
     return turns.map(turn => ({ turn, token: turn.san }));
@@ -412,7 +423,7 @@ function gainEvents(gain, nomination, history, voss) {
   return turns.length === 1 ? [{ turn: turns[0], token: token || turns[0].san }] : [];
 }
 
-function gainOnBoard(gain, claim, type, voss, turn, board, move, nomination) {
+function gainOnBoard(gain, type, voss, turn, board, move, nomination) {
   const failure = why => ({ ok: false, why });
   const recipients = [gain.actor, gain.recipient];
   for (const q of gain.qualifiers) {
@@ -434,8 +445,6 @@ function gainOnBoard(gain, claim, type, voss, turn, board, move, nomination) {
     const side = /^my opponent$/i.test(player) ? other(voss) : /^your opponent$/i.test(player) ? voss : owner(player, voss);
     if (side !== turn.color) return failure('the gain belongs to the other player');
   }
-  if ((gain.count && numOf(gain.count) !== 1) || (type && new RegExp(type + 's\\b', 'i').test(claim[0])))
-    return failure('one capture cannot establish a multiple gain');
   return captureGain({ board, move }, type);
 }
 
@@ -447,6 +456,10 @@ function nominatedGain(text, claim, nominations, type, voss, history, offers) {
   const failure = why => ({ ok: false, why });
   const events = gainEvents(gain, nomination, history, voss);
   if (!events.length) return failure('no unique gain event or complete interval');
+  const plural = type && new RegExp(type + 's\\b', 'i').test(claim[0]);
+  const required = gain.count ? numOf(gain.count) : plural ? 2 : 1;
+  if (!required) return failure('missing gain count');
+  const witnesses = [];
   let result;
   for (const { turn, token } of events) {
     // Resolve the subject and establish legality before applying polarity.
@@ -467,8 +480,16 @@ function nominatedGain(text, claim, nominations, type, voss, history, offers) {
       return failure('the nominated move was not played');
     if (gain.refs.length && !gain.recorded)
       offers.set(gain.refs[0].end - token.length, { move, origin: move.before });
-    result = gainOnBoard(gain, claim, type, voss, turn, board, move, nomination);
-    if (result.ok) break;
+    result = gainOnBoard(gain, type, voss, turn, board, move, nomination);
+    if (result.ok) witnesses.push(turn.label);
+    if (witnesses.length >= required) break;
+  }
+  // Apply polarity once, after counting distinct captures that satisfy
+  // all the qualifiers. A singular claim still needs only one witness.
+  if (required > 1 || events.length > 1) {
+    const evidence = witnesses.length + (witnesses.length === 1 ? ' qualifying capture' : ' qualifying captures') +
+      (witnesses.length ? ' (' + witnesses.join(', ') + ')' : '');
+    result = witnesses.length >= required ? { ok: true, via: evidence } : failure(evidence);
   }
   if (gain.denied) result = result.ok ? failure(result.via) : { ok: true, via: result.why };
   // A quantified gain is a single board claim, including its count.
@@ -505,6 +526,8 @@ export function freeChecks(text, ctx) {
   const human = other(voss);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
     const type = (m[1] || '').toLowerCase() || null;
+    // A separate earlier-game count has its own callback evidence.
+    if (past?.callbacks?.games && ctx.nominations?.length && current[m.index] === ' ') continue;
     const gain = nominatedGain(current, m, ctx.nominations, type, voss, history, offers);
     if (gain) {
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });

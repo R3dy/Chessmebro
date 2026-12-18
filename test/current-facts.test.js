@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
+import { callbackFacts } from '../server/callbacks.js';
 import { buildHistory, scrubText, verifyText } from '../server/verify.js';
 import { checkReview } from '../server/verify-review.js';
 
@@ -836,5 +837,92 @@ test('a hypothetical gain needs legality, while a past gain or denial requires a
       checkReview(w, ctx);
       assert.equal(w.summary, ok ? text : '');
     }
+  }
+});
+
+function checkRankAndGain(ctx, turn, san, tail, expected) {
+  const text = turn.label.replace(turn.san, san) + ' was the best move, and ' + tail + '.';
+  ctx.engine = { positions: [{ fen: turn.fenBefore, top: [san] }] };
+  const v = verifyText(text, ctx);
+  assert.equal(v.ok, expected, text + JSON.stringify(v.checked));
+  assert.ok(v.checked.some(c => c.token === 'best move' && c.ply === turn.ply && c.ok));
+  const gains = v.checked.filter(c => c.kind === 'free material');
+  assert.equal(gains.length, 1, text);
+  assert.equal(gains[0].ok, expected, text);
+  assert.equal(text.slice(...gains[0].span), gains[0].token);
+  const ply = turn.ply;
+  const review = { summary: text, strengths: [{ refs: [{ ply }], text }], keyMoments: [{ ply, comment: text }] };
+  checkReview(review, ctx);
+  for (const field of [review.summary, review.strengths[0].text, review.keyMoments[0].comment])
+    assert.equal(field, expected ? text : '', text);
+  return gains[0];
+}
+
+for (const voice of ['w', 'b']) {
+  test('dating an available capture keeps the proposed move unless another is named, voice ' + voice, () => {
+    const sicilian = 'e4 c5 Nf3 Nc6 d4 g6 d5 Bg7 dxc6 d6 Be2 Nf6 c7 O-O';
+    for (const [score, ply, option, free] of [
+      [sicilian, 10, 'bxc6', true], [sicilian, 14, 'Qxc7', true], [sicilian, 6, 'cxd4', false],
+      ['Nf3 Nf6 g3 d5 Bg2 e6 O-O c5 d4 cxd4 c4', 11, 'Nxd4', true],
+    ]) {
+      const ctx = game(score, voice), turn = ctx.history[ply - 1];
+      const who = turn.color === voice ? 'I' : 'you', wrong = who === 'I' ? 'you' : 'I';
+      const check = (tail, ok) => checkRankAndGain(ctx, turn, option, tail, ok);
+      for (const date of ['on move ' + turn.num, 'at ply ' + ply]) {
+        check(who + ' could have won a free pawn ' + date, free);
+        check(who + ' could not have won a free pawn ' + date, !free);
+        check(date + ' ' + who + ' could have won a free pawn', free);
+        check(who + ' won a free pawn ' + date, false);
+        check(who + ' did not win a free pawn ' + date, true);
+        check(who + ' could have won a free pawn ' + date + ' with ' + turn.label, false);
+        check(wrong + ' could not have won a free pawn ' + date, false);
+      }
+      check(who + ' could not have won a free pawn at ply ' + (ply - 2), false);
+      check(who + ' could have won a free pawn on move ' + (turn.num - 1), false);
+    }
+  });
+
+  test('a deadline counts distinct qualifying captures before negation, voice ' + voice, () => {
+    for (const [score, ply, two] of [
+      ['e4 d5 Nf3 Qd6 h3 Qg6 exd5 b5 Bxb5+', 5, true],
+      ['e4 d5 Nf3 Qd6 h3 Qg6 exd5 b5 Be2', 5, false],
+      ['h3 e5 d4 Nf6 Qd3 h6 Qg3 exd4 b4 Bxb4+', 6, true],
+      ['a3 e5 d4 Nf6 Qd3 h6 Qg3 exd4 b4 Bxb4+', 6, false], // axb4
+    ]) {
+      const ctx = game(score, voice), turn = ctx.history[ply - 1];
+      const who = turn.color === voice ? 'I' : 'you', other = who === 'I' ? 'you' : 'me';
+      const check = (tail, ok) => checkRankAndGain(ctx, turn, turn.san, who + ' ' + tail, ok);
+      check('won two free pawns by move five', two);
+      check('did not win two free pawns by move 5', !two);
+      check('won two free pawns by ply ' + (ply + 4), two);
+      check('won two free pawns by move 4', false);
+      check('did not win two free pawns by move 4', true);
+      check('did not win two free pawns on move 5', true);
+      check('won two free pawns by move 5 with check', false);
+      check('won two free pawns for ' + other + ' by move 5', false);
+      check('won a free pawn with check by move 5', two);
+      check('did not win two free pawns by move 99', false);
+      const event = ctx.history[ply + 1];
+      ctx.history.push(event);
+      check('won two free pawns by move 5', false);
+      ctx.history.pop();
+      ctx.history.splice(ply + 1, 1);
+      check('did not win two free pawns by move 5', false);
+    }
+  });
+}
+
+test('a current material denial and an earlier game count retain separate evidence', () => {
+  const ctx = game('e4 d5 Nf3 Qd6 h3 Qg6 exd5 b5 Bxb5+', 'b');
+  ctx.engine = { positions: [{ fen: ctx.history[8].fenBefore, top: ['Bxb5+'] }] };
+  const prior = { id: 'first', num: 1, status: 'over', humanColor: 'w', moves: game('d4 d5', 'b').history };
+  ctx.past = { callbacks: callbackFacts([prior]) };
+  const current = '5.Bxb5+ was the best move and did not win two free pawns';
+  for (const clause of ['but you dropped six free pawns last game', 'and last game you dropped six free pawns']) {
+    const text = current + ', ' + clause + '.';
+    const v = verifyText(text, ctx);
+    assert.equal(v.ok, false);
+    assert.deepEqual(v.checked.filter(c => c.kind === 'free material').map(c => [c.token, c.ok]), [['two free pawns', true]]);
+    assert.ok(v.checked.some(c => c.kind === 'count' && !c.ok && c.span[0] > current.length));
   }
 });

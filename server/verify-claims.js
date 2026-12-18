@@ -182,7 +182,7 @@ function historyChecks(text, voss, history, board) {
 export function currentClauses(text, past) {
   const facts = past?.callbacks || { games: [] };
   // Preserve offsets for checks that also use the original noun phrases.
-  return text.replace(/[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while|yet|now|this game|today|tonight)\b)/gi,
+  return text.replace(/[^;—–]+?(?=$|[;—–]|\b(?:but|whereas|while|yet|now|this game|today|tonight|and(?= (?:last|previous) game\b))\b)/gi,
     // A move in a count of earlier games belongs to allGamesMoves.
     clause => clause.match(ALL_GAMES) || [...clause.matchAll(REF_RE)].some(m => {
       const ref = resolveRef(m[0], facts, text);
