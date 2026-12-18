@@ -2169,6 +2169,38 @@ for (const side of ['w', 'b']) {
       assert.equal(targetChecks.length, 1);
       assert.equal(locatedTarget.slice(...targetChecks[0].span), count);
       assert.equal(targetChecks[0].ok, true);
+      // Moving the agent across the offset leaves the observer in
+      // charge of the parry. Explicit cues constrain that reading.
+      for (const pieces of ['my rook', 'both my rooks', 'one of my rooks']) {
+        for (const offset of ['two squares to your right', 'one square away']) {
+          for (const tail of [offset + ' by ' + pieces, 'by ' + pieces + ' ' + offset]) {
+            const observer = 'I saw you attacked ' + tail;
+            const player = 'You saw me attacked ' + tail.replace('my ', 'your ').replace('your right', 'my right');
+            for (const all of ['', 'all ']) {
+              const own = (lead, who) => lead + ' ' + count + ' ' + all + 'on ' + who + ' own.';
+              paired(ctx, [own(player + ' and', 'your'), own(observer + ' but you', 'your')],
+                [response(observer + ' and'), own(observer + ' and', 'my'),
+                  own(player + ' and', 'my'), own(player + ' and never', 'your'),
+                  own(player + ' but I', 'your')]);
+            }
+          }
+        }
+      }
+      paired(ctx, ['You ' + count + ' on my own back rank.', 'I played on my own but you ' + count + '.',
+        'You ' + count + ' while I played on my own.', 'You, all on your own, ' + count + '.',
+        'I saw you vacated a square near the pawn by both my rooks and ' + count + ' on your own.'],
+        ['You ' + count + ' all on my own.', 'You ' + count + ' on my own and I attacked.',
+          'On my own, you ' + count + '.', 'You ' + count + ' on your own myself.',
+          'You ' + count + ' by yourself on my own.', 'You on my own ' + count + '.',
+          'I saw you vacated a square near the pawn by both my rooks and ' + count + ' on my own.']);
+      const solo = 'I saw you attacked two squares to your right by both my rooks and ' + count + ' on my own.';
+      const soloInverse = 'You saw me attacked two squares to my right by both your rooks and ' + count + ' on your own.';
+      await surfaces(t, rec, others, 'review', [[solo, ''], [soloInverse, soloInverse]]);
+      for (const text of [solo, soloInverse]) {
+        const [proof] = scrubText(text, ctx).checks;
+        assert.equal(text.slice(...proof.span), count);
+        assert.equal(proof.ok, text === soloInverse);
+      }
       // Agent substitutions and word order leave the coordinated
       // defender unchanged. A reflexive must agree with that defender.
       for (const agent of ['my two rooks', 'both my rooks', 'both of my rooks', 'one of my rooks',

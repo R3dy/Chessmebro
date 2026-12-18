@@ -234,6 +234,9 @@ function measuredState(verb, prefix, objectCase) {
   // near the pawn”, “two squares with the bishop”). Only a distance
   // relation on the player can displace this complete object.
   if (offset[0] === 'with') return false;
+  // A direction relative to a player locates the observed person.
+  // A longer noun such as “your right bishop” can locate a target.
+  if (/^to (?:my|your|the) (?:left|right)$/.test(offset.join(' '))) return true;
   const anchor = offset.findIndex((word, i) => determiner.test(word) && nounEnd(offset, i) > 0);
   const relation = offset.slice(0, anchor < 0 ? offset.length : anchor);
   // Bare locatives can be ambiguous. Keep “a square behind the
@@ -393,19 +396,40 @@ const otherReflexive = String.raw`(?:myself|ourselves|himself|herself|itself|the
 const reflexiveBefore = new RegExp(String.raw`\b${otherReflexive}${modifiers},? *$`, 'i');
 const reflexiveAfter = new RegExp(String.raw`^${modifiers},? *(?:by +)?${otherReflexive}\b`, 'i');
 
+// “On my own” can describe the defender, but “on my own file”
+// modifies a noun. Only read an adjacent, complete adverbial phrase.
+const solo = String.raw`(?:all +)?on +(my|your|our|his|her|its|their) +own`;
+const soloBefore = new RegExp(String.raw`\b${solo}${modifiers},? *$`, 'i');
+const soloIntro = new RegExp(String.raw`(?:^|[.!?;:] |\b(?:and|but) )${solo},? +you${modifiers} +$`, 'i');
+const soloAfter = new RegExp(String.raw`^${modifiers},? *(?:by (?:you|yourself),? +)?${solo}\b`, 'i');
+function trailingCue(after) {
+  const cue = soloAfter.exec(after);
+  if (!cue) return;
+  const next = /^ +(\w+)/.exec(after.slice(cue[0].length))?.[1].toLowerCase();
+  if (!next || preposition.test(next) || trailingAdverb.test(next) ||
+    /^(?:and|but|while|when|before|after|without|during|as|this|too|today|yesterday|\w+sel(?:f|ves))$/.test(next)) return cue;
+}
+
 function humanDefense(text, m, re) {
   const before = text.slice(0, m.index);
   const after = text.slice(m.index + m[0].length).split(/[.!?;:]|\b(?:and|but|while) (?:I|you) \w/i)[0];
   // The count alone gets a receipt. A method, beneficiary or agent
   // outside its span may constrain the verdict without being verified.
   const activeVoice = re === active || !!m.groups?.subject;
-  if (re === active && !humanSubject(before)) return false;
+  const priorCue = re === active && soloBefore.exec(before);
+  const intro = re === active && soloIntro.exec(before);
+  const nextCue = trailingCue(after);
+  if ([intro, priorCue, nextCue].some(cue => cue && cue[1].toLowerCase() !== 'your')) return false;
+  const subject = priorCue ? before.slice(0, priorCue.index).replace(/, *$/, ' ') : before;
+  if (re === active && !humanSubject(subject)) return false;
   if (m.groups?.subject && !/^you$/i.test(m.groups.subject)) return false;
   // Only human grades support this tally. A reflexive can contradict
   // that subject, but cannot supply a missing one. Scope it to the
   // defense predicate, not a preceding observer or a later clause.
-  const lead = re === active ? before : m[0].slice(0, m[0].toLowerCase().search(defense));
+  const lead = re === active ? subject : m[0].slice(0, m[0].toLowerCase().search(defense));
   if (reflexiveBefore.test(lead) || reflexiveAfter.test(after)) return false;
+  if (priorCue && reflexiveBefore.test(priorCue[0])) return false;
+  if (nextCue && reflexiveAfter.test(after.slice(nextCue[0].length))) return false;
   let agent = false;
   for (const by of after.matchAll(/\bby +(\w+)/gi)) {
     const word = by[1];
@@ -419,6 +443,7 @@ function humanDefense(text, m, re) {
     agent = true;
   }
   if (activeVoice || agent) return true;
+  if (nextCue) return false; // Agreement cannot supply a missing subject.
   // Bare passive counts describe human grades. An explicit beneficiary
   // alone is insufficient to establish a defender.
   return !/\b(?:for (?:me|you)|on (?:my|your) side|by)\b/i.test(after) && !subjectOwner.test(before);
