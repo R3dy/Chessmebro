@@ -432,7 +432,15 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // (for example, "d4, not Nh4"). Keep each check's original text span.
   const ranked = more.checked.find(c => c.kind === 'consequence' && c.origin);
   if (ranked) checked.unshift(ranked);
-  for (const check of more.checked) if (check !== ranked) checked.push(check);
+  for (const check of more.checked) {
+    if (check === ranked) continue;
+    // Historical board replay and the callback can prove the same hanging
+    // fact. Keep the dated proof only for an exact, successful occurrence.
+    if (check.ok && check.via === 'positions of the earlier game on record' && check.span &&
+        callbacks.some(c => c.ok && c.kind === 'earlier position' && c.token === check.token &&
+          c.span?.[0] === check.span[0] && c.span[1] === check.span[1])) continue;
+    checked.push(check);
+  }
   bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   for (const c of fam) {

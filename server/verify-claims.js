@@ -682,7 +682,7 @@ function hangingChecks(text, voss, pos, fens, history, past) {
         : (history || []).filter((h) => h.color !== (np.color || other(voss))).map((h) => h.san);
       ok = captures.some((san) => /x/.test(san) && String(san).replace(/[+#!?]/g, '').replace(/=[QRBN]$/, '').endsWith(np.sq));
     }
-    out.push({ token, ok, via: ok ? (sentenceRef ? 'positions of the earlier game on record' : 'attacks and defenders in a position of this game') : null });
+    out.push({ token, ok, ...(sentenceRef && { span: [np.at, np.at + token.length] }), via: ok ? (sentenceRef ? 'positions of the earlier game on record' : 'attacks and defenders in a position of this game') : null });
   }
   return out;
 }
@@ -965,17 +965,24 @@ function pastGameChecks(text, voss, past, scoped) {
   // only the clauses that talk about the earlier game: "that pawn on h6 just takes it, and that's ... last game"
   const all = text.split(/[,;:—–]|\s+-\s+|\s+(?:but|and|while|whereas|unlike)\s+(?=(?:this|last|previous|prior) game\b|today\b|tonight\b|\w+ games ago\b)/i);
   const tr = trailingRef(text);
-  const clauses = tr ? all.map((c) => `${c} ${tr}`) : all.filter((c) => PAST_GAME_RE.test(c));
-  for (const c of clauses) for (const np of nounPhrases(c, voss)) {
-    if (!np.type || !np.sq) continue;
-    // In a dated move sequence the SAN occurrences (including any
-    // current contrast) already have their own checks. Merely standing
-    // on the square at some turn does not establish the move.
-    if (scoped?.size && /\b[KQRBN][a-h][1-8]$/.test(np.text)) continue;
-    let ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
-    // the earlier game's own moves (callback facts): "last game you ... dropped your bishop on a6"
-    if (!ok && past.callbacks) ok = !!earlierStood(past.callbacks, { type: np.type, sq: np.sq, side: np.color ? (np.color === voss ? 'voss' : 'human') : null }, c, text);
-    out.push({ token: np.text, ok, via: ok ? 'earlier game record' : null });
+  let cursor = 0;
+  for (const clause of all) {
+    const offset = text.indexOf(clause, cursor);
+    cursor = offset + clause.length;
+    if (!tr && !PAST_GAME_RE.test(clause)) continue;
+    const c = tr ? `${clause} ${tr}` : clause;
+    for (const np of nounPhrases(clause, voss)) {
+      if (!np.type || !np.sq) continue;
+      // In a dated move sequence the SAN occurrences (including any
+      // current contrast) already have their own checks. Merely standing
+      // on the square at some turn does not establish the move.
+      if (scoped?.size && /\b[KQRBN][a-h][1-8]$/.test(np.text)) continue;
+      let ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
+      // the earlier game's own moves (callback facts): "last game you ... dropped your bishop on a6"
+      if (!ok && past.callbacks) ok = !!earlierStood(past.callbacks, { type: np.type, sq: np.sq, side: np.color ? (np.color === voss ? 'voss' : 'human') : null }, c, text);
+      const start = offset + np.at;
+      out.push({ token: np.text, kind: 'earlier position', span: [start, start + np.text.length], ok, via: ok ? 'earlier game record' : null });
+    }
   }
   return out;
 }

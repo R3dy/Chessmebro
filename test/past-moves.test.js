@@ -1906,3 +1906,29 @@ test('a contrasted recorded rank takes its own leading or trailing game date', (
     assert.equal(v.checked.find(c => c.record).record.game, 5);
   }
 });
+
+test('historical location, castling and exposure remain three distinct facts', () => {
+  const prior = game('d4 e6 Nc3 d5 e4 Nf6 e5 Be7 exf6 O-O fxe7 c5', 5, 'b').rec;
+  Object.assign(prior.humanMoves[4], { cpLoss: 368, classification: 'mistake', bestSan: 'Bxf6', reply: prior.moves[10] });
+  const now = game('e4 e5 Nf3 Nc6 Bb5 a6 O-O', 6).rec;
+  const text = 'Last game you castled with 5...O-O and left a bishop on e7 hanging; same move, same bishop tax.';
+  for (const old of [prior, compact(prior)]) {
+    const ctx = context(now, [old]);
+    const v = verifyText(text, ctx);
+    assert.equal(v.ok, true, JSON.stringify(v.checked));
+    assert.deepEqual(v.checked.map(c => [claimKind(c), c.span, c.kind]), [
+      ['callback', [27, 34], 'which game'],
+      ['callback', [44, 58], 'earlier position'],
+      ['callback', [44, 66], 'earlier position'],
+    ]);
+    assert.equal(v.checked[0].record.ply, 10);
+    assert.equal(v.checked[0].record.game, 5);
+    for (const check of v.checked) assert.equal(text.slice(...check.span), check.token);
+    const repeated = 'Last game a bishop on e7, last game a bishop on e7.';
+    const positions = verifyText(repeated, ctx).checked.filter(c => c.token === 'a bishop on e7');
+    assert.deepEqual(positions.map(c => c.span), [[10, 24], [36, 50]]);
+    const wrong = verifyText(text.replace('e7', 'a1'), ctx);
+    assert.ok(wrong.checked.some(c => c.ok && c.record?.ply === 10));
+    assert.ok(wrong.checked.some(c => !c.ok && c.token.includes('hanging')));
+  }
+});
