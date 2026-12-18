@@ -435,13 +435,14 @@ function measuredOffset(text) {
     // A boundary takes its meaning from its immediate complement.
     // Continue through “end of the file”, stopping at “game” even
     // when another board reference follows in the same clause.
+    if (word === 'near' && /^(?:end|edge|corner|side)$/.test(words[i + 1])) continue;
     if (/^(?:end|start|beginning)$/.test(word) && words[i + 1] === 'of') {
       i++;
       continue;
     }
     const token = word.match(/^[\w-]+/)?.[0];
     if (!token) break;
-    if (boardHead.test(token) || actorNoun.test(token) || /^(?:edge|corner|rim|border)$/.test(token)) return true;
+    if (boardHead.test(token) || actorNoun.test(token) || /^(?:edge|corner|rim|border|promotion)$/.test(token)) return true;
     if (determiner.test(token)) continue;
     if (token !== word || preposition.test(token) || phraseBoundary.test(token) ||
       timeBoundary.test(token) || /^(?:moves?|turns?|games?|matches?|rounds?|start|beginning|opening|end)$/.test(token)) break;

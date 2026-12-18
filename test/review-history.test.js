@@ -2250,6 +2250,7 @@ for (const side of ['w', 'b']) {
       // It neither supplies a passive agent nor changes who defended.
       for (const distance of ['two files to the left', 'two files left of my king',
         'two squares from your rook', 'two files from the edge of the board',
+        'just two squares from the near end of the chess board', 'two squares from promotion',
         'just two squares from the far end of the board', 'one square from the end of my open file',
         'two squares from the opposite end of the long diagonal', 'two squares from the end of your home rank',
         'two squares away', 'just one square away', 'two files over',
