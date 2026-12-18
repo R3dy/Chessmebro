@@ -530,6 +530,8 @@ for (const voice of ['w', 'b']) {
           Array(4).fill(expected), s);
       }
       for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier',
+        'highlighted earlier in the game', 'highlighted in red', 'considered a mistake', 'rated a mistake',
+        'once considered a mistake', 'marked a mistake', 'made earlier', 'made several moves earlier',
         'played a few moves earlier', 'played the turn before', 'played a full seven moves earlier',
         'played several turns earlier', 'listed a minute ago', 'played that turn', 'described above', 'discussed a few turns earlier']) {
         const s = miss.label + ' ' + modifier + ', ' + first.label + ' and ' + last.label + ' all' + end;
@@ -537,7 +539,10 @@ for (const voice of ['w', 'b']) {
         fields(s, '');
         fields(s.replace(first.label, other.label), '');
       }
-      for (const action of ['advances a pawn', 'advanced a pawn', 'starts it all', 'started it all',
+      const origin = opening.at(-2) + '2';
+      for (const action of ['advanced from ' + origin, 'started on ' + origin, 'advanced to ' + opening.slice(-2),
+        'advanced from ' + origin + ' to ' + opening.slice(-2), 'advanced by two squares', 'advances by 2 squares',
+        'opened with a pawn', 'advances a pawn', 'advanced a pawn', 'starts it all', 'started it all',
         'advanced two squares', 'advances 2 squares', 'claimed central space', 'claims valuable central space',
         'opened lines for the bishop', 'opens lines', 'moved a pawn', 'moved the pawn two squares',
         'moves the pawn two squares', 'freed the bishop', 'mobilized a pawn', 'vacated a square']) {
@@ -565,6 +570,9 @@ for (const voice of ['w', 'b']) {
       }
       const lead = deny + 'after ' + opening + ' was played, ';
       delete first.threat;
+      fields(miss.label + ' considered a mistake, ' + first.label + ' and ' + last.label + ' all' + end, '');
+      fields(opening + ' advanced by two squares, and ' + first.label + ' and ' + last.label + ' both' + end,
+        opening + ' advanced by two squares.');
       fields(opening + ' freed the bishop, and ' + first.label + ' and ' + last.label + ' both' + end,
         opening + ' freed the bishop.');
       fields(miss.label + ' played a few moves earlier, ' + first.label + ' and ' + last.label + ' all' + end, '');

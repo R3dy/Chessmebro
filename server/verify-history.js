@@ -394,14 +394,25 @@ function completedPlay(ref, prose, separator) {
   // earlier"), so look through the whole phrase before accepting an object.
   const [verb, ...rest] = action.toLowerCase().split(/\s+/);
   const complement = rest.join(' ');
-  if (/^(?:is|was|has|had|did|led|made|gave|left|kept|took|put|set|broke|looks?)$/.test(verb)) return !!complement;
+  if (/^(?:is|was|has|had|did)$/.test(verb)) return !!complement;
   if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
   if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
+  // A motion verb takes paths, origins and distances as complements.
+  // A preposition on a citation ("highlighted by ...") is different.
+  if (/^(?:advance[ds]|move[ds]|push(?:es|ed)|start(?:s|ed)|step(?:s|ped)|travel(?:s|led|ed))$/.test(verb) &&
+      /^(?:(?:from|on|to) [a-h][1-8]\b|by (?:\d+|one|two|three|four|five|six|seven) squares?\b)/.test(complement)) return true;
+  if (/^(?:open|start)(?:s|ed)$/.test(verb) && /^with\b/.test(complement)) return true;
+  if (/^(?:led|gave|left|kept|took|put|set|broke|looks?|happened)$/.test(verb)) return true;
+  // Reduced descriptions may have an entire adjunct after the time
+  // reference or a subject complement ("considered a mistake"). Neither
+  // supplies a finite verb for the written prefix, even with an article.
   if (/^(?:played|dated|listed|mentioned|recorded|shown|chosen|seen|suggested|included|added)$/.test(verb)) return false;
   if (/^(?:on|at|in|from|by|with|before|after|during|as|for|to|between|against)\b/.test(complement)) return false;
+  if (/^(?:considered|judged|marked|rated|deemed|called|described|regarded|labelled|labeled|classified|evaluated|assessed|highlighted)$/.test(verb)) return false;
   if (verb === 'followed' && /\bby\b/.test(complement)) return false;
-  if (/^(?:(?:just|much|shortly|long|well|far|recently) )*(?:earlier|later|before|after|previously|then|here|there|above|below|first|last)$/.test(complement) ||
-      /\b(?:moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|plies|ply|rounds?) (?:earlier|later|ago|before|after)$/.test(complement)) return false;
+  if (/\b(?:earlier|later|ago|before|after|previously|then|here|there|above|below)\b/.test(complement) ||
+      /^(?:first|last)$/.test(complement)) return false;
+  if (verb === 'made') return true;
   // Productive present and past forms can take any ordinary object or
   // distance. Exclude plural time nouns and list connectors, which can
   // share their suffix with a third-person singular verb.
