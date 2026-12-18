@@ -9,7 +9,7 @@ import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
-import { verifyEngineClaims } from './verify-engine.js';
+import { enginePosFromHuman, verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { pastMoves } from './verify-past-moves.js';
 import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
@@ -103,12 +103,23 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
   const tokens = extractSanTokens(text);
-  const { scoped, present } = pastMoves(text, tokens, past?.callbacks, history);
+  const { scoped, present, priorRanks = [] } = pastMoves(text, tokens, past?.callbacks, history);
   const unsupported = [];
   // A live option's rank or exclusivity must not be reinterpreted as
   // a verdict on the last recorded turn or on the preceding SAN.
   // Preserve offsets for all independent claims.
   let remaining = text;
+  // An earlier rank needs that turn's own grade. Neither the current
+  // engine context nor a review link can supply it.
+  for (const { token, span, grade, game } of priorRanks) {
+    const [a, b] = span;
+    remaining = remaining.slice(0, a) + ' '.repeat(b - a) + remaining.slice(b);
+    const position = enginePosFromHuman(grade);
+    const denied = /\b(?:not|never|wasn['’]t)\b/i.test(token);
+    const ok = !!position && position.top.some(s => norm(s) === norm(grade.san)) !== denied;
+    checked.push({ token, span, kind: 'which game', ok, via: ok ? `recorded grade in game ${game}, ply ${grade.ply}` : null });
+    if (!ok) bad.push(token);
+  }
   const rankedEnds = new Set();
   for (const { end, predicate } of present.values()) {
     if (predicate?.preference && !predicate.rank && namesEngineRank(text.slice(end, end + predicate.length))) {
@@ -157,7 +168,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             (c.span[0] === tokenStart && c.token.startsWith(t.raw + ' … ') ||
              c.span[1] === earlier.span[1] && c.token.endsWith(' … ' + t.raw)))) continue;
         if (more.checked.some(c => !c.ok && c.span?.[0] === tokenStart && c.token === t.raw)) continue;
-        checked.push({ token: t.raw, span: earlier.span, ok: false, via: null, kind: 'which game' });
+        checked.push({ token: t.raw, span: earlier.span, ...(earlier.annotation && { annotation: earlier.annotation }), ok: false, via: null, kind: 'which game' });
         bad.push(t.raw);
       } else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
       continue;

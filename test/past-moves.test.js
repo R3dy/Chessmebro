@@ -1875,3 +1875,34 @@ test('stacked proposal facts cannot mask an absent or contrary grade', () => {
     }
   }
 });
+
+test('a contrasted recorded rank takes its own leading or trailing game date', () => {
+  const prior = game('e4 c5 Nf3 d6', 5, 'b').rec;
+  const now = game('e4 e5 Nf3 Nc6', 6, 'b').rec;
+  const rank = '2...Nc6 was the best move';
+  const first = 'last game you played 1...c5';
+  for (const old of [prior, compact(prior)]) {
+    const ctx = context(now, [old], 'review');
+    ctx.engine = { positions: [{ fen: now.moves[3].fenBefore, top: ['Nc6'] }] };
+    for (const date of ['last game', 'this game']) {
+      for (const clause of [date + ' ' + rank, rank + ' ' + date]) {
+        for (const text of [first + ', but ' + clause, clause + ', but ' + first]) {
+          const v = verifyText(text, ctx);
+          const current = date === 'this game';
+          assert.equal(v.ok, current, text + JSON.stringify(v.checked));
+          assert.equal(v.checked.find(c => c.token === '1...c5').record.ply, 2);
+          assert.equal(v.checked.filter(c => c.ok).length, current ? 3 : 1, text);
+          assert.equal(v.checked.find(c => c.token.includes('best move')).ok, current);
+        }
+      }
+    }
+  }
+  for (const bestSan of [null, 'e5', 'c5']) {
+    const dated = structuredClone(prior);
+    Object.assign(dated.humanMoves[0], { bestSan, cpLoss: 100 });
+    const ctx = context(now, [dated], 'review');
+    const v = verifyText('1...c5 was the best move last game.', ctx);
+    assert.equal(v.ok, bestSan === 'c5', JSON.stringify(v.checked));
+    assert.equal(v.checked.find(c => c.record).record.game, 5);
+  }
+});

@@ -52,7 +52,9 @@ function qualifyProposal(before, proposal, t, tail, claim) {
 // A live option can name an objective rank. An unnumbered
 // preference needs an explicit engine attribution. "My first choice"
 // is personal even if the option has a move number.
-const optionRank = /^\s*(?:is|isn['’]t|remains)\s+(?:(?:not|never|also|still|\w+ly)\s+)*(?:the\s+)?((?:(?:engine|computer|stockfish)['’]s\s+)?(?:top (?:choice|move)|best move|first choice))\b/i;
+const rankPredicate = /\s+(?:(?:not|never|also|still|\w+ly)\s+)*(?:the\s+)?((?:(?:engine|computer|stockfish)['’]s\s+)?(?:top (?:choice|move)|best move|first choice))\b/.source;
+const optionRank = new RegExp(/^\s*(?:is|isn['’]t|remains)/.source + rankPredicate, 'i');
+const recordedRank = new RegExp(/^\s*was(?:n['’]t)?/.source + rankPredicate, 'i');
 
 const qualifier = new RegExp(/,?\s+(?:and\s+)?/.source + '(?:' + [
   /(?<date>(?:at|on|in)\s+(?:ply|move)\s+\d+)/,
@@ -132,12 +134,27 @@ function reference(text, refs, move, prev, next) {
   const left = gap.split(boundary).at(-1);
   const right = text.slice(end, next).split(boundary)[0];
   const contrast = /\b(?:but|whereas|yet|unlike)\b/i.test(gap);
-  // A contrasted score evaluation opens its own recorded turn. A date
-  // attached to the earlier count cannot also date the new subject.
-  if (contrast && move.t.numbered && !left.trim() &&
-      /^\s*was\b/i.test(right) && optionRank.test(right.replace(/^\s*was\b/i, 'is'))) {
-    move.current = true;
-    return null;
+  // Read the entire recorded nomination before defaulting a contrast to
+  // this game. A date on another assertion must not travel across "but".
+  const ranked = move.t.numbered && recordedRank.exec(right);
+  if (ranked) {
+    const prefix = before && before.end > prev && !contrast ? before : null;
+    const stop = end + ranked[0].length;
+    const that = /^\s*,?\s*(?:in\s+)?(that game)\b/i.exec(text.slice(stop, next));
+    const suffix = that ? { start: stop + that[0].length - that[1].length, end: stop + that[0].length, where: before?.where }
+      : refs.find(r => r.start >= stop && r.end <= next &&
+        /^\s*,?\s*(?:(?:in|during|from)\s+)?$/i.test(text.slice(stop, r.start)));
+    const date = suffix || prefix;
+    if (prefix && suffix && !sameGame(prefix, suffix)) move.conflict = true;
+    if (date && (!date.where?.current || move.conflict)) {
+      const at = end + ranked[0].search(/\S/);
+      move.rank = { token: text.slice(at, stop), span: [at, stop] };
+      return move.conflict ? (prefix.where?.current ? suffix : prefix) : date;
+    }
+    if (date || (contrast && !left.trim())) {
+      move.current = true;
+      return null;
+    }
   }
   const here = /\bhere\b/i;
   const live = current.test(text.slice(before?.end || prev, start)) || current.test(right) || here.test(left) ||
@@ -165,7 +182,7 @@ function reference(text, refs, move, prev, next) {
 }
 
 function sameGame(a, b) {
-  if (a === b) return true;
+  if (a === b || (a.where?.current && b.where?.current)) return true;
   const games = a.where?.games;
   return games?.length === 1 && b.where?.games?.length === 1 && games[0] === b.where.games[0];
 }
@@ -488,7 +505,7 @@ function predicateClause(tail) {
 }
 
 export function pastMoves(text, tokens, facts, history) {
-  const scoped = new Map(), present = new Map();
+  const scoped = new Map(), present = new Map(), priorRanks = [];
   if (!tokens.length) return { scoped, present };
   const refs = [...text.matchAll(REF_RE)].map(m => ({
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
@@ -609,6 +626,11 @@ export function pastMoves(text, tokens, facts, history) {
     if (t.numbered || expectsReply || follows) anchor = { ref, move, expectsReply };
     const result = { token: t.raw, span: [start, end] };
     scoped.set(start, result);
+    if (item.rank) {
+      result.annotation = { token: text.slice(ref.start, ref.end), span: [ref.start, ref.end] };
+      const grade = move?.human && game.rec.humanMoves.find(h => h.ply === move.ply);
+      priorRanks.push({ ...item.rank, grade, game: game?.num });
+    }
     if (!move) {
       // A different move recorded at an exact turn contradicts the
       // claim. A gap or an ambiguous bare SAN supplies no such proof.
@@ -643,5 +665,5 @@ export function pastMoves(text, tokens, facts, history) {
       }
     }
   }
-  return { scoped, present };
+  return { scoped, present, priorRanks };
 }
