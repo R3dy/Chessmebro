@@ -15,15 +15,63 @@ function offered(m, target, reply) {
   return take && see(parseFen(take.after).board, idx(target), m.color, { pins: true }) <= 0;
 }
 
+// Resolve the assertion before consulting the board. A rejected alternative
+// can neither supply a missing argument nor override a complete assertion.
+const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
+const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
+const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
+const pawnName = /\b(?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8]))\b/g;
+const dismissed = /\b(?:not|never|cannot|forget|ignore|disregard|instead of|rather than|\w+n't)\b/;
+const contrast = /^(?:but|yet|whereas|however|instead|i )/;
+const boundary = /([,;:—]|\b(?:but|yet|and|whereas|while|however|instead(?! of))\b|\bi (?:said|meant|mean|say)\b)/;
+
+function offerReference(prefix) {
+  let offer, mentioned = false, reset = false;
+  const parts = prefix.toLowerCase().split(boundary);
+  for (let i = 0; i < parts.length; i += 2) {
+    const clause = parts[i].trim();
+    if (i && contrast.test(parts[i - 1])) reset = true;
+    const targets = [...clause.matchAll(pawnName)].map(m => m[1] || m[2]);
+    const action = capture.exec(clause);
+    const pieces = [...clause.matchAll(pieceName)].filter(m => m[0] !== 'the pawn');
+    if (!targets.length && !pieces.length) continue;
+    const previous = mentioned;
+    mentioned = true;
+    if (dismissed.test(clause)) {
+      // A new denied capture isn't a witness. A trailing exclusion
+      // (“not your g2 pawn”) leaves the asserted capture intact.
+      if (action && reset) offer = null;
+      continue;
+    }
+    // A standalone topic before a new assertion isn't its object. Keep
+    // a bare square only if the speaker actually points to that pawn.
+    if (!action && !/^(?:your |the )?(?:[a-h][1-8][- ]pawn|pawn on [a-h][1-8])$/.test(clause)) {
+      if (pieces.length && parts[i + 1] === 'and' && clause === pieces[0][0]) return null;
+      continue;
+    }
+    if (pieces.length > 1 || new Set(targets).size > 1 || /\bor\b/.test(clause)) return null;
+    if (/\bmy (?:[a-h][1-8][- ]pawn|pawn on [a-h][1-8])\b/.test(clause)) return null;
+    const actor = pieces[0];
+    if (actor && (!action || (actor.index > action.index && !/\bby $/.test(clause.slice(0, actor.index))))) return null;
+    const piece = actor && attackers[actor[1]], target = targets[0];
+    // A pronoun with competing antecedents is not a fresh target.
+    // Two coordinated offers cannot be resolved by trying both captures.
+    if (previous && !target) return null;
+    if (offer && !reset && (offer.piece !== piece || offer.target !== target)) return null;
+    offer = { piece, target };
+    reset = false;
+  }
+  return offer || (mentioned ? null : {});
+}
+
 function liveTargets(m, prefix, grade) {
-  const piece = /\bmy (king|rook|bishop|queen|knight|pawn) (?:is |was )?(?:standing |sitting )?(?:right )?(?:next to|beside|adjacent to|can take|can capture)\b/i.exec(prefix)?.[1];
-  const pawn = /\b(?:your|the) (?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8]))\b/i.exec(prefix);
-  const target = (pawn?.[1] || pawn?.[2])?.toLowerCase();
-  const by = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
+  const offer = offerReference(prefix);
+  if (!offer) return new Set();
+  const { piece, target } = offer;
   const board = new Chess(m.after);
   const targets = new Set();
   for (const x of board.moves({ verbose: true })) {
-    if (x.captured !== 'p' || (piece && by[piece.toLowerCase()] !== x.piece) || (target && x.to !== target)) continue;
+    if (x.captured !== 'p' || (piece && piece !== x.piece) || (target && x.to !== target)) continue;
     // Without a named witness, don't promote a standing opportunity
     // on an unrelated turn to a fresh gift. Use the drop threshold
     // from analysis, or the pawn actually moved on this turn.
@@ -34,7 +82,9 @@ function liveTargets(m, prefix, grade) {
     if (!board.moves({ verbose: true }).some(y => y.to === x.to && y.captured)) targets.add(x.to);
     board.undo();
   }
-  return targets;
+  // An unnamed reaction counts once. A named attacker pointing to
+  // multiple different pawns does not identify the pawn being counted.
+  return piece && targets.size > 1 ? new Set() : targets;
 }
 
 // A past grade identifies a candidate event, never proof by itself.

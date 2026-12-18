@@ -149,3 +149,39 @@ test('pawn ordinal binds both a nominated attacker and its target', () => {
     }
   }
 });
+
+for (const side of ['w', 'b']) {
+  test('only the asserted capture can witness a pawn ordinal as ' + side, () => {
+    const [fen, step, promote, king, rook] = side === 'w'
+      ? ['8/2bPk3/K3P3/8/8/6r1/6P1/8 w - - 0 1', 'Ka7', 'd8=N', 'e6', 'g2']
+      : ['8/6p1/6R1/8/8/k3p3/2BpK3/8 b - - 0 1', 'Ka2', 'd1=N', 'e3', 'g7'];
+    const kingOffer = 'my king can take your ' + king + ' pawn';
+    const rookOffer = 'my rook can take the pawn on ' + rook;
+    for (const move of [step, promote]) {
+      const g = score(2, side, move, fen);
+      const kingWins = move === step;
+      for (const [lead, ok] of [
+        ["I didn't say " + rookOffer + ', I said ' + kingOffer, kingWins],
+        ["I didn't say " + kingOffer + ', I said ' + rookOffer, true],
+        ["My king can't take your " + rook + ' pawn, but ' + kingOffer, kingWins],
+        ["I didn't say my rook can take it, I said " + kingOffer, kingWins],
+        ['Forget the pawn on ' + rook + ', your ' + king + ' pawn can be taken by my king', kingWins],
+        ['Your pawn on ' + king + ' is still there, but my king can take your ' + rook + ' pawn', false],
+        ["I didn't say my king can take it, I said my rook can take the pawn on " + king, false],
+        ['My rook can take the pawn on ' + rook + ', not your ' + king + ' pawn', true],
+        ['My rook cannot take the pawn on ' + rook, false],
+        [rookOffer + ', but my king cannot take your ' + king + ' pawn', false],
+        ['My rook can take my ' + rook + ' pawn', false],
+        ['My king can take your ' + king + ' pawn and ' + rookOffer, false],
+        ['My king or my rook can take the pawn on ' + rook, false],
+        ['My rook can take your ' + king + ' pawn or the pawn on ' + rook, false],
+        ["I didn't say " + kingOffer + ', I said my rook can take it', false],
+      ]) {
+        for (const p of [prior(), compact(prior())]) {
+          check(g, 1, [p], lead + ", and that's " + claim, ok);
+          check(g, 1, [p], lead + ", and that isn't " + claim.replace('second', 'third'), ok);
+        }
+      }
+    }
+  });
+}
