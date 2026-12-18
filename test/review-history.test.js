@@ -2254,6 +2254,16 @@ for (const side of ['w', 'b']) {
         'You ' + count + ' on my own first two ranks from my king.'],
       ['You ' + count + ' on my own first two ranks all on my own.',
         passiveCount + ' on my own first two ranks all on your own.']);
+      for (const suffix of ['', ' a moment ago', ' almost two moves ago', ' right then']) {
+        const distance = ' just one square from the far end of the board' + suffix + '.';
+        const files = ' on my own two files from the beginning of the rook and pawn ';
+        paired(ctx, ['You ' + count + ' all on your own' + distance,
+          passiveCount + ' by you' + files + 'ending' + suffix + '.'],
+        ['You ' + count + ' all on my own' + distance,
+          passiveCount + ' by you all on my own' + distance,
+          passiveCount + ' all on your own' + distance,
+          'You ' + count + files + 'file' + suffix + '.']);
+      }
       // An offset can follow a solo cue with or without a comma.
       // It neither supplies a passive agent nor changes who defended.
       for (const distance of ['two files to the left', 'two files left of my king',

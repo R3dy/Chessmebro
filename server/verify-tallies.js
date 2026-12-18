@@ -454,8 +454,11 @@ function measuredReference(text) {
     if (preposition.test(token) || phraseBoundary.test(token) || timeBoundary.test(token)) break;
     end = word.lastIndex;
     previous = token;
-    if (/^(?:moves?|turns?|games?|matches?|rounds?|start|beginning|opening|end)$/.test(token)) return { spatial: false, end };
-    spatial = boardHead.test(token) || actorNoun.test(token) || /^(?:edge|corner|rim|border|promotion)$/.test(token);
+    // A complete board or phase noun fixes the reference. A later
+    // adjunct (“a moment ago”) cannot change what the measure names.
+    if (boardHead.test(token) || /^(?:edge|corner|rim|border)$/.test(token)) return { spatial: true, end };
+    if (/^(?:moves?|turns?|games?|matches?|rounds?|start|beginning|opening|end|ending|endgame|middlegame|storm|trade|race)$/.test(token)) return { spatial: false, end };
+    spatial = actorNoun.test(token) || token === 'promotion';
     if (spatial && !inComplement) break;
   }
   return { spatial, end };
