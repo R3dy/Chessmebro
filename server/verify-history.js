@@ -389,21 +389,24 @@ const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defuse
 function completedPlay(ref, prose, separator) {
   if (/^[,;—–]$/.test(separator) && /\b(?:I|you|white|black) (?:played|chose|made|found|tried)\s*$/i.test(ref.lead)) return true;
   const action = prose.replace(/^(?:(?:actually|also|then|already|originally|really)\s+)+/i, '');
-  // Classify the head, not the object. A distance ("two squares") and
-  // an adjective plus noun ("central space") can both complete an action.
-  // Conversely a reduced relative like "played a few moves earlier" stays
-  // a modifier regardless of the determiner, duration or punctuation.
-  const [verb, complement] = action.toLowerCase().split(/\s+/, 2);
-  if (/^(?:(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)|came|went|began|won|lost)$/.test(verb)) {
-    return !/^followed by\b/i.test(action);
-  }
-  if (!complement) return false;
-  // Require a finite action we recognize. Guessing from -s or -ed alone
-  // turns time nouns and participles into independent written fragments.
-  return /^(?:is|was|has|had|did|led|made|gave|left|kept|took|put|set|broke|looks?|wins|sets|puts|takes|gives|makes|leads|breaks|keeps|leaves)$/.test(verb) ||
-    /^(?:claim|gain|attack|block|cover|target|threaten|clear|support|defend|allow|prevent|develop)(?:s|ed)$/.test(verb) ||
-    /^(?:advance|force|stake|create|secure|release|close|change|place|challenge|prepare)(?:s|d)$/.test(verb) ||
-    /^(?:(?:push|establish|reach|launch)(?:es|ed)|occup(?:ies|ied)|grab(?:s|bed)|control(?:s|led)|stop(?:s|ped))$/.test(verb);
+  // A participle with a time or prepositional adjunct describes the
+  // citation. An article can also introduce a duration ("a few moves
+  // earlier"), so look through the whole phrase before accepting an object.
+  const [verb, ...rest] = action.toLowerCase().split(/\s+/);
+  const complement = rest.join(' ');
+  if (/^(?:is|was|has|had|did|led|made|gave|left|kept|took|put|set|broke|looks?)$/.test(verb)) return !!complement;
+  if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
+  if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
+  if (/^(?:played|dated|listed|mentioned|recorded|shown|chosen|seen|suggested|included|added)$/.test(verb)) return false;
+  if (/^(?:on|at|in|from|by|with|before|after|during|as|for|to|between|against)\b/.test(complement)) return false;
+  if (verb === 'followed' && /\bby\b/.test(complement)) return false;
+  if (/^(?:(?:just|much|shortly|long|well|far|recently) )*(?:earlier|later|before|after|previously|then|here|there|above|below|first|last)$/.test(complement) ||
+      /\b(?:moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|plies|ply|rounds?) (?:earlier|later|ago|before|after)$/.test(complement)) return false;
+  // Productive present and past forms can take any ordinary object or
+  // distance. Exclude plural time nouns and list connectors, which can
+  // share their suffix with a third-person singular verb.
+  return /^[a-z]{2,}(?:ed|s)$/.test(verb) &&
+    !/^(?:perhaps|plus|as|moments|seconds|minutes|hours|turns|plies|days|years)$/.test(verb);
 }
 
 function defenseClause(text, refs, offset, end) {
@@ -420,7 +423,7 @@ function defenseClause(text, refs, offset, end) {
     // the subjects. Stop at the first independent citation or predicate.
     let last = ref;
     if (i + 2 < refs.length && /^\s+and\s+$/i.test(text.slice(last.end, refs[i + 1].start)) &&
-           /^\s*(?:(?:were|had been) played\s*)?,/i.test(refs[i + 1].tail)) last = refs[++i];
+           /^\s*(?:(?:were|had (?:both )?been) (?:both )?played\s*)?,/i.test(refs[i + 1].tail)) last = refs[++i];
     const between = text.slice(last.end, refs[i + 1]?.start ?? end);
     // With no comma the subject can begin with a quantifier or a new
     // denial. Never mask that scope marker as part of the date.

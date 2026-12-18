@@ -531,7 +531,7 @@ for (const voice of ['w', 'b']) {
       }
       for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier',
         'played a few moves earlier', 'played the turn before', 'played a full seven moves earlier',
-        'played several turns earlier', 'listed a minute ago', 'played that turn']) {
+        'played several turns earlier', 'listed a minute ago', 'played that turn', 'described above', 'discussed a few turns earlier']) {
         const s = miss.label + ' ' + modifier + ', ' + first.label + ' and ' + last.label + ' all' + end;
         assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[miss.ply, false], [first.ply, true], [last.ply, true]]);
         fields(s, '');
@@ -539,7 +539,8 @@ for (const voice of ['w', 'b']) {
       }
       for (const action of ['advances a pawn', 'advanced a pawn', 'starts it all', 'started it all',
         'advanced two squares', 'advances 2 squares', 'claimed central space', 'claims valuable central space',
-        'opened lines for the bishop', 'opens lines']) {
+        'opened lines for the bishop', 'opens lines', 'moved a pawn', 'moved the pawn two squares',
+        'moves the pawn two squares', 'freed the bishop', 'mobilized a pawn', 'vacated a square']) {
         const prefix = opening + ' ' + action;
         for (const join of [', and ', ', but ']) {
           const s = prefix + join + first.label + ' and ' + last.label + ' both' + end;
@@ -551,7 +552,8 @@ for (const voice of ['w', 'b']) {
       const neither = (a, b) => 'neither ' + a.label + ' nor ' + b.label + ' ever' + end;
       const deny = 'it is false that ';
       for (const date of ['after ' + opening + ' was played', 'following ' + opening + ' in the opening', 'after ' + opening + ' on ply 1',
-        'after ' + opening + ' and ' + ctx.history[1].label + ' were played']) {
+        ...['were played', 'were both played', 'had both been played'].map(phrase =>
+          'after ' + opening + ' and ' + ctx.history[1].label + ' ' + phrase)]) {
         for (const lead of [deny + date + ', ', date + ', ' + deny]) {
           const s = lead + neither(first, last);
           paired(ctx, s, lead + neither(miss, other), miss.ply);
@@ -563,6 +565,8 @@ for (const voice of ['w', 'b']) {
       }
       const lead = deny + 'after ' + opening + ' was played, ';
       delete first.threat;
+      fields(opening + ' freed the bishop, and ' + first.label + ' and ' + last.label + ' both' + end,
+        opening + ' freed the bishop.');
       fields(miss.label + ' played a few moves earlier, ' + first.label + ' and ' + last.label + ' all' + end, '');
       fields(opening + ' advanced two squares, and ' + first.label + ' and ' + last.label + ' both' + end,
         opening + ' advanced two squares.');
