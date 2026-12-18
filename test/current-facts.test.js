@@ -769,3 +769,72 @@ for (const voice of ['w', 'b']) {
     }
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('a ranked option and a separate gain can name different moves, voice ' + voice, () => {
+    for (const [score, ply, square] of [
+      ['d4 c5 Qd3 Nc6 Qa3 cxd4 h3', 6, 'd4'],
+      ['e4 d5 Nf3 Qd6 h3 Qg6 exd5 h6', 7, 'd5'],
+    ]) {
+      const ctx = game(score, voice);
+      const capture = ctx.history[ply - 1], quiet = ctx.history[ply - 3];
+      const actor = capture.color === voice ? 'I' : 'you';
+      const wrong = capture.color === 'w' ? 'Black' : 'White';
+      ctx.engine = { positions: [capture, quiet].map(h => ({ fen: h.fenBefore, top: [h.san] })) };
+      function check(subject, clause, ok) {
+        const text = subject.label + ' was the best move, and ' + clause + '.';
+        const v = verifyText(text, ctx);
+        assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+        assert.ok(v.checked.some(c => c.token === 'best move' && c.ply === subject.ply && c.ok));
+        const gains = v.checked.filter(c => c.kind === 'free material');
+        assert.equal(gains.length, 1, text);
+        assert.equal(gains[0].ok, ok, text);
+        assert.equal(text.slice(...gains[0].span), gains[0].token);
+        const w = { summary: text, strengths: [{ refs: [{ ply }, { ply: quiet.ply }], text }],
+          keyMoments: [{ ply: subject.ply, comment: text }] };
+        checkReview(w, ctx);
+        for (const field of [w.summary, w.strengths[0].text, w.keyMoments[0].comment])
+          assert.equal(field, ok ? text : '', text);
+      }
+      for (const subject of [capture, quiet]) {
+        for (const target of [capture, quiet]) {
+          const yes = target === capture;
+          check(subject, actor + ' won a free pawn with ' + target.label, yes);
+          check(subject, actor + ' did not win a free pawn with ' + target.label, !yes);
+          check(subject, actor + ' won a free pawn by move ' + target.num, yes);
+          check(subject, 'on move ' + target.num + ' ' + actor + ' won a free pawn', yes);
+          check(subject, actor + ' won a free pawn at ply ' + target.ply, yes);
+        }
+      }
+      check(quiet, actor + ' won a free pawn one move later', true);
+      check(quiet, actor + ' won a free pawn with ' + capture.label + ' on move ' + quiet.num, false);
+      check(capture, 'won a free pawn on ' + square + ', by move two for ' + (voice === capture.color ? 'me' : 'you'), false);
+      check(capture, 'did not win a free pawn for ' + wrong, true);
+      check(capture, 'did not win a free pawn on ' + square, false);
+      check(capture, 'would not win a free pawn with check', true);
+      check(capture, 'did not win two free pawns', true);
+      check(capture, 'did not win a free queen', true);
+      check(capture, 'did not win a free pawn by move two', true);
+      check(capture, 'did not win a free pawn without check', false);
+      check(quiet, actor + ' did not win a free pawn on move 19', false);
+      capture.fenBefore = null;
+      check(quiet, actor + ' did not win a free pawn at ply ' + ply, false);
+    }
+  });
+}
+
+test('a hypothetical gain needs legality, while a past gain or denial requires actual play', () => {
+  for (const [score, free] of [['d4 c5 Qd3 Nc6 Qa3 g6', true], ['e4 c5 Nf3 Nc6 d4 g6', false]]) {
+    const ctx = game(score, 'b');
+    ctx.engine = { positions: [{ fen: ctx.history[3].fenBefore, top: ['Nc6'] }] };
+    for (const [verb, ok] of [['would win', free], ['would not win', !free], ['did not win', false], ['won', false]]) {
+      const text = '2...Nc6 was the best move, and Black ' + verb + ' a free pawn with 3...cxd4.';
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+      if (verb.startsWith('would')) assert.ok(v.checked.some(c => c.token === '3...cxd4' && c.origin === ctx.history[5].fenBefore));
+      const w = { summary: text };
+      checkReview(w, ctx);
+      assert.equal(w.summary, ok ? text : '');
+    }
+  }
+});
