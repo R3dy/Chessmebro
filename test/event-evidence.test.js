@@ -659,6 +659,31 @@ for (const voice of ['b', 'w']) {
           assert.deepEqual([review.summary, review.keyMoments[0].comment], [v.text, v.text], s);
         }
       }
+      for (const join of [', while ', ', whereas ']) {
+        const second = join + mine.toLowerCase() + ' king can take the pawn on ' + king + ' for free.';
+        for (const target of [rook, empty, king]) {
+          const first = mine + ' rook can take not ' + theirs + ' h4 pawn but ' + theirs + ' ' + target + ' pawn';
+          const s = first + second;
+          const v = scrubText(s, ctx);
+          const [legal, gain] = v.checks.filter(c => ['legal capture', 'free material'].includes(c.kind));
+          assert.equal(legal.kind, 'legal capture', s);
+          assert.equal(legal.ok, target === rook, s);
+          assert.equal(s.slice(...legal.span), theirs + ' ' + target + ' pawn');
+          assert.ok(gain.ok && gain.via.startsWith('Kx' + king), s);
+          assert.equal(v.text, target === rook ? s : '', s);
+          const review = { summary: s, keyMoments: [{ ply: 1, comment: s }] };
+          checkReview(review, ctx);
+          assert.deepEqual([review.summary, review.keyMoments[0].comment], [v.text, v.text], s);
+          if (target !== rook) continue;
+          assert.ok(legal.via.startsWith('Rx' + rook));
+          assert.equal(scrubText(first.replace('rook', 'bishop') + second, ctx).text, '');
+          if (by === 'b') {
+            // Kh2 protects g2. Rxg2 is legal, but Kxg2 takes the rook.
+            const protectedPawn = game('Kh2', voice, '8/2bPk3/4P2p/8/6pP/6r1/6P1/7K w - - 2 48');
+            paired(protectedPawn, s, first + ' for free' + second);
+          }
+        }
+      }
       const yes = claim('rook', rook);
       for (const [s, ok] of [[yes, true], [claim('rook', empty), false], [claim('bishop', rook), false],
         [withPiece('king'), true], [withPiece('rook'), false], [claim('king', rook), false], [mine + ' king can take the pawn on ' + king + ' for free.', true],
@@ -751,12 +776,18 @@ for (const voice of ['b', 'w']) {
     const later = rook.replace('g2', 'g3');
     const free = ' for free.';
     for (const [ctx, intro] of [[late, 'After 48.Ka7'], [late, 'Following 48.Ka7'], [before, 'If ' + play + ' Ka7']]) {
+      const contrast = ', whereas ' + king + free;
+      paired(ctx, intro + ', ' + rook + contrast, intro + ', ' + later + contrast);
+      paired(ctx, intro + ', ' + later.replace('can', 'cannot') + contrast,
+        intro + ', ' + rook.replace('can', 'cannot') + contrast);
       for (const price of ['', ' for free']) {
         const prefix = intro + ', ' + king + price + ' and ';
         paired(ctx, prefix + rook + free, prefix + later + free, ctx.history.length);
         paired(ctx, prefix + later.replace('can', 'cannot') + free, prefix + rook.replace('can', 'cannot') + free, ctx.history.length);
       }
     }
+    const now = ', while now ' + later + free;
+    paired(late, 'After 48.Ka7, ' + king + now, 'After 48.Ka7, ' + king.replace('e6', 'g2') + now);
     const first = 'After 48.Ka7, ' + king + ' for free and ';
     for (const [lead, tail] of [['after 50.g3, ', ''], ['', ' after 50.g3'], ['now ', ''], ['', ' now']]) {
       paired(late, first + lead + later + ' for free' + tail + '.', first + lead + rook + ' for free' + tail + '.');

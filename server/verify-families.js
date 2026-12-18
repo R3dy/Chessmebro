@@ -644,9 +644,12 @@ function namedCaptures(text, ctx) {
     const next = parts.findIndex((part, i) => i > 0 && CAN_CAPTURE.test(part));
     const body = next < 0 ? clause : clause.slice(0, parts.slice(0, next).join('but').length);
     const free = /\b(?:for (?:free|nothing)|gratis|on the house|free)\b/i.exec(body);
-    // A shared terminal modifier can qualify two coordinated captures.
-    const shared = !free && sibling && CAN_CAPTURE.test(sibling) && /\bfor free\b/i.test(sibling) &&
-      /^and\b/i.test(text.slice(start + body.length));
+    // "And" can share the terminal price. Across a contrast it
+    // qualifies only the second capture, but the first must be legal.
+    const terminal = !free && sibling && CAN_CAPTURE.test(sibling) && /\bfor free\b/i.test(sibling);
+    const connector = text.slice(start + body.length);
+    const shared = terminal && /^and\b/i.test(connector);
+    const legalOnly = terminal && /^(?:while|whereas)\b/i.test(connector);
     // Repeating the price of a capture does not reset its date. A new
     // condition (before or after the verb) or an explicit return to the
     // present starts another position, never a continuation of the line.
@@ -654,7 +657,7 @@ function namedCaptures(text, ctx) {
     if (!position || /\b(?:after|following|if)\b/i.test(local) || CURRENT_POSITION.test(local)) {
       position = { lead, tail: body };
     }
-    if (!free && !shared) continue;
+    if (!free && !shared && !legalOnly) continue;
     const exclusion = /^\s*(?:just )?not\b(.*?)\bbut\s+/i.exec(body);
     const selected = body.slice(exclusion?.[0].length ?? 0).split(/\b(?:instead of|rather than|not)\b/i)[0];
     const target = CAPTURE_TARGET.exec(selected);
@@ -687,19 +690,22 @@ function namedCaptures(text, ctx) {
       [owner(subject, ctx.voss), owner(withPiece?.side, ctx.voss)].some(c => c && c !== by) ||
       owner(target[1], ctx.voss) === by;
     const type = target[3].toLowerCase();
-    const win = !unresolved && board.moves({ verbose: true }).filter(move =>
-      move.to === square && move.captured && (!attacker || move.piece === attacker) &&
+    const victim = type === 'one' ? null : type;
+    const matches = !unresolved && board.moves({ verbose: true }).filter(move =>
+      move.to === square && typeOk(victim, move.captured, move.piece) && (!attacker || move.piece === attacker) &&
       (!origin || move.from === origin) &&
-      (!withCheck || /[+#]$/.test(move.san)) && (!withoutCheck || !/[+#]$/.test(move.san)))
-      .map(move => captureGain({ move, board: new Chess(move.after) }, type === 'one' ? null : type))
-      .find(result => result.ok);
-    const ok = !unresolved && (!!win !== denied);
-    const why = unresolved ? 'unresolved free capture on ' + square : win?.via || 'no matching legal free capture on ' + square;
-    const noun = (exclusion?.[0].length ?? 0) + target.index + target[0].toLowerCase().indexOf(type);
-    const from = start + Math.min(noun, free?.index ?? noun);
+      (!withCheck || /[+#]$/.test(move.san)) && (!withoutCheck || !/[+#]$/.test(move.san)));
+    const proof = matches && (legalOnly ? matches[0]?.san :
+      matches.map(move => captureGain({ move, board: new Chess(move.after) }, victim)).find(result => result.ok)?.via);
+    const ok = !unresolved && (!!proof !== denied);
+    const label = legalOnly ? 'capture' : 'free capture';
+    const why = unresolved ? 'unresolved ' + label + ' on ' + square : proof || 'no matching legal ' + label + ' on ' + square;
+    const object = (exclusion?.[0].length ?? 0) + target.index;
+    const noun = object + target[0].toLowerCase().indexOf(type);
+    const from = start + (legalOnly ? object : Math.min(noun, free?.index ?? noun));
     const targetEnd = (exclusion?.[0].length ?? 0) + target.index + target[0].length;
     const end = start + (free ? Math.max(free.index + free[0].length, targetEnd) : targetEnd);
-    checks.push({ token: text.slice(from, end), span: [from, end], kind: 'free material', ok,
+    checks.push({ token: text.slice(from, end), span: [from, end], kind: legalOnly ? 'legal capture' : 'free material', ok,
       ...(ok ? { via: why } : { via: null, why }) });
   }
   return checks;
