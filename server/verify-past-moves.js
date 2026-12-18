@@ -27,6 +27,20 @@ function proposalPrefixes(text, tokens) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     const gap = text.slice(previous, start);
     previous = end;
+    // Reserve the date/player before a new subject and past-tense
+    // verb. Without that subject, "and at ply 4" qualifies the rank.
+    const played = t.numbered && /\b(you|I|White|Black)\s+(?:also\s+)?(?:played|chose|tried)\s+$/i.exec(gap);
+    if (played) {
+      const front = recordedPrefix(gap.slice(0, played.index)) || '';
+      const back = trailing.exec(text.slice(end))?.[0] || '';
+      if ((front + back).match(liveFact)) {
+        const from = start - played[0].length - front.length;
+        prefixes.set(t, { start: from, played: {
+          actor: played[1], facts: front + back, span: [from, end + back.length],
+        } });
+      }
+      continue;
+    }
     if (t.numbered && recordedRank.test(text.slice(end))) {
       const leading = recordedPrefix(gap);
       if (leading && /(?:^|[,;]|\b(?:and|but|yet|whereas))\s*$/i.test(gap.slice(0, -leading.length))) {
@@ -76,13 +90,16 @@ function recordedPrefix(gap) {
   return rankPrefix.exec(clause)?.[0];
 }
 
-function rankAgrees(facts, ply, color, human) {
+function playerAgrees(actor, color, human) {
+  if (/^(me|I|you)$/i.test(actor)) return human === /^you$/i.test(actor);
+  return color === actor[0].toLowerCase();
+}
+
+function turnAgrees(facts, ply, color, human) {
   for (const [, actor, unit, number] of facts.matchAll(liveFact)) {
     if (!actor) {
       if (Number(number) !== (/ply/i.test(unit) ? ply : Math.ceil(ply / 2))) return false;
-    } else if (/^(me|you)$/i.test(actor)) {
-      if (human !== /^you$/i.test(actor)) return false;
-    } else if (color !== actor[0].toLowerCase()) return false;
+    } else if (!playerAgrees(actor, color, human)) return false;
   }
   return true;
 }
@@ -542,7 +559,7 @@ function predicateClause(tail) {
 }
 
 export function pastMoves(text, tokens, facts, history) {
-  const scoped = new Map(), present = new Map(), priorRanks = [];
+  const scoped = new Map(), present = new Map(), priorRanks = [], scopedPlays = [];
   if (!tokens.length) return { scoped, present };
   const refs = [...text.matchAll(REF_RE)].map(m => ({
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
@@ -636,14 +653,22 @@ export function pastMoves(text, tokens, facts, history) {
   for (const [i, item] of moves.entries()) {
     const { t, start, end, ref } = item;
     const next = moves[i + 1]?.start ?? text.length;
+    const played = prefixes.get(t)?.played;
     if (!ref || ref.where?.current) {
-      // Current rankings still use the normal engine checker. Reject an
-      // incompatible qualifier before it can borrow this turn's grade.
-      if (item.current && item.rank) {
+      // Check an explicit turn once. A current ranking which matches
+      // its qualifiers still goes to the normal engine checker.
+      if ((played && facts?.current) || (item.current && item.rank)) {
         const [, num, black] = /^(\d+)\.(\.\.)?/.exec(t.raw);
-        const color = black ? 'b' : 'w';
-        const seat = facts?.current?.humanColor;
-        if (!rankAgrees(item.rank.facts, 2 * num - (black ? 0 : 1), color, seat && color === seat)) {
+        const color = black ? 'b' : 'w', seat = facts?.current?.humanColor;
+        const human = seat && color === seat;
+        const ply = 2 * num - (black ? 0 : 1);
+        if (played) {
+          item.current = true;
+          if (!playerAgrees(played.actor, color, human) || !turnAgrees(played.facts, ply, color, human)) {
+            item.invalidPlay = { token: text.slice(...played.span), span: played.span };
+            scopedPlays.push([start, end]);
+          }
+        } else if (!turnAgrees(item.rank.facts, ply, color, human)) {
           priorRanks.push({ ...item.rank, grades: [] });
         }
       }
@@ -674,9 +699,10 @@ export function pastMoves(text, tokens, facts, history) {
     if (t.numbered || expectsReply || follows) anchor = { ref, move, expectsReply };
     const result = { token: t.raw, span: [start, end] };
     scoped.set(start, result);
+    if (played) scopedPlays.push([start, end]);
     if (item.rank) {
       result.annotation = { token: text.slice(ref.start, ref.end), span: [ref.start, ref.end] };
-      const grades = move?.human && rankAgrees(item.rank.facts, move.ply, move.played.color, move.human)
+      const grades = move?.human && turnAgrees(item.rank.facts, move.ply, move.played.color, move.human)
         ? game.rec.humanMoves.filter(h => h.ply === move.ply) : [];
       priorRanks.push({ ...item.rank, grades, game: game?.num });
     }
@@ -700,6 +726,12 @@ export function pastMoves(text, tokens, facts, history) {
       }
       continue;
     }
+    if (played && (!playerAgrees(played.actor, move.played.color, move.human) ||
+        !turnAgrees(played.facts, move.ply, move.played.color, move.human))) {
+      result.contradiction = true;
+      result.annotation = { token: text.slice(...played.span), span: played.span };
+      continue;
+    }
     result.record = citation(game, move);
     result.annotation = { token: text.slice(ref.start, ref.end), span: [ref.start, ref.end] };
     // Show the immediate capture as evidence only when it actually
@@ -714,5 +746,5 @@ export function pastMoves(text, tokens, facts, history) {
       }
     }
   }
-  return { scoped, present, priorRanks };
+  return { scoped, present, priorRanks, scopedPlays };
 }

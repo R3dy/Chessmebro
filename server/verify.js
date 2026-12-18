@@ -103,12 +103,15 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
   const tokens = extractSanTokens(text);
-  const { scoped, present, priorRanks = [] } = pastMoves(text, tokens, past?.callbacks, history);
+  const { scoped, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history);
   const unsupported = [];
   // A live option's rank or exclusivity must not be reinterpreted as
   // a verdict on the last recorded turn or on the preceding SAN.
   // Preserve offsets for all independent claims.
   let remaining = text;
+  // A contrast can retain a prior game's explicitly dated move. Do
+  // not grade that same occurrence again against the live score.
+  for (const [a, b] of scopedPlays) remaining = remaining.slice(0, a) + ' '.repeat(b - a) + remaining.slice(b);
   // An earlier rank needs that turn's own grade. Neither the current
   // engine context nor a review link can supply it.
   for (const { token, span, annotation, grades, game } of priorRanks) {
@@ -182,6 +185,11 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     }
     const live = present.get(tokenStart);
     if (live?.qualifier) continue;
+    if (live?.invalidPlay) {
+      checked.push({ token: t.raw, span: [tokenStart, t.index + t.token.length], ok: false, via: null, annotation: live.invalidPlay });
+      bad.push(t.raw);
+      continue;
+    }
     const predicted = more.checked.some(c => c.prediction === t.raw);
     const span = scoped.size || live || predicted ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);

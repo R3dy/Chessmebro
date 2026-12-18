@@ -2013,3 +2013,44 @@ test('an independent last-game count cannot date the preceding current rank', ()
     assert.equal(v.checked.find(c => c.token === 'two free pawns')?.ok, false);
   }
 });
+
+test('a fronted player and turn belong to the next recorded move, not its neighboring rank', () => {
+  const old = game('e4 c5 Nf3 Nc6 d4 g6 d5 Bg7 dxc6 d6 Be2 Nf6 c7 O-O cxd8=Q Rxd8 Nc3 Re8', 5, 'b').rec;
+  old.humanMoves[7].bestSan = 'Rxd8';
+  const now = game('e4 e5 Nf3 d6', 6).rec;
+  const rank = '8...Rxd8 was the best move';
+  for (const rec of [old, compact(old)]) {
+    const ctx = context(now, [rec], 'review');
+    for (const [played, ok] of [
+      ['at ply 4 you played 2...Nc6', true], ['at ply 4, you played 2...Nc6', true],
+      ['you played 2...Nc6 at ply 4', true], ['at ply 4 you played 2...Nf6', false],
+      ['on move 9 you played 9...Re8', true], ['on move 8 you played 9...Re8', false],
+      ['for Black at ply 4 you played 2...Nc6', true], ['for White at ply 4 you played 2...Nc6', false],
+      ['for White this game you played 2.Nf3', true], ['for Black this game you played 2.Nf3', false],
+      ['at ply 4 this game you played 2.Nf3', false],
+    ]) {
+      const mixed = played.includes('this game');
+      for (const text of [
+        'Last game ' + rank + ' and ' + played + '.',
+        (mixed ? '' : 'Last game ') + played + ' and ' + (mixed ? 'last game ' : '') + rank + '.',
+      ]) {
+        const v = verifyText(text, ctx);
+        const message = text + JSON.stringify(v.checked);
+        assert.equal(v.ok, ok, message);
+        assert.equal(v.checked.length, 3, message);
+        const start = text.indexOf('was');
+        const proof = v.checked.find(c => c.token === 'was the best move');
+        assert.deepEqual(proof?.span, [start, start + 17], message);
+        assert.equal(proof.via, 'recorded grade in game 5, ply 16');
+        assert.equal(v.checked.find(c => c.record?.ply === 16)?.record.game, 5);
+        assert.equal(v.checked.filter(c => !c.ok).length, ok ? 0 : 1);
+      }
+    }
+    for (const ply of [4, 16]) {
+      const text = 'Last game ' + rank + ' for Black and at ply ' + ply + '.';
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, ply === 16);
+      assert.deepEqual(v.checked.find(c => c.token.startsWith('was')).span, [19, text.length - 1]);
+    }
+  }
+});
