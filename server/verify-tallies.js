@@ -411,15 +411,28 @@ const boardHead = /^(?:squares?|files?|ranks?|diagonals?|board|cent(?:er|re)|kin
 const phraseBoundary = /^(?:and|but|or|then|yet|while|when|if|because|although|as|that|who|which|i|you|we|they|he|she|it|me|us|them|my|your|our|his|her|their|the|a|an|\w+sel(?:f|ves)|all|without|during|since|until)$/;
 const timeBoundary = /^(?:before|after|ago|earlier|later|today|yesterday|tomorrow|plies|ply|seconds?|minutes?|hours?|days?)$/;
 
+// A bare measure followed by a direction (“two files over”) locates
+// the action. In “two central files” the quantity instead modifies an
+// owned group. Look only at the continuation of this unit, so a later
+// offset cannot take over a complete location such as “home rank”.
+const distanceUnit = /^(?:squares?|files?|ranks?|diagonals?)$/;
+const distanceRelation = /^ +(?:(?:further|farther|more|directly|straight|diagonally|vertically|horizontally) +){0,3}(?:away|apart|over|back(?:wards?)?|forwards?|ahead|behind|above|below|higher|lower|closer|beyond|from|up|down|left|right|to +(?:(?:the|my|your) +)?(?:left|right|north|south|east|west)|in +front +of)\b/i;
+
 function ownedLocationEnd(text) {
   const word = new RegExp(String.raw` +(?:(${OW})|(${NW})|[a-z][\w-]*)\b`, 'iy');
-  let ordered = false, counted = false;
+  let ordered = false, counted = false, afterQuantity = false;
   // Allow stacked modifiers and compound nouns, but keep the parse local.
   for (let i = 0; i < 8; i++) {
     const match = word.exec(text);
     if (!match) break;
     const token = match[0].trim().toLowerCase();
-    if (boardHead.test(token)) return word.lastIndex;
+    if (boardHead.test(token)) {
+      if (afterQuantity && distanceUnit.test(token) && distanceRelation.test(text.slice(word.lastIndex))) return 0;
+      return word.lastIndex;
+    }
+    // “Near e4” is a prepositional phrase, unlike “near flank”.
+    if (token === 'near' && /^ +[a-h][1-8]\b/i.test(text.slice(word.lastIndex))) break;
+    afterQuantity = !!match[2] || /^(?:few|several|many|multiple)$/.test(token);
     if (/^(?:moves?|turns?)$/.test(token)) {
       if ((counted || token.endsWith('s')) && !ordered) break;
       return word.lastIndex;

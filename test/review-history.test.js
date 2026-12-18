@@ -2226,6 +2226,34 @@ for (const side of ['w', 'b']) {
         ['You ' + count + ' all on my own two moves ago on the back rank.',
           'You ' + count + ' on my own before you opened my rook file.',
           'You ' + count + ' on my own near the home rank.']);
+      // An offset can follow a solo cue with or without a comma.
+      // It neither supplies a passive agent nor changes who defended.
+      for (const distance of ['two squares away', 'just one square away', 'two files over',
+        'three squares to the left', 'one rank further back', '2 ranks higher', 'near e4']) {
+        for (const join of [' ', ', ']) {
+          for (const lead of [' on ', ' all on ']) {
+            const tail = ' own' + join + distance + ' only two moves ago.';
+            const mine = lead + 'my' + tail, yours = lead + 'your' + tail;
+            for (const [phrase, ok] of [
+              ['You ' + count + mine, false], ['You ' + count + yours, true],
+              ['I noticed that you ' + count + mine, false], ['I ' + count + yours, false],
+              [passiveCount + mine, false], [passiveCount + yours, false],
+              [passiveCount + ' by you' + yours, true], [passiveCount + ' by you' + mine, false],
+            ]) {
+              const checks = scrubText(phrase, ctx).checks;
+              assert.equal(checks.length, 1, phrase);
+              assert.equal(checks[0].ok, ok, phrase);
+              assert.equal(phrase.slice(...checks[0].span).toLowerCase(),
+                phrase.startsWith(passiveCount) ? passiveCount.toLowerCase() : count, phrase);
+            }
+          }
+        }
+      }
+      paired(ctx, [passiveCount + ' two squares away.',
+        'You ' + count + ' on my own home rank two squares away.',
+        'You ' + count + ' on my own two central files behind the rook.'],
+      ['You ' + count + ' on my own home rank all on my own two squares away.',
+        passiveCount + ' on your own two files over on my home rank.']);
       const targetLead = 'I saw you vacated a square near the pawn by both my rooks';
       for (const time of ['', ' only two moves ago', ', only two moves ago', ' exactly 2 moves earlier',
         ' only one move before I resigned', ' 3 turns after you castled', ' just before I resigned']) {
