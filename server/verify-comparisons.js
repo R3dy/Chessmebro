@@ -97,14 +97,15 @@ const denial = /\b(?:(?:did not|didn't|never) (?:take|capture|eat|get|win|took|c
 const immediate = /\b(?:immediately|straight away|right away|in reply|next move)\b/i;
 const escape = /\b(?:escaped|got away|survived)\b/i;
 
-function comparison(text, previous, toks, games) {
+function comparison(text, previous, toks, games, liveTurn) {
   const follow = /^(?:this|that|it|the same thing)\b.*\b(?:earlier games|last game|previous game|games ago|game \d+)/i.test(text);
   // A list after a colon supplies examples, not a new subject. An
   // explicit comparison to exposure alone doesn't imply a later loss.
   const subject = follow ? previous.split(':')[0] : text;
   const exposureOnly = /^(?:this|that) (?:exposure|hang|offer)\b/i.test(text);
   const named = /\b(?:your|my|the|a) (queen|knight|bishop|rook|pawn) (?:went|landed|was|hung|fell|escaped)\b/i.exec(subject);
-  const move = new RegExp('\\b(?:a |the )?(queen|rook|knight|bishop|pawn) move on move (' + NW + ')', 'i').exec(text);
+  const turns = text.matchAll(new RegExp('\\b(?:a |the )?(queen|rook|knight|bishop|pawn) move on move (' + NW + ')', 'gi'));
+  const move = Array.from(turns).find(m => !liveTurn(m));
   const outcomes = subject.replace(/’/g, "'").split(/\s*(?:[,;]|\b(?:but|and|then|yet)\b)\s*/i);
   const denied = outcomes.some(clause => denial.test(clause));
   const inherited = follow && toks.length && (denied || exposureOnly || exposure.test(subject) || capture.test(subject) || escape.test(subject));
@@ -158,8 +159,8 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
-export function comparisonChecks(text, previous, toks, games, facts, history) {
-  const out = [...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games)];
+export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn) {
+  const out = [...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);

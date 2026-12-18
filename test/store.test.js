@@ -206,3 +206,56 @@ test('history keeps the position of an untagged move that cost a piece', () => {
   assert.equal(h.humanMoves[1].fenBefore.length, 50);
   assert.equal(h.humanMoves.filter((m) => !m.tags?.length && m.fenBefore).length, 1, 'cheap untagged moves stay slim');
 });
+
+test('recheck history carries only cited untagged grades with their boards, tie inputs and duplicate order', () => {
+  for (const compact of [false, true]) {
+    fresh();
+    const old = game('g_rank1', 8101, { tagged: [] });
+    const now = game('g_rank2', 8102);
+    now.transcript = [{ text: 'Last game 1.Bb5 was not the best move.' }];
+    now.review = { summary: 'Last game 2. Bb5 was the first choice.' };
+    const [first, second] = old.humanMoves;
+    Object.assign(first, { cpLoss: 23, bestSan: 'a3' });
+    Object.assign(second, { refined: true, bestCpHuman: -31, playedCpHuman: -35, cpLoss: 4 });
+    old.humanMoves.push({ ...first, bestSan: 'Bb5' }, { ...first, bestSan: undefined });
+    store.put(compact ? store.compact(old) : old);
+    store.put(now);
+    const [prior] = JSON.parse(JSON.stringify(store.history(now.id)));
+    const duplicates = prior.humanMoves.filter(m => m.ply === 1);
+    assert.deepEqual(duplicates.map(m => m.bestSan), ['a3', 'Bb5', undefined]);
+    assert.ok(duplicates.every(m => m.fenBefore === first.fenBefore));
+    const tied = prior.humanMoves[1];
+    assert.equal(tied.refined, true);
+    assert.equal(tied.bestCpHuman, -31);
+    assert.equal(tied.playedCpHuman, -35);
+    assert.equal(tied.bestSan, 'Nf3');
+    assert.equal(tied.fenBefore, second.fenBefore);
+    assert.equal(prior.humanMoves[2].fenBefore, undefined);
+    assert.equal(prior.humanMoves[2].bestSan, undefined);
+    assert.equal(store.history()[0].humanMoves[0].bestSan, undefined);
+  }
+});
+
+test('repeated compaction and browser history preserve missing tie inputs on tagged and quiet moves', () => {
+  for (const tags of [[], [{ tag: 'development' }]]) {
+    for (const grade of [{}, { refined: true, bestCpHuman: -83, playedCpHuman: -88 }, { refined: false }]) {
+      fresh();
+      const old = game('g_old', 9000);
+      const now = game('g_now', 9001);
+      now.review = { summary: 'Last game 1.Bb5 was not the best move.' };
+      const first = old.humanMoves[0];
+      old.humanMoves = [{ ply: 1, label: '1.Bb5', san: 'Bb5', fenBefore: first.fenBefore, tags,
+        cpLoss: 5, bestSan: 'Nf3', ...grade }];
+      store.put(store.compact(JSON.parse(JSON.stringify(store.compact(old)))));
+      store.put(now);
+      const [prior] = JSON.parse(JSON.stringify(store.history(now.id)));
+      const [row] = prior.humanMoves;
+      assert.equal(row.bestSan, 'Nf3');
+      assert.equal(row.cpLoss, 5);
+      for (const key of ['refined', 'bestCpHuman', 'playedCpHuman', 'isBest']) {
+        assert.equal(Object.hasOwn(row, key), Object.hasOwn(grade, key));
+        assert.equal(row[key], grade[key]);
+      }
+    }
+  }
+});

@@ -3,6 +3,9 @@
 import { other } from './chess/board.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
+export function namesEngineRank(phrase) {
+  return /\b(?:engine|computer|stockfish)\b/i.test(phrase) && new RegExp(rank.source, 'i').test(phrase);
+}
 const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|best move|worst move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
 const norm = s => s?.replace(/[+#!?]/g, '');
 const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;

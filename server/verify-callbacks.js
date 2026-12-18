@@ -75,7 +75,7 @@ function attribute(text, facts, history) {
     tk.joined = i > 0 && /^\s*(?:,|and|or|&|,\s*and)?\s*$/i.test(text.slice(toks[i - 1].end, tk.start));
     // after the move: "13.Bc5 last game", "4.Qa4+ from last game", "9.Be3 in game one" (same clause, within 3 words)
     // (not a possessive one: in "this game's 8.Ne4 and last game's 16.Qg4", "last game's" is 16.Qg4's game, #65)
-    const after = refs.find((r) => !r.used && !/^['’]s\b/.test(text.slice(r.end)) && r.start >= tk.end && r.end <= stop && /^[\s]*(?:[\w']+\s+){0,3}$/.test(text.slice(tk.end, r.start)) && !/[,;:.!?—–(]/.test(text.slice(tk.end, r.start)));
+    const after = refs.find((r) => !r.used && !/^['’]s\b/.test(text.slice(r.end)) && r.start >= tk.end && r.end <= stop && /^[\s]*(?:[\w']+\s+){0,3}$/.test(text.slice(tk.end, r.start)) && !/[,;:.!?—–(]|\b(?:but|while|whereas|yet|and)\b/i.test(text.slice(tk.end, r.start)));
     if (after) { after.used = true; tk.ref = after; return; }
     // before it: "in game 2 you parked one on b5 with 6.Bb5", "game two's 6.Bb5"
     const from = toks[i - 1]?.end ?? 0;
@@ -114,15 +114,25 @@ function ownedMove(g, tk, human) {
   return !!mv && (human == null || (['w', 'b'].includes(g.humanColor) && mv.human === human && (tk.color === g.humanColor) === human));
 }
 
-function attributionChecks(toks, facts, text) {
+function attributionChecks(toks, facts, text, scoped) {
   const out = [];
   for (const tk of toks) {
     if (!tk.where) continue;
+    // An explicit current turn has one source: the numbered move in
+    // this score. Keep "last time" and other mixed dates distinct.
+    if (tk.where.current && !tk.where.games.length && !scoped?.has(tk.start)) {
+      out.push({ token: tk.raw, ok: tk.inCurrent, via: tk.inCurrent ? 'history' : null,
+        span: [tk.start, tk.end], kind: 'current move' });
+      continue;
+    }
     const span = [Math.min(tk.start, tk.ref.start), Math.max(tk.end, tk.ref.end)];
     const token = tk.ref.start > tk.start ? `${tk.raw} … ${tk.ref.text}` : `${tk.ref.text} … ${tk.raw}`;
     const owner = moveOwner(text, tk);
     const inNamed = tk.where.games.some((g) => ownedMove(g, tk, owner));
     const ok = inNamed || (!!tk.where.current && tk.inCurrent);
+    // Keep contradictory dates and actors as failures. The replayed
+    // occurrence owns the positive receipt, including its exact ply.
+    if (ok && scoped?.has(tk.start)) continue;
     const g = tk.where.games.find((x) => x.moves.has(tk.key));
     out.push({ token, ok, via: ok ? (g ? `earlier game record (game ${g.num}, ${agoText(g.ago)})` : 'history') : null, span, kind: 'which game' });
   }
@@ -762,15 +772,27 @@ function sameSquareChecks(text, facts) {
   }
   return out;
 }
+// A turn inside a live option belongs to that option, even when
+// "pawn move on move 9" also resembles an earlier-game comparison.
+function liveTurn(present, match) {
+  if (!present) return false;
+  for (const { legalHere, end, predicate, predicates } of present.values()) {
+    if (legalHere && (predicates || [predicate]).some(p => (p?.turns?.length || p?.rank?.constraints.some(c => c.kind === 'move')) &&
+        end + (p.offset || 0) <= match.index && match.index + match[0].length <= end + p.length)) return true;
+  }
+  return false;
+}
+
 // "your bishop strolled to c7 on move 11" (last game), "hopped to h6 twice, once on move four": a move of the player's
 // with that number in the earlier game, of the piece and to the square named before it in the sentence
-function moveNumberChecks(text, facts, outcomes) {
+function moveNumberChecks(text, facts, outcomes, present) {
   const out = [];
   if (THIS_GAME.test(text)) return out;
   const refs = [...text.matchAll(REF_RE)].map((m) => ({ m, w: resolveRef(m[0], facts, text) })).filter((r) => r.w && !r.w.current);
   if (!refs.length) return out;
   for (const m of text.matchAll(new RegExp(`\\b(?:on|at|by)\\s+move\\s+(${NW})\\b`, 'gi'))) {
     if (/game playing it\s*$/i.test(text.slice(0, m.index))) continue;
+    if (liveTurn(present, m)) continue;
     // A capture's move number refers to the capture, not the player's arrival.
     if (outcomes.some((c) => c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     const n = numOf(m[1]);
@@ -840,7 +862,7 @@ function overFiveChecks(text) {
   return out;
 }
 
-export function verifyCallbacks(sentence, { review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
+export function verifyCallbacks(sentence, { scoped, present, review, readResults, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
@@ -854,16 +876,16 @@ export function verifyCallbacks(sentence, { review, readResults, previous = '', 
     }
   }
   const games = namedGames(facts, text, text) || [];
-  out.push(...comparisonChecks(text, previous, attribute(text, facts, history), games, facts, history));
+  out.push(...comparisonChecks(text, previous, attribute(text, facts, history), games, facts, history, m => liveTurn(present, m)));
   out.push(...againChecks(text, facts, history));
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // a question asserts nothing else, but what comes before "here's my question:" does (Arbiter 8409103, G6-2:
     // "You've also reached move ten without castling three times now, so here's my question: can ...?")
     const cut = text.lastIndexOf(':');
     if (cut < 0) return out;
-    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens)];
+    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens, scoped, present)];
   }
-  return [...out, ...claimChecks(text, facts, history, voss, fens)];
+  return [...out, ...claimChecks(text, facts, history, voss, fens, scoped, present)];
 }
 // ---- repeats with no number (#84, item 3): "You keep doing this", "Party snacks, again", "You've hung a bishop
 // again", "another game uncastled at move ten", "you keep leaving pieces en prise". Arbiter (21b9bb5) found 28 of 47
@@ -1244,7 +1266,7 @@ function placementChecks(text, toks, facts) {
   return out;
 }
 
-function historyChecks(text, toks, facts) {
+function historyChecks(text, toks, facts, scoped) {
   const out = [];
   const check = (m, ok) => out.push({ token: m[0], ok, via: ok ? 'earlier game record' : null, span: [m.index, m.index + m[0].length], kind: 'which game' });
   const resign = new RegExp('\\b(?:(' + NW + ') games?, (' + NW + ') resignations?(?: by (me|you))?|last (' + NW + ') (?:games )?in a row.*?(you|me) resigning)\\b', 'i').exec(text);
@@ -1283,7 +1305,7 @@ function historyChecks(text, toks, facts) {
     const ref = new RegExp(`^\\s*(?:,\\s*)?(?:as|reheated from|from)\\s+(?:games (${NW}) and (${NW})|(${REF_RE.source}))`, 'i').exec(text.slice(t.end));
     const owner = moveOwner(text, t);
     if (!ref) {
-      if (owner != null && !t.where && !t.inCurrent) {
+      if (owner != null && !t.where && !t.inCurrent && !scoped?.has(t.start)) {
         const named = namedGames(facts, text, text);
         if (named) check({ 0: t.raw, index: t.start }, named.some((g) => ownedMove(g, t, owner)));
       }
@@ -1615,19 +1637,22 @@ function scopedOutcomes(text, toks, facts, history) {
   });
 }
 
-function claimChecks(text, facts, history, voss, fens = []) {
+function claimChecks(text, facts, history, voss, fens = [], scoped, present) {
   const out = [];
-  const toks = attribute(text, facts, history);
+  const toks = attribute(text, facts, history).filter(t => {
+    const move = present?.get(t.start);
+    return !move?.legalHere && !move?.alternative && !move?.replacement;
+  });
   const games = namedGames(facts, text, text) || [];
   const positions = positionChecks(text, games, facts, history, namedGames);
   const offers = exposureChecks(text, facts, games, history);
   out.push(...positions, ...offers);
   const outcomes = scopedOutcomes(text, toks, facts, history);
-  out.push(...historyChecks(text, toks, facts), ...outcomes, ...placementChecks(text, toks, facts));
+  out.push(...historyChecks(text, toks, facts, scoped), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
-  out.push(...attributionChecks(toks, facts, text), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
+  out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
       ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks),
-    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions]));
+    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions], present));
   return out;
 }
 

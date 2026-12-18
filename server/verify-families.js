@@ -17,6 +17,7 @@ import { see, idx } from './chess/board.js';
 import { extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
 import { verifiedMove } from './verify-record.js';
+import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
 import { NW, numOf } from './numwords.js';
 
@@ -178,6 +179,11 @@ function replacements(text, tokens) {
     const lead = text.slice(0, tokenStart(a)).replace(OFFER_DATE, '').replace(MOVE_OWNER, '');
     const gap = text.slice(a.index + a.token.length, tokenStart(b)).replace(OFFER_DATE, '').replace(MOVE_OWNER, '');
     const either = /^\s+or\s+$/i.test(gap);
+    if (either && b.bareSquare) {
+      const predicate = squarePredicate(text.slice(b.index + b.token.length));
+      // A denial is checked independently on its own parent position.
+      if (predicate?.denied || (!b.numbered && predicate?.description)) continue;
+    }
     const first = REPLACED.exec(lead) ?? WHEN_PLAYED.exec(lead);
     const second = REPLACED.exec(gap) ?? WHEN_PLAYED.exec(gap);
     const add = (proposal, otherMove, actor, { temporal = false, played = false } = {}) => {
@@ -308,7 +314,7 @@ function resolveOffer(text, t, clause, ctx, recipient, replacement) {
       : { board, move, origin: dated || live ? move.before : undefined, choice };
     if (!live && (!dated || after)) break;
   }
-  return found ?? { why: 'no such capture on this turn' };
+  return found ?? { why: t.token.includes('x') ? 'no such capture on this turn' : 'no such move on this turn' };
 }
 
 // Measure only the gain from this capture through immediate recaptures.
@@ -576,6 +582,18 @@ export function freeChecks(text, ctx) {
   function checkOffer(t, clause, recipient, playedBy) {
     const link = playedBy ? { recorded: true, actor: playedBy } : links.get(t);
     const offer = resolveOffer(current, t, clause, ctx, recipient, link);
+    // A failed disjunction still fails as a whole. Distinguish the
+    // independently legal choice for the per-move receipts when the
+    // other option cannot be played on the same board.
+    if (link?.either && link.live && !offer.move) {
+      const a = resolveOffer(current, t, clause, ctx, recipient, { live: true });
+      const b = resolveOffer(current, link.otherMove, clause, ctx, recipient, { live: true });
+      if (!!a.move !== !!b.move) {
+        offers.set(t.index, a);
+        offers.set(link.otherMove.index, b);
+        return offer;
+      }
+    }
     offers.set(t.index, offer);
     if (link?.live || offer.choice) {
       offers.set(link.otherMove.index, link.live
@@ -703,6 +721,7 @@ export function freeChecks(text, ctx) {
     const start = t.index + t.token.length - t.raw.length;
     const end = start + t.raw.length;
     const link = links.get(t);
+    if (proposalsOnly && ctx.replyStarts?.has(start)) continue;
     if ((!link || link.temporal) && !/\b(?:can play|(?:could|should)(?:'ve| have) played)\s+$/i.test(current.slice(0, start).replace(OFFER_DATE, '')) &&
         !/^\s+(?:is|was) (?:available|sitting (?:right )?there)\b/i.test(current.slice(end))) continue;
     const clause = link?.clause ?? captureClause(current, t);
@@ -916,7 +935,7 @@ function tacticChecks(text, { fens = [], history = [], past, engine, offers }) {
 // 8.Nxd6+ was winning", "instead of 14.Qe2", "you should have played 9.Nd5"): legal in the position before that move
 // of this game (or of an earlier game on record) and not losing there.
 const ALT_FRAME = /\b(?:when|instead|rather\s+than|should(?:'ve|\s+have)|could(?:'ve|\s+have)|would(?:'ve|\s+have)|was\s+(?:winning|better|best|there|available|on|the\s+move|stronger|crushing)|missed|had|alternative|better\s+was|best\s+was|was\s+sitting|the\s+engine\s+wanted|engine's)\b/i;
-export function alternativeMove(text, tok, { history = [], past = null, engine = null } = {}) {
+export function alternativeMove(text, tok, { source, history = [], past = null, engine = null } = {}) {
   const mm = tok.raw.match(/^(\d+)\.(\.\.)?/);
   if (!mm) return null;
   const cl = clauseAt(text, Math.max(0, tok.index - 1));
@@ -924,7 +943,11 @@ export function alternativeMove(text, tok, { history = [], past = null, engine =
   const num = Number(mm[1]), color = mm[2] ? 'b' : 'w';
   const where = [];
   const i = history.findIndex((h) => h.num === num && h.color === color);
-  if (i >= 0) where.push(history[i].fenBefore ?? replay(history)[i]);
+  if (i >= 0) {
+    const fen = replay(history)[i];
+    if (source && (source !== fen || /[+#]$/.test(tok.token) && !new Chess(source).moves().includes(tok.token))) return false;
+    where.push(fen);
+  }
   for (const g of namedGames(past?.callbacks, cl.text, text) || past?.callbacks?.games || []) for (const mv of g.moves.values()) if (mv.fenBefore && parseInt(mv.label, 10) === num && /\.\.\./.test(mv.label) === (color === 'b')) where.push(mv.fenBefore);
   return where.some((f) => notLosing(f, tok.token, engine) === true);
 }

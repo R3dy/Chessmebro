@@ -1,4 +1,5 @@
 import { nameAfterCut } from './verify-position.js';
+import { namesEngineRank } from './verify-choices.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
@@ -9,8 +10,9 @@ import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
-import { verifyEngineClaims } from './verify-engine.js';
+import { recordedRank, verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
+import { pastMoves } from './verify-past-moves.js';
 import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
 import { NW, OW, numOf } from './numwords.js';
 
@@ -78,9 +80,16 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const subject = review ? reviewSubject(currentClauses(text, past), history, baseline, voss) : undefined;
   if (subject?.fenBefore && subject?.fenAfter) moveFens = [subject.fenBefore, subject.fenAfter];
   const legal = new Set(), threat = new Set();
+  // Keep the actual moves by exact FEN. Sibling route predicates can
+  // share that enumeration, never a union of legal or threat moves.
+  const optionsByFen = new Map();
+  const legalOptions = (fen, board) => {
+    if (!optionsByFen.has(fen)) optionsByFen.set(fen, board.moves({ verbose: true }));
+    return optionsByFen.get(fen);
+  };
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
   for (const f of moveFens) {
-    try { const c = new Chess(f); for (const m of c.moves({ verbose: true })) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
+    try { const c = new Chess(f); for (const m of legalOptions(f, c)) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
     // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
     try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves({ verbose: true })) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
   }
@@ -91,30 +100,101 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     if (!line?.length) continue;
     try { const c = new Chess(f); for (const san of line) { const mv = c.move(san); lineBy[mv.color].add(norm(mv.san)); } } catch {}
   }
-  // A named free capture has one board, actor and date for both the
-  // move receipt and the material check. Other move tokens stay independent.
-  const nominations = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review,
-    subject: baseline, links: reviewLinks, nominations });
-  const offers = new Map();
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
-    offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
-  const checked = [], bad = [], plans = [];
-  let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
-  for (const t of extractSanTokens(text)) {
-    // A plan for a later turn cannot be illustrated from the board
-    // before the move just made. Leave it unverified until a reply exists.
-    const lead = text.slice(0, t.index);
-    const plan = /\bnext up,?\s*$|\bnext (?:I'd|I’d|I would|I want|I plan)\b[^;!?]*$|\b(?:plan|job)\b[^;!?]*:\s*(?:[KQRBN][a-h][1-8],?\s*)*$|\b(?:my |the )?plan is\b[^;!?]*\bwith\s*\.{0,3}$/i.test(lead);
-    const shelved = /^\s+(?:just )?(?:got |was |is )?(?:shelved|postponed|on hold)\b/i.test(text.slice(t.index + t.token.length));
-    if (!t.numbered && voss && !t.bareSquare && (shelved || plan && history.at(-1)?.color === voss)) {
-      plans.push({ text: t.raw, kind: 'future plan' });
+  const checked = [], bad = [];
+  const tokens = extractSanTokens(text);
+  const { scoped, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history);
+  const unsupported = [];
+  // A live option's rank or exclusivity must not be reinterpreted as
+  // a verdict on the last recorded turn or on the preceding SAN.
+  // Preserve offsets for all independent claims.
+  let remaining = text;
+  // A contrast can retain a prior game's explicitly dated move. Do
+  // not grade that same occurrence again against the live score.
+  for (const [a, b] of scopedPlays) remaining = remaining.slice(0, a) + ' '.repeat(b - a) + remaining.slice(b);
+  // An earlier rank needs that turn's own grade. Neither the current
+  // engine context nor a review link can supply it.
+  for (const { token, span, annotation, grades, game } of priorRanks) {
+    const [a, b] = span;
+    remaining = remaining.slice(0, a) + ' '.repeat(b - a) + remaining.slice(b);
+    // A denial needs the same positive evidence of a consistent ranking.
+    const denied = /\b(?:not|never|wasn['’]t)\b/i.test(token);
+    const exact = /\b(?:top|first choice)\b/i.test(token);
+    const [grade] = grades;
+    const rank = recordedRank(grade, exact);
+    const ok = !!rank && rank.matches !== denied && grades.slice(1).every(g => {
+      const other = recordedRank(g, exact);
+      return other?.leader === rank.leader && other.matches === rank.matches;
+    });
+    checked.push({ token, span, annotation, kind: 'which game', ok, via: ok ? `recorded grade in game ${game}, ply ${grade.ply}` : null });
+    if (!ok) bad.push(token);
+  }
+  const rankedEnds = new Set();
+  for (const { end, predicate } of present.values()) {
+    if (predicate?.preference && !predicate.rank && namesEngineRank(text.slice(end, end + predicate.length))) {
+      rankedEnds.add(end);
       continue;
     }
+    if (predicate?.exclusive || predicate?.preference) {
+      remaining = remaining.slice(0, end) + ' '.repeat(predicate.length) + remaining.slice(end + predicate.length);
+    }
+  }
+  const nominations = [];
+  const more = verifyClaims(remaining, { nominations, scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
+  // A named free capture has one board, actor and date for both the
+  // move receipt and the material check. Other move tokens stay independent.
+  const offers = new Map();
+  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
+    offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
+  const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
+  const continuations = new Map(), replacements = new Set();
+  let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
+  for (const t of tokens) {
     const san = norm(t.token);
+    const tokenStart = t.index + t.token.length - t.raw.length;
+    const earlier = scoped.get(tokenStart);
+    // A plan for a later turn cannot be illustrated from the board
+    // before the move just made. Leave it unverified until a reply exists.
+    const planLead = text.slice(0, t.index);
+    const plan = /\bnext up,?\s*$|\bnext (?:I'd|I’d|I would|I want|I plan)\b[^;!?]*$|\b(?:plan|job)\b[^;!?]*:\s*(?:[KQRBN][a-h][1-8],?\s*)*$|\b(?:my |the )?plan is\b[^;!?]*\bwith\s*\.{0,3}$/i.test(planLead);
+    const shelved = /^\s+(?:just )?(?:got |was |is )?(?:shelved|postponed|on hold)\b/i.test(text.slice(t.index + t.token.length));
+    if (!earlier && !t.numbered && voss && !t.bareSquare && (shelved || plan && history.at(-1)?.color === voss)) {
+      unsupported.push({ text: t.raw, kind: 'future plan' });
+      continue;
+    }
+    if (earlier) {
+      if (earlier.record) checked.push({ ...earlier, ok: true, via: 'earlier game record', kind: 'which game' });
+      // Legacy contexts can lack callback facts. Keep the played-score
+      // guard, but never use current legality as a substitute.
+      else if (!past?.callbacks && past?.games?.length) {
+        const label = norm(t.raw).replace(/\s/g, '');
+        const ok = t.numbered ? past.labels.has(label) : past.sans.has(san) && (!anchor || followsIn(past.games, anchor, san));
+        if (t.numbered) anchor = label;
+        if (!ok || past.games.length === 1) checked.push({ ...earlier, ok, via: ok ? 'earlier game record' : null });
+        else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
+        if (!ok) bad.push(t.raw);
+      } else if (earlier.contradiction) {
+        // Prefer the failure that also names the conflicting date.
+        if (callbacks.some(c => !c.ok && c.kind === 'which game' && c.span &&
+            (c.span[0] === tokenStart && c.token.startsWith(t.raw + ' … ') ||
+             c.span[1] === earlier.span[1] && c.token.endsWith(' … ' + t.raw)))) continue;
+        if (more.checked.some(c => !c.ok && c.span?.[0] === tokenStart && c.token === t.raw)) continue;
+        checked.push({ token: t.raw, span: earlier.span, ...(earlier.annotation && { annotation: earlier.annotation }), ok: false, via: null, kind: 'which game' });
+        bad.push(t.raw);
+      } else unsupported.push({ text: t.raw, span: earlier.span, kind: 'earlier move' });
+      continue;
+    }
+    const live = present.get(tokenStart);
+    if (live?.qualifier) continue;
+    if (live?.invalidPlay) {
+      checked.push({ token: t.raw, span: [tokenStart, t.index + t.token.length], ok: false, via: null, annotation: live.invalidPlay });
+      bad.push(t.raw);
+      continue;
+    }
+    const predicted = more.checked.some(c => c.prediction === t.raw);
+    const span = scoped.size || live || predicted ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);
     if (step) {
       const ok = !!step.origin;
@@ -124,13 +204,152 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       continue;
     }
     const offer = offers.get(t.index);
-    if (offer) {
+    const predicate = live?.predicate;
+    const rank = predicate?.rank;
+    if (predicate?.preference && !rank) {
+      const end = live.end + predicate.length;
+      const from = live.end + (predicate.offset || 0);
+      const start = predicate.recommendation ? from + text.slice(from, end).search(/\S/) : tokenStart;
+      if (!rankedEnds.has(live.end)) unsupported.push({ text: text.slice(start, end), span: [start, end], kind: 'move preference' });
+      if (!predicate.recommendation) continue;
+    }
+    const qualified = predicate?.actors?.length || predicate?.plies?.length || predicate?.turns?.length;
+    if (offer && !rank && !qualified && !predicate?.destinationPiece && !predicate?.exclusive && !predicate?.denied &&
+        live?.replyTo == null && !live?.alternative && !live?.replacement) {
       const end = t.index + t.token.length;
       const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
       checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
-        ...(offer.origin ? { origin: offer.origin } : {}),
+        ...(offer.origin || live?.legalHere && offer.move ? { origin: offer.origin ?? offer.move.before } : {}),
         ...(offer.move ? { via: offer.recorded ? 'history' : 'legal' } : { via: null, why: offer.why }) });
       if (!offer.move) bad.push(t.raw);
+      else if (live?.hasReply) continuations.set(tokenStart, { fen: offer.move.after, label: offer.move.san });
+      continue;
+    }
+    if (live?.legalHere) {
+      const parent = continuations.get(live.replyTo);
+      const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
+      for (const predicate of live.predicates || [live.predicate]) {
+        const denied = !rank && predicate?.denied;
+        const destinationPiece = predicate?.destinationPiece;
+        const origins = predicate?.origins || [];
+        const source = origins.length === 1 ? origins[0] : undefined;
+        let legal, board, label, legalCount, routes, conflict;
+        const matchesActor = actor => {
+          if (!actor) return true;
+          if (/^(white|black)$/i.test(actor)) return actor[0].toLowerCase() === board.turn();
+          return voss ? /^(I|my|me)$/i.test(actor) === (voss === board.turn()) : undefined;
+        };
+        try {
+          board = origin && new Chess(origin);
+          const recorded = subject?.fenAfter || history.at(-1)?.fenAfter;
+          if (board && (parent || !recorded || recorded === origin) && !predicate?.dated) {
+            const actors = [live.actor, ...(predicate?.actors || [])].map(matchesActor);
+            label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
+            // A wrong actor or turn contradicts a positive proposal. It
+            // cannot prove a denial on a different player's turn.
+            if (actors.includes(false)) conflict = 'wrong mover';
+            else if (predicate?.plies?.some(n => n !== 2 * board.moveNumber() - Number(board.turn() === 'w')) ||
+                predicate?.viaTurn && predicate.viaTurn !== label || predicate?.turns?.some(n => n !== board.moveNumber()) ||
+                t.numbered && t.raw.replace(/\s/g, '') !== label + t.token) conflict = 'wrong turn';
+            const resolved = !predicate?.unresolved && origins.every(sq => {
+              const piece = board.get(sq);
+              return piece?.type === PIECE_TYPE[destinationPiece] && piece.color === board.turn();
+            });
+            if (!conflict && resolved && !actors.includes(undefined)) {
+              if (destinationPiece) {
+                // A named route must reach the destination. Explicit
+                // pawn pushes must also match SAN, excluding captures.
+                routes = legalOptions(origin, board)
+                  .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece] &&
+                    (!predicate.viaSan || m.san === predicate.viaSan || norm(m.san) === predicate.viaSan) &&
+                    (!predicate.pawnRoute || norm(m.san) === t.token) && (!origins.length || origins.includes(m.from)))
+                  .map(({ san, from }) => ({ san, from }));
+                legal = routes.length > 0;
+              } else {
+                const options = optionsByFen.get(origin)?.map(m => m.san) ?? board.moves();
+                legalCount = options.length;
+                legal = options.some(m => m === t.token || norm(m) === t.token);
+              }
+            }
+          }
+        } catch {}
+        const after = parent && { after: parent.label };
+        const end = live.end + (predicate?.length || 0);
+        const token = text.slice(live.end + (predicate?.offset || 0), end).trimStart();
+        const qualification = token && !predicate.recommendation && { annotation: { token, span: [end - token.length, end] } };
+        if (legal == null && (denied || predicate?.exclusive || destinationPiece && !conflict)) {
+          unsupported.push({ text: text.slice(tokenStart, end), span: [tokenStart, end], kind: 'move legality' });
+          continue;
+        }
+        const ok = predicate?.exclusive ? legal && (denied ? legalCount > 1 : legalCount === 1)
+          : denied ? !legal : !!legal;
+        if (rank) {
+          // The option belongs to this exact live position. A missing
+          // grade fails the nomination, without erasing legal SAN or
+          // using a grade for an adjacent move in the same sentence.
+          const event = subject ?? history.at(-1);
+          const linked = !reviewLinks?.length || reviewLinks.some(l => l.ply === event?.ply);
+          const turn = event?.ply != null && event.fenAfter === origin && linked ? event.ply + 1 : undefined;
+          const agrees = c => c.kind === 'mover' ? matchesActor(c.value)
+            : c.value === (c.kind === 'ply' ? turn : board?.moveNumber());
+          const option = { ...span, token: t.raw, kind: 'consequence', ply: turn, ok,
+            ...(ok ? { origin, via: 'legal' } : { why: conflict || 'illegal option' }) };
+          if (rank.personal) {
+            // Opinion changes the quality judgment only. Preserve each
+            // factual qualifier separately, even for a negated opinion.
+            checked.push(option);
+            let start = live.end;
+            const leaveOpinion = end => {
+              const part = text.slice(start, end).replace(/^[,\s]+|[,\s]+$/g, '');
+              if (!part || /^and$/i.test(part)) return;
+              const at = text.indexOf(part, start);
+              unsupported.push({ text: part, span: [at, at + part.length], kind: 'move preference' });
+            };
+            for (const c of rank.constraints) {
+              leaveOpinion(c.span[0]);
+              start = c.span[1];
+              const valid = !!turn && !!board && !!agrees(c);
+              checked.push({ token: c.token, span: c.span, kind: 'consequence', ply: turn, ok: valid,
+                ...(valid ? { via: 'after ' + event.label } : { why: 'wrong or unconfirmed ' + c.kind }) });
+              if (!valid) bad.push(c.token);
+            }
+            leaveOpinion(end);
+            if (!ok) bad.push(t.raw);
+            continue;
+          }
+          const mismatch = board && rank.constraints.find(c => !agrees(c));
+          let rankConflict = mismatch && 'wrong ' + mismatch.kind + ' for rank';
+          const grades = turn && engine?.positions?.filter(p => p?.fen === origin && p.top?.[0]);
+          const top = grades?.[0]?.top[0];
+          if (top && grades.some(p => norm(p.top[0]) !== norm(top))) rankConflict = 'conflicting first choices';
+          const known = !rankConflict && ok && top && legalOptions(origin, board).some(m => m.san === top || norm(m.san) === top);
+          const matches = !!known && (norm(top) === san) !== rank.denied;
+          const detail = known ? 'after ' + event.label + ', recorded first choice ' + top
+            : rankConflict || 'no legal option and recorded first choice at this turn';
+          checked.unshift(option);
+          checked.push({ token: rank.token, span: rank.span, kind: 'consequence', ply: turn, ok: matches,
+            ...(matches ? { via: detail } : { why: detail }) });
+          if (!matches) bad.push(rank.token);
+        } else if (destinationPiece) {
+          checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality',
+            destinationPiece, ...(source && { source }), ...(origins.length > 1 && { origins }), routes, checkedFrom: origin,
+            ...(conflict ? { why: conflict } : { legal }), ok, via: ok ? 'legal destinations' : null });
+        } else if (predicate?.exclusive) {
+          checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality', legalCount,
+            legal, checkedFrom: origin, ok, via: ok ? 'legal move count' : null });
+        } else if (denied) {
+          checked.push({ ...span, ...after, ...qualification, token: t.raw, kind: 'legality', deniedFrom: origin, ok,
+            ...(ok ? { via: 'not legal on this turn' } : { via: null, why: 'legal on this turn' }) });
+        } else {
+          if (ok && live.hasReply) {
+            const move = board.move(t.token);
+            continuations.set(tokenStart, { fen: board.fen(), label: label + move.san });
+          }
+          checked.push({ ...span, ...after, ...qualification, token: t.raw, ok, via: ok ? 'legal' : null,
+            ...(ok ? { origin } : { checkedFrom: origin, ...(conflict && { why: conflict }) }) });
+        }
+        if (!ok) bad.push(t.raw);
+      }
       continue;
     }
     if (more.checked.some(c => c.origin && c.span?.[0] === t.index + t.token.length - t.raw.length && c.token === t.raw)) continue;
@@ -138,18 +357,48 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const m = t.raw.match(/^(\d+)\.(\.\.)?/);
       const num = Number(m[1]), color = m[2] ? 'b' : 'w';
       const inHist = history.some((h) => h.num === num && h.color === color && h.san === san);
+      // An explicitly current proposal is scoped to the named turn.
+      // Its replacement, if any, is the move that must appear in the score.
+      if (live?.replacement) {
+        const ok = replacements.has(live.proposal);
+        checked.push({ ...span, token: t.raw, ok, via: ok ? 'history' : null });
+        if (!ok) bad.push(t.raw);
+        continue;
+      }
+      if (live?.alternative) {
+        const turn = history.find(h => h.num === num && h.color === color);
+        const linked = !reviewLinks?.length || reviewLinks.some(r => r.ply === turn?.ply);
+        const actor = !live.actor || (voss && /^you$/i.test(live.actor) === (color !== voss));
+        const named = live.replaces?.replace(/\s/g, '');
+        const matches = !named || named === turn?.label || named === norm(turn?.label);
+        const ok = !!(turn?.fenBefore && (!offer || offer.move?.before === turn.fenBefore) && turn.san !== san && linked && actor && matches &&
+          alternativeMove(text, t, { history, engine, source: turn.fenBefore }));
+        if (ok && live.replaces) replacements.add(tokenStart);
+        checked.push({ ...span, token: t.raw, ok, via: ok ? 'alternative at that move (legal there, not losing)' : null,
+          ...(ok && { origin: turn.fenBefore, insteadOf: turn.label }) });
+        if (!ok) bad.push(t.raw);
+        continue;
+      }
       // A proposed reply can be legal on the named turn even when a
       // different move was played. Keep actual history as separate evidence.
       const start = t.index + t.token.length - t.raw.length;
       if (more.checked.some(c => (!inHist || c.via === 'history') && c.kind === 'consequence' && c.span?.[0] === start && c.token === t.raw)) continue;
+      // The callback pass resolved the date, so an earlier score or
+      // engine line cannot fill a gap in the explicitly current record.
+      const current = callbacks.find(c => c.kind === 'current move' && c.span[0] === start);
+      if (current) {
+        checked.push(current);
+        if (!current.ok) bad.push(current.token);
+        continue;
+      }
       // numbered references may also point into a verified future line (e.g. "after 15.Nd5 Qxd5")
       const inLine = inLines.has(san);
-      const inPast = !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
+      const inPast = !live && !!past?.labels?.has(`${num}${color === 'b' ? '...' : '.'}${san}`);
       // "when 8.Nxd6+ was winning": a move not played at that number, named as the alternative (#83)
       const alt = !inHist && !inLine && !inPast && alternativeMove(text, t, { history, past, engine });
       const ok = inHist || inLine || inPast || !!alt;
       anchor = !inHist && !inLine && inPast ? `${num}${color === 'b' ? '...' : '.'}${san}` : null;
-      checked.push({ token: t.raw, ok, via: inHist ? 'history' : inLine ? 'line' : inPast ? 'earlier game record' : alt ? 'alternative at that move (legal there, not losing)' : null });
+      checked.push({ ...span, token: t.raw, ok, via: inHist ? 'history' : inLine ? 'line' : inPast ? 'earlier game record' : alt ? 'alternative at that move (legal there, not losing)' : null });
       if (!ok) bad.push(t.raw);
       continue;
     }
@@ -162,7 +411,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
     // played within the next two plies of a game that has that move ("8.Nd5 ... take it with cxd5" when 8...a5 was
     // played and cxd5 only came at move 14 does not verify)
-    const inPast = !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
+    const inPast = !live && !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
     const own = ownerOf(text, t.index, voss);
     if (own) {
       // "my Ne6 idea": that side can play it, it is in a line on that side's turn, that side played it here, or that
@@ -172,7 +421,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       const ownHist = history.some((h) => h.san === san && h.color === own);
       const ownHere = /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token, own));
       const ok = ownLegal || ownLine || ownHist || inPast || ownHere;
-      checked.push({ token: shown, ok, via: ownLegal ? 'legal' : ownLine ? 'line' : ownHist ? 'history' : inPast ? 'earlier game record' : ownHere ? 'piece stands there' : null, ...(ok ? {} : { why: `not a move of ${own === voss ? 'Voss' : "the player"}'s side` }) });
+      checked.push({ ...span, token: shown, ok, via: ownLegal ? 'legal' : ownLine ? 'line' : ownHist ? 'history' : inPast ? 'earlier game record' : ownHere ? 'piece stands there' : null, ...(ok ? {} : { why: `not a move of ${own === voss ? 'Voss' : "the player"}'s side` }) });
       if (!ok) bad.push(shown);
       continue;
     }
@@ -180,7 +429,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token));
     const isThreat = !legal.has(san) && threat.has(san) && threatToken(text, t);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
-    checked.push({ token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
+    checked.push({ ...span, token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
   }
   const mat = verifyMaterial(text, { fens, lines, voss, answer, branches });
@@ -201,36 +450,57 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // (for example, "d4, not Nh4"). Keep each check's original text span.
   const ranked = more.checked.find(c => c.kind === 'consequence' && c.origin);
   if (ranked) checked.unshift(ranked);
-  for (const check of more.checked) if (check !== ranked) checked.push(check);
+  for (const check of more.checked) {
+    if (check === ranked) continue;
+    // Historical board replay and the callback can prove the same hanging
+    // fact. Keep the dated proof only for an exact, successful occurrence.
+    if (check.ok && check.via === 'positions of the earlier game on record' && check.span &&
+        callbacks.some(c => c.ok && c.kind === 'earlier position' && c.token === check.token &&
+          c.span?.[0] === check.span[0] && c.span[1] === check.span[1])) continue;
+    checked.push(check);
+  }
   bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
-  for (const c of fam) { checked.push(c); if (!c.ok) bad.push(c.token); }
+  for (const c of fam) {
+    const move = c.span && present.get(c.span[0]);
+    // The dated alternative already checks material on the named turn.
+    // A generic tactic receipt can also read other games for this SAN.
+    if (move?.alternative && c.kind === 'tactic' && c.span[1] === move.end) continue;
+    checked.push(c);
+    if (!c.ok) bad.push(c.token);
+  }
   // a count of this game's moves that the board itself confirms ("your queen on f3 twice", #80; "two loose pieces",
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
-  const cb = verifyCallbacks(text, { review, readResults, previous, history, past, voss, fens })
+  const cb = callbacks.filter(c => c.kind !== 'current move')
     // A quantified gain already checked on this board isn't a callback tally.
     .filter(c => !(c.kind === 'count' && c.span && fam.some(f => f.kind === 'free material' &&
       f.span?.[0] === c.span[0] && f.span[1] === c.span[1])))
     .map((c) => (!c.ok && !c.why && c.kind === 'count' && c.span && boardCount.some((b) => c.span[0] < b.span[1] && c.span[1] > b.span[0]) ? { ...c, ok: true, via: 'positions of this game' } : c));
   for (const c of cb) { checked.push(c); if (!c.ok) bad.push(c.token); }
-  const eng = verifyEngineClaims(text, { engine, voss, checks: more.checked });
+  const eng = verifyEngineClaims(remaining, { engine, voss, checks: more.checked });
   checked.push(...eng.checked); bad.push(...eng.bad);
   for (const c of earlierDetailGuard(text, checked, past)) { checked.push(c); bad.push(c.token); }
-  return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, [...plans, ...(eng.unchecked ?? [])]) };
+  return { checked, bad, ok: bad.length === 0, unchecked: uncheckedClaims(text, checked, [...eng.unchecked, ...unsupported]) };
 }
 
 // Item 3 of #84: a clause about an earlier game that names a move, a square, a piece or a count needs a check that read
 // that game (which game, a count, the earlier position, the earlier record, a repeat); a clause none of them read is
 // withheld, since it cannot be checked. Arbiter (21b9bb5): 28 of 47 shown callbacks had no check at all.
 const DETAIL_RE = new RegExp(`(?:\\b\\d+\\.(?:\\.\\.)?\\s?)?\\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8]|O-O(?:-O)?)(?![\\w-])|\\b[a-h][1-8]\\b|\\b(?:queen|rook|bishop|knight|pawn)s?\\b|\\b(?:${NW}|${OW}|twice|thrice)(?![\\w-])`, 'gi');
-const CB_KINDS = ['which game', 'count', 'earlier position', 'repeat', 'count this game'];
+const CB_KINDS = ['which game', 'count', 'earlier position', 'earlier location', 'repeat', 'count this game'];
 const CB_VIA = /earlier game|earlier position|game \d|positions of the earlier|count|habit on record|position before/i;
 function earlierDetailGuard(text0, checked, past) {
   const facts = past?.callbacks;
   if (!facts?.games) return [];
-  const text = String(text0).replace(/[’]/g, "'");
-  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) return [];
+  let text = String(text0).replace(/[’]/g, "'");
+  if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
+    // Match the assertion prefix used by verifyCallbacks. A question
+    // after a colon does not withdraw the preceding historical claim.
+    const cut = text.lastIndexOf(':');
+    if (cut < 0) return [];
+    text = text.slice(0, cut);
+  }
   // clauses, and which name an earlier game
   const cuts = [0, ...[...text.matchAll(/[,;:—–]|\s-\s/g)].map((m) => m.index + m[0].length), text.length + 1];
   const clauses = [];
@@ -303,7 +573,7 @@ function uncheckedClaims(text, checked, extra = []) {
   const covered = (i, j) => spans.some(([a, b]) => i >= a && j <= b);
   // an earlier-game phrase in the same clause as a callback check is part of what that check read ("the seventeenth
   // piece you've left hanging across our games")
-  const cbSpans = checked.filter((c) => c.span && ['count', 'which game', 'earlier position', 'repeat'].includes(c.kind)).map((c) => c.span);
+  const cbSpans = checked.filter((c) => c.span && ['count', 'which game', 'earlier position', 'earlier location', 'repeat'].includes(c.kind)).map((c) => c.span);
   const clause = (i) => { const a = Math.max(0, ...[...t.slice(0, i).matchAll(/[,;:—–]/g)].map((x) => x.index + 1)); const e = t.slice(i).search(/[,;:—–]/); return [a, e < 0 ? t.length : i + e]; };
   const inCbClause = (i) => { const [a, b] = clause(i); return cbSpans.some(([x, y]) => x < b && y > a); };
   const out = [...extra];

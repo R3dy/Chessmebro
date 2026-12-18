@@ -12,7 +12,7 @@ export { splitSentences, tally } from './receipt-checks.js';
 const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAMES = { p: 'pawns', n: 'knights', b: 'bishops', r: 'rooks', q: 'queens' };
 
-const KIND_LABEL = { consequence: 'Consequence', move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation', callback: 'Earlier games' };
+const KIND_LABEL = { legality: 'Move legality', prediction: 'Prediction', consequence: 'Consequence', move: 'Move', material: 'Material', relation: 'Attack / defence / check', record: 'Game record', best: 'Best move', evaluation: 'Evaluation', callback: 'Earlier games' };
 
 // ---------------- positions and lines behind a line of speech ----------------
 // fen after each ply (index 0 = start position), replayed from the moves the browser has.
@@ -169,14 +169,51 @@ function bindMoveChecks(sentence, checks, moves, replies) {
 function evidence(c, ctx, S, R) {
   const kind = claimKind(c);
   const san = moveName(String(c.token));
+  if (kind === 'legality') {
+    const source = c.checkedFrom || c.deniedFrom;
+    const side = source.split(' ')[1] === 'w' ? 'White' : 'Black';
+    const where = c.after ? 'after the proposed ' + c.after
+      : 'in ' + (ctx.positions.find(p => p.fen === source)?.name || 'the stated position');
+    if (c.destinationPiece) {
+      if (c.why) return 'It is ' + side + '’s turn on move ' + esc(source.split(' ')[5]) + ' ' + esc(where) + '.';
+      const routes = c.routes.map(m => esc(m.san) + (c.source ? '' : ' from ' + esc(m.from))).join(', ');
+      return side + (c.legal ? ' can' : ' cannot') + ' move a ' + esc(c.destinationPiece) +
+        (c.source ? ' from ' + esc(c.source) : c.origins && !c.legal ? ' from ' + c.origins.map(esc).join(' or ') : '') + ' to ' + esc(c.token) + ' ' + esc(where) + (routes ? ' (' + routes + ')' : '') + '.';
+    }
+    if (c.legalCount != null) {
+      return side + ' has ' + c.legalCount + (c.legalCount === 1 ? ' legal move ' : ' legal moves ') +
+        esc(where) + (c.legal ? ', including ' : ', excluding ') + esc(c.token) + '.';
+    }
+    return side + (c.ok ? ' cannot play ' : ' can play ') + esc(c.token) + ' ' + esc(where) + '.';
+  }
+  if (kind === 'prediction') {
+    if (!c.ok) return 'This move did not match a legal worry recorded for that turn.';
+    return 'Voss recorded this move as a worry in ' + esc(posName(S, c.ply - 1)) + '.';
+  }
   if (!c.ok) {
+    if (c.kind === 'current move') return 'No matching move at this turn in the current game.';
     if (kind === 'callback') return 'Does not match the record of your earlier games.';
     return kind === 'move' ? `Not legal in ${ctx.positions.map((p) => p.name).join(' or ')}, not in any engine line he was given, and not a move played in this game.`
       : kind === 'material' ? `Does not match the material on the board in ${ctx.positions.map((p) => p.name).join(' or ')}.`
         : `The board in ${ctx.positions.map((p) => p.name).join(' or ')} does not show that.`;
   }
+  if (c.record) {
+    const describe = m => {
+      const origin = m.origin ? ` (pawn from ${esc(m.origin)})` : '';
+      const capture = m.captured ? `, taking a ${esc(m.captured)}` : '';
+      return `${esc(m.label)} (ply ${esc(m.ply)}), ${esc(m.from)} to ${esc(m.to)}${origin}${capture}`;
+    };
+    const r = c.record;
+    const when = r.ago === 1 ? 'last game' : esc(r.ago) + ' games ago';
+    return `Game ${esc(r.game)} (${when}). ${describe(r)}.${r.reply ? ' The reply was ' + describe(r.reply) + '.' : ''}`;
+  }
+  if (c.kind === 'earlier location') return 'The piece stood on that square in the earlier game.';
   if (kind === 'callback') return `Matches the record of your earlier games${c.via ? ` (${esc(c.via)})` : ''}.`;
+  if (c.origin && c.insteadOf) {
+    return { text: `A legal alternative in this game before ${esc(c.insteadOf)}.`, board: { fen: c.origin, san } };
+  }
   if (c.via === 'legal') {
+    if (c.origin && c.after) return { text: `A legal reply after the proposed ${esc(c.after)}.`, board: { fen: c.origin, san } };
     const p = c.origin ? ctx.positions.find(x => x.fen === c.origin) : ctx.positions.find(x => legalIn(x.fen, san));
     if (c.origin && !p) return { text: 'A legal move in the stated variation.', board: { fen: c.origin, san } };
     return p ? { text: `A legal move in ${p.name}.`, board: { fen: p.fen, san } } : 'A legal move in the position he was talking about.';
@@ -271,11 +308,11 @@ export function receiptHtml(R, idx, S, boardSpec) {
     .filter((t) => !tested.has(moveName(t))))];
   // the server's own unchecked list merged with the clause detection, so the receipt never disagrees with the verifier
   const unchecked = notChecked(sentence, checks, serverUnchecked(R.verification, sentence, idx));
-  const what = (n, kind) => `${n} ${kind}${n > 1 ? 's' : ''}`;
+  const what = (n, kind) => kind === 'recorded worry' && n > 1 ? n + ' recorded worries' : `${n} ${kind}${n > 1 ? 's' : ''}`;
   const refs = moveReferences(sentence, checks, moves, moveCtx, S, R);
   const displayKind = c => refs.get(c)?.kind || claimKind(c);
   const counts = Object.entries(checks.reduce((m, c) => { const k = displayKind(c); m[k] = (m[k] || 0) + 1; return m; }, {}))
-    .map(([k, n]) => what(n, { consequence: 'consequence', move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
+    .map(([k, n]) => what(n, { legality: 'legality check', prediction: 'recorded worry', consequence: 'consequence', move: 'move name', material: 'material count', relation: 'attack / defence statement', record: 'game-record claim', best: 'best-move claim', evaluation: 'evaluation', callback: 'earlier-game claim' }[k])).join(', ');
   // The headline never calls a sentence verified or passed as a whole: it says what was checked and that the rest was not.
   let verdict;
   if (failed.length) verdict = `<div class="rc-verdict bad">✕ ${what(failed.length, 'claim')} failed the check</div>`;
@@ -283,7 +320,8 @@ export function receiptHtml(R, idx, S, boardSpec) {
     <p>${unchecked.length ? 'The checker found nothing it can test in this sentence. The claims below are his own words.' : 'The checker found nothing it can test in this sentence.'} None of it is verified.</p>`;
   else verdict = `<div class="rc-verdict part">Checked: ${esc(counts)} · the rest is not checked</div>
     <p>${unchecked.length ? 'Only the items under “Checked” were tested. The claims under “Not checked” are his own words: nobody verified them.' : 'Only the items under “Checked” were tested. The rest of the sentence is his own words and was not verified.'}</p>`;
-  const illustration = [...refs.values()].find(ref => ref.board);
+  const reply = checks.find(c => c.ok && c.after && c.origin);
+  const illustration = reply ? evidence(reply, moveCtx, S, R) : [...refs.values()].find(ref => ref.board);
   let board = illustration ? boardSpec(illustration.board) : '';
   const rows = checks.map((c) => {
     const context = claimKind(c) === 'move' ? moveCtx : ctx;
@@ -295,7 +333,7 @@ export function receiptHtml(R, idx, S, boardSpec) {
       <span class="rc-kind">${KIND_LABEL[displayKind(c)]}</span> <b class="mono">${esc(c.token)}</b>${c.via ? ` <span class="note">via ${esc(ev.via || VIA_LABEL[c.via] || c.via)}</span>` : ''}</div>
       <div class="rc-ev">${text}</div></li>`;
   }).join('');
-  const usesBoard = checks.some((c) => !refs.has(c) && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
+  const usesBoard = checks.some((c) => !refs.has(c) && !c.origin && !c.deniedFrom && !c.checkedFrom && (!c.ok || ['legal', 'piece stands there', 'material on the board', 'attacks on the board'].includes(c.via)));
   const boards = checks.some(c => claimKind(c) === 'move') ? moveCtx.positions : ctx.positions;
   const positions = usesBoard ? `<p class="note">Positions it was checked against: ${boards.map((p) => esc(p.name)).join('; ')}.</p>` : '';
   const notCheckedList = unchecked.length || skipped.length ? `<h4 class="rc-h nc">Not checked</h4><ul class="rc-unchecked">

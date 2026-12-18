@@ -127,8 +127,19 @@ export function reverifyLine(e, ctx) {
   const removed = [...(old.removed || [])];
   // Existing withheld sentences retain their indices. Older records only
   // identify the failing tokens, so never infer a passing check's owner.
-  const keptChecks = (old.checks || []).filter(c => c.removedIndex != null
-    ? !!removed[c.removedIndex] : !c.ok && removed.some(r => (r.bad || []).includes(c.token)));
+  const denials = new Map();
+  const keptChecks = (old.checks || []).filter(c => {
+    if (c.removedIndex == null) return !c.ok && removed.some(r => (r.bad || []).includes(c.token));
+    const row = removed[c.removedIndex];
+    if (!row) return false;
+    // Older held lines could certify a denial on the live board after
+    // an impossible proposal. Keep the original hold, but retain that
+    // positive subclaim only if its source and occurrence still agree.
+    if (!c.ok || !c.deniedFrom || c.after || !row.sentence) return true;
+    if (!denials.has(row)) denials.set(row, sentenceVerifier(ctx)(row.sentence).checked);
+    return denials.get(row).some(x => x.ok && x.deniedFrom === c.deniedFrom &&
+      x.token === c.token && x.span?.[0] === c.span?.[0]);
+  });
   // Only legacy records need text-based exclusion. With provenance the
   // same words can be true after one anchor and false after another.
   const legacyRemoved = new Set((old.checks || []).some(c => c.removedIndex != null)
