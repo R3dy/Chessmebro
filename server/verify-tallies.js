@@ -401,27 +401,36 @@ const reflexiveAfter = new RegExp(String.raw`^${modifiers},? *(?:by +)?${otherRe
 const solo = String.raw`(?:all +)?on +(my|your|our|his|her|its|their) +own`;
 const soloBefore = new RegExp(String.raw`\b${solo}${modifiers},? *$`, 'i');
 const soloIntro = new RegExp(String.raw`(?:^|[.!?;:] |\b(?:and|but) )${solo},? +you${modifiers} +$`, 'i');
-const soloAfter = new RegExp(String.raw`^${modifiers},? *(?:by (?:you|yourself),? +)?${solo}\b`, 'i');
+const possessionAfter = new RegExp(String.raw`^${modifiers},? *(?:by (?:you|yourself),? +)?(?:${solo}|on (?:my|your))\b`, 'i');
 
-// A location or an owned turn needs a noun immediately after its
-// modifiers. “On my own second move” names a turn. “On my own only
-// two moves ago” ends the solo cue before the elapsed time.
-const locationHead = /^(?:squares?|files?|ranks?|diagonals?|board|cent(?:er|re)|kingside|queenside|flank|wing|side|half|territory|camp|outpost|[a-h]-file|[a-h][1-8]|move|turn)$/;
-const locationModifier = /^(?:very|quite|still|more|most|far|near|outer|inner|forward|vulnerable|left|right|previous|legal|[a-z]+-[a-z]+)$/;
+// Use the head noun to recognize compounds with unfamiliar modifiers.
+// A count can quantify board features (“two central files”). With turns
+// it needs an ordering (“first two moves”), otherwise it may be elapsed
+// time. Never cross a clause, preposition or time unit to find a head.
+const boardHead = /^(?:squares?|files?|ranks?|diagonals?|board|cent(?:er|re)|kingside|queenside|flank|wing|side|half|territory|camp|outpost|[a-h]-file|[a-h][1-8])$/;
+const phraseBoundary = /^(?:and|but|or|then|yet|while|when|if|because|although|as|that|who|which|i|you|we|they|he|she|it|me|us|them|my|your|our|his|her|their|the|a|an|\w+sel(?:f|ves)|all|without|during|since|until)$/;
+const timeBoundary = /^(?:before|after|ago|earlier|later|today|yesterday|tomorrow|plies|ply|seconds?|minutes?|hours?|days?)$/;
 
 function ownedLocationEnd(text) {
-  const ordinal = new RegExp(String.raw` +${OW}`, 'iy');
-  const word = / +([\w-]+)\b/y;
-  let match;
-  while ((match = word.exec(text))) {
-    const token = match[1].toLowerCase();
-    if (locationHead.test(token)) return word.lastIndex;
-    if (modifier.test(token) || locationModifier.test(token)) continue;
-    // Only ordinals modify an owned turn. Do not skip a cardinal
-    // duration to find a later “move”, “turn” or board location.
-    ordinal.lastIndex = match.index;
-    if (!ordinal.test(text)) break;
-    word.lastIndex = ordinal.lastIndex;
+  const word = new RegExp(String.raw` +(?:(${OW})|(${NW})|[a-z][\w-]*)\b`, 'iy');
+  let ordered = false, counted = false;
+  // Allow stacked modifiers and compound nouns, but keep the parse local.
+  for (let i = 0; i < 8; i++) {
+    const match = word.exec(text);
+    if (!match) break;
+    const token = match[0].trim().toLowerCase();
+    if (boardHead.test(token)) return word.lastIndex;
+    if (/^(?:moves?|turns?)$/.test(token)) {
+      if ((counted || token.endsWith('s')) && !ordered) break;
+      return word.lastIndex;
+    }
+    if (match[1] || /^(?:last|next|previous)$/.test(token)) {
+      if (counted) break;
+      ordered = true;
+    } else if (match[2]) {
+      counted = true;
+    } else if (phraseBoundary.test(token) || timeBoundary.test(token) ||
+      (preposition.test(token) && token !== 'near')) break;
   }
   return 0;
 }
@@ -430,7 +439,7 @@ function trailingCue(after) {
   let owner;
   for (;;) {
     if (reflexiveAfter.test(after)) return 'conflict';
-    const cue = soloAfter.exec(after);
+    const cue = possessionAfter.exec(after);
     if (!cue) return owner;
     after = after.slice(cue[0].length);
     const end = ownedLocationEnd(after);
@@ -438,6 +447,9 @@ function trailingCue(after) {
       after = after.slice(end);
       continue; // A location may itself be followed by a defender cue.
     }
+    // Plain possession can precede a separate solo cue, but never
+    // identifies a defender by itself.
+    if (!cue[1]) return owner;
     if (cue[1].toLowerCase() !== 'your') return 'conflict';
     owner = 'human';
   }

@@ -2203,6 +2203,29 @@ for (const side of ['w', 'b']) {
       // A time adjunct cannot turn a solo cue into a possessed move
       // or establish a missing passive agent. Keep the receipt local.
       const passiveCount = 'One serious threat was parried';
+      // Possession of the location or turn group says nothing about who
+      // defended. A duration after that noun must leave the count alone.
+      for (const place of ['back rank', 'home rank', 'newly opened rook file', 'two central files',
+        'first two moves', 'last 3 turns', 'sparsely guarded escape squares']) {
+        for (const owner of ['my', 'your', 'my own', 'your own']) {
+          const where = ' on ' + owner + ' ' + place;
+          for (const time of ['', ' only two moves ago']) {
+            const text = 'You ' + count + where + time + '.';
+            const checks = scrubText(text, ctx).checks;
+            assert.equal(checks.length, 1, text);
+            assert.equal(checks[0].ok, true, text);
+            assert.deepEqual(checks[0].span, [4, 30], text);
+          }
+          paired(ctx, ['I noticed that you ' + count + where + '.', passiveCount + ' by you' + where + '.'],
+            [passiveCount + ' by me' + where + '.', passiveCount + where + ' all on your own.',
+              'You ' + count + where + ' all on my own only two moves ago.']);
+          assert.equal(scrubText(passiveCount + where + '.', missing).checks[0].ok, false);
+        }
+      }
+      paired(ctx, ['You ' + count + ' on my own home rank while I played on my own.'],
+        ['You ' + count + ' all on my own two moves ago on the back rank.',
+          'You ' + count + ' on my own before you opened my rook file.',
+          'You ' + count + ' on my own near the home rank.']);
       const targetLead = 'I saw you vacated a square near the pawn by both my rooks';
       for (const time of ['', ' only two moves ago', ', only two moves ago', ' exactly 2 moves earlier',
         ' only one move before I resigned', ' 3 turns after you castled', ' just before I resigned']) {
