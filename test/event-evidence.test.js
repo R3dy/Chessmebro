@@ -651,6 +651,17 @@ for (const voice of ['b', 'w']) {
       const siblings = follow(move, b, k).slice(0, -1) + ' and ' + follow(promotion, b, k);
       const gains = scrubText(siblings, before).checks.filter(c => c.kind === 'free material');
       assert.deepEqual(gains.map(c => c.ok), [true, false]);
+      const both = (one, two) => one.slice(0, -' for free.'.length) + ' and ' + two;
+      for (const [one, two, results] of [[take(a, r), take(b, k), [true, true]],
+        [take(a, k), take(b, k), [false, true]], [take(b, k), take(a, k), [true, false]]]) {
+        const s = both(one, two);
+        assert.deepEqual(scrubText(s, live).checks.filter(c => c.kind === 'free material').map(c => c.ok), results);
+        const review = { summary: s };
+        checkReview(review, live);
+        assert.equal(review.summary, results.every(Boolean) ? s : '');
+      }
+      const shared = both(follow(move, a, r), take(b, k));
+      assert.deepEqual(scrubText(shared, before).checks.filter(c => c.kind === 'free material').map(c => c.ok), [true, true]);
       const contrast = a + ' can take not ' + theirs + ' ' + k + ' pawn but the pawn on ' + r + ' for free.';
       paired(live, contrast, 'It is false that ' + contrast);
       const later = game(move + (by === 'b' ? ' Bd8' : ' Bd1'), voice, fen);

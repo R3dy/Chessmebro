@@ -632,6 +632,7 @@ const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([
 function namedCaptures(text, ctx) {
   if (!CAN_CAPTURE.test(text)) return [];
   const checks = [];
+  let sharedLead;
   for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
     const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:and|whereas|while|but)\b/i).at(-1);
     const start = verb.index + verb[0].length;
@@ -639,7 +640,11 @@ function namedCaptures(text, ctx) {
     const free = /\b(?:for (?:free|nothing)|gratis|on the house|free)\b/i.exec(body);
     // A shared terminal modifier can qualify two coordinated captures.
     const shared = !free && sibling && CAN_CAPTURE.test(sibling) && /\bfor free\b/i.test(sibling) &&
-      /^\s+and\b/i.test(text.slice(start + body.length));
+      /^and\b/i.test(text.slice(start + body.length));
+    // An introductory condition may also govern both captures. An
+    // explicit second condition always begins a separate variation.
+    const positionLead = sharedLead && !/\b(?:after|following|if|now)\b/i.test(lead) ? sharedLead : lead;
+    sharedLead = shared ? positionLead : null;
     if (!free && !shared) continue;
     const exclusion = /^\s*(?:just )?not\b(.*?)\bbut\s+/i.exec(body);
     const selected = body.slice(exclusion?.[0].length ?? 0).split(/\b(?:instead of|rather than|not)\b/i)[0];
@@ -655,7 +660,7 @@ function namedCaptures(text, ctx) {
     const denied = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\b/i.test(lead) !==
       /^(?:cannot|can't|can not)\b/i.test(verb[0]);
     const check = /\bwith check\b/i.test(body);
-    const board = capturePosition({ lead, tail: body }, ctx);
+    const board = capturePosition({ lead: positionLead, tail: body }, ctx);
     const by = board?.turn();
     const fromPiece = origin && board?.get(origin);
     const unresolved = !board || (!subject && !actor) || (instrument && !withPiece) ||
