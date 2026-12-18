@@ -477,7 +477,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     }
     // A dated result may follow an earlier review link or a different move.
     const mate = /^\s+(?:(was|is) )?(not |never )?(?:checkmate|mate)\b/i.exec(tail);
-    if (mate && (mate[1] || (!start && /^(?:[,.!?…]|$)/.test(tail.slice(mate[0].length)))) && !hypothetical) {
+    if (history.length && mate && (mate[1] || (!start && /^(?:[,.!?…]|$)/.test(tail.slice(mate[0].length)))) && !hypothetical) {
       const turn = t.numbered ? move : move ?? linked ?? h;
       const ok = turn?.fenAfter && turn.san === norm(t.token) &&
         positions.board(turn.fenAfter).isCheckmate() !== !!mate[2];
