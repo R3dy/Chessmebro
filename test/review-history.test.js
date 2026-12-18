@@ -2200,6 +2200,38 @@ for (const side of ['w', 'b']) {
         assert.deepEqual(checks[0].span, [4, 30]);
         assert.equal(checks[0].ok, text === locatedCount);
       }
+      // A time adjunct cannot turn a solo cue into a possessed move
+      // or establish a missing passive agent. Keep the receipt local.
+      const passiveCount = 'One serious threat was parried';
+      const targetLead = 'I saw you vacated a square near the pawn by both my rooks';
+      for (const time of ['', ' only two moves ago', ', only two moves ago', ' exactly 2 moves earlier',
+        ' only one move before I resigned', ' 3 turns after you castled', ' just before I resigned']) {
+        const human = ' all on your own' + time + '.';
+        const speaker = ' all on my own' + time + '.';
+        paired(ctx, ['You ' + count + human, passiveCount + ' by you' + human,
+          targetLead + ' and ' + count + human, 'I watched closely but you ' + count + human,
+          'You ' + count + ' on my own newly opened file' + time + '.'],
+        ['You ' + count + speaker, passiveCount + ' by you' + speaker,
+          passiveCount + speaker, passiveCount + human, targetLead + ' and ' + count + speaker,
+          'You watched closely but I ' + count + human, 'You never ' + count + human]);
+      }
+      paired(ctx, ['second move', 'twenty first move', '3rd turn', 'previous move']
+        .map(turn => 'You ' + count + ' on my own ' + turn + '.'),
+        ['You ' + count + ' on my own only 2 moves ago on your newly opened file.',
+          'You ' + count + ' on my own newly opened file all on my own two moves ago.']);
+      // The separate exclusivity claim fails without erasing the count evidence.
+      const onlyMove = scrubText('You ' + count + ' on my own only legal move.', ctx);
+      assert.equal(onlyMove.checks.find(c => c.kind === 'count').ok, true);
+      assert.equal(onlyMove.checks.find(c => c.token === 'only legal move').ok, false);
+      const timedDefense = passiveCount + ' all on my own only two moves ago.';
+      const timedPlayer = 'You ' + count + ' all on your own only two moves ago.';
+      await surfaces(t, rec, others, 'review', [[timedDefense, ''], [timedPlayer, timedPlayer]]);
+      for (const text of [timedDefense, timedPlayer]) {
+        const checks = scrubText(text, ctx).checks;
+        assert.equal(checks.length, 1);
+        assert.deepEqual(checks[0].span, text === timedDefense ? [0, 30] : [4, 30]);
+        assert.equal(checks[0].ok, text === timedPlayer);
+      }
       // Moving the agent across the offset leaves the observer in
       // charge of the parry. Explicit cues constrain that reading.
       for (const pieces of ['my rook', 'both my rooks', 'one of my rooks']) {

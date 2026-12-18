@@ -403,20 +403,25 @@ const soloBefore = new RegExp(String.raw`\b${solo}${modifiers},? *$`, 'i');
 const soloIntro = new RegExp(String.raw`(?:^|[.!?;:] |\b(?:and|but) )${solo},? +you${modifiers} +$`, 'i');
 const soloAfter = new RegExp(String.raw`^${modifiers},? *(?:by (?:you|yourself),? +)?${solo}\b`, 'i');
 
-// Consume only the contiguous noun phrase governed by “on ... own”.
-// A modifier such as “weakly” needs its head (“defended back rank”).
-// Stop on punctuation, a new subject or a connective before that head.
-const locationHead = /^(?:kingside|queenside|flank|wing|side|half|territory|camp|outpost|[a-h]-file|[a-h][1-8])$/;
-const clauseBoundary = /^(?:and|but|then|or|yet|while|when|if|because|before|after|although|since|without|during|as|who|that|which|i|you|we|they|he|she|it|today|yesterday|tomorrow|\w+sel(?:f|ves))$/;
+// A location or an owned turn needs a noun immediately after its
+// modifiers. “On my own second move” names a turn. “On my own only
+// two moves ago” ends the solo cue before the elapsed time.
+const locationHead = /^(?:squares?|files?|ranks?|diagonals?|board|cent(?:er|re)|kingside|queenside|flank|wing|side|half|territory|camp|outpost|[a-h]-file|[a-h][1-8]|move|turn)$/;
+const locationModifier = /^(?:very|quite|still|more|most|far|near|outer|inner|forward|vulnerable|left|right|previous|legal|[a-z]+-[a-z]+)$/;
+
 function ownedLocationEnd(text) {
+  const ordinal = new RegExp(String.raw` +${OW}`, 'iy');
   const word = / +([\w-]+)\b/y;
   let match;
   while ((match = word.exec(text))) {
     const token = match[1].toLowerCase();
-    if (chessNoun.test(token) || locationHead.test(token)) return word.lastIndex;
-    // Descriptive modifiers are open-ended. A new grammatical phrase
-    // before the head ends this search, even if a later noun matches.
-    if (preposition.test(token) || determiner.test(token) || clauseBoundary.test(token)) break;
+    if (locationHead.test(token)) return word.lastIndex;
+    if (modifier.test(token) || locationModifier.test(token)) continue;
+    // Only ordinals modify an owned turn. Do not skip a cardinal
+    // duration to find a later “move”, “turn” or board location.
+    ordinal.lastIndex = match.index;
+    if (!ordinal.test(text)) break;
+    word.lastIndex = ordinal.lastIndex;
   }
   return 0;
 }
@@ -433,9 +438,6 @@ function trailingCue(after) {
       after = after.slice(end);
       continue; // A location may itself be followed by a defender cue.
     }
-    const next = /^ +(\w+)/.exec(after)?.[1].toLowerCase();
-    if (next && !soloAfter.test(after) && !preposition.test(next) && !trailingAdverb.test(next)
-      && !clauseBoundary.test(next) && !/^(?:this|too)$/.test(next)) return owner;
     if (cue[1].toLowerCase() !== 'your') return 'conflict';
     owner = 'human';
   }
