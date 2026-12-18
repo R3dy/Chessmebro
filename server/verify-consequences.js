@@ -540,6 +540,15 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       continue;
     }
     if (stop || dead) {
+      // A summary can name the defending move directly without a link.
+      // Do not pick one occurrence of repeated SAN by its outcome.
+      if (written && !h && stop) {
+        const defense = resolved.refs.findLast(r => r.end <= stop.index && !lead.slice(r.end, stop.index).trim());
+        if (defense && !defense.t.numbered && !defense.invalid) {
+          const matches = history.filter(turn => turn.san === norm(defense.t.token));
+          if (matches.length === 1) h = matches[0];
+        }
+      }
       if (written && !h) continue;
       const prefix = stop || /\b(my|your|our)\s+$/i.exec(lead);
       if (negated(lead.slice(0, prefix?.index ?? lead.length))) continue;
@@ -604,8 +613,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       if (arrivals.length === 1) anchor = arrivals[0];
     }
   }
-  if (anchor) positionFacts(text, anchor, voss, positions, add);
-  else if (written && history.length && /\b(?:occupies|stands on|sits on|is (?:on|at)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
+  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs);
+  else if (written && history.length && /\b(?:occupies|stands on|sits on|is (?:on|at)|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
     // Undated summaries have no unique board. Reject a relation that
     // never existed, but don't present an arbitrary turn as evidence.
     const possible = new Map();

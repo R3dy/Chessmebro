@@ -39,9 +39,10 @@ for (const voice of ['b', 'w']) {
         const v = verifyText(line, c);
         assert.equal(v.ok, ok, line);
         assert.ok(v.checked.some(x => x.span && line.slice(...x.span) === x.token));
-        const r = { keyMoments: [{ ply: 1, comment: line }] };
+        const r = { summary: line, keyMoments: [{ ply: 1, comment: line }] };
         checkReview(r, c);
         assert.equal(!!r.keyMoments[0].comment, ok);
+        assert.equal(!!r.summary, ok);
       }
       assert.equal(verifyText(owner + ' ' + square + ' pawn is undefended.', c).ok, true);
     }
@@ -59,9 +60,20 @@ for (const voice of ['b', 'w']) {
     assert.ok(kept.checks.some(c => c.ok && c.token.includes('poking')));
     assert.equal(scrubText(falseStop + ' and now ' + black + " knight's poking at c3.", ctx).text, '');
     const saved = game('d4 e6 Nc3 d5 e4 Nf6 e5 Be7 exf6 O-O fxe7 c5 exd8=Q Nc6 Qh4 Nxd4 Qdh5', voice);
-    const review = { keyMoments: [{ ply: 16, comment: '8...' + falseStop + '.' }] };
+    const review = { summary: falseStop + '.', keyMoments: [{ ply: 16, comment: '8...' + falseStop + '.' }] };
     checkReview(review, saved);
     assert.equal(review.keyMoments[0].comment, '');
+    assert.equal(review.summary, '');
+  });
+
+  test('a landing belongs to the move following a linked mistake as ' + voice, () => {
+    for (const [san, ok] of [['Qg7+', true], ['Qg6', false]]) {
+      const c = game('Kh8 ' + san, voice, '6k1/8/8/8/8/8/8/K5Q1 b - - 1 1');
+      const text = '2.' + san + ' landed ' + white + ' queen next to ' + black + ' king.';
+      const review = { keyMoments: [{ ply: 1, comment: text }] };
+      checkReview(review, c);
+      assert.equal(!!review.keyMoments[0].comment, ok);
+    }
   });
 
   test('occupation, protection and blocked lines have different witnesses as ' + voice, () => {

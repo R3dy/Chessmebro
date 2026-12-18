@@ -5,7 +5,7 @@ import { other } from './chess/board.js';
 
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', pawn: 'p', king: 'k' };
 
-export function positionFacts(text, h, voss, positions, add) {
+export function positionFacts(text, h, voss, positions, add, refs = []) {
   if (!h?.fenAfter || !voss) return;
   const color = w => /^you/i.test(w) ? other(voss) : voss;
   const board = () => positions.board(h.fenAfter);
@@ -13,9 +13,9 @@ export function positionFacts(text, h, voss, positions, add) {
   const has = (sq, name, side) => is(board().get(sq), name, side);
   const attacks = (name, side, sq, from) => board().attackers(sq, side).some(a =>
     (!from || a === from) && has(a, name, side));
-  function check(m, ok, evidence, coordinated = false) {
-    add(m[0], h, { ok: !!ok, span: [m.index, m.index + m[0].length],
-      ...(coordinated && { coordinated }), ...(ok ? { via: evidence } : { why: 'not supported at ' + h.label }) });
+  function check(m, ok, evidence, coordinated = false, turn = h) {
+    add(m[0], turn, { ok: !!ok, span: [m.index, m.index + m[0].length],
+      ...(coordinated && { coordinated }), ...(ok ? { via: evidence } : { why: 'not supported at ' + turn.label }) });
   }
 
   const distance = (a, b) => Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(a[1] - b[1]));
@@ -38,10 +38,14 @@ export function positionFacts(text, h, voss, positions, add) {
     check(m, ok, 'legal king destinations ' + moves.map(x => x.to).join(', '));
   }
   for (const m of text.matchAll(/\b(?:landed |put )?(my|your) (queen|rook|knight|pawn|bishop) (?:is |was )?(?:right )?next to (my|your) king\b/gi)) {
-    const king = board().findPiece({ color: color(m[3]), type: 'k' })[0];
-    const square = /^(?:landed|put)/i.test(m[0]) && h.uci?.slice(2, 4);
-    check(m, king && board().findPiece({ color: color(m[1]), type: types[m[2].toLowerCase()] })
-      .some(s => (!square || s === square) && distance(s, king) === 1), 'adjacent to king on ' + king);
+    // A cited landing can follow the mistake linked by the review.
+    const landing = /^(?:landed|put)/i.test(m[0]);
+    const turn = landing && refs.find(r => r.move?.fenAfter && r.end === m.index - 1)?.move || h;
+    const after = positions.board(turn.fenAfter);
+    const king = after.findPiece({ color: color(m[3]), type: 'k' })[0];
+    const square = landing && turn.uci?.slice(2, 4);
+    check(m, king && after.findPiece({ color: color(m[1]), type: types[m[2].toLowerCase()] })
+      .some(s => (!landing || s === square) && distance(s, king) === 1), 'adjacent to king on ' + king, false, turn);
   }
   for (const m of text.matchAll(/\b(my|your) ([a-h])-pawn (?:is )?(?:breathing on|attacks?|hits?|eyes) (my|your) ([a-h][1-8]) (knight|bishop|rook|queen|pawn)\b/gi)) {
     const side = color(m[1]);
