@@ -7,7 +7,10 @@ const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', pawn: 'p', king
 
 const adjacency = /\b(my|your) king (?:is |was )?(?:standing )?(?:right )?next to (it|(my|your) (?:([a-h][1-8]) (pawn|rook|knight|bishop|queen)|(pawn|rook|knight|bishop|queen) on ([a-h][1-8])))\b/gi;
 const guardClaim = /\bnothing of (mine|yours) guards it\b/gi;
-const detachedGuard = lead => /^(?:(?:and|but|yet|still|however|though|while|although|so)[, ]+)*$/i.test(lead);
+// A discourse marker does not supply a new piece. Do not carry a
+// previous target through another move, square or piece description.
+const detachedGuard = lead => /^(?:[a-z]+[ ,;—–]+)*$/i.test(lead) &&
+  !/\b(?:pawn|passer|knight|bishop|rook|queen|king|piece|file|rank)\b/i.test(lead);
 
 export function needsAdjacencyBoard(text) {
   if (text.match(adjacency)) return true;
@@ -25,7 +28,7 @@ export function nameAfterCut(text, cut) {
   // even a bare square can change the referent. SAN such as Ka7 is
   // a move, not a second square description.
   const rest = cut.replace(names[0][0], '');
-  if (/\b(?:[a-h][1-8]|pawn|knight|bishop|rook|queen|king|other one)\b/i.test(rest)) return text;
+  if (/\b(?:[a-h][1-8]|pawn|passer|[a-h][ -]file|knight|bishop|rook|queen|king|other one|instead)\b/i.test(rest)) return text;
   return text.replace(/(\bking (?:is |was )?(?:standing )?(?:right )?next to )it\b/i, '$1' + names[0][0].toLowerCase());
 }
 

@@ -320,3 +320,70 @@ for (const voice of ['b', 'w']) {
     }
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('defense claims keep local subjects, polarity and one witness per turn as ' + voice, () => {
+    const c = game('e4 d5 e5 f6 e6', voice);
+    c.history[0].realThreat = false;
+    c.history[2].threat = 'dxe4';
+    c.history[4].threat = 'fxe5';
+    const yes = '2.e5 and even 3.e6 both actually parried a real threat';
+    const no = '1.e4 and 2.e5 both stopped real threats';
+    const defenses = v => v.checks.filter(x => x.token.includes('threat'));
+    for (const lead of ['1.e4 opened the game, and ', '1.e4 came first, then ', '1.e4 launched the attack; ', 'After 1.e4, ']) {
+      const s = lead + yes + '.';
+      const r = scrubText(s, c);
+      assert.equal(r.text, s);
+      assert.deepEqual(defenses(r).map(x => x.ply), [3, 5]);
+      const field = { summary: s, keyMoments: [{ ply: 1, comment: s }] };
+      checkReview(field, c);
+      assert.deepEqual([field.summary, field.keyMoments[0].comment], [s, s]);
+    }
+    for (const separator of [', and ', '; ', ', but ', ' — ']) {
+      const s = yes + separator + no + '.';
+      const r = scrubText(s, c);
+      assert.equal(r.text, '');
+      assert.deepEqual(defenses(r).map(x => [x.ply, x.ok]), [[3, true], [5, true], [1, false], [3, true]]);
+      assert.ok(defenses(r).every(x => s.slice(...x.span) === x.token));
+      const field = { summary: s, headline: no + separator + yes + '.' };
+      checkReview(field, c);
+      assert.deepEqual(field, { summary: yes + '.', headline: '' });
+    }
+    const repeated = scrubText('2.e5, 3.e6 and 2.e5 all parried a real threat.', c);
+    assert.deepEqual(defenses(repeated).map(x => x.ply), [3, 5]);
+    for (const intro of ['It is false that ', 'It is not true that ']) {
+      paired(c, intro + no + '.', intro + yes + '.');
+      const s = intro + no + '.';
+      assert.equal(defenses(scrubText(s, c))[0].token, intro + no);
+      assert.equal(scrubText(intro + '7.Nc3 and 2.e5 both stopped real threats.', c).text, '');
+    }
+    c.history[0].realThreat = undefined;
+    assert.equal(scrubText('It is false that ' + no + '.', c).text, '');
+  });
+
+  test('passers and file redirects block recovery and a guard intro cannot change the pawn as ' + voice, () => {
+    const c = game('Ka7', voice, '8/1K1Pk3/4P3/8/8/8/8/8 w - - 0 48');
+    const owner = voice === 'b' ? 'your' : 'my', king = voice === 'b' ? 'My' : 'Your';
+    const guard = 'nothing of ' + (voice === 'b' ? 'yours' : 'mine') + ' guards it.';
+    const near = king + ' king is standing right next to ';
+    for (const redirect of ['the passer on the d-file instead', 'the passer', 'the d-file']) {
+      const s = owner + ' e6 pawn just lost its last friend, but look at ' + redirect + '. ' + near + 'it, but ' + guard;
+      assert.equal(scrubText(s, c).text, '');
+    }
+    for (const intro of ['Right now, ', 'Well, ', 'At this point, ']) {
+      for (const square of ['d7','e6']) {
+        const first = near + owner + ' ' + square + ' pawn.';
+        const s = first + ' ' + intro + guard;
+        const r = scrubText(s,c);
+        const expected = square === 'e6' ? s : first;
+        assert.equal(r.text, expected);
+        const fact = r.checks.find(x => x.token === guard.slice(0,-1));
+        assert.equal(fact.ok, square === 'e6');
+        assert.equal((intro + guard).slice(...fact.span), fact.token);
+        const field = { keyMoments: [{ ply: 1, comment: s }] };
+        checkReview(field, c);
+        assert.equal(field.keyMoments[0].comment, expected);
+      }
+    }
+  });
+}

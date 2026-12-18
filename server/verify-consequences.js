@@ -197,7 +197,7 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   if (!works(reply)) return result(true, mate ? 'reply no longer mates' : 'reply no longer checks');
   if (!effect && (norm(h.bestReply) === norm(reply.san) || playedReply?.uci === reply.lan &&
       playedReply.fenBefore === h.fenAfter && playedReply.fenAfter === reply.after))
-    return result(false, reply.san + ' remains the recorded continuation');
+    return { ...result(false, reply.san + ' remains the recorded continuation'), counterexample: true };
   if (!effect && !mate && losesMaterial(reply) && !losesMaterial(before)) return result(true, 'legal reply now loses material on its destination');
   if (!effect && h.realThreat !== false && allowsFork(h, reply)) return result(true, 'legal reply allows a checking fork by the defender');
   const resource = !effect && !check && counterplay(h, before, reply, lines);
@@ -596,7 +596,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
-  historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add });
+  historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add,
+    recorded: token => resolveMove(token, history)?.move });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
   // The inherited review subject can change after every sentence. The
   // linked field's board remains the reference for "now" and "just".

@@ -61,10 +61,13 @@ export function checkReview(review, ctx) {
       if (/\b(?:each|both|all)\b.*\bthreats?\b/i.test(sentence)) {
         const clause = currentClauses(sentence, past);
         const refs = moveReferences(clause, history, voss);
-        const group = parrySubjects(clause, refs.refs);
-        if (group?.cut != null && consequenceChecks(clause, { history, voss, subject, linked, engine: ctx.engine,
-          links, written: true, positions, resolved: refs }).some(c => !c.ok && c.span?.[0] === group.predicate.index))
-          sentence = sentence.slice(0, group.cut).trimEnd() + '.';
+        const groups = parrySubjects(clause, refs.refs);
+        if (groups.some(g => g.cut != null)) {
+          const checks = consequenceChecks(clause, { history, voss, subject, linked, engine: ctx.engine,
+            links, written: true, positions, resolved: refs });
+          const failed = groups.find(g => checks.some(c => !c.ok && c.span?.[0] === g.span[0]));
+          if (failed?.cut != null) sentence = sentence.slice(0, failed.cut).trimEnd() + '.';
+        }
       }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
