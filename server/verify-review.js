@@ -48,7 +48,14 @@ export function checkReview(review, ctx) {
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
-      const sentence = phraseStreak(narrower, ctx);
+      let sentence = phraseStreak(narrower, ctx);
+      // A separately named group can fail without discrediting the
+      // earlier, individually dated move. Check the retained prefix anew.
+      const group = /, and (?=\d+\.(?:\.\.)?\S+[^;!?]*\b(?:each|both|all) (?:parried|stopped|answered)\b)/i.exec(sentence);
+      if (group && consequenceChecks(currentClauses(sentence, past), { history, voss, subject, linked, engine: ctx.engine,
+        links, written: true, positions }).some(c => !c.ok && /\b(?:each|both|all)\b/i.test(c.token))) {
+        sentence = sentence.slice(0, group.index) + '.';
+      }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
@@ -68,7 +75,7 @@ export function checkReview(review, ctx) {
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
       if ((mentionsGainMove(current) || nominations.length) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, links, nominations, proposalsOnly: true,
+        history, voss, subject: linked ?? subject, links, nominations, previous: kept.at(-1), proposalsOnly: true,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);

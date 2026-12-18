@@ -106,7 +106,14 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
 // Engine data for the spoken review (as game.js reviewEngine).
 export function reviewEngine(r) {
   const last = r.evals?.at(-1);
-  return { positions: (r.humanMoves || []).map((h) => enginePosFromHuman({ refined: true, ...h })).filter(Boolean),
+  const positions = (r.humanMoves || []).map(h => enginePosFromHuman({ refined: true, ...h })).filter(Boolean);
+  for (const d of r.decisions || []) {
+    const move = r.moves.find(m => m.ply === d.ply);
+    if (!move || (d.fenBefore && d.fenBefore !== move.fenBefore)) continue;
+    const position = enginePosFromCands(move.fenBefore, d.candidates, move.san);
+    if (position) positions.push(position);
+  }
+  return { positions,
     evalVoss: last ? (r.aiColor === 'w' ? last.cpWhite : -last.cpWhite) : null, subject: null,
     evals: (r.evals || []).map((x) => ({ ply: x.ply, label: r.moves.find((m) => m.ply === x.ply)?.label || null, cpVoss: r.aiColor === 'w' ? x.cpWhite : -x.cpWhite })) };
 }

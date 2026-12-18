@@ -112,6 +112,18 @@ function counterplay(h, before, reply, lines) {
   const ep = answers.find(m => m.isEnPassant() && m.from === moved && !losesMaterial(m));
   if (ep && !allowsMate(ep)) return ep.san + ' removes the advancing pawn en passant';
 
+  // A rook stepping behind a pawn can answer the advance even when
+  // the push is still legal. Test every promotion, including checks.
+  if (reply.piece === 'p' && !reply.captured && /[27]$/.test(reply.to) &&
+      board.get(moved)?.type === 'r' && board.attackers(reply.from, h.color).includes(moved)) {
+    const block = answers.find(m => m.from === moved && m.to === reply.from);
+    if (block && !allowsMate(block) && !losesMaterial(block)) {
+      const promotions = new Chess(block.after).moves({ square: reply.to, verbose: true }).filter(m => m.promotion);
+      if (promotions.length === 4 && promotions.every(m =>
+        new Chess(m.after).moves({ square: block.to, verbose: true }).some(x => x.to === m.to && !allowsMate(x))))
+        return reply.san + ' met by ' + block.san + ', covering every promotion';
+    }
+  }
   // A recorded knight fork needs two major targets. A new equal
   // exchange on the fork square or evacuation of one target defeats it.
   if (reply.piece === 'n' && !reply.captured && !/[+#]/.test(reply.san)) {
@@ -166,7 +178,7 @@ function counterplay(h, before, reply, lines) {
   }
 }
 
-function threatOutcome(positions, h, san, who, effect, lines) {
+function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   if (!h?.fenBefore || !h.fenAfter || !san) return result(false, 'missing move or threat evidence');
   const fen = nullMoveFen(h.fenBefore);
   const piece = /^O-O/.test(san) ? 'k' : /^[KQRBN]/.test(san) ? san[0].toLowerCase() : 'p';
@@ -183,8 +195,11 @@ function threatOutcome(positions, h, san, who, effect, lines) {
   if (!reply) return result(true, 'reply no longer legal');
   if (effect === 'illegal') return result(false, reply.san + ' remains legal');
   if (!works(reply)) return result(true, mate ? 'reply no longer mates' : 'reply no longer checks');
+  if (!effect && (norm(h.bestReply) === norm(reply.san) || playedReply?.uci === reply.lan &&
+      playedReply.fenBefore === h.fenAfter && playedReply.fenAfter === reply.after))
+    return result(false, reply.san + ' remains the recorded continuation');
   if (!effect && !mate && losesMaterial(reply) && !losesMaterial(before)) return result(true, 'legal reply now loses material on its destination');
-  if (!effect && allowsFork(h, reply)) return result(true, 'legal reply allows a checking fork by the defender');
+  if (!effect && h.realThreat !== false && allowsFork(h, reply)) return result(true, 'legal reply allows a checking fork by the defender');
   const resource = !effect && !check && counterplay(h, before, reply, lines);
   if (resource) return result(true, resource);
   return result(false, reply.san + ' remains available without a verified refutation');
@@ -197,7 +212,7 @@ function forcedReply(h, san) {
   return result(only, only ? 'only legal reply' : moves.length + ' legal replies before the cited move');
 }
 
-const STOP = /\b(?:sidestep(?:s|ped|ping)?|dodg(?:e|es|ed|ing)|avoid(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|parr(?:y|ies|ied|ying)|handl(?:e|es|ed)|deal(?:s|ing)? with|dealt with|answer(?:s|ed)?|defus(?:e|es|ed)|neutrali[sz](?:e|es|ed)|shut(?:s|ting)? down|rul(?:e|ed|es) out|took away|cut off|(?:take|takes|took|taking) the sting out of|warded off|headed off)\s+(?:(my|your|our|the|that|his)\s+)?(?:(?:direct )?(?:threat|idea)(?: of)?\s+)?$/i;
+const STOP = /\b(?:snuff(?:s|ed|ing)? out|stamp(?:s|ed|ing)? out|sidestep(?:s|ped|ping)?|dodg(?:e|es|ed|ing)|avoid(?:s|ed|ing)?|stop(?:s|ped|ping)?|prevent(?:s|ed|ing)?|kill(?:s|ed|ing)?|block(?:s|ed|ing)?|parr(?:y|ies|ied|ying)|handl(?:e|es|ed)|deal(?:s|ing)? with|dealt with|answer(?:s|ed)?|defus(?:e|es|ed)|neutrali[sz](?:e|es|ed)|shut(?:s|ting)? down|rul(?:e|ed|es) out|took away|cut off|(?:take|takes|took|taking) the sting out of|warded off|headed off)\s+(?:(my|your|our|the|that|his)\s+)?(?:(?:direct )?(?:threat|idea)(?: of)?\s+)?$/i;
 const MADE_ILLEGAL = /\b(?:made|makes|making|rendered|renders) $/i;
 const DEAD = /^\s*(?:(push|advance|check|threat|idea)\s+)?(?:(?:is|was|has been|just|now|quietly)\s+)*(dies|died|dead|gone|off the table|no longer (?:possible|legal|available|works)|doesn't work anymore)\b/i;
 const FORCED = /^\s+(?:is|was|looks|became)\s+(?:(?:the|your|my|our|absolutely|completely)\s+)*(?:forced|only (?:legal )?(?:move|reply|response|option|choice))\b(?! (?:that|which|to)\b)/i;
@@ -401,7 +416,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const at = ply => history.find(h => h.ply === ply);
-  const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect, move === history.at(-1) ? lines : []);
+  const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect, move === history.at(-1) ? lines : [], move && at(move.ply + 1));
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
@@ -424,7 +439,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
       span: [m.index, m.index + m[0].length] });
   }
-  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|top move|best move|unlike|in contrast to)\b/i.test(text)) {
+  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|top move|best move|worst move|unlike|in contrast to)\b/i.test(text)) {
     choiceChecks(text, { history, nominations, refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
   }
   for (const m of text.matchAll(/\b(?:shut|shuts|shutting) (my|your) (knight|bishop|rook|king|queen|pawn) out of ([a-h][1-8])\b/gi)) {
@@ -569,9 +584,33 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // linked field's board remains the reference for "now" and "just".
   const present = linked ?? history.at(-1);
   const current = written && subject && !/\b(?:now|just)\b/i.test(text) ? subject : present;
-  positionFacts(text, written ? linked ?? h : current, voss, positions, add);
+  let anchor = written ? linked ?? h : current;
+  if (written && /\bjust played\b/i.test(text)) anchor = present;
+  if (!anchor && written) {
+    // A source square can identify an arrival even without a review link.
+    const source = /\b(my|your) (queen|rook|bishop|knight|pawn|king) on ([a-h][1-8]) (?:guards|eyes|covers|attacks|defends)\b/i.exec(text);
+    if (source) {
+      const arrivals = history.filter(turn => turn.color === owner(source[1], voss) &&
+        turn.uci?.slice(2, 4) === source[3] && turn.fenAfter && positions.board(turn.fenAfter).get(source[3])?.type === types[source[2].toLowerCase()]);
+      if (arrivals.length === 1) anchor = arrivals[0];
+    }
+  }
+  if (anchor) positionFacts(text, anchor, voss, positions, add);
+  else if (written && history.length && /\b(?:occupies|stands on|sits on|is (?:on|at)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
+    // Undated summaries have no unique board. Reject a relation that
+    // never existed, but don't present an arbitrary turn as evidence.
+    const possible = new Map();
+    for (const turn of history) {
+      positionFacts(text, turn, voss, positions, (token, _, check) => {
+        if (!possible.get(token)?.ok) possible.set(token, check);
+      });
+      if (possible.size && [...possible.values()].every(c => c.ok)) break;
+      if (!possible.size) break;
+    }
+    for (const [token, check] of possible) if (!check.ok) add(token, null, { ...check, why: 'no matching position in the game' });
+  }
   movementChecks(text, history, current, voss, resolved.refs, add);
-  identityChecks(text, history, h, voss, add, positions.board, resolved.refs, linked ?? current);
+  identityChecks(text, history, h, voss, add, positions.board, resolved.refs, written && !linked && /\bretire[sd] with\b/i.test(text) ? undefined : linked ?? current, previous);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
     positionChecks(text, h, voss, add, history, positions.board);

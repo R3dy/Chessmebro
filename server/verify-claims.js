@@ -543,7 +543,7 @@ function passedChecks(text, voss, pos) {
     const onM = PASSER_ON.exec(text.slice(m.index + m[0].length));
     const onSq = onM?.[1]?.toLowerCase();
     // an earlier square that some piece stands on ("your king is on d4, but I have a passed pawn") names no pawn
-    const pawnMove = onSq ? null : extractSanTokens(text.slice(0, m.index)).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)
+    const pawnMove = onSq ? null : extractSanTokens(text.slice(0, m.index).replace(/\bif [^,]+,/gi, s => " ".repeat(s.length))).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)
       && !PIECE_ON_BEFORE.test(text.slice(Math.max(0, t.index - 30), t.index))).at(-1);
     const sqHint = onSq || (pawnMove ? /([a-h][1-8])/.exec(pawnMove.token.replace(/^[a-h]x/, ''))?.[1] : null);
     // "that cheeky passed pawn is gone": the pawn may have been taken by the move, so the position before counts too

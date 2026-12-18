@@ -1,3 +1,4 @@
+import { numOf } from './numwords.js';
 // Local relations on a single position. Bare square names describe
 // destinations here, not extra moves that can open a blocked line.
 import { other } from './chess/board.js';
@@ -17,6 +18,31 @@ export function positionFacts(text, h, voss, positions, add) {
       ...(coordinated && { coordinated }), ...(ok ? { via: evidence } : { why: 'not supported at ' + h.label }) });
   }
 
+  const distance = (a, b) => Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(a[1] - b[1]));
+  // A piece standing on a square and a piece controlling it have
+  // different witnesses. Keep any named source and side in both cases.
+  for (const m of text.matchAll(/\b(my|your) (king|queen|rook|bishop|knight|pawn)(?: on ([a-h][1-8]))? (?:is (?:now |still )?(?:on|at)|occupies|sits on|stands on) ([a-h][1-8])\b/gi)) {
+    if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
+    check(m, (!m[3] || m[3] === m[4]) && has(m[4], m[2], color(m[1])), 'occupant of ' + m[4]);
+  }
+  for (const m of text.matchAll(/\b(my|your) (queen|rook|knight|pawn|bishop|king) on ([a-h][1-8]) (?:guards|eyes|covers|attacks|defends) ([a-h][1-8])\b/gi)) {
+    check(m, attacks(m[2], color(m[1]), m[4], m[3]), 'line from ' + m[3] + ' to ' + m[4]);
+  }
+  for (const m of text.matchAll(/\b(my|your) (queen|rook|knight|pawn|bishop|king)(?:'s| is)? (?:poking at|pokes at) ([a-h][1-8])\b/gi)) {
+    check(m, attacks(m[2], color(m[1]), m[3]), 'attack on ' + m[3]);
+  }
+  for (const m of text.matchAll(/\b(my|your) king has (one|two|three|four|five|six|seven|eight|\d+) legal moves?\b|\b(?:pick|choose) a corner,? either one\b/gi)) {
+    const moves = positions.legal(h.fenAfter, 'k').filter(x => !x.isKingsideCastle() && !x.isQueensideCastle());
+    const ok = m[1] ? board().turn() === color(m[1]) && moves.length === numOf(m[2])
+      : new Set(moves.filter(x => /^[ah][18]$/.test(x.to)).map(x => x.to)).size >= 2;
+    check(m, ok, 'legal king destinations ' + moves.map(x => x.to).join(', '));
+  }
+  for (const m of text.matchAll(/\b(?:landed |put )?(my|your) (queen|rook|knight|pawn|bishop) (?:is |was )?(?:right )?next to (my|your) king\b/gi)) {
+    const king = board().findPiece({ color: color(m[3]), type: 'k' })[0];
+    const square = /^(?:landed|put)/i.test(m[0]) && h.uci?.slice(2, 4);
+    check(m, king && board().findPiece({ color: color(m[1]), type: types[m[2].toLowerCase()] })
+      .some(s => (!square || s === square) && distance(s, king) === 1), 'adjacent to king on ' + king);
+  }
   for (const m of text.matchAll(/\b(my|your) ([a-h])-pawn (?:is )?(?:breathing on|attacks?|hits?|eyes) (my|your) ([a-h][1-8]) (knight|bishop|rook|queen|pawn)\b/gi)) {
     const side = color(m[1]);
     check(m, has(m[4], m[5], color(m[3])) && board().attackers(m[4], side).some(s =>
@@ -91,5 +117,63 @@ export function positionFacts(text, h, voss, positions, add) {
     check(m, from && h.fenBefore && h.uci.slice(2, 4) === m[2] && has(m[2], m[1], h.color) &&
       positions.board(h.fenBefore).isAttacked(from, other(h.color)) &&
       !board().moves({ verbose: true }).some(x => x.to === m[2] && x.captured), 'moved out of attack');
+  }
+
+  for (const m of text.matchAll(/\b([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?) (?:was |is )?(not |never )?(?:checkmate|mate)\b/g)) {
+    if (m.index && !/\b(?:was|is) (?:not )?(?:check)?mate$/i.test(m[0])) continue;
+    const matches = h.san === m[1].replace(/[+#]$/, '');
+    check(m, matches && board().isCheckmate() !== !!m[2], 'result after ' + h.label);
+  }
+  for (const m of text.matchAll(/\bthe (rook|knight|bishop|queen|pawn) on ([a-h][1-8]) guards (my|your) (queen|rook|knight|bishop|pawn)\b/gi)) {
+    const side = color(m[3]);
+    check(m, board().findPiece({ color: side, type: types[m[4].toLowerCase()] })
+      .some(s => attacks(m[1], side, s, m[2])), 'support from ' + m[2], true);
+  }
+  for (const m of text.matchAll(/\b(I|you) just played ([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)(?!\w)/gi)) {
+    check(m, h.color === color(m[1]) && h.san === m[2].replace(/[+#]$/, '') &&
+      (!/[+#]$/.test(m[2]) || h.label?.endsWith(m[2].at(-1))), 'last recorded move ' + h.label);
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (pawn|rook|bishop|knight|queen)(?:'s| is) (?:dangling|hanging|loose) now\b/gi)) {
+    const side = color(m[1]);
+    check(m, has(m[2], m[3], side) && board().isAttacked(m[2], other(side)) &&
+      !board().isAttacked(m[2], side), 'attacked and undefended on ' + m[2]);
+  }
+  if (!h.fenBefore || !h.uci) return;
+  const from = h.uci.slice(0, 2), to = h.uci.slice(2, 4);
+  const before = () => positions.board(h.fenBefore);
+  for (const m of text.matchAll(/\b(my|your) (?:([a-h][1-8]) (pawn|rook|queen|bishop|knight)|(pawn|rook|queen|bishop|knight) on ([a-h][1-8])) (?:just |has just )?lost (?:its (?:last|only)|every|all(?: its)?) (?:friends?|babysitters?|defenders?|guards?|protection|support)\b/gi)) {
+    const side = color(m[1]), square = m[2] || m[5], name = m[3] || m[4];
+    const start = square === to && side === h.color ? from : square;
+    const prior = before().attackers(start, side), now = board().attackers(square, side);
+    check(m, is(before().get(start), name, side) && has(square, name, side) &&
+      prior.length > 0 && !now.length, 'defenders ' + prior.join(', ') + ' before, none after ' + h.label);
+  }
+  for (const m of text.matchAll(/\b(?:last (?:real )?pawn (?:out of |in )|last (?:real )?neighbou?r of )(my|your) king|\b(?:my|your) king's last (?:real )?neighbou?r\b/gi)) {
+    const side = color(m[1] || m[0]), king = before().findPiece({ color: side, type: 'k' })[0];
+    const neighbours = before().findPiece({ color: side, type: 'p' }).filter(s => king && distance(king, s) === 1);
+    check(m, h.color !== side && neighbours.length === 1 && neighbours[0] === to, 'last adjacent pawn taken on ' + to);
+  }
+  for (const m of text.matchAll(/\b(my|your) king (?:walks|moves|steps) (?:straight |closer )?toward(?:s)? (my|your) ([a-h])-pawn\b/gi)) {
+    const targets = board().findPiece({ color: color(m[2]), type: 'p' }).filter(s => s[0] === m[3]);
+    check(m, has(to, 'king', color(m[1])) && targets.length === 1 &&
+      distance(to, targets[0]) < distance(from, targets[0]), 'king distance to ' + targets[0]);
+  }
+  for (const m of text.matchAll(/\b(?:the |my |your )?(bishop|rook|knight|queen) gets nothing (?:for|from) (?:staring down|eyeing|attacking) (?:that|the|my|your) (bishop|rook|knight|queen)\b/gi)) {
+    const captures = positions.legal(h.fenAfter, types[m[1].toLowerCase()]).filter(x => x.captured === types[m[2].toLowerCase()]);
+    // Even a forced immediate recapture cannot erase an exchange win.
+    const value = { n: 3, b: 3, r: 5, q: 9 };
+    check(m, captures.length && captures.every(x => value[x.captured] <= value[x.piece] &&
+      positions.legal(x.after).some(reply => reply.captured && reply.to === x.to)), 'immediate exchange on the target square');
+  }
+  for (const m of text.matchAll(/\b(?:she|he|it|the \w+) [^.;!?]{0,70}?\bkeeps? an eye on (?:that |the |my |your )?([a-h][1-8]) (pawn|rook|knight|queen|bishop)\b/gi)) {
+    check(m, board().get(m[1])?.type === types[m[2].toLowerCase()] && board().attackers(m[1], h.color).includes(to), 'attack from ' + to);
+  }
+  for (const m of text.matchAll(/\b(?:parked|put|placed) (?:a|my|your) (knight|queen|bishop|rook|pawn) (?:right )?where (my|your) ([a-h][1-8]) pawn (?:lives|sits|stands)\b/gi)) {
+    check(m, has(to, m[1], h.color) && to === m[3] && is(before().get(to), 'pawn', color(m[2])), 'occupied destination ' + to);
+  }
+  for (const m of text.matchAll(/\b(?:I|you) (?:just )?(?:took|captured) (my|your) (queen|rook|knight|pawn|bishop) on ([a-h][1-8])\b/gi)) {
+    if (to !== m[3] && !/\bjust\b/i.test(m[0])) continue;
+    check(m, to === m[3] && h.color === color(m[0]) && color(m[1]) !== h.color &&
+      is(before().get(to), m[2], color(m[1])), 'victim before ' + h.label);
   }
 }

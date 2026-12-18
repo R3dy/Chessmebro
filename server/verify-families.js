@@ -107,7 +107,7 @@ function captures(history) {
 // A relative claim can name a quiet move. Its gain cannot be inferred
 // from an unrelated capture that happens to be available on the board.
 export function mentionsGainMove(text) {
-  return /x[a-h][1-8]|\bwhich\s+won\b/i.test(text);
+  return /x[a-h][1-8]|\b(?:won|wins?|gained|gains?)\b[^;!?]*\bfree\b|\bwhich\s+won\b/i.test(text);
 }
 
 // "Play A instead of B for a free pawn" credits A. A direct reference
@@ -355,7 +355,7 @@ function gainPredicate(text, end, claim) {
   const before = text.slice(end, claim.index)
     .replace(/^\s*for (?:white|black|me|you)\s*(?=,|and\b)/i, '');
   const qualifiers = [...before.matchAll(gainQualifier)];
-  const gap = before.replace(gainQualifier, ' ').replace(/[,\s]+/g, ' ').trim().replace(/^(?:and|which) /i, '');
+  const gap = before.replace(gainQualifier, ' ').replace(/[,\s]+/g, ' ').trim().replace(/^(?:and |which )?(?:it |that move )?/i, '');
   const match = gainVerb.exec(gap);
   if (!match) return;
   const tail = text.slice(claim.index + claim[0].length);
@@ -592,7 +592,22 @@ export function freeChecks(text, ctx) {
     const type = (m[1] || '').toLowerCase() || null;
     // A separate earlier-game count has its own callback evidence.
     if (past?.callbacks?.games && ctx.nominations?.length && current[m.index] === ' ') continue;
-    const gain = nominatedGain(current, m, ctx.nominations, type, voss, history, offers);
+    // Resolve a dependent gain before the generic capture scan. If the
+    // previous sentence was dropped, a remote capture is not evidence.
+    const prefix = current.slice(0, m.index);
+    const dependent = /^(?:it|that move|this move) (?:\w+ly )?(?:won|wins?|gained|gains?)\b/i.test(prefix);
+    let nominations = ctx.nominations;
+    if (dependent || !nominations?.length && /\b(?:won|wins?|gained|gains?)\b/i.test(prefix)) {
+      const refs = extractSanTokens(dependent ? ctx.previous || '' : prefix).filter(t => t.numbered);
+      if (refs.length === 1) {
+        const t = refs[0], date = /^(\d+)\.(\.\.)?/.exec(t.raw);
+        const turn = date && history.find(h => h.num === +date[1] && h.color === (date[2] ? 'b' : 'w'));
+        if (turn && (!ctx.links?.length || ctx.links.some(l => l.ply === turn.ply)))
+          nominations = [{ turn, token: t.token, end: dependent ? 0 : t.index + t.token.length }];
+      }
+    }
+    const gain = nominatedGain(current, m, nominations, type, voss, history, offers) ||
+      (dependent && { ok: false, why: 'no single retained move for this gain' });
     if (gain) {
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });
       continue;

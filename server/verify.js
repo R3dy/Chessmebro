@@ -28,7 +28,8 @@ export function buildHistory(rec) {
   const threats = new Map((rec.aiThreats || []).filter(t => !t.check).map(t => [t.ply + 1, t.san]));
   const worries = new Map((rec.decisions || []).map(d => [d.ply + 1, d.intent?.predictions?.worry?.map(p => norm(p.move))]));
   const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
-  return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
+  return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, realThreat: grades.get(m.ply)?.aiThreatBefore?.real,
+    bestReply: grades.get(m.ply)?.aiReply?.san, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
     worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
@@ -96,7 +97,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     subject: baseline, links: reviewLinks, nominations });
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
-    offers, nominations, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
+    offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
@@ -105,8 +106,10 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   for (const t of extractSanTokens(text)) {
     // A plan for a later turn cannot be illustrated from the board
     // before the move just made. Leave it unverified until a reply exists.
-    if (!t.numbered && /\bnext up,?\s*$/i.test(text.slice(0, t.index)) &&
-        voss && history.at(-1)?.color === voss && !t.bareSquare) {
+    const lead = text.slice(0, t.index);
+    const plan = /\bnext up,?\s*$|\bnext (?:I'd|I’d|I would|I want|I plan)\b[^;!?]*$|\b(?:plan|job)\b[^;!?]*:\s*(?:[KQRBN][a-h][1-8],?\s*)*$|\b(?:my |the )?plan is\b[^;!?]*\bwith\s*\.{0,3}$/i.test(lead);
+    const shelved = /^\s+(?:just )?(?:got |was |is )?(?:shelved|postponed|on hold)\b/i.test(text.slice(t.index + t.token.length));
+    if (!t.numbered && voss && !t.bareSquare && (shelved || plan && history.at(-1)?.color === voss)) {
       plans.push({ text: t.raw, kind: 'future plan' });
       continue;
     }
@@ -929,6 +932,8 @@ export function relationClaims(sentence, voss = null) {
       [owner, noun, onSq] = [sm[1], sm[2], sm[3]];
       fill = fill.replace(/^\s+and\b/i, '');
     }
+    // "Keep my queen checking" is an instruction about later play.
+    if (verb === 'checking' && /\bkeep\s+$/i.test(text.slice(0, m.index))) continue;
     const isCheck = /check/.test(verb);
     // bare "check" is a verb only after "to" ("is check", "in check" are not claims)
     if (verb === 'check' && !/\bto$/i.test(fill.trim())) continue;

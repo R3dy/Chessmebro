@@ -3,7 +3,7 @@
 import { other } from './chess/board.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
-const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|best move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
+const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|best move|worst move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
 const norm = s => s?.replace(/[+#!?]/g, '');
 const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;
 
@@ -134,7 +134,9 @@ function rankParts(m, source, refs) {
   if (prefix && /^\s*,/.test(front.tail) && !action.test(text.slice(start, stop))) {
     unlike.push({ ref: front, start: start + prefix.index });
   }
-  const nominates = r => !unlike.some(x => x.ref === r);
+  // In "A, after B, was first" B dates the context, not the nomination.
+  const nominates = r => !unlike.some(x => x.ref === r) &&
+    !(/,\s*(?:after|following|before)\s+$/i.test(r.lead) && /^\s*,/.test(r.tail));
   const prior = refs.filter(r => r.start >= start && r.end <= m.index && nominates(r));
   // "A was first, the follow-up to B" dates the earlier action B
   // independently. It cannot nominate B as the first choice for A.
@@ -358,7 +360,7 @@ function rankClaim(m, text, context, put) {
     return !current && happened === (missed === negative.test(modifiers));
   });
   const near = /\b(?:within a whisker of|close to|nearly|almost|just (?:behind|off)) (?:the )?$/i.test(text.slice(0, m.index));
-  const last = /\blast\b/i.test(m[0]);
+  const last = /\b(?:last|worst)\b/i.test(m[0]);
   // The engine records a first choice, not a complete ordering. A
   // different known first choice alone cannot establish last place.
   const gap = turn.bestCpHuman - turn.playedCpHuman;

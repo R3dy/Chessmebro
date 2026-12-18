@@ -375,6 +375,37 @@ function pickClaim(text, first, last) {
 
 export function historyChecks(text, { history, h, voss, engine, previous, links, refs, stopped, add }) {
   if (!history.length || !voss) return;
+  // Attack durations count completed plies, not the number of boards
+  // on which the relation was visible. Stop at a move of either piece.
+  for (const m of text.matchAll(/\b(?:(my|your) ([a-h][1-8]) (pawn|rook|queen|bishop|knight) has been (?:poking|attacking|eyeing) (my|your) (bishop|rook|knight|pawn|queen) on ([a-h][1-8])|that (pawn|bishop|knight|rook|queen)'s been on (my|your) menu) for (a full|one|two|three|four|\d+) moves?\b/gi)) {
+    if (!h?.uci) continue;
+    const side = actorColor(m[1] || m[8], voss);
+    const from = m[2] || h.uci.slice(0, 2), to = m[6] || h.uci.slice(2, 4);
+    const through = h.ply - Number(!!m[7]);
+    let start = through + 1;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const move = history[i];
+      if (move.ply > through) continue;
+      if (move.ply !== start - 1 || !move.fenAfter) break;
+      const b = new Chess(move.fenAfter);
+      if (b.get(from)?.color !== side || m[3] && b.get(from).type !== type(m[3]) ||
+          b.get(to)?.type !== type(m[5] || m[7]) || b.get(to).color !== other(side) ||
+          !b.attackers(to, side).includes(from)) break;
+      start = move.ply;
+      if ([from, to].includes(move.uci?.slice(2, 4))) break;
+    }
+    const plies = h.ply - start;
+    add(m[0], h, evidence((!m[4] || actorColor(m[4], voss) === other(side)) &&
+      (m[9] === 'a full' ? plies >= 2 : plies === 2 * numOf(m[9])), 'continuous attack for ' + plies + ' plies'));
+  }
+  for (const m of text.matchAll(/\b(?:it was |there was )?(?:just|only) (my|your) (rook|queen|knight|bishop) and (?:a |my |your )?(rook|queen|knight|bishop) against (one|two|three|\d+) (?:\w+ )?pawns?\b/gi)) {
+    if (!h?.fenAfter) continue;
+    const pieces = new Chess(h.fenAfter).board().flat().filter(p => p && p.type !== 'k');
+    const side = actorColor(m[1], voss);
+    const army = color => pieces.filter(p => p.color === color).map(p => p.type).sort().join('');
+    add(m[0], h, evidence(army(side) === [type(m[2]), type(m[3])].sort().join('') &&
+      army(other(side)) === 'p'.repeat(Math.min(9, numOf(m[4]))), 'remaining material after ' + h.label));
+  }
   const checkedCaptures = ordinalCaptures(text, history, h, voss, add, refs);
   captures(text, history, h, voss, add);
   development(text, previous, history, h, voss, add);
@@ -423,12 +454,16 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
   }
 
   const defence = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text)
-    || /\b(?:each|both|all) (?:correctly |successfully )?(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |specific |my |the |direct |immediate )*threats?\b/i.exec(text);
+    || /\b(?:each|both|all) (?:correctly |successfully )?(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/i.exec(text);
   if (defence && /\bthreats?\b/i.test(text) && !hypothetical(text.slice(0, defence.index))) {
-    const moves = numbered.length ? numbered.map(r => r.move) : links?.length
+    // An earlier independent defense has its own predicate.
+    const start = text.slice(0, defence.index).split(/,\s+(?:but|and|while)\s+(?=\d+\.)/i).at(-1);
+    const group = numbered.filter(r => r.start >= defence.index - start.length);
+    const moves = group.length ? group.map(r => r.move) : links?.length
       ? links.map(l => history.find(x => x.ply === l.ply)) : [h];
     for (const move of moves) {
-      if (move || numbered.length || links?.length) add(defence[0], move, stopped(move, move?.threat, voss));
+      if (move || group.length || links?.length) add(defence[0], move, move?.realThreat === false
+        ? evidence(false, 'the recorded idea was not a real threat') : stopped(move, move?.threat, voss));
     }
   }
 }
@@ -453,7 +488,7 @@ export function boardClaims(text, h, voss, add, boardAt) {
   }
   for (const m of text.matchAll(/\b(?:(my|your|the) )?(queen|rook|bishop|knight|pawn|king) (?:is |was |now |just |moved |stepped |got |came )*off ([a-h][1-8])\b(?!'s)/gi)) {
     if (!h.fenBefore || hypothetical(text.slice(0, m.index))) continue;
-    if (/\b(?:keep|kept|keeping|keeps|hold|held|holding|holds|(?:I|you) chased) $/i.test(text.slice(0, m.index))) continue;
+    if (/\b(?:drag|pull|lure|keep|kept|keeping|keeps|hold|held|holding|holds|(?:I|you) chased) $/i.test(text.slice(0, m.index))) continue;
     const owner = side(m[1], voss);
     const ok = (!owner || owner === h.color) && from(h) === m[3] && moved(h) === type(m[2]);
     add(m[0], h, evidence(ok, 'departure recorded as ' + h.label));
