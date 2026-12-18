@@ -78,9 +78,16 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   const subject = review ? reviewSubject(currentClauses(text, past), history, baseline, voss) : undefined;
   if (subject?.fenBefore && subject?.fenAfter) moveFens = [subject.fenBefore, subject.fenAfter];
   const legal = new Set(), threat = new Set();
+  // Keep the actual moves by exact FEN. Sibling route predicates can
+  // share that enumeration, never a union of legal or threat moves.
+  const optionsByFen = new Map();
+  const legalOptions = (fen, board) => {
+    if (!optionsByFen.has(fen)) optionsByFen.set(fen, board.moves({ verbose: true }));
+    return optionsByFen.get(fen);
+  };
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
   for (const f of moveFens) {
-    try { const c = new Chess(f); for (const m of c.moves({ verbose: true })) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
+    try { const c = new Chess(f); for (const m of legalOptions(f, c)) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
     // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
     try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves({ verbose: true })) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
   }
@@ -211,14 +218,14 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
               if (destinationPiece) {
                 // A named route must reach the destination. Explicit
                 // pawn pushes must also match SAN, excluding captures.
-                routes = board.moves({ verbose: true })
+                routes = legalOptions(origin, board)
                   .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece] &&
                     (!predicate.viaSan || m.san === predicate.viaSan || norm(m.san) === predicate.viaSan) &&
                     (!predicate.pawnRoute || norm(m.san) === t.token) && (!origins.length || origins.includes(m.from)))
                   .map(({ san, from }) => ({ san, from }));
                 legal = routes.length > 0;
               } else {
-                const options = board.moves();
+                const options = optionsByFen.get(origin)?.map(m => m.san) ?? board.moves();
                 legalCount = options.length;
                 legal = options.some(m => m === t.token || norm(m) === t.token);
               }
@@ -250,7 +257,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             const move = board.move(t.token);
             continuations.set(tokenStart, { fen: board.fen(), label: label + move.san });
           }
-          checked.push({ ...span, ...after, ...qualification, token: t.raw, ok, via: ok ? 'legal' : null, ...(ok && { origin }) });
+          checked.push({ ...span, ...after, ...qualification, token: t.raw, ok, via: ok ? 'legal' : null,
+            ...(ok ? { origin } : { checkedFrom: origin, ...(conflict && { why: conflict }) }) });
         }
         if (!ok) bad.push(t.raw);
       }

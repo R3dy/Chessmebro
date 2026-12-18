@@ -1506,3 +1506,58 @@ test('each landing route has its own predicate and consumes only its own SAN occ
     }
   }
 });
+
+test('independent proposals after landing routes retain the choice board and their own polarity', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const lead = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3' : white + ' can play Qd2';
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const route = ' and d3 is available to White as a landing square via Bd3';
+    const pair = route + (reply ? ' but unavailable via Qd3' : ' and legal via Qd3');
+    const turn = board.chess.moveNumber();
+    for (const [count, bridge] of ['', route, pair].entries()) {
+      for (const [phrase, token, ok, denied] of [
+        ['White can play Qh8', 'Qh8', false],
+        ['White can play e3', 'e3', false],
+        ['White can play a3', 'a3', true],
+        ['Black can play Bd3', 'Bd3', false],
+        [white + ' can also play Bd3', 'Bd3', true],
+        [black + ' can play a3', 'a3', false],
+        ['Bd3 is illegal', 'Bd3', false, true],
+        ['Bd3 is legal', 'Bd3', true],
+        ['White cannot play Bd3', 'Bd3', false, true],
+        ['White cannot play Qh8', 'Qh8', true, true],
+        ['White can play Bd3 on move ' + turn, 'Bd3', true],
+        ['White can play Bd3 on move 20', 'Bd3', false],
+      ]) for (const text of orders(past, lead + bridge + ' and ' + phrase)) {
+        const v = verifyText(text, ctx);
+        const start = text.lastIndexOf(token);
+        assert.deepEqual(v.bad, ok ? [] : [token], text);
+        assert.deepEqual(v.checked.filter(x => x.record).map(x => [x.record.game, x.record.ply]),
+          [[4, reply ? 12 : 19]], text);
+        assert.equal(v.checked.length, (reply ? 4 : 3) + count, text);
+        const last = v.checked.filter(x => !x.record).at(-1);
+        assert.deepEqual(last.span, [start, start + token.length], text);
+        assert.equal(last.after, reply ? '7...exf3' : undefined, text);
+        assert.equal(denied ? last.deniedFrom : ok ? last.origin : last.checkedFrom, board.fen, text);
+        if (last.annotation) assert.equal(text.slice(...last.annotation.span), last.annotation.token);
+        const routes = v.checked.filter(x => x.destinationPiece);
+        assert.equal(routes.length, count, text);
+        assert.ok(routes.every(x => x.ok && x.checkedFrom === board.fen), text);
+        if (count) assert.equal(routes[0].routes[0].from, reply ? 'f1' : 'c4');
+      }
+    }
+    for (const text of orders(past, lead + pair + ' and Bd3 is legal but Bd3 is illegal')) {
+      const v = verifyText(text, ctx);
+      const independent = v.checked.filter(x => x.token === 'Bd3');
+      assert.deepEqual(v.bad, ['Bd3'], text);
+      assert.deepEqual(independent.map(x => x.span[0]), [text.indexOf('Bd3 is legal'), text.indexOf('Bd3 is illegal')]);
+      assert.equal(independent[0].origin, board.fen);
+      assert.equal(independent[1].deniedFrom, board.fen);
+    }
+  }
+});
