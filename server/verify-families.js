@@ -107,7 +107,9 @@ function captures(history) {
 }
 // A relative claim can name a quiet move. Its gain cannot be inferred
 // from an unrelated capture that happens to be available on the board.
+const CAN_CAPTURE = /\bcan\s+(?:(?:now|still|just)\s+)?(?:take|grab|capture)\b/i;
 export function mentionsGainMove(text) {
+  if (CAN_CAPTURE.test(text) && /\b(?:free|nothing|gratis|on the house)\b/i.test(text)) return true;
   return /x[a-h][1-8]|\b(?:won|wins?|gained|gains?)\b[^;!?]*\bfree\b|\bwhich\s+won\b/i.test(text);
 }
 
@@ -573,6 +575,47 @@ function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
   return result;
 }
 
+// An immediately available capture named in prose has the same burden
+// as a SAN offer. Select the positive object before looking for a legal
+// move, so neither the excluded square nor another loose piece can pay.
+function namedCapture(text, match, { voss, history = [], links, fens = [] }) {
+  if (!CAN_CAPTURE.test(text)) return;
+  const end = match.index + match[0].length;
+  const through = text.slice(0, end).split(/[;!?]/).at(-1);
+  const verb = [...through.matchAll(new RegExp(CAN_CAPTURE, 'gi'))].at(-1);
+  if (!verb) return;
+  const lead = through.slice(0, verb.index);
+  const action = through.slice(verb.index + verb[0].length) +
+    (/^\s+with (?:my|your|white's|black's|the) \w+/i.exec(text.slice(end))?.[0] ?? '');
+  if (/\b(?:and|while|whereas)\b/i.test(action)) return;
+  const exclusion = /^\s*(?:just )?not\b(.*?)\bbut\s+/i.exec(action);
+  const selected = action.slice(exclusion?.[0].length ?? 0).split(/\b(?:instead of|rather than|not)\b/i)[0];
+  const target = /\b(?:(my|your|white's|black's)\s+)?(?:([a-h][1-8])\s+)?(pawn|bishop|knight|rook|queen|piece)\b(?:\s+(?:on|at)\s+([a-h][1-8]))?/i.exec(selected);
+  const square = (target?.[2] || target?.[4])?.toLowerCase();
+  if (!square) return;
+  const actor = /\b(i|you|my|your|white(?:'s)?|black(?:'s)?)(?:\s+(king|queen|rook|bishop|knight|pawn))?\s*$/i.exec(lead);
+  const withPiece = /\bwith (my|your|white's|black's|the) (king|queen|rook|bishop|knight|pawn)\b/i.exec(selected);
+  const attacker = PIECE[(actor?.[2] || withPiece?.[2])?.toLowerCase()];
+  const fail = { ok: false, via: null, why: 'no matching legal free capture on ' + square };
+  if (exclusion?.[1].toLowerCase().match(/\b[a-h][1-8]\b/g)?.includes(square)) return fail;
+  if (actor?.[2] && withPiece && actor[2].toLowerCase() !== withPiece[2].toLowerCase()) return fail;
+  const turn = links?.length ? history.find(h => h.ply === links[0].ply) : history.at(-1);
+  if (links?.length && (!turn || links.length !== 1)) return fail;
+  const fen = turn?.fenAfter ?? (turn === history.at(-1) ? fens.at(-1) : null);
+  if (!fen) return fail;
+  let board;
+  try { board = new Chess(fen); } catch { return fail; }
+  const by = board.turn();
+  if ([owner(actor?.[1], voss), owner(withPiece?.[1], voss)].some(c => c && c !== by) ||
+      owner(target[1], voss) === by) return fail;
+  for (const move of board.moves({ verbose: true })) {
+    if (move.to !== square || !move.captured || (attacker && move.piece !== attacker)) continue;
+    const verdict = captureGain({ move, board: new Chess(move.after) }, target[3].toLowerCase());
+    if (verdict.ok) return verdict;
+  }
+  return fail;
+}
+
 export function freeChecks(text, ctx) {
   const { voss, history = [], past, fens = [], current = text, offers = new Map(), proposalsOnly = false } = ctx;
   const out = [];
@@ -624,7 +667,7 @@ export function freeChecks(text, ctx) {
           nominations = [{ turn, token: t.token, end: dependent ? 0 : t.index + t.token.length }];
       }
     }
-    const gain = nominatedGain(current, m, nominations, type, voss, history, offers) ||
+    const gain = namedCapture(current, m, ctx) || nominatedGain(current, m, nominations, type, voss, history, offers) ||
       (dependent && { ok: false, why: 'no single retained move for this gain' });
     if (gain) {
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });

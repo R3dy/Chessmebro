@@ -574,3 +574,41 @@ for (const voice of ['w', 'b']) {
     });
   }
 }
+
+for (const voice of ['b', 'w']) {
+  test('a named live capture must win the selected target with the stated piece as ' + voice, () => {
+    for (const [fen, move, by, king, rook, empty] of [
+      ['8/2bPk3/K3P2p/8/6pP/6r1/6P1/8 w - - 2 48', 'Ka7', 'b', 'e6', 'g2', 'd4'],
+      ['8/6p1/6R1/6Pp/8/k3p2P/2BpK3/8 b - - 2 48', 'Ka2', 'w', 'e3', 'g7', 'd5'],
+    ]) {
+      const ctx = game(move, voice, fen);
+      const [mine, theirs] = voice === by ? ['My', 'your'] : ['Your', 'my'];
+      const claim = (piece, square) =>
+        mine + ' ' + piece + ' can take not ' + theirs + ' ' + king + ' pawn but the pawn on ' + square + ' for free.';
+      const actor = voice === by ? 'I' : 'You';
+      const withPiece = piece => actor + ' can take ' + theirs + ' ' + king + ' pawn for free with ' +
+        mine.toLowerCase() + ' ' + piece + '.';
+      const yes = claim('rook', rook);
+      for (const [s, ok] of [[yes, true], [claim('rook', empty), false], [claim('bishop', rook), false],
+        [withPiece('king'), true], [withPiece('rook'), false], [claim('king', rook), false], [mine + ' king can take the pawn on ' + king + ' for free.', true],
+        [mine + ' rook can take ' + theirs + ' ' + king + ' pawn for free.', false]]) {
+        const v = scrubText(s, ctx);
+        assert.equal(v.text, ok ? s : '', s);
+        const checks = v.checks.filter(c => c.kind === 'free material');
+        assert.equal(checks.length, 1);
+        assert.equal(checks[0].ok, ok);
+        assert.equal(s.slice(...checks[0].span), checks[0].token);
+        const review = { summary: s, headline: s, keyMoments: [{ ply: 1, comment: s }], strengths: [{ refs: [{ ply: 1 }], text: s }] };
+        checkReview(review, ctx);
+        assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text],
+          Array(4).fill(ok ? s : ''), s);
+      }
+      assert.equal(scrubText(yes, ctx).checks.find(c => c.kind === 'free material').via, 'Rx' + rook + ' wins material on ' + rook);
+      // The rook can still capture on the selected square, but the king takes back.
+      if (by === 'b') {
+        const protectedPawn = game('Kh2', voice, '8/2bPk3/4P2p/8/6pP/6r1/6P1/7K w - - 2 48');
+        assert.equal(scrubText(yes, protectedPawn).text, '');
+      }
+    }
+  });
+}
