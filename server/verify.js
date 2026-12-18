@@ -194,14 +194,14 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         const destinationPiece = predicate?.destinationPiece;
         const origins = predicate?.origins || [];
         const source = origins.length === 1 ? origins[0] : undefined;
-        let legal, board, label, legalCount, routes, conflict, rankConflict;
+        let legal, board, label, legalCount, routes, conflict;
+        const matchesActor = actor => {
+          if (!actor) return true;
+          if (/^(white|black)$/i.test(actor)) return actor[0].toLowerCase() === board.turn();
+          return voss ? /^(I|my|me)$/i.test(actor) === (voss === board.turn()) : undefined;
+        };
         try {
           board = origin && new Chess(origin);
-          const matchesActor = actor => {
-            if (!actor) return true;
-            if (/^(white|black)$/i.test(actor)) return actor[0].toLowerCase() === board.turn();
-            return voss ? /^(I|my|me)$/i.test(actor) === (voss === board.turn()) : undefined;
-          };
           const recorded = subject?.fenAfter || history.at(-1)?.fenAfter;
           if (board && (parent || !recorded || recorded === origin) && !predicate?.dated) {
             const actors = [live.actor, ...(predicate?.actors || [])].map(matchesActor);
@@ -211,8 +211,6 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             if (actors.includes(false)) conflict = 'wrong mover';
             else if (predicate?.viaTurn && predicate.viaTurn !== label || predicate?.turns?.some(n => n !== board.moveNumber()) ||
                 t.numbered && t.raw.replace(/\s/g, '') !== label + t.token) conflict = 'wrong turn';
-            if (rank?.actors.some(actor => !matchesActor(actor))) rankConflict = 'wrong mover for rank';
-            else if (rank?.turns.some(n => n !== board.moveNumber())) rankConflict = 'wrong move for rank';
             const resolved = !predicate?.unresolved && origins.every(sq => {
               const piece = board.get(sq);
               return piece?.type === PIECE_TYPE[destinationPiece] && piece.color === board.turn();
@@ -252,7 +250,35 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
           const event = subject ?? history.at(-1);
           const linked = !reviewLinks?.length || reviewLinks.some(l => l.ply === event?.ply);
           const turn = event?.ply != null && event.fenAfter === origin && linked ? event.ply + 1 : undefined;
-          if (turn && rank.plies.some(n => n !== turn)) rankConflict = 'wrong ply for rank';
+          const agrees = c => c.kind === 'mover' ? matchesActor(c.value)
+            : c.value === (c.kind === 'ply' ? turn : board?.moveNumber());
+          const option = { ...span, token: t.raw, kind: 'consequence', ply: turn, ok,
+            ...(ok ? { origin, via: 'legal' } : { why: conflict || 'illegal option' }) };
+          if (rank.personal) {
+            // Opinion changes the quality judgment only. Preserve each
+            // factual qualifier separately, even for a negated opinion.
+            checked.push(option);
+            let start = live.end;
+            const leaveOpinion = end => {
+              const part = text.slice(start, end).replace(/^[,\s]+|[,\s]+$/g, '');
+              if (!part || /^and$/i.test(part)) return;
+              const at = text.indexOf(part, start);
+              unsupported.push({ text: part, span: [at, at + part.length], kind: 'move preference' });
+            };
+            for (const c of rank.constraints) {
+              leaveOpinion(c.span[0]);
+              start = c.span[1];
+              const valid = !!turn && !!board && !!agrees(c);
+              checked.push({ token: c.token, span: c.span, kind: 'consequence', ply: turn, ok: valid,
+                ...(valid ? { via: 'after ' + event.label } : { why: 'wrong or unconfirmed ' + c.kind }) });
+              if (!valid) bad.push(c.token);
+            }
+            leaveOpinion(end);
+            if (!ok) bad.push(t.raw);
+            continue;
+          }
+          const mismatch = board && rank.constraints.find(c => !agrees(c));
+          let rankConflict = mismatch && 'wrong ' + mismatch.kind + ' for rank';
           const grades = turn && engine?.positions?.filter(p => p?.fen === origin && p.top?.[0]);
           const top = grades?.[0]?.top[0];
           if (top && grades.some(p => norm(p.top[0]) !== norm(top))) rankConflict = 'conflicting first choices';
@@ -260,8 +286,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
           const matches = !!known && (norm(top) === san) !== rank.denied;
           const detail = known ? 'after ' + event.label + ', recorded first choice ' + top
             : rankConflict || 'no legal option and recorded first choice at this turn';
-          checked.unshift({ ...span, token: t.raw, kind: 'consequence', ply: turn, ok,
-            ...(ok ? { origin, via: 'legal' } : { why: conflict || 'illegal option' }) });
+          checked.unshift(option);
           checked.push({ token: rank.token, span: rank.span, kind: 'consequence', ply: turn, ok: matches,
             ...(matches ? { via: detail } : { why: detail }) });
           if (!matches) bad.push(rank.token);

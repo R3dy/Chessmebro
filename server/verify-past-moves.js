@@ -16,32 +16,47 @@ const proposalJoin = /^\s*(?:now|here)?\s*,?\s*(?:(?:and|but|yet|or)\s+)?(?:(?:n
 // is personal even if the option has a move number.
 const optionRank = /^\s*(?:is|isn['’]t|remains)\s+(?:(?:not|never|also|still|\w+ly)\s+)*(?:the\s+)?((?:(?:engine|computer|stockfish)['’]s\s+)?(?:top (?:choice|move)|best move|first choice))\b/i;
 
+const qualifier = new RegExp(/,?\s+(?:and\s+)?/.source + '(?:' + [
+  /(?<date>(?:at|on|in)\s+(?:ply|move)\s+\d+)/,
+  /(?<opinion>for\s+(?:me|you)\s+personally|in\s+my\s+(?:opinion|view)|according\s+to\s+me|personally)/,
+  /(?<actor>(?:for|by|as)\s+(?:White|Black|me|you))/,
+  /(?<engine>according\s+to\s+(?:the\s+)?(?:engine|computer|stockfish)|in\s+(?:the\s+)?(?:engine|computer|stockfish)['’]s\s+(?:opinion|view))/,
+  /(?:right\s+)?(?:here|now)|in\s+this\s+position/,
+].map(re => re.source).join('|') + ')\\b', 'iy');
+
 // Bind a present-tense nomination to its own SAN, including when it
 // leads the list. Only adjacent modifiers belong to it. In particular
 // a date or opinion in the next assertion cannot qualify this one.
 function nomination(tail, end, numbered) {
   const match = optionRank.exec(tail);
   if (!match) return null;
-  const engine = /^(?:engine|computer|stockfish)/i.test(match[1]);
-  if (!numbered && !engine) return null;
-  const actors = [], turns = [], plies = [];
+  let engine = /^(?:engine|computer|stockfish)/i.test(match[1]);
   let personal = false, length = match[0].length;
-  const qualifier = /,?\s+(?:(?:at|on|in)\s+(ply|move)\s+(\d+)|(?:for|by)\s+(White|Black|me|you)|(?:in\s+my\s+(?:opinion|view)|according\s+to\s+me|personally)|(?:right\s+)?(?:here|now))\b/iy;
+  const constraints = [];
+  // Scan complete complements. A coordinated prepositional phrase can
+  // extend the nomination, but a new assertion starts its own scope.
   qualifier.lastIndex = length;
   for (let m; (m = qualifier.exec(tail));) {
-    if (m[1]) (m[1].toLowerCase() === 'ply' ? plies : turns).push(Number(m[2]));
-    else if (m[3]) actors.push(m[3]);
-    else if (!/\b(?:here|now)$/i.test(m[0])) personal = true;
+    // "and on move 20 I played ..." introduces another subject.
+    if (/^,|\band\b/i.test(m[0]) && /^\s*,?\s*(?:I|you|White|Black|(?:\d+\.\s*)?[KQRBN]?[a-h][1-8])\b/i.test(tail.slice(qualifier.lastIndex))) break;
+    const { date, actor, opinion, engine: attributed } = m.groups;
+    const token = date || actor;
+    if (token) {
+      const stop = end + qualifier.lastIndex;
+      const [name, value] = token.split(/\s+/).slice(-2);
+      constraints.push({ token, span: [stop - token.length, stop],
+        kind: actor ? 'mover' : name.toLowerCase(), value: actor ? value : Number(value) });
+    } else if (attributed) engine = true;
+    else if (opinion) personal = true;
     else continue;
     length = qualifier.lastIndex;
   }
+  if (!numbered && !engine) return null;
   const start = match[0].length - match[1].length;
   const preference = { preference: true, length };
-  // Personal evaluation leaves the proposed move open to a legality
-  // check. An explicit engine attribution still needs a recorded grade.
-  if (personal && !engine) return { ...preference, recommendation: true };
+  if (personal && !engine && !constraints.length) return { ...preference, recommendation: true };
   return { ...preference, rank: { token: tail.slice(start, length), span: [end + start, end + length],
-    denied: /(?:n['’]t|not|never)\b/i.test(match[0]), actors, turns, plies } };
+    denied: /(?:n['’]t|not|never)\b/i.test(match[0]), personal: personal && !engine, constraints } };
 }
 
 const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
@@ -463,7 +478,7 @@ export function pastMoves(text, tokens, facts, history) {
     const listed = !!predicate?.length && (assertion || namedMove || skipped === gap ||
       previous?.predicates && /^\s*,?\s*(?:and|but|yet)\s+$/i.test(gap));
     described = choosing && choiceJoin.test(gap) && !option;
-    choosing = introduced || listed || choosing && choiceJoin.test(gap) && option;
+    choosing = !!nominationHere || introduced || listed || choosing && choiceJoin.test(gap) && option;
     // A numbered score entry can have a predicate of its own ("was
     // the engine's top choice") without proposing a move on this turn.
     const response = predicate?.length && previous?.condition &&

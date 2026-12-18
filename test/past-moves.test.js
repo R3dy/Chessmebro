@@ -1656,3 +1656,56 @@ test('a live rank owns its date, side and opinion in either order, independently
     assert.deepEqual(verifyText(text, ctx).bad, ['top move']);
   }
 });
+
+test('personal quality leaves factual roles intact and an attributed grade keeps its own date', () => {
+  for (const seat of ['w', 'b']) {
+    const g = game(b, 5, seat), ctx = context(g.rec, [game(a, 4).rec]);
+    const sibling = (seat === 'w' ? 'you' : 'I') + ' can play Qd2';
+    for (const [top, phrase, token, ok] of [
+      ['a3', 'best move for Black in my opinion', 'for Black', false],
+      [null, 'best move for White in my opinion', 'for White', true],
+      ['Qd2', 'best move on move 9, in my opinion', 'on move 9', true],
+      ['a3', 'best move on move 20, in my opinion', 'on move 20', false],
+      [null, 'not the top move in my view at ply 19', 'at ply 19', false],
+      ['Qd2', 'not the top move at ply 17 in my opinion', 'at ply 17', true],
+      ['a3', 'top move according to the engine at ply 19', null, false],
+      ['a3', 'top move according to the engine at ply 17', null, true],
+      [null, 'top move according to the engine at ply 17', null, false],
+      ['Qd2', 'not the top move according to the engine at ply 17', null, true],
+      ['Qd2', 'top move in my opinion according to the engine', null, false],
+    ]) {
+      ctx.engine.positions = top ? [{ fen: g.fen, top: [top] }] : [];
+      const label = token || phrase.replace(/^not the /, '');
+      const option = '9.a3 is ' + (phrase.startsWith('not ') ? '' : 'the ') + phrase;
+      for (const live of [sibling + ' and ' + option, option + ' and ' + sibling]) {
+        for (const text of orders('Last game you played Ba6', live)) {
+          const v = verifyText(text, ctx);
+          assert.deepEqual(v.bad, ok ? [] : [label], text);
+          assert.equal(v.checked.length, 4, text);
+          const past = v.checked.find(c => c.token === 'Ba6').record;
+          assert.deepEqual([past.game, past.ply], [4, 19]);
+          for (const san of ['Qd2', '9.a3']) assert.equal(v.checked.find(c => c.token === san).origin, g.fen);
+          const fact = v.checked.find(c => c.token === label);
+          assert.equal(fact.ply, 17);
+          assert.equal(fact.ok, ok);
+          for (const c of v.checked) assert.equal(text.slice(...c.span), c.token);
+          assert.equal(v.unchecked.length > 0, !!token);
+          for (const c of v.unchecked) {
+            assert.equal(text.slice(...c.span), c.text);
+            assert.ok(c.span[1] <= fact.span[0] || c.span[0] >= fact.span[1]);
+          }
+        }
+      }
+    }
+    ctx.engine.positions = [{ fen: g.fen, top: ['a3'] }];
+    const lead = 'Last game you played Ba6, but 9.a3 is the top move';
+    const v = verifyText(lead + ' for White at ply 17 and White can play Qh8.', ctx);
+    assert.deepEqual(v.bad, ['Qh8']);
+    assert.ok(v.checked.some(c => c.token === 'top move for White at ply 17' && c.ok));
+    const q = verifyText(lead + ' for White and for Black in my opinion.', ctx);
+    assert.deepEqual(q.bad, ['for Black']);
+    assert.ok(q.checked.some(c => c.token === 'for White' && c.ok));
+    const separate = verifyText(lead + ' and in my opinion ' + sibling + '.', ctx);
+    assert.ok(separate.checked.some(c => c.token === 'top move' && c.ok));
+  }
+});
