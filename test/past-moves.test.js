@@ -1436,3 +1436,61 @@ test('pawn actions bind the stated source while square descriptions do not imply
     }
   }
 });
+
+test('each landing route has its own predicate and consumes only its own SAN occurrence', () => {
+  for (const reply of [false, true]) for (const seat of ['w', 'b']) {
+    const prior = [game(a, 4).rec];
+    if (reply) prior.push(game(b, 5, 'b').rec);
+    const g = game(reply ? c : b, prior.length + 4, seat), ctx = context(g.rec, prior);
+    const board = reply ? game(c + ' exf3', g.rec.num, seat) : g;
+    const [white, black] = seat === 'w' ? ['you', 'I'] : ['I', 'you'];
+    const prefix = reply ? 'if ' + black + ' play exf3 now, ' + white + ' can reply with gxf3'
+      : white + ' can play Qd2';
+    const past = reply ? 'Two games ago I played exf3' : 'Last game you played Ba6';
+    const turn = board.chess.moveNumber(), bishop = reply ? 'f1' : 'c4', wrong = reply ? 'c1' : 'g5';
+    const landing = 'as a landing square ';
+    const first = 'is available to White ' + landing + 'via Bd3';
+    const bRoute = [{ san: 'Bd3', from: bishop }];
+    const qRoute = reply ? [] : [{ san: 'Qd3', from: 'd1' }];
+    for (const [join, phrase, ok, routes] of [
+      ['but', 'unavailable via Qd3', reply, qRoute],
+      ['and', 'also available via Qd3', !reply, qRoute],
+      ['but', 'is unavailable via Bd3', false, bRoute],
+      ['but', 'not available via Bd3', false, bRoute],
+      ['and', 'available via Bd3 from ' + wrong, false, []],
+      ['and', 'available via Bd3 from ' + bishop + ' on move ' + turn, true, bRoute],
+      ['and', 'available to White via ' + turn + '.Bd3', true, bRoute],
+      ['and', 'available to Black via Bd3', false, undefined],
+      ['and', 'available via Bd3 on move 20', false, undefined],
+      ['and', 'available via Bd3+', false, []],
+      ['and', 'available for the bishop on ' + bishop + ' via Bd3', true, bRoute],
+      ['but', 'unavailable via Nd3', true, []],
+    ]) for (const second of [phrase, phrase.replace('via ', landing + 'via ')]) {
+      for (const text of orders(past, [prefix, 'and d3', first, join, second].join(' '))) {
+        const v = verifyText(text, ctx);
+        assert.deepEqual(v.bad, ok ? [] : ['d3'], text);
+        assert.equal(v.checked.length, reply ? 5 : 4, text);
+        assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
+        assert.equal(v.checked.find(x => x.token === (reply ? 'gxf3' : 'Qd2')).origin, board.fen);
+        const claims = v.checked.filter(x => x.token === 'd3');
+        assert.deepEqual(claims.map(x => x.ok), [true, ok], text);
+        assert.deepEqual(claims.map(x => x.routes), [bRoute, routes], text);
+        for (const [i, x] of claims.entries()) {
+          assert.equal(x.checkedFrom, board.fen);
+          assert.equal(x.after, reply ? '7...exf3' : undefined);
+          assert.equal(text.slice(...x.span), 'd3');
+          assert.equal(text.slice(...x.annotation.span), i ? second : first, text);
+        }
+      }
+    }
+    for (const [suffix, ok] of [['and via Nd3', false], ['but not via Bd3', false],
+      ['and also via Qd3', !reply], ['but not via Qd3', reply], ['or Nd3', false]]) {
+      for (const text of orders(past, [prefix, 'and d3', first, suffix].join(' '))) {
+        const v = verifyText(text, ctx);
+        assert.deepEqual(v.bad, ok ? [] : ['d3'], text);
+        assert.equal(v.checked.length, reply ? 5 : 4, text);
+        assert.equal(v.checked.filter(x => x.token === 'd3').at(-1).annotation.token, suffix.split(' ').slice(1).join(' '));
+      }
+    }
+  }
+});

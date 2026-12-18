@@ -1,5 +1,6 @@
 // A named game owns occurrences, not SAN strings. Resolve the reference
 // before looking at legal moves, engine lines or the current score.
+import { extractSanTokens } from './chess/motifs.js';
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 
@@ -209,7 +210,15 @@ export function squarePredicate(tail) {
   const copula = sharedAdjective.test(rest) ? 'is ' : '';
   const next = predicateClause(copula + rest);
   if (!next?.length || next.preference && !next.recommendation) return first;
-  return { ...next, comparative: first.comparative, offset: start, length: start + next.length - copula.length };
+  return { ...positionClaim(next, start, -copula.length), comparative: first.comparative };
+}
+
+// Restore offsets relative to the shared square after supplying omitted
+// words. A via move is consumed at its own position, never by SAN alone.
+function positionClaim(claim, offset, adjustment) {
+  const shift = offset + adjustment;
+  return { ...claim, offset, length: shift + claim.length,
+    ...(claim.viaEnd != null && { viaEnd: shift + claim.viaEnd }) };
 }
 
 // The destination may be stated once for several independent predicates.
@@ -220,7 +229,7 @@ function coordinated(tail, first) {
   while (claims.at(-1).destinationPiece || claims.at(-1).relation) {
     const previous = claims.at(-1);
     const end = previous.length;
-    const join = /^\s*(?:(?:right )?now|here|on this turn)?\s*,?\s*(?:and|but|yet)\s+/i.exec(tail.slice(end));
+    const join = /^\s*(?:(?:right )?now|here|on this turn)?\s*,?\s*(and|but|yet|or)\s+/i.exec(tail.slice(end));
     if (!join) break;
     const offset = end + join[0].length;
     const rest = tail.slice(offset);
@@ -233,22 +242,31 @@ function coordinated(tail, first) {
     // start of a new assertion such as "the bishop on g5 is pinned".
     const fragment = prep || /^(?:the |my |your )?(?:bishop|knight|rook|queen|king|pawn) (?:on|at|from) [a-h][1-8]\s*(?:$|[,;.!?]|and\b|but\b|yet\b)/i.test(object);
     if (fragment && !previous.relation) break;
-    const implied = fragment ? previous.relation : sharedAdjective.test(rest) ? 'is ' : '';
-    const skip = fragment ? lead.length + (prep?.[0].length || 0) : 0;
+    // "and via" shares the predicate. "but unavailable via" states
+    // its own polarity. Neither carries over the first piece or source.
+    const route = previous.viaSan && /^via\s+/i.test(object);
+    const alternative = /^or$/i.test(join[1]);
+    const bareRoute = alternative && previous.viaSan && /^[KQRBN][a-h][1-8]\b/.test(object);
+    if (alternative && !route && !bareRoute) break;
+    const implied = bareRoute ? 'is available via ' : route ? 'is available ' : fragment ? previous.relation : sharedAdjective.test(rest) ? 'is ' : '';
+    const skip = route || bareRoute ? lead.length : fragment ? lead.length + (prep?.[0].length || 0) : 0;
     const next = predicateClause(implied + rest.slice(skip));
     if (!next?.length || next.preference || fragment && !next.relation) break;
-    if (fragment) {
+    if (route || bareRoute) {
+      if (!next.viaSan) break;
+      next.denied = /\b(?:not|never)\b/i.test(lead) || previous.denied;
+    } else if (fragment) {
       // Explicit "not" negates the adjective ("not illegal"), whereas
       // an unmarked object shares the whole preceding assertion.
       next.denied = /\b(?:not|never)\b/i.test(lead) ? !next.negativeAdjective : previous.denied;
     }
-    claims.push({ ...next, offset, length: offset + next.length - implied.length + skip });
+    claims.push(positionClaim(next, offset, skip - implied.length));
   }
   return claims;
 }
 
 function predicateClause(tail) {
-  const unit = tail.split(boundary, 1)[0].split(/[.!?]/, 1)[0];
+  const unit = tail.split(boundary, 1)[0].split(/[!?]|\.(?!\.|\s*[KQRBN][a-h]?[1-8]?x?[a-h][1-8])/, 1)[0];
   const clause = unit.split(/\bor\b/i, 1)[0];
   // Modal passives have the same complement as "is playable". Keep
   // their actor, polarity and date through any intervening adverbs.
@@ -263,7 +281,7 @@ function predicateClause(tail) {
     // the predicate. Keep its offsets while splitting off later agents.
     .replace(/^by(?=\s+(?:\w+\s+){1,3}(?:better|best|strongest)\b)/i, '  ')
     .replace(/\b(?:one|any|either|none)\s+of\b/gi, m => m.replace(/of$/i, '  '))
-    .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
+    .split(/\b(?:after|before|during|throughout|since|until|when|once|if|as soon as|because|despite|via|on|in(?!\s+fact\b)|for|with|without|by|from|to|of|that|which|where)\b/i, 1)[0];
   const comparison = /\b(?:better|best|strongest)\b/i.exec(phrase);
   const move = /\b(?:legal|illegal|playable|possible|impossible|available|unavailable|allowed|permitted|forbidden|valid|played|moves?|push|break|advance|capture|option|choice|alternative|reply|replies|response|continuation|idea)\b/i.exec(phrase);
   const claim = move || comparison;
@@ -293,13 +311,19 @@ function predicateClause(tail) {
   const pieceDestination = destination || squareRole || (!player && /\b(?:un)?available to\b/i.test(qualified));
   const pieceMove = pieceDestination || availability || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
   const asPiece = asMove && /\b(bishop|knight|rook|queen|king|pawn)\s+(?:move|push|advance)\s*$/i.exec(role[1]);
-  const via = squareRole && !mover && /\bvia\s+([KQRBN][a-h][1-8])\b/.exec(qualified);
-  const pieceName = via ? piece[via[1][0].toLowerCase()] : undefined;
+  // An explicit route identifies the landing role even when the
+  // noun phrase is elided. Use the scanner's numbering and check suffix.
+  const marker = !asMove && (squareRole || availability) && /\bvia\s+/i.exec(qualified);
+  const via = marker && extractSanTokens(qualified.slice(marker.index + marker[0].length))[0];
+  const route = via && via.index + via.token.length === via.raw.length && /^[KQRBN]/.test(via.token) ? via : null;
+  const viaEnd = route && marker.index + marker[0].length + route.raw.length;
+  const pieceName = route ? piece[route.token[0].toLowerCase()] : undefined;
   const namedPiece = (mover?.[2] || asPiece?.[1] || pieceName)?.toLowerCase();
   // Unsourced pawn pushes still require pawn SAN. An explicit source
   // must also match the piece on the very same board.
-  const pawnRoute = !!asPiece && namedPiece === 'pawn' && !mover;
-  const destinationPiece = pieceMove && (!pawnRoute || /\b(?:from\b|(?:on|at)\s+(?!move\b|this\b))/i.test(qualified)) ? namedPiece : undefined;
+  const pawnRoute = !!asMove && !mover && (!namedPiece || namedPiece === 'pawn');
+  const sourced = /\b(?:from\b|(?:on|at)\s+(?!move\b|this\b))/i.test(qualified);
+  const destinationPiece = pawnRoute ? (sourced ? 'pawn' : undefined) : pieceMove ? namedPiece : undefined;
   if (pieceDestination && !destinationPiece) return { description: true };
   const negative = /(?:n['’]t|not|never)\b/i.test(verb[0]) || /\b(?:not(?!\s+only\b)|never|no|none)\b/i.test(phrase.slice(0, claim.index));
   // Negation applies to the predicate, which might be rank or
@@ -322,7 +346,7 @@ function predicateClause(tail) {
   // Only fully named alternatives form one disjunction. A bare second
   // square might be another destination, so don't grade just the first.
   const options = unit.split(/\s+or\s+/i);
-  const alternatives = destinationPiece && options.length > 1;
+  const alternatives = destinationPiece && !route && options.length > 1;
   const explicit = alternatives && options.slice(1).every(part => {
     const m = /^(?:(?:for|to) )?(?:(?:the|a|another) )?(bishop|knight|rook|queen|king|pawn) (?:on|from|at) [a-h][1-8]\b/i.exec(part);
     return m && m[1].toLowerCase() === destinationPiece;
@@ -330,11 +354,11 @@ function predicateClause(tail) {
   const scope = explicit ? unit : qualified;
   const qualifiers = [...scope.matchAll(/\b(?:for|by)\s+(you|me|White|Black)\b/gi)];
   const turns = [...scope.matchAll(/\b(?:on|at|in) move (\d+)\b/gi)];
-  const sources = destinationPiece ? [...scope.matchAll(/\b(?:on|from|at)\s+([a-h][1-8])\b/gi)] : [];
+  const sources = destinationPiece ? [...scope.matchAll(/\b(?:on|from|at)\s+(?:the\s+)?([a-h][1-8])\b(?:\s+square\b)?/gi)] : [];
   const origins = sources.map(m => m[1].toLowerCase());
   const unresolved = destinationPiece && (
     /\b[a-h][1-8]\b/i.test(scope) && !origins.length ||
-    /\b(?:on|from|at)\s+(?![a-h][1-8]\b|move \d+\b|this (?:board|turn)\b)/i.test(scope) ||
+    /\b(?:on|from|at)\s+(?!(?:the\s+)?[a-h][1-8]\b|move \d+\b|this (?:board|turn)\b|(?:the )?(?:bishop|rook|queen|knight|king|pawn) (?:on|at) [a-h][1-8]\b)/i.test(scope) ||
     (alternatives ? !explicit || options.some(part =>
       (part.match(/\b(?:on|from|at)\s+[a-h][1-8]\b/gi) || []).length !== 1)
       : new Set(origins).size > 1));
@@ -342,8 +366,8 @@ function predicateClause(tail) {
   const dated = dates.some(m => !/^this game$/i.test(m[0]));
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
-  const length = scope.slice(0, Math.max(verb[0].length + phrase.length,
-    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, via, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
+  const length = scope.slice(0, Math.max(verb[0].length + phrase.length, viaEnd || 0,
+    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
   const actors = qualifiers.map(m => m[1]);
   if (player?.[1] && /^to\b/i.test(player[0])) actors.push(player[1]);
@@ -352,7 +376,9 @@ function predicateClause(tail) {
   const object = mover ?? player;
   const preposition = object && /^(?:for|to)\s+/i.exec(object[0]);
   const relation = preposition ? qualified.slice(0, object.index + preposition[0].length) : undefined;
-  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, pawnRoute, viaSan: via?.[1], availability, relation, negativeAdjective, origins, unresolved,
+  const viaTurn = route?.numbered ? route.raw.slice(0, -route.token.length).trim() : undefined;
+  return { length, preference, recommendation, exclusive, denied, actors, destinationPiece, pawnRoute,
+    viaSan: route?.token, viaEnd, viaTurn, availability, relation, negativeAdjective, origins, unresolved,
     turns: turns.map(m => Number(m[1])), dated };
 }
 
@@ -372,7 +398,8 @@ export function pastMoves(text, tokens, facts, history) {
     const end = t.index + t.token.length, start = end - t.raw.length;
     // A route named inside a destination claim ("landing square via
     // Bd3") belongs to that predicate, never to a separate game.
-    if (start < cursor && moves.at(-1)?.predicates?.some(p => p.viaSan === t.token)) {
+    const previous = moves.at(-1);
+    if (start < cursor && previous?.predicates?.some(p => previous.end + p.viaEnd === end)) {
       present.set(start, { qualifier: true });
       continue;
     }

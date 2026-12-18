@@ -201,7 +201,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             // A wrong actor or turn contradicts a positive proposal. It
             // cannot prove a denial on a different player's turn.
             if (actors.includes(false)) conflict = 'wrong mover';
-            else if (predicate?.turns?.some(n => n !== board.moveNumber()) ||
+            else if (predicate?.viaTurn && predicate.viaTurn !== label || predicate?.turns?.some(n => n !== board.moveNumber()) ||
                 t.numbered && t.raw.replace(/\s/g, '') !== label + t.token) conflict = 'wrong turn';
             const resolved = !predicate?.unresolved && origins.every(sq => {
               const piece = board.get(sq);
@@ -213,7 +213,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
                 // pawn pushes must also match SAN, excluding captures.
                 routes = board.moves({ verbose: true })
                   .filter(m => m.to === t.token && m.piece === PIECE_TYPE[destinationPiece] &&
-                    (!predicate.viaSan || norm(m.san) === predicate.viaSan) &&
+                    (!predicate.viaSan || m.san === predicate.viaSan || norm(m.san) === predicate.viaSan) &&
                     (!predicate.pawnRoute || norm(m.san) === t.token) && (!origins.length || origins.includes(m.from)))
                   .map(({ san, from }) => ({ san, from }));
                 legal = routes.length > 0;
