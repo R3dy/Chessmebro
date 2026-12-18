@@ -1,3 +1,4 @@
+import { pawnOrdinal } from './verify-pawn-offers.js';
 import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 // Checks of what Voss says about earlier games, against the callback facts (callbacks.js), which the verify context
 // carries as `past.callbacks`. Arbiter (8586496) found four wrong details the move-token check let through, because a
@@ -150,6 +151,7 @@ function countClaims(text) {
   // The result verifier owns "we drew both games" even when another
   // clause counts a habit in the same sentence.
   const taken = [...text.matchAll(new RegExp(gameCount, 'gi'))].map(m => [m.index, m.index + m[0].length]);
+  for (const m of text.matchAll(new RegExp(pawnOrdinal, 'gi'))) taken.push([m.index, m.index + m[1].length]);
   const push = (m, c, span = [m.index, m.index + m[0].length], token = m[0]) => {
     if (taken.some(([a, b]) => span[0] < b && span[1] > a)) return;
     if (/\b(?:move|ply)\s+$/i.test(text.slice(0, span[0]))) return; // "on move six across three games": a move number

@@ -1,3 +1,4 @@
+import { pawnOrdinal, pawnOrdinalMatches } from './verify-pawn-offers.js';
 import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
 import { completeHistory, evidence } from './verify-comparisons.js';
 import { boardEvidence, threatOutcome } from './verify-consequences.js';
@@ -15,7 +16,7 @@ const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|a
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
 const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
 export function mentionsTally(text) {
-  return [castleRun, fraction, together, castles, active, passive].some(re => re.test(text));
+  return [castleRun, fraction, together, castles, active, passive, pawnOrdinal].some(re => re.test(text));
 }
 
 const subjectOwner = new RegExp(String.raw`\b(I|you|my|your|${explicitOwner})${modifiers}(?: last)?,? $`, 'i');
@@ -693,6 +694,10 @@ function supported(m, rows) {
 
 export function tallyChecks(text, facts, history, replay = evidence(facts, history)) {
   const out = [];
+  for (const m of text.matchAll(new RegExp(pawnOrdinal, 'gi'))) {
+    if (numOf(m[2]) > COUNT_CAP) continue; // overFiveChecks supplies the policy receipt
+    out.push(receipt({ 0: m[1], index: m.index }, pawnOrdinalMatches(m, facts, history, replay)));
+  }
   for (const m of text.matchAll(new RegExp(castleRun, 'gi'))) out.push(receipt(m, runMatches(text, m, facts, replay)));
   for (const re of [fraction, together, castles]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
     out.push(receipt(m, deadlineMatches(text, re, m, facts, history, replay)));
