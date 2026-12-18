@@ -154,6 +154,36 @@ for (const side of ['w', 'b']) {
   const [fen, step, promote, king, rook] = side === 'w'
     ? ['8/2bPk3/K3P3/8/8/6r1/6P1/8 w - - 0 1', 'Ka7', 'd8=N', 'e6', 'g2']
     : ['8/6p1/6R1/8/8/k3p3/2BpK3/8 b - - 0 1', 'Ka2', 'd1=N', 'e3', 'g7'];
+  test('a reason or condition preserves the replacement target as ' + side, () => {
+    const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
+    const [source, empty] = side === 'w' ? ['g3', 'h3'] : ['g6', 'h6'];
+    const contrast = `My rook can take a pawn, not the one on ${king} but `;
+    for (const line of [step, promote, promote + later]) {
+      const g = score(2, side, line, fen);
+      const leads = [
+        ['thanks to your last move', 'the one on '],
+        ['regardless of your reply', 'your '],
+        ['unless you stop me', ''],
+        ['unless my king moves', 'one on '],
+        ['because you let me', 'one on '],
+        ['seconds later', 'the pawn on '],
+        ['perhaps', ''],
+      ].flatMap(([tail, prefix]) => {
+        const target = sq => contrast + prefix + sq + (prefix === 'your ' ? ' pawn ' : ' ') + tail;
+        return [[target('d4'), false], [target(rook), true], [contrast + 'that one ' + tail, false]];
+      });
+      leads.push(
+        [contrast + 'a different pawn thanks to your last move', false],
+        [`My rook there on ${source} can take your ${rook} pawn`, true],
+        [`My rook there on ${empty} can take your ${rook} pawn`, false],
+      );
+      for (const [lead, ok] of leads) for (const p of [prior(), compact(prior())]) {
+        check(g, 1, [p], lead + ", and that's " + claim, ok);
+        check(g, 1, [p], lead + ", and that isn't " + claim.replace('second', 'third'), ok);
+      }
+    }
+  });
+
   test('a pawn offer needs one immediate move with the stated origin and target as ' + side, () => {
     const [r, k, wrongR, wrongK] = side === 'w' ? ['g3', 'e7', 'h3', 'f7'] : ['g6', 'e2', 'h6', 'f2'];
     const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';

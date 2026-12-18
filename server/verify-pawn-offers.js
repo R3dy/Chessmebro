@@ -19,7 +19,7 @@ function offered(m, target, reply) {
 // can neither supply a missing argument nor override a complete assertion.
 const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
-const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b(?: (?:on|from) ([a-h][1-8])\b)?/g;
+const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b(?:(?: (?:there|sitting|standing))? (?:on|from) ([a-h][1-8])\b)?/g;
 // Parse the same object whether it is asserted, excluded or supplied
 // after "but". An unlabelled square needs a governing capture verb.
 const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:(?:the|that|this) )?one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
@@ -57,10 +57,12 @@ function replacementTarget(clause) {
     /^(?:it|(?:(?:that|this|the) )?one|(?:the other|(?:a|an) (?:[a-z]+ly )?different) (?:one|pawn)|(?:another|that|this|the|a|your|my) pawn|either)\b/.exec(clause);
   if (!reference) return /\b[a-h][1-8]\b/.test(clause) ? unresolved : undefined;
   const rest = clause.slice(reference[0].length).trim();
-  // A singular subject can govern a lexical verb as well as an
-  // auxiliary, with adverbs between the subject and its predicate.
+  // Only a positive predicate after the pawn reference can turn it
+  // into the subject of a new assertion. Adjuncts such as "thanks to"
+  // and "unless ..." leave the object (even an unresolved one) intact.
   const predicate = rest.replace(/^(?:(?:still|also|even|now|[a-z]+ly) )+/, '');
-  if (/^(?!this\b|as\b|across\b)(?:[a-z]+s|had|can|could|will|would|isn't|wasn't|can't|won't)\b/.test(predicate)) return undefined;
+  if (/^(?:hangs|falls|stands|survives|escapes|attacks|guards|defends)\b/.test(predicate)
+    || /^(?:is|was|has|had|can|could|will|would|isn't|wasn't|can't|won't|remains|looks|seems|stays) \S/.test(predicate)) return undefined;
   return !object || /\b(?:or|[a-h][1-8])\b/.test(rest) ? unresolved : object[1];
 }
 
@@ -75,7 +77,12 @@ function offerReference(prefix) {
     if (!raw) continue;
     // An explanation after a capture cannot negate it or name a new
     // attacker. A fronted explanation ends at the clause boundary.
-    const main = raw.split(/\b(?:because|since|given that)\b/)[0];
+    let main = raw.split(/\b(?:because|since|given that)\b/)[0];
+    // A reason or condition following a replacement may name another
+    // piece or square. Keep those arguments out of the capture itself.
+    if (separator === 'but' && offer?.excluded.length) {
+      main = main.split(/ (?:unless|thanks to|regardless of|provided that)\b/)[0];
+    }
     const exclusions = [];
     let excludedObject = false;
     const clause = main.trim().replace(otherAction, '').replace(excludedArgument, (_, square, name, from, index, source) => {
