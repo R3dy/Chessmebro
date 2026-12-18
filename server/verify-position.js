@@ -5,16 +5,31 @@ import { other } from './chess/board.js';
 
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', pawn: 'p', king: 'k' };
 
+const adjacency = /\b(my|your) king (?:is |was )?(?:standing )?(?:right )?next to (it|(my|your) (?:([a-h][1-8]) (pawn|rook|knight|bishop|queen)|(pawn|rook|knight|bishop|queen) on ([a-h][1-8])))\b/gi;
+const guardClaim = /\bnothing of (mine|yours) guards it\b/gi;
+const detachedGuard = lead => /^(?:(?:and|but|yet|still|however|though|while|although|so)[, ]+)*$/i.test(lead);
+
+export function needsAdjacencyBoard(text) {
+  if (text.match(adjacency)) return true;
+  const guard = text.matchAll(guardClaim).next().value;
+  return guard && detachedGuard(text.slice(0, guard.index));
+}
+
 // Preserve an explicit subject, never infer it from whichever nearby
 // piece would make the follow-up true. The replacement is verified anew.
 export function nameAfterCut(text, cut) {
   if (!cut || !/\bking (?:is |was )?(?:standing )?(?:right )?next to it\b/i.test(text)) return text;
   const names = [...cut.matchAll(/\b(?:my|your) (?:[a-h][1-8] (?:pawn|rook|knight|bishop|queen)|(?:pawn|rook|knight|bishop|queen) on [a-h][1-8])\b/gi)];
   if (names.length !== 1) return text;
+  // A non-possessive redirect ("the pawn on d7"), another piece or
+  // even a bare square can change the referent. SAN such as Ka7 is
+  // a move, not a second square description.
+  const rest = cut.replace(names[0][0], '');
+  if (/\b(?:[a-h][1-8]|pawn|knight|bishop|rook|queen|king|other one)\b/i.test(rest)) return text;
   return text.replace(/(\bking (?:is |was )?(?:standing )?(?:right )?next to )it\b/i, '$1' + names[0][0].toLowerCase());
 }
 
-export function positionFacts(text, h, voss, positions, add, refs = []) {
+export function positionFacts(text, h, voss, positions, add, refs = [], previous) {
   if (!h?.fenAfter || !voss) return;
   const color = w => /^you/i.test(w) ? other(voss) : voss;
   const board = () => positions.board(h.fenAfter);
@@ -28,18 +43,27 @@ export function positionFacts(text, h, voss, positions, add, refs = []) {
   }
 
   const distance = (a, b) => Math.max(Math.abs(a.charCodeAt(0) - b.charCodeAt(0)), Math.abs(a[1] - b[1]));
-  for (const m of text.matchAll(/\b(my|your) king (?:is |was )?(?:standing )?(?:right )?next to (it|(my|your) (?:([a-h][1-8]) (pawn|rook|knight|bishop|queen)|(pawn|rook|knight|bishop|queen) on ([a-h][1-8])))\b/gi)) {
+  const targets = [...text.matchAll(adjacency)];
+  for (const m of targets) {
     const square = m[4] || m[7], name = m[5] || m[6];
     const king = board().findPiece({ color: color(m[1]), type: 'k' })[0];
-    const target = square && has(square, name, color(m[3]));
-    const guard = /^[,; ]+(?:and )?(nothing of (mine|yours) guards it)\b/i.exec(text.slice(m.index + m[0].length));
-    if (!square && !guard) continue;
-    check(m, target && king && distance(king, square) === 1, 'king on ' + king + ' next to ' + square);
-    if (guard && target) {
-      const index = m.index + m[0].length + guard[0].indexOf(guard[1]);
-      const side = color(guard[2]);
-      check({ 0: guard[1], index }, side === color(m[3]) && !board().isAttacked(square, side), 'no defender of ' + square);
-    }
+    check(m, square && has(square, name, color(m[3])) && king && distance(king, square) === 1,
+      'king on ' + king + ' next to ' + square);
+  }
+  // Check the defense separately, even across punctuation. Only the
+  // immediately preceding verified adjacency can supply a detached "it".
+  for (const guard of text.matchAll(guardClaim)) {
+    const lead = text.slice(0, guard.index);
+    const detached = detachedGuard(lead);
+    if (!targets.length && !detached) continue;
+    const source = detached ? previous ?? '' : lead;
+    const matches = [...source.matchAll(adjacency)];
+    const m = matches.length === 1 && matches[0];
+    const square = m && (m[4] || m[7]);
+    const side = color(guard[1]);
+    const unambiguous = m && !/\b(?:[a-h][1-8]|pawn|knight|bishop|rook|queen|king)\b/i.test(source.slice(m.index + m[0].length));
+    check(guard, unambiguous && square && side === color(m[3]) && has(square, m[5] || m[6], side) &&
+      !board().isAttacked(square, side), 'no defender of ' + square);
   }
   // A piece standing on a square and a piece controlling it have
   // different witnesses. Keep any named source and side in both cases.

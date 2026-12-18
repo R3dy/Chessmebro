@@ -264,3 +264,59 @@ test('one receipt per matching occupancy occurrence, preserving failures', () =>
     assert.equal(v.checked.filter(x => x.token === s.slice(0, -1)).length, count);
   }
 });
+
+for (const voice of ['b', 'w']) {
+  test('plural defenses use the entire subject, never the nearby link as ' + voice, () => {
+    const c = game('e4 d5 e5 f6 e6', voice);
+    c.history[2].threat = 'dxe4';
+    c.history[4].threat = 'fxe5';
+    for (const phrase of ['2.e5 and even 3.e6 each', '3.e6, along with 2.e5, in fact, both',
+      '2.e5, and particularly 3.e6 all', '3.e6 and 2.e5 both, in fact,']) {
+      const line = phrase + ' parried a real threat.';
+      c.history[2].realThreat = true;
+      const checked = verifyText(line, c);
+      assert.equal(checked.ok, true);
+      assert.deepEqual(checked.checked.filter(x => x.token.includes('parried')).map(x => x.ply).sort(), [3, 5]);
+      c.history[2].realThreat = false;
+      assert.equal(scrubText(line, c).text, '');
+      const review = { summary: line, strengths: [3, 5].map(ply => ({ refs: [{ ply }], text: line })) };
+      checkReview(review, c);
+      assert.deepEqual([review.summary, ...review.strengths.map(s => s.text)], ['', '', '']);
+    }
+    for (const subject of ['Both', '3.e6 both', '3.e6 and 3.e6 both', '8.e5 and even 3.e6 each']) {
+      const s = subject + ' parried a real threat.';
+      const review = { keyMoments: [{ ply: 5, comment: s }] };
+      checkReview(review, c);
+      assert.equal(review.keyMoments[0].comment, '');
+      assert.equal(scrubText(s, c).text, '');
+    }
+  });
+
+  test('a redirect cannot bind a nearby pawn, and defense survives sentence splits as ' + voice, () => {
+    const c = game('Ka7', voice, '8/1K1Pk3/4P3/8/8/8/8/8 w - - 0 48');
+    const owner = voice === 'b' ? 'your' : 'my', king = voice === 'b' ? 'My' : 'Your';
+    const guard = 'nothing of ' + (voice === 'b' ? 'yours' : 'mine') + ' guards it.';
+    const near = king + ' king is standing right next to ';
+    for (const square of ['e6', 'd7']) {
+      const name = owner + ' ' + square + ' pawn', other = square === 'e6' ? 'd7' : 'e6';
+      const lead = name + ' just lost its last friend';
+      for (const redirect of ['the pawn on ' + other, 'the ' + other + ' pawn', other, owner + ' pawn on ' + other]) {
+        const s = lead + ', but look at ' + redirect + ' instead. ' + near + 'it, ' + guard;
+        assert.equal(scrubText(s, c).text, '');
+        const review = { summary: s, keyMoments: [{ ply: 1, comment: s }] };
+        checkReview(review, c);
+        assert.deepEqual([review.summary, review.keyMoments[0].comment], ['', '']);
+      }
+      for (const join of [', but ', ', yet ', '; however, ', ' and ', '. ']) {
+        const s = lead + '. ' + near + 'it' + join + guard;
+        const expected = square === 'e6' ? near + name + join + guard : join === '. ' ? near + name + '.' : '';
+        const r = scrubText(s, c);
+        assert.equal(r.text, expected);
+        assert.equal(r.checks.find(x => x.token === guard.slice(0, -1)).ok, square === 'e6');
+        const review = { keyMoments: [{ ply: 1, comment: s }] };
+        checkReview(review, c);
+        assert.equal(review.keyMoments[0].comment, expected);
+      }
+    }
+  });
+}

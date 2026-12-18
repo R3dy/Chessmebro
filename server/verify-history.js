@@ -373,31 +373,37 @@ function pickClaim(text, first, last) {
   return { start, best, actor, named };
 }
 
-// Read a coordinated list backwards from its predicate. A serial comma
-// joins moves just as a bare conjunction does. A preceding independent
-// predicate (including its named threat) belongs to the earlier clause.
+// A modifier is not a clause boundary. Keep every move before the
+// plural predicate unless an independent assertion ends before the list.
 export function parrySubjects(text, refs) {
-  const predicate = /\b(?:each|both|all) (?:correctly |successfully )?(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/i.exec(text);
+  const predicate = /\b(?:each|both|all)(?:,? in fact,?)? (?:correctly |successfully |actually |really )?(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/i.exec(text);
   if (!predicate || hypothetical(text.slice(0, predicate.index))) return;
-  const group = [];
-  let end = predicate.index;
-  for (const ref of refs.slice().reverse()) {
-    if (ref.end > end) continue;
-    const gap = text.slice(ref.end, end).replace(/\(pl(?:y|ies) [\d, and]+\)/gi, '').trim();
-    if (!/^(?:[,;:&—–-]\s*)?(?:(?:and|then|and then|as well as|plus)\s*)?$/i.test(gap)) break;
-    if (/\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i.test(ref.lead)) break;
-    group.unshift(ref);
-    end = ref.start;
+  const candidates = refs.filter(r => r.end <= predicate.index);
+  let start = 0, cut = null;
+  for (const [i, ref] of candidates.entries()) {
+    const next = candidates[i + 1];
+    if (!next) break;
+    const gap = text.slice(ref.end, next.start);
+    // A named reply following "stopped" is part of the first assertion.
+    const target = /\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i;
+    if (target.test(gap)) continue;
+    if (!target.test(ref.lead) && !/^\s+(?:was|is|stopped|parried|answered|prevented|neutralized|defused)\b/i.test(gap)) continue;
+    const boundary = /[,;—–]|\b(?:and|but|while|whereas)\b/i.exec(gap);
+    if (boundary) {
+      start = i + 1;
+      cut = ref.end + boundary.index;
+    }
   }
-  const prefix = text.slice(0, end);
-  const boundary = /\s*(?:[,;—–]\s*(?:(?:and|but|while)\s+)?|\s+and\s+)$/i.exec(prefix);
-  const cut = group.length && boundary && /\b(?:was|is|stopped|parried|answered|prevented|neutralized|defused)\b/i.test(prefix)
-    ? boundary.index : null;
+  const group = candidates.slice(start);
   return { predicate, group, cut };
 }
 
 export function historyChecks(text, { history, h, voss, engine, previous, links, refs, stopped, add }) {
-  if (!history.length || !voss) return;
+  const coordinated = parrySubjects(text, refs);
+  if (!history.length || !voss) {
+    if (coordinated) add(coordinated.predicate[0], null, evidence(false, 'missing defense history'));
+    return;
+  }
   // Attack durations count completed plies, not the number of boards
   // on which the relation was visible. Stop at a move of either piece.
   for (const m of text.matchAll(/\b(?:(my|your) ([a-h][1-8]) (pawn|rook|queen|bishop|knight) has been (?:poking|attacking|eyeing) (my|your) (bishop|rook|knight|pawn|queen) on ([a-h][1-8])|that (pawn|bishop|knight|rook|queen)'s been on (my|your) menu) for (a full|one|two|three|four|\d+) moves?\b/gi)) {
@@ -476,20 +482,24 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
     }
   }
 
-  const coordinated = parrySubjects(text, refs);
   const defence = coordinated?.predicate ?? /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text);
   if (defence && /\bthreats?\b/i.test(text) && !hypothetical(text.slice(0, defence.index))) {
     const group = coordinated?.group ?? numbered;
-    const moves = group.length ? group.map(r => {
+    const moves = coordinated || group.length ? group.map(r => {
       if (r.t.numbered) return r.move;
       const matches = history.filter(x => x.san === norm(r.t.token));
       return matches.length === 1 ? matches[0] : null;
     }) : links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h];
+    const span = [defence.index, defence.index + defence[0].length];
+    if (coordinated && (new Set(moves.filter(Boolean).map(m => m.ply)).size < 2 ||
+        (/^both/i.test(defence[0]) && moves.length !== 2))) {
+      add(defence[0], null, { ...evidence(false, 'no distinct set of recorded defenses'), span });
+    }
     for (const move of moves) {
       if (!move && !group.length && !links?.length) continue;
       const verdict = move?.realThreat === false ? evidence(false, 'the recorded idea was not a real threat')
         : stopped(move, move?.threat, move ? other(move.color) : voss);
-      add(defence[0], move, { ...verdict, span: [defence.index, defence.index + defence[0].length] });
+      add(defence[0], move, { ...verdict, span });
     }
   }
 }

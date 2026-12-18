@@ -1,4 +1,4 @@
-import { positionFacts } from './verify-position.js';
+import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
 import { actorColor, historyChecks, boardClaims } from './verify-history.js';
@@ -613,8 +613,16 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       if (arrivals.length === 1) anchor = arrivals[0];
     }
   }
-  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs);
-  else if (written && history.length && /\b(?:occupies|stands on|sits on|is (?:on|at)|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
+  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous);
+  // A linked or dated board is needed for these present-tense facts.
+  // A different position somewhere in the game cannot prove "just".
+  const lost = /\bjust lost its (?:last|only) (?:friend|defender|guard|protector)\b/i.exec(text);
+  if (lost && /\bpawn\b/i.test(text) && !checks.some(c => c.span && c.span[0] <= lost.index && c.span[1] > lost.index)) {
+    add(lost[0], anchor, { ok: false, why: 'missing pawn or turn for lost protection' });
+  }
+  if (!anchor && needsAdjacencyBoard(text)) {
+    add(text, null, { ok: false, why: 'no board for the referenced piece' });
+  } else if (!anchor && written && history.length && /\b(?:occupies|stands on|sits on|is (?:on|at)|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
     // Undated summaries have no unique board. Reject a relation that
     // never existed, but don't present an arbitrary turn as evidence.
     const possible = new Map();

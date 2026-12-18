@@ -64,7 +64,7 @@ export function checkReview(review, ctx) {
         const group = parrySubjects(clause, refs.refs);
         if (group?.cut != null && consequenceChecks(clause, { history, voss, subject, linked, engine: ctx.engine,
           links, written: true, positions, resolved: refs }).some(c => !c.ok && c.span?.[0] === group.predicate.index))
-          sentence = sentence.slice(0, group.cut) + '.';
+          sentence = sentence.slice(0, group.cut).trimEnd() + '.';
       }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
