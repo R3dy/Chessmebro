@@ -197,7 +197,7 @@ function describesSquare(verb, phrase, following, comparison, move) {
 // A description can share its subject with another predicate. Require
 // the next conjunct itself to start with a predicate. A new subject
 // ("the alternative is legal") must supply its own evidence.
-const sharedAdjective = /^(?:(?:also|still|not|\w+ly)\s+)*(?:legal|illegal|playable|permitted|allowed|forbidden|available|unavailable)\b/i;
+const sharedAdjective = /^(?:(?:also|still|not|\w+ly)\s+)*(?:legal|illegal|playable|possible|impossible|permitted|allowed|forbidden|available|unavailable)\b/i;
 const conjunct = /^[^,;—–.!?]*?(?:,\s*)?\b(?:and|but|yet|or)\s+/i;
 export function squarePredicate(tail) {
   const first = predicateClause(tail);
@@ -300,20 +300,21 @@ function predicateClause(tail) {
   // White's bishop" asks about a route. Keep the player's qualifier
   // and explicit pawn wording in the same receipt as the move.
   const availability = /\b(?:un)?available\b/i.test(phrase);
-  const player = availability && /\b(?:to|for)\s+(?:(White|Black|you|me)\b(?!['’]s)|the player to move\b)/i.exec(qualified);
+  const permission = availability || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed|forbidden)\b/i.test(phrase);
+  const player = permission && /\b(?:to|for)\s+(?:(White|Black|you|me)\b(?!['’]s)|the player to move\b)/i.exec(qualified);
   // Read the head of the "as" complement before interpreting a bare
   // square as pawn SAN. A landing square can have a named route, but
   // availability alone says nothing about which piece gets there.
-  const role = availability && /\bas\s+((?:(?!(?:for|by|with|from|at|on|in|via|to|after|before)\b)[\w-]+\s+)*?(target|outpost|weakness|point|square|destination|spot|move|push|advance)\b)/i.exec(qualified);
+  const role = permission && /\bas\s+((?:(?!(?:for|by|with|from|at|on|in|via|to|after|before)\b)[\w-]+\s+)*?(target|outpost|weakness|point|square|destination|spot|move|push|advance)\b)/i.exec(qualified);
   if (role && /^(?:target|outpost|weakness|point)$/i.test(role[2])) return { description: true };
   const squareRole = role && /^(?:square|destination|spot)$/i.test(role[2]);
   const asMove = !squareRole && role;
   const pieceDestination = destination || squareRole || (!player && /\b(?:un)?available to\b/i.test(qualified));
-  const pieceMove = pieceDestination || availability || /\b(?:legal|illegal|playable|played|possible|impossible|permitted|allowed)\b/i.test(phrase);
+  const pieceMove = pieceDestination || permission;
   const asPiece = asMove && /\b(bishop|knight|rook|queen|king|pawn)\s+(?:move|push|advance)\s*$/i.exec(role[1]);
   // An explicit route identifies the landing role even when the
   // noun phrase is elided. Use the scanner's numbering and check suffix.
-  const marker = !asMove && (squareRole || availability) && /\bvia\s+/i.exec(qualified);
+  const marker = !asMove && pieceMove && /\bvia\s+/i.exec(qualified);
   const via = marker && extractSanTokens(qualified.slice(marker.index + marker[0].length))[0];
   const route = via && via.index + via.token.length === via.raw.length && /^[KQRBN]/.test(via.token) ? via : null;
   const viaEnd = route && marker.index + marker[0].length + route.raw.length;
@@ -412,7 +413,7 @@ export function pastMoves(text, tokens, facts, history) {
     const option = !t.bareSquare || t.numbered || !predicate?.description;
     // A new square can follow either an unchecked description or a
     // checked route. Only the latter has advanced past its qualifier.
-    const namedMove = choosing && predicate?.availability && /^\s*(?:,|,?\s*(?:or|and))\s+(?:the )?(?:pawn )?(?:move|push)\s+$/i.test(gap);
+    const namedMove = choosing && predicate?.availability && /^\s*(?:,|,?\s*(?:or|and|but|yet))\s+(?:the )?(?:pawn )?(?:move|push)\s+$/i.test(gap);
     const listed = !!predicate?.length && (namedMove || described && conjunct.exec(gap)?.[0] === gap ||
       moves.at(-1)?.predicates && /^\s*,?\s*(?:and|but|yet)\s+$/i.test(gap));
     described = choosing && choiceJoin.test(gap) && !option;

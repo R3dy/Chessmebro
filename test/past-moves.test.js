@@ -1454,6 +1454,10 @@ test('each landing route has its own predicate and consumes only its own SAN occ
     const qRoute = reply ? [] : [{ san: 'Qd3', from: 'd1' }];
     for (const [join, phrase, ok, routes] of [
       ['but', 'unavailable via Qd3', reply, qRoute],
+      ['but', 'illegal via Qd3', reply, qRoute],
+      ['but', 'is impossible via Bd3', false, bRoute],
+      ['and', 'legal via Bd3', true, bRoute],
+      ['and', 'is permitted via Qd3', !reply, qRoute],
       ['and', 'also available via Qd3', !reply, qRoute],
       ['but', 'is unavailable via Bd3', false, bRoute],
       ['but', 'not available via Bd3', false, bRoute],
@@ -1482,6 +1486,14 @@ test('each landing route has its own predicate and consumes only its own SAN occ
           assert.equal(text.slice(...x.annotation.span), i ? second : first, text);
         }
       }
+    }
+    for (const text of orders(past, [prefix, 'and d3', first, 'but the pawn push d3 is unavailable'].join(' '))) {
+      const v = verifyText(text, ctx);
+      const [route, push] = v.checked.filter(x => x.token === 'd3');
+      assert.equal(v.ok, true, text);
+      assert.equal(route.checkedFrom, board.fen);
+      assert.equal(push.deniedFrom, board.fen);
+      assert.equal(push.span[0], text.indexOf('d3 is unavailable'));
     }
     for (const [suffix, ok] of [['and via Nd3', false], ['but not via Bd3', false],
       ['and also via Qd3', !reply], ['but not via Qd3', reply], ['or Nd3', false]]) {
