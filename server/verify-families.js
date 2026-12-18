@@ -447,6 +447,11 @@ export function freeChecks(text, ctx) {
         !/^\s+(?:is|was) (?:available|sitting (?:right )?there)\b/i.test(current.slice(end))) continue;
     const clause = link?.clause ?? captureClause(current, t);
     if (EARLIER_GAME.test(clause)) continue;
+    // A comparison of engine ranks does not assert that the other
+    // move was played. The rank verifier checks both legal options.
+    // Actual replacements and gains still have their own checks.
+    if (link && !link.temporal && !link.played && /\b(?:top move|best move|(?:first|top) choice)\b/i.test(clause) &&
+        !/\b(?:played|chose|missed|found|went for|could have|should have)\b/i.test(clause)) continue;
     const offer = checkOffer(t, clause);
     if (proposalsOnly && !offer.move) out.push({ token: t.raw, ok: false, why: offer.why });
   }

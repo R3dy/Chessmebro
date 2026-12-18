@@ -119,11 +119,24 @@ function rankParts(m, source, refs) {
   const when = whenPlayed(text, refs, clauseStart, stop, m.index);
   const start = when?.front ? when.to + 1 : clauseStart;
   const left = text.slice(start, m.index);
-  const prior = refs.filter(r => r.start >= start && r.end <= m.index);
+  // In "A, unlike B, was first" B has a separate, opposite
+  // predicate. Keep it out of the nomination and its action bindings.
+  const unlike = /\b(?:unlike|in contrast to)\b/i.test(text.slice(start, stop))
+    ? rankScope(refs, stop).excluded.filter(x => x.start >= start) : [];
+  // A fronted comparison ("Rather than A, B was first") also
+  // leaves B as the subject. An explicit replacement verb, however,
+  // still belongs to the actual/suggested move parser below.
+  const front = /\brather than\b/i.test(text.slice(start, stop)) && refs.find(r => r.start >= start && r.end <= stop);
+  const prefix = front && /\brather than\s+$/i.exec(text.slice(start, front.start));
+  if (prefix && /^\s*,/.test(front.tail) && !action.test(text.slice(start, stop))) {
+    unlike.push({ ref: front, start: start + prefix.index });
+  }
+  const nominates = r => !unlike.some(x => x.ref === r);
+  const prior = refs.filter(r => r.start >= start && r.end <= m.index && nominates(r));
   // "A was first, the follow-up to B" dates the earlier action B
   // independently. It cannot nominate B as the first choice for A.
   const aside = /,?\s+(?:the |a )?follow[- ]up to\b/i.exec(right);
-  const following = refs.filter(r => r.start >= end && r.end <= (aside ? end + aside.index : stop));
+  const following = refs.filter(r => nominates(r) && r.start >= end && r.end <= (aside ? end + aside.index : stop));
   const before = prior.at(-1), after = following[0];
   const syntax = (from, to) => text.slice(from, to).replace(rankDate, ' ');
   const between = (a, b) => syntax(a.end, b.start);
@@ -174,6 +187,11 @@ function rankParts(m, source, refs) {
   const scopeEnd = when && !when.front ? when.to : stop;
   for (const { index, ...relative } of relatives) {
     if (index < clauseStart || index >= scopeEnd) continue;
+    const excluded = unlike.find(({ ref: r }) => r.end <= index && /^\s*$/.test(syntax(r.end, index)));
+    if (excluded?.ref.t.numbered) {
+      plays.push({ ...relative, target: excluded.ref, dates: [] });
+      continue;
+    }
     const target = [ref, contrast, replacement, recorded, actual].find(r => r && r.end <= index &&
       /^\s*$/.test(syntax(r.end, index)));
     if (target) actions.push({ ...relative, target });
@@ -191,7 +209,17 @@ function rankParts(m, source, refs) {
     !/\b(?:was|wasn't|played|missed|would have been)\b/i.test(wording);
   const comparison = !ref && leading ? predicate.slice(leading.index + leading[0].length) : predicate;
   const denied = negative.test(comparison);
-  return { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous };
+  // A beneficiary can qualify either the predicate or the option
+  // ("best move for Black was X", "X was best for Black").
+  const owners = [];
+  const intro = /^\s*for (white|black|me|you)\s*,/i.exec(left);
+  if (intro) owners.push(intro[1]);
+  for (const at of [end, ref?.end]) {
+    if (at == null) continue;
+    const owner = /^\s*,?\s*for (white|black|me|you)\b/i.exec(text.slice(at, stop));
+    if (owner) owners.push(owner[1]);
+  }
+  return { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous, unlike, owners };
 }
 
 // In a list of recommendations each "A instead of B" has its own
@@ -217,9 +245,31 @@ function rankedReplacements(m, text, { refs, engine, positions, links, voss }, p
   return true;
 }
 
+function checkExcludedOption({ ref: other, start }, turn, { best, denied, color }, text, context, put) {
+  const { history, engine, positions, add } = context;
+  // A numbered exclusion may be a legal alternative, or a move on
+  // another turn. Neither needs to have been played to be ranked.
+  const { t } = other;
+  const h = t.numbered && !datedTurn(turn, [], t) ? history.find(x => datedTurn(x, [], t)) : turn;
+  const picks = h?.fenBefore && engine?.positions?.find(p => p.fen === h.fenBefore)?.top;
+  const board = h?.fenBefore && positions.board(h.fenBefore);
+  const moves = board?.moves();
+  const owner = /\b(my|your|white's|black's) $/i.exec(other.lead)?.[1];
+  const legalOption = moves && board.turn() === h.color && board.moveNumber() === h.num &&
+    !other.invalid && hasLegalSan(moves, t.token);
+  if (legalOption && norm(t.token) !== h.san) {
+    add(t.raw, h, { ok: true, via: 'legal', origin: h.fenBefore, span: [other.start, other.end] });
+  }
+  const ranked = picks?.[0] && (best ? picks.some(s => norm(s) === norm(t.token)) : norm(picks[0]) === norm(t.token));
+  const ok = legalOption && (!owner || color(owner) === h.color) && picks?.[0] &&
+    hasLegalSan(moves, picks[0]) && ranked === denied;
+  put({ index: start, 0: text.slice(start, other.end) }, h, ok, ok ?
+    t.raw + ', recorded first choice ' + picks[0] : 'missing or conflicting rank for the excluded move');
+}
+
 function rankClaim(m, text, context, put) {
   const { refs, history, subject, linked, links, engine, voss, positions, add } = context;
-  const { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous } = rankParts(m, text, refs);
+  const { ref, contrast, replacement, recorded, actual, actions, plays, current, wording, denied, ambiguous, unlike, owners } = rankParts(m, text, refs);
   const options = [...new Set([ref, contrast, replacement, recorded, actual, ...actions.map(a => a.target)].filter(Boolean))];
   const dates = [...wording.matchAll(rankDate)];
   // Generic praise can be personal, or have no identifiable board. Only
@@ -271,8 +321,18 @@ function rankClaim(m, text, context, put) {
   // Legality belongs to this position even when its grade is missing.
   // Don't let a matching SAN in a prior game become the option receipt.
   const played = norm(named) === norm(turn.san);
-  if (ref && available(named) && (!played || contrast || replacement || plays.length)) {
+  if (ref && available(named) && (!played || contrast || replacement || plays.length || unlike.length)) {
     add(ref.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [ref.start, ref.end] });
+  }
+  if (contrast?.t.numbered && norm(contrast.t.token) !== turn.san && available(contrast.t.token)) {
+    add(contrast.t.raw, turn, { ok: true, origin: turn.fenBefore, via: 'legal', span: [contrast.start, contrast.end] });
+  }
+  const best = /^best move$/i.test(m[0]);
+  for (const exclusion of unlike) {
+    checkExcludedOption(exclusion, turn, { best, denied, color }, text, context, put);
+  }
+  if (!owners.every(owner => color(owner) === turn.color)) {
+    return put(m, turn, false, 'the stated player does not move on this turn');
   }
   if (!top || !named || board.turn() !== turn.color || board.moveNumber() !== turn.num || !available(top) ||
       !available(named) || options.some(r => !available(r.t.token))) {
@@ -293,7 +353,6 @@ function rankClaim(m, text, context, put) {
   const measured = played && Number.isFinite(turn.bestCpHuman) && Number.isFinite(turn.playedCpHuman) &&
     Math.max(Math.abs(turn.bestCpHuman), Math.abs(turn.playedCpHuman)) < 9000;
   // Only 'best' admits the recorded tie band. First place is ordered.
-  const best = /^best move$/i.test(m[0]);
   const verdict = near ? measured && gap >= 0 && gap <= 10 :
     best ? candidates.some(s => norm(s) === norm(named)) : first;
   const earlier = refs.find(r => r.start > m.index && /\bfollow[- ]up to\s*$/i.test(r.lead));
@@ -302,7 +361,7 @@ function rankClaim(m, text, context, put) {
   const rankOK = last ? denied && first && board.moves().length > 1 :
     (!near || measured) && verdict !== denied;
   const ok = follows && rankOK && actionOK &&
-    (!contrast || norm(contrast.t.token) !== norm(top)) &&
+    (!contrast || (norm(contrast.t.token) === norm(top)) === denied) &&
     (!replacement || norm(replacement.t.token) !== norm(named));
   for (const r of [recorded, actual]) {
     if (r && !r.t.numbered && norm(r.t.token) === norm(turn.san)) {
@@ -311,7 +370,7 @@ function rankClaim(m, text, context, put) {
   }
   const detail = best && !first && verdict ? ', among recorded best moves' : ', recorded first choice ' + top;
   put(m, turn, ok, last && !ok ? 'last place is not established by the recorded candidates' :
-    turn.label + detail + (near && measured ? ', difference ' + gap + ' cp' : ''));
+    (ref?.t.numbered ? ref.t.raw : turn.label) + detail + (near && measured ? ', difference ' + gap + ' cp' : ''));
 }
 
 const joinsMoves = /^\s*,?\s*(?:and(?: then| also)?|or|then|as well as|(?:along|together) with|plus)\s+(?:(?:my|your|white's|black's)\s+)?$/i;
@@ -513,6 +572,10 @@ function checkContrasts(text, context, put) {
         if (groups.length) check(ref, phrase, true);
         continue;
       }
+      // The singular nomination checks its own exclusions on the
+      // appropriate option boards, even when they were never played.
+      if (predicate.match && /^\s+was/i.test(predicate.match[0]) &&
+          (predicate.ref.t.numbered || /\b(?:engine|computer|stockfish)\b/i.test(predicate.match[0]))) continue;
       if (predicate.match) check(ref, phrase, !predicate.match[1]);
       else {
         const move = rankMove(ref, { ...context, links: null });

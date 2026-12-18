@@ -607,3 +607,57 @@ for (const voice of ['w', 'b']) {
     }
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('rank the nominee and its exclusion separately on the named player’s turn, voice ' + voice, () => {
+    for (const [score, option] of [['e4 e5 Bc4 Nc6 Nf3 Nf6 d3', 'c3'], ['e4 c5 d4 Nc6 Nf3 g6', 'cxd4']]) {
+      const ctx = game(score, voice);
+      const h = ctx.history.at(-1), earlier = ctx.history.at(-3);
+      const alt = h.label.replace(h.san, option), actual = h.label;
+      const [mover, opponent] = h.color === 'w' ? ['White', 'Black'] : ['Black', 'White'];
+      const [me, you] = h.color === voice ? ['me', 'you'] : ['you', 'me'];
+      const grade = { fen: h.fenBefore };
+      ctx.engine = { positions: [{ fen: earlier.fenBefore, top: [h.san] }, grade] };
+      function check(text, ok) {
+        const v = verifyText(text, ctx);
+        assert.equal(v.ok, ok, text + JSON.stringify(v.checked));
+        const w = { summary: text, keyMoments: [{ ply: h.ply, comment: text }] };
+        checkReview(w, ctx);
+        assert.equal(w.summary, ok ? text : '', text);
+        assert.equal(w.keyMoments[0].comment, w.summary);
+        for (const c of v.checked.filter(c => c.span)) assert.equal(text.slice(...c.span), c.token);
+        return v.checked;
+      }
+      for (const first of [option, h.san, null]) {
+        grade.top = first ? [first] : [];
+        for (const [a, b] of [[alt, actual], [actual, alt]]) {
+          const wins = first === (a === alt ? option : h.san);
+          for (const line of [a + ', unlike ' + b + ',', 'Unlike ' + b + ', ' + a,
+            a + ', rather than ' + b + ',', 'Rather than ' + b + ', ' + a]) {
+            const checks = check(line + ' was the top move.', wins);
+            const rank = checks.find(c => c.token === 'top move');
+            assert.equal(rank.ply, h.ply);
+            assert.equal(rank.ok, wins);
+            assert.equal(checks.find(c => c.origin)?.token, a);
+            assert.equal(checks.find(c => c.origin)?.origin, h.fenBefore);
+          }
+          const inverse = check(a + ', unlike ' + b + ', was not the engine’s top choice.', !!first && !wins);
+          assert.equal(inverse.find(c => c.token === 'unlike ' + b)?.ok, !!first && !wins);
+        }
+        for (const [owner, right] of [[mover, true], [opponent, false], [me, true], [you, false]]) {
+          check(alt + ' was the best move for ' + owner + '.', right && first === option);
+          check('The engine’s top choice for ' + owner + ' was ' + alt + '.', right && first === option);
+          check('The top move for ' + owner + ' was not ' + alt + '.', right && first === h.san);
+        }
+      }
+      grade.top = [option];
+      check(alt + ', unlike ' + actual + ', which ' + mover + ' played, was the top move.', true);
+      check(alt + ', unlike ' + actual + ', which ' + opponent + ' played, was the top move.', false);
+      const lead = alt + ' was the top move for ' + mover + ', but ' + mover + ' played ';
+      check(lead + actual + '.', true);
+      const held = check(lead + alt + '.', false);
+      assert.equal(held.find(c => c.token === 'top move').ok, true);
+      assert.ok(held.some(c => !c.ok && c.token === alt));
+    }
+  });
+}
