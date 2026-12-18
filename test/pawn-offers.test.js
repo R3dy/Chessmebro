@@ -243,6 +243,26 @@ for (const side of ['w', 'b']) {
     }
   });
 
+  test('location modifiers preserve the source of a pawn offer as ' + side, () => {
+    const [from, empty] = side === 'w' ? ['g3', 'h3'] : ['g6', 'h6'];
+    const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
+    for (const line of [step, promote, promote + later]) {
+      const g = score(2, side, line, fen);
+      for (const p of [prior(), compact(prior())]) {
+        const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [p] });
+        for (const location of ['over there', 'right there', 'still sitting', 'now standing']) {
+          for (const sq of [empty, from]) for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+            const text = `My rook ${location} on ${sq} can take your ${rook} pawn, and ${sign}`;
+            const v = scrubText(text, ctx);
+            const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
+            assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
+              [[token, [at, at + token.length], sq === from]], text);
+          }
+        }
+      }
+    }
+  });
+
   test('a pawn offer needs one immediate move with the stated origin and target as ' + side, () => {
     const [r, k, wrongR, wrongK] = side === 'w' ? ['g3', 'e7', 'h3', 'f7'] : ['g6', 'e2', 'h6', 'f2'];
     const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';

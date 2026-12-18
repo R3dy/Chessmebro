@@ -19,7 +19,9 @@ function offered(m, target, reply) {
 // can neither supply a missing argument nor override a complete assertion.
 const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
-const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b(?:(?: (?:there|sitting|standing))? (?:on|from) ([a-h][1-8])\b)?/g;
+// Keep locative modifiers inside the source phrase. Stop at its preposition
+// so an intervening capture verb cannot turn the target into an origin.
+const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b(?:(?: (?:still|now|already|just|right|over|[a-z]+ly))*(?: (?:sitting|standing))?(?: there)? (?:on|from) ([a-h][1-8])\b)?/g;
 // Parse the same object whether it is asserted, excluded or supplied
 // after "but". An unlabelled square needs a governing capture verb.
 const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:(?:the|that|this) )?one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
