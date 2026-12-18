@@ -988,3 +988,64 @@ test('a recapturable pawn does not contribute to an exact total', () => {
     checkRankAndGain(ctx, ctx.history[5], 'h6', 'Black did not win precisely ' + count + ' by move 5', false);
   }
 });
+
+for (const voice of ['w', 'b']) {
+  test('an erased victim must agree with the previous move, voice ' + voice, () => {
+    for (const [score, ply] of [
+      ['e4 d5 Nf3 Qd6 h3 Qg6 exd5 b5 Bxb5+', 5],
+      ['h3 e5 d4 Nf6 Qd3 h6 Qg3 exd4 b4 Bxb4+', 6],
+    ]) {
+      const ctx = game(score, voice), turn = ctx.history[ply - 1];
+      const actor = turn.color === voice ? 'I' : 'you';
+      function check(tail, ok) {
+        return checkRankAndGain(ctx, turn, turn.san, actor + ' ' + tail, ok);
+      }
+      const last = ctx.history.at(-1), previous = ctx.history.at(-2);
+      const stale = new Chess(last.fenBefore);
+      stale.put({ type: 'b', color: previous.color }, last.uci.slice(2));
+      const wrong = stale.fen(), replayed = stale.move(last.san);
+      assert.equal(replayed.captured, 'b');
+      assert.equal(replayed.lan, last.uci);
+      assert.equal(replayed.after, last.fenAfter);
+      // Reuse the same history objects to check invalidation of cached moves.
+      check('won exactly two free pawns by move five', true);
+      check('did not win exactly two free pawns by move five', false);
+      const saved = structuredClone(ctx.history);
+      for (const corrupt of [
+        () => { last.fenBefore = wrong; },
+        () => { last.fenBefore = wrong; delete previous.fenAfter; },
+        () => { last.fenBefore = previous.fenAfter = wrong; },
+        () => { previous.fenAfter = wrong; },
+        () => { previous.uci = 'a1a8'; },
+        () => { ctx.history.splice(-2, 1); },
+        () => { ctx.history.splice(-2, 0, previous); },
+      ]) {
+        corrupt();
+        check('won precisely two free pawns by move five', false);
+        check('did not win exactly two free pawns by move five', false);
+        check('won exactly one free pawn by move five', false);
+        ctx.history = [...saved.slice(0, -2), previous, last];
+        Object.assign(previous, saved.at(-2));
+        Object.assign(last, saved.at(-1));
+      }
+      check('won exactly two free pawns by move five', true);
+      check('did not win exactly one free pawn by move five', true);
+      last.fenBefore = wrong;
+      check('won two free pawns by move five', false);
+      check('did not win a free pawn on move 5', false);
+      check('won exactly one free pawn by move four', true);
+    }
+  });
+}
+
+test('a gain interval can include castling, en passant and promotion', () => {
+  const ctx = game('O-O a5 bxa6 Kd7 a7 Kc6 a8=Q+', 'w', '4k3/p7/8/1P6/8/8/8/4K2R w K - 0 1');
+  const check = (claim, expected) => checkRankAndGain(ctx, ctx.history[0], 'O-O', 'White ' + claim, expected);
+  check('won exactly one free pawn by move four', true);
+  check('did not win exactly one free pawn by move four', false);
+  for (const zero of ['0', 'zero']) {
+    assert.equal(check('won exactly ' + zero + ' free pawns by move one', true).token, zero + ' free pawns');
+    check('won exactly ' + zero + ' free pawns by move four', false);
+    check('did not win exactly ' + zero + ' free pawns by move four', true);
+  }
+});

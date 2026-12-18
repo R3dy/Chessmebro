@@ -331,6 +331,8 @@ function captureGain({ board, move, why }, type) {
 
 // Collect constraints on either side of the material noun. The suffix
 // must start at the noun and stops at the first unrelated clause.
+// Zero is a quantity here, but never a move number.
+const gainNumber = String.raw`(?:${NW}|\bzero\b)`;
 const gainQualifier = new RegExp([
   OFFER_DATE.source,
   String.raw`\b(?:on|at)\s+([a-h][1-8])\b`,
@@ -339,14 +341,14 @@ const gainQualifier = new RegExp([
   String.raw`\b(?:with|by playing)\s+(?<move>${SAN_RE.source})`,
   String.raw`\b(?<offset>${NW}) moves? later\b`,
   String.raw`\blater\b`,
-  String.raw`\b(?<comparison>exactly|precisely|only|just|strictly (?:more|less|fewer) than|at (?:least|most)|(?:(?:no|not) )?(?:more|less|fewer) than|over|under|up to|about|roughly|approximately|nearly|almost)\s+(?=${NW}|an?\b)`,
+  String.raw`\b(?<comparison>exactly|precisely|only|just|strictly (?:more|less|fewer) than|at (?:least|most)|(?:(?:no|not) )?(?:more|less|fewer) than|over|under|up to|about|roughly|approximately|nearly|almost)\s+(?=${gainNumber}|an?\b)`,
   String.raw`\b(?:also|still|even|just|right away|already|straight away|(?!nearly|hardly|barely|only)[a-z]{2,}ly)\b`,
 ].join('|'), 'gi');
 const gainVerb = new RegExp([
   /^(?:(white|black|I|you) )?/.source,
   /(?:(would|could|can|might|did)(?:n't| not)? )?(?:have )?(?:never |not )?/.source,
   /(wins?|won|winning|gains?|gained|gaining)(?: (white|black|me|you))?/.source,
-  `(?: (?:an?|another|(${NW})))?$`,
+  `(?: (?:an?|another|(${gainNumber})))?$`,
 ].join(''), 'i');
 
 function gainPredicate(text, end, claim) {
@@ -417,13 +419,14 @@ function gainEvents(gain, nomination, history, voss) {
     // Equality, upper bounds and denials require a complete interval.
     const end = Math.min(...dates.map(([, , unit, value]) => /^ply$/i.test(unit)
       ? numOf(value) : 2 * numOf(value)));
-    const first = color === 'w' ? 1 : 2;
-    turns = turns.filter(h => h.ply <= end);
-    if (turns.some(h => h.ply !== 2 * h.num - Number(color === 'w')) ||
-        new Set(turns.map(h => h.ply)).size !== turns.length) return [];
-    if (gain.complete && (turns.length !== Math.floor((end - first) / 2) + 1 ||
-        turns.some((h, i) => h.ply !== first + 2 * i || !h.fenAfter))) return [];
-    return turns.map(turn => ({ turn, token: turn.san }));
+    const last = end - Number(end % 2 !== (color === 'w' ? 1 : 0));
+    const score = history.filter(h => h.ply <= last);
+    if (!score.some(h => h.color === color) || (gain.complete && score.length !== last)) return [];
+    if (score.some((h, i) => !h.ply || h.ply !== 2 * h.num - Number(h.color === 'w') ||
+        (gain.complete ? h.ply !== i + 1 : i && h.ply <= score[i - 1].ply))) return [];
+    // Keep the intervening replies. A capture erases its victim, so a
+    // matching resulting board alone cannot prove which piece was taken.
+    return score.map(turn => ({ turn, token: turn.san, interval: true, intervening: turn.color !== color }));
   }
   return turns.length === 1 ? [{ turn: turns[0], token: token || turns[0].san }] : [];
 }
@@ -470,6 +473,21 @@ function nominatedGain(text, claim, nominations, type, voss, history, offers) {
   return result;
 }
 
+// A review can ask several questions of the same recorded turns. Share
+// the legal transition only. Recheck all supplied stamps and neighbours
+// on every use, including when a saved record has been edited in place.
+const gainMoves = new WeakMap();
+function gainMove(turn, token) {
+  const saved = gainMoves.get(turn);
+  if (saved && saved.before === turn.fenBefore && saved.token === token &&
+      saved.move.color === turn.color && saved.num === turn.num) return saved;
+  const board = new Chess(turn.fenBefore);
+  if (board.turn() !== turn.color || board.moveNumber() !== turn.num) return null;
+  const step = { board, move: board.move(token), before: turn.fenBefore, token, num: turn.num };
+  if (token === turn.san) gainMoves.set(turn, step);
+  return step;
+}
+
 function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
   const failure = why => ({ ok: false, why });
   const plural = type && new RegExp(type + 's\\b', 'i').test(claim[0]);
@@ -489,23 +507,43 @@ function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
   if (!events.length) return failure('no unique gain event or complete interval');
   const witnesses = [];
   let result;
-  for (const { turn, token } of events) {
+  let previous;
+  for (const { turn, token, interval, intervening } of events) {
     // Resolve the subject and establish legality before applying polarity.
     if (!turn.fenBefore || !token || !turn.num || (gain.recorded && !turn.san) ||
         (!turn.ply && gain.qualifiers.some(q => /^ply$/i.test(q[2])))) return failure('missing gain evidence');
-    let board, move;
+    let step;
     try {
-      board = new Chess(turn.fenBefore);
-      if (board.turn() !== turn.color || board.moveNumber() !== turn.num)
-        return failure('the named turn does not match this position');
-      move = board.move(token);
+      step = gainMove(turn, token);
+      if (!interval && turn.ply > 1) {
+        const prior = history.find(h => h.ply === turn.ply - 1);
+        const replayed = prior?.fenBefore && prior.san && step?.move.captured
+          ? gainMove(prior, prior.san)?.move : null;
+        if ((prior?.fenAfter && prior.fenAfter !== turn.fenBefore) ||
+            (replayed && (replayed.after !== turn.fenBefore || prior.uci && prior.uci !== replayed.lan)))
+          return failure('the previous move ends on a different board');
+      }
     } catch { return failure('no such option on this turn'); }
+    if (!step) return failure('the named turn does not match this position');
+    const { board, move } = step;
+    if (interval) {
+      if (complete && !turn.fenAfter) return failure('missing gain evidence');
+      // A minimum can use a later saved segment after a gap, but never
+      // use the first move of that segment to establish a victim.
+      if (previous?.ply === turn.ply - 1) {
+        if (previous.after !== turn.fenBefore) return failure('the previous move ends on a different board');
+      } else if (turn.ply > 1 && move.captured && !intervening) {
+        return failure('missing position before the capture');
+      }
+      previous = { ply: turn.ply, after: move.after };
+    }
     if (norm(move.san) !== norm(token) ||
         (/[+#]$/.test(token) && !move.san.endsWith(token.at(-1))))
       return failure('the named move does not match this position');
     if (gain.recorded && (norm(turn.san) !== norm(token) ||
         turn.uci && turn.uci !== move.lan || turn.fenAfter && turn.fenAfter !== move.after))
       return failure('the nominated move was not played');
+    if (intervening) continue;
     if (gain.refs.length && !gain.recorded)
       offers.set(gain.refs[0].end - token.length, { move, origin: move.before });
     result = gainOnBoard(gain, type, voss, turn, board, move, nomination);
