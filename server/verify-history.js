@@ -380,6 +380,7 @@ function pickClaim(text, first, last) {
 // introducing the next member as a completed predicate.
 const parry = /\b(each|both|all|never|neither|ever)(?:,? in fact,?)? (?:correctly |successfully |actually |really )*(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/gi;
 const denial = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\s+$/i;
+const ownership = /\b(?:my|your|white['’]s|black['’]s)\s+$/i;
 const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i;
 
 // Only a complete assertion can supply a recoverable prefix. In particular
@@ -388,21 +389,36 @@ const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defuse
 function completedPlay(ref, prose, separator) {
   if (/^[,;—–]$/.test(separator) && /\b(?:I|you|white|black) (?:played|chose|made|found|tried)\s*$/i.test(ref.lead)) return true;
   const action = prose.replace(/^(?:(?:actually|also|then|already|originally|really)\s+)+/i, '');
-  if (/^(?:played|dated|included|listed|mentioned|shown|followed by|added|suggested|chosen|seen)\b/i.test(action)) return false;
-  // Finite third-person present, regular past and irregular verbs.
-  return /^(?:[a-z]{2,}(?:ed|s)|came|went|took|began|led|won|lost|made|gave|left|kept|put|set|broke|had|did|is)\b/i.test(action) &&
-    !/^(?:plus|alongside|as well as)\b/i.test(action);
+  // An inflection alone is not a predicate ("moments earlier"). Require
+  // a finite intransitive verb or evidence of its complement. This same
+  // decision licenses a written cut, so a modifier must never suffice.
+  if (/^(?:open|start|help|work|fail|succeed|matter)(?:s|ed)$|^(?:came|went|began|won|lost)$/i.test(action)) return true;
+  if (/^(?:is|was|has|had|did|came|went|began|led|made|gave|left|kept|took|put|set|broke|won|lost|looks?)\s+\S/i.test(action)) return true;
+  return /^[a-z]{2,}(?:ed|s)\s+(?:(?:a|an|the|my|your|our|its|that|this)\s+\S|[a-h][1-8]\b|[KQRBN][a-h1-8]?x?[a-h][1-8]\b|(?:space|control|time|material|nothing|sense|pressure|tempo|initiative|development)\b)/i.test(action);
 }
 
 function defenseClause(text, refs, offset, end) {
   let start = 0, clause = 0, cut = offset || null;
-  const introductions = [];
-  const candidates = refs.filter(ref => {
-    const temporal = /\b(?:after|before|following|since)\s+$/i.exec(ref.lead);
-    if (!temporal) return true;
-    introductions.push([temporal.index, ref.end + /^\s*,?/.exec(ref.tail)[0].length]);
-    return false;
-  });
+  const introductions = [], candidates = [];
+  for (let i = 0; i < refs.length; i++) {
+    const ref = refs[i];
+    const temporal = /\b(?:after|before|following|since)\s+$/i.exec(ref.lead.replace(ownership, ''));
+    if (!temporal) {
+      candidates.push(ref);
+      continue;
+    }
+    // A coordinated time phrase ("after A and B, ...") ends before
+    // the subjects. Stop at the first independent citation or predicate.
+    let last = ref;
+    if (i + 2 < refs.length && /^\s+and\s+$/i.test(text.slice(last.end, refs[i + 1].start)) &&
+           /^\s*,/.test(refs[i + 1].tail)) last = refs[++i];
+    const between = text.slice(last.end, refs[i + 1]?.start ?? end);
+    // With no comma the subject can begin with a quantifier or a new
+    // denial. Never mask that scope marker as part of the date.
+    const boundary = /,\s*|(?=[;—–]|\b(?:neither|it|that's|if|unless|suppose|imagine)\b)/i.exec(between);
+    const extent = boundary ? boundary.index + boundary[0].length : between.length;
+    introductions.push([temporal.index, last.end + extent]);
+  }
   for (let i = 1; i < candidates.length; i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
     if (threatObject.test(gap)) continue;
@@ -435,12 +451,13 @@ export function parrySubjects(text, refs) {
     const candidates = refs.filter(r => r.start >= offset && r.end <= predicate.index);
     const { group, lead, cut } = defenseClause(text, candidates, offset, predicate.index);
     let quantifier = predicate[1].toLowerCase();
-    const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(lead);
+    const subjectLead = lead.replace(ownership, '');
+    const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(subjectLead);
     if (quantifier === 'ever') {
       if (!neither || !/\bnor\b/i.test(text.slice(group[0]?.end ?? predicate.index, predicate.index))) continue;
       quantifier = 'neither';
     }
-    const denied = denial.exec(neither ? lead.slice(0, neither.index) : lead);
+    const denied = denial.exec(neither ? subjectLead.slice(0, neither.index).replace(ownership, '') : subjectLead);
     if (denied || !hypothetical(lead)) {
       const scope = denied || neither;
       const index = scope ? (cut ?? offset) + scope.index : predicate.index;

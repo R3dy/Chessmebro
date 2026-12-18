@@ -508,3 +508,56 @@ for (const voice of ['b', 'w']) {
     paired(c, '2.e5 played on ply 3 and 3.e6' + end, '2.e5 played on ply 1 and 3.e6' + end);
   });
 }
+
+for (const voice of ['w', 'b']) {
+  for (const [score, turns] of [
+    ['e4 e5 Nf3 Nc6 Bb5 a6 O-O axb5 d3 d6 Re1 Bg4 c3 Nf6 h3 Bh5 Qb3 Bxf3 g4 Qd7 Re3 h5 g5 Qxh3 Rxf3 Qxf3 Qb4 Nxb4 Be3 Qd1+ Kg2 Nxd3 Na3 Ne1+ Kf1 Qxa1 gxf6 Nd3+ Ke2 Qxb2+ Kxd3 Rxa3 Bd2 Rxa2 Ke3',
+      [[29, 'Nxd3', false], [33, 'Qg4+', false], [43, 'Rxc3#', true], [45, 'Qxd2#', true]]],
+    ['d4 c6 c4 e6 Nc3 d6 Nf3 Nf6 Bg5 Nbd7 e3 h6 Bd3 Be7 Bh4 O-O Qe2 e5 Nd2 exd4 exd4 Qb6 Nf3 Qd8 O-O a6 a4 a5 c5 g5 Bg3',
+      [[13, 'hxg5', true, 'hxg5'], [17, 'a6', false], [15, 'hxg5', true], [31, 'gxh4', true]]],
+  ]) {
+    test('defense lists distinguish a date from a complete play after ' + score.slice(0, 2) + ' as ' + voice, () => {
+      const ctx = game(score, voice);
+      const [miss, other, first, last] = turns.map(([ply, threat, realThreat, bestReply]) =>
+        Object.assign(ctx.history[ply - 1], { threat, realThreat, bestReply }));
+      const opening = ctx.history[0].label, end = ' parried a real threat.';
+      const proof = s => scrubText(s, ctx).checks.filter(c => c.token.includes('parried'));
+      function fields(s, expected) {
+        const review = { summary: s, headline: s, keyMoments: [{ ply: first.ply, comment: s }],
+          strengths: [{ refs: [{ ply: miss.ply }], text: s }] };
+        checkReview(review, ctx);
+        assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text],
+          Array(4).fill(expected), s);
+      }
+      for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier']) {
+        const s = miss.label + ' ' + modifier + ', ' + first.label + ' and ' + last.label + ' all' + end;
+        assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[miss.ply, false], [first.ply, true], [last.ply, true]]);
+        fields(s, '');
+        fields(s.replace(first.label, other.label), '');
+      }
+      for (const action of ['advances a pawn', 'advanced a pawn']) {
+        const prefix = opening + ' ' + action;
+        fields(prefix + ', and ' + miss.label + ' and ' + last.label + ' both' + end, prefix + '.');
+      }
+      const neither = (a, b) => 'neither ' + a.label + ' nor ' + b.label + ' ever' + end;
+      const deny = 'it is false that ';
+      for (const date of ['after ' + opening + ' was played', 'following ' + opening + ' in the opening', 'after ' + opening + ' on ply 1']) {
+        for (const lead of [deny + date + ', ', date + ', ' + deny]) {
+          const s = lead + neither(first, last);
+          paired(ctx, s, lead + neither(miss, other), miss.ply);
+          paired(ctx, lead + first.label + ' never' + end, lead + miss.label + ' never' + end);
+          assert.deepEqual(proof(s).map(c => [c.ply, c.span, c.token]),
+            [[first.ply, [s.indexOf(deny), s.length - 1], s.slice(s.indexOf(deny), -1)]]);
+        }
+        paired(ctx, date + ', ' + neither(miss, other), date + ', ' + neither(first, last));
+      }
+      const lead = deny + 'after ' + opening + ' was played, ';
+      delete first.threat;
+      assert.deepEqual(proof(lead + neither(first, last)).map(c => c.ply), [last.ply]);
+      fields(lead + first.label + ' never' + end, '');
+      delete last.threat;
+      fields(lead + neither(first, last), '');
+      assert.equal(scrubText(lead + neither(first, last), ctx).text, '');
+    });
+  }
+}
