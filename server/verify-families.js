@@ -107,7 +107,7 @@ function captures(history) {
 }
 // A relative claim can name a quiet move. Its gain cannot be inferred
 // from an unrelated capture that happens to be available on the board.
-const CAN_CAPTURE = /\b(?:can(?:not| not)?|can't)\s+(?:(?:now|still|just)\s+)?(?:take|grab|capture)\b/i;
+const CAN_CAPTURE = /\b(?:can(?:not| not)?|can['’]t)\s+(?:(?:now|still|just)\s+)?(?:take|grab|capture)\b/i;
 export function mentionsGainMove(text) {
   if (CAN_CAPTURE.test(text) && /\b(?:free|nothing|gratis|on the house)\b/i.test(text)) return true;
   return /x[a-h][1-8]|\b(?:won|wins?|gained|gains?)\b[^;!?]*\bfree\b|\bwhich\s+won\b/i.test(text);
@@ -661,7 +661,7 @@ function namedCaptures(text, ctx) {
     const attacker = actor?.type || withPiece?.type;
     const origin = actor?.origin || withPiece?.origin;
     const denied = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\b/i.test(lead) !==
-      /^(?:cannot|can't|can not)\b/i.test(verb[0]);
+      /^(?:cannot|can['’]t|can not)\b/i.test(verb[0]);
     const withoutCheck = /\b(?:not with|without(?: giving)?|with no) check\b/i.test(body);
     const withCheck = /(?<!\bnot )\bwith check\b/i.test(body);
     const board = capturePosition(position, ctx);

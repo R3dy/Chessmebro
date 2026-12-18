@@ -639,6 +639,7 @@ for (const voice of ['b', 'w']) {
         paired(live, take(actor, r), take(actor, k));
         paired(live, 'It is false that ' + take(actor, k), 'It is false that ' + take(actor, r));
         paired(live, take(actor, k, 'cannot'), take(actor, r, 'cannot'));
+        paired(live, take(actor, k, 'can’t'), take(actor, r, 'can’t'));
       }
       paired(live, take(b, k), take(b, r));
       paired(live, take(a, r), take(mine + ' rook on ' + king, r));
