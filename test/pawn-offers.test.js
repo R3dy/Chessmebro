@@ -161,6 +161,11 @@ for (const side of ['w', 'b']) {
       const g = score(2, side, move, fen);
       const kingWins = move === step;
       for (const [lead, ok] of [
+        ["My king cannot take " + king + " but can take " + rook, false],
+        ["My king cannot take " + king + " but it can take " + rook, false],
+        ["My king cannot take " + king + " but my rook can take " + rook, true],
+        ["My king can take " + king + " instead of " + rook, kingWins],
+        ["My king can take " + rook + " rather than " + king, false],
         ["My king can't take your " + king + " pawn but can take your " + rook + " pawn", false],
         ["My king cannot take your " + king + " pawn, but it can take your " + rook + " pawn", false],
         ["My king cannot take your " + king + " pawn, but " + rookOffer, true],

@@ -20,7 +20,9 @@ function offered(m, target, reply) {
 const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
 const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
-const pawnName = /\b(?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8]))\b/g;
+// A bare square is a target only as the object of the capture, never
+// just because another square is mentioned in the same clause.
+const pawnName = /\b(?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8])|(?:take|takes|capture|captures) (?:on )?([a-h][1-8]))\b/g;
 // Remove only an excluded argument. In particular, "not" before the
 // capture verb is a predicate denial and must remain in the clause.
 const excludedArgument = /\b(?:instead of|rather than|not) (?:by )?(?:(?:your |the )?(?:[a-h][1-8][- ]pawn|pawn on [a-h][1-8])|(?:my|the) (?:king|rook|bishop|queen|knight|pawn))\b/g;
@@ -47,7 +49,7 @@ function offerReference(prefix) {
       continue;
     }
     if (contrast.test(separator)) reset = true;
-    const targets = [...clause.matchAll(pawnName)].map(m => m[1] || m[2]);
+    const targets = [...clause.matchAll(pawnName)].map(m => m[1] || m[2] || m[3]);
     const action = capture.exec(clause);
     const pieces = [...clause.matchAll(pieceName)].filter(m => m[0] !== 'the pawn');
     const predicate = action && clause.slice(0, action.index);
