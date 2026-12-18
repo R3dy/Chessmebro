@@ -21,23 +21,48 @@ const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', 
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
 const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
 const pawnName = /\b(?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8]))\b/g;
+// Remove only an excluded argument. In particular, "not" before the
+// capture verb is a predicate denial and must remain in the clause.
+const excludedArgument = /\b(?:instead of|rather than|not) (?:by )?(?:(?:your |the )?(?:[a-h][1-8][- ]pawn|pawn on [a-h][1-8])|(?:my|the) (?:king|rook|bishop|queen|knight|pawn))\b/g;
+const parenthetical = new RegExp(', ' + excludedArgument.source + ',', 'g');
+const sharedVerb = /^(?:it )?(?:(?:can|could|may|will|would|still|also|even|now|only|[a-z]+ly|cannot|can't|not) )*$/;
 const dismissed = /\b(?:not|never|cannot|forget|ignore|disregard|instead of|rather than|\w+n't)\b/;
 const contrast = /^(?:but|yet|whereas|however|instead|i )/;
 const boundary = /([,;:—]|\b(?:but|yet|and|whereas|while|however|instead(?! of))\b|\bi (?:said|meant|mean|say)\b)/;
 
 function offerReference(prefix) {
-  let offer, mentioned = false, reset = false;
-  const parts = prefix.toLowerCase().split(boundary);
+  let offer, subject, mentioned = false, reset = false;
+  const parts = prefix.toLowerCase().replace(parenthetical, '').split(boundary);
   for (let i = 0; i < parts.length; i += 2) {
-    const clause = parts[i].trim();
-    if (i && contrast.test(parts[i - 1])) reset = true;
+    const separator = parts[i - 1];
+    if (!/^(?:and|but|yet|,)$/.test(separator)) subject = undefined;
+    const raw = parts[i].trim();
+    if (!raw) continue;
+    // An explanation after a capture cannot negate it or name a new
+    // attacker. A fronted explanation ends at the clause boundary.
+    const main = raw.split(/\b(?:because|since|given that)\b/)[0];
+    const clause = main.replace(excludedArgument, '').trim().replace(/ +/g, ' ');
+    if (!clause) {
+      if (main.trim()) mentioned = true;
+      continue;
+    }
+    if (contrast.test(separator)) reset = true;
     const targets = [...clause.matchAll(pawnName)].map(m => m[1] || m[2]);
     const action = capture.exec(clause);
     const pieces = [...clause.matchAll(pieceName)].filter(m => m[0] !== 'the pawn');
-    if (!targets.length && !pieces.length) continue;
+    const predicate = action && clause.slice(0, action.index);
+    const shared = action && !pieces.length && sharedVerb.test(predicate);
+    // Even a denied predicate has a subject. Keep just that subject for
+    // "but [it] can take ..." and never carry along its object or sign.
+    const actor = pieces[0];
+    if (!shared) {
+      subject = action && pieces.length === 1 && actor.index < action.index
+        && !dismissed.test(clause.slice(0, actor.index)) ? attackers[actor[1]] : undefined;
+    }
+    if (!targets.length && !pieces.length && !action) continue;
     const previous = mentioned;
     mentioned = true;
-    if (dismissed.test(clause)) {
+    if (dismissed.test(action ? predicate : clause)) {
       // A new denied capture isn't a witness. A trailing exclusion
       // (“not your g2 pawn”) leaves the asserted capture intact.
       if (action && reset) offer = null;
@@ -51,9 +76,12 @@ function offerReference(prefix) {
     }
     if (pieces.length > 1 || new Set(targets).size > 1 || /\bor\b/.test(clause)) return null;
     if (/\bmy (?:[a-h][1-8][- ]pawn|pawn on [a-h][1-8])\b/.test(clause)) return null;
-    const actor = pieces[0];
+    if (shared && !subject) return null;
+    // A named object alone cannot repair an unresolved active subject.
+    if (action && !actor && !shared && !/^(?:taken|captured)$/.test(action[0])
+      && !/^i\b/.test(predicate)) return null;
     if (actor && (!action || (actor.index > action.index && !/\bby $/.test(clause.slice(0, actor.index))))) return null;
-    const piece = actor && attackers[actor[1]], target = targets[0];
+    const piece = shared ? subject : actor && attackers[actor[1]], target = targets[0];
     // A pronoun with competing antecedents is not a fresh target.
     // Two coordinated offers cannot be resolved by trying both captures.
     if (previous && !target) return null;
