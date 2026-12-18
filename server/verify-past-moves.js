@@ -11,6 +11,27 @@ const choiceJoin = /^\s*(?:,|,?\s*(?:or|and))\s*$/i;
 const conditionalVerb = /\bif\s+(I|you|White|Black)\s+plays?\s*$/i;
 const proposalVerb = /\b(I|you|White|Black)\s+(?:can(?:not|['’]t)?|could(?:n['’]t)?)\s+(?:\w+\s+){0,3}(play|reply with)\s*$/i;
 const proposalJoin = /^\s*(?:now|here)?\s*,?\s*(?:(?:and|but|yet|or)\s+)?(?:(?:now|here|independently|also)\s+)*(then\s+)?$/i;
+// A player or turn can precede a sibling ("for Black Qd2 is legal")
+// or follow it. Stop at the adjacent assertion in either direction.
+const liveFact = /\b(?:(?:for|by|as)\s+(White|Black|me|you)|(?:at|on|in)\s+(move|ply)\s+(\d+))\b/gi;
+const fronted = new RegExp('(?:^|[,;]|\\b(?:and|but|yet|or)\\b)\\s*((?:' + liveFact.source + ',?\\s+)+)$', 'i');
+const trailing = new RegExp('^(?:\\s+' + liveFact.source + ')+', 'i');
+
+function qualifyProposal(gap, proposal, t, tail, claim) {
+  const prefix = proposal ? gap.slice(0, proposal.index) : gap;
+  const before = fronted.exec(prefix)?.[1] || '';
+  const after = proposal && trailing.exec(tail)?.[0] || '';
+  if (!before && !after) return claim;
+  const result = { ...claim, length: Math.max(claim?.length || 0, after.length) };
+  if (before) result.offset = -before.length - (proposal?.[0].length || 0) - t.raw.length;
+  for (const [, actor, unit, number] of (before + after).matchAll(liveFact)) {
+    if (actor) (result.actors ??= []).push(actor);
+    else if (/ply/i.test(unit)) (result.plies ??= []).push(Number(number));
+    else (result.turns ??= []).push(Number(number));
+  }
+  return result;
+}
+
 // A live option can name an objective rank. An unnumbered
 // preference needs an explicit engine attribution. "My first choice"
 // is personal even if the option has a move number.
@@ -32,7 +53,7 @@ function nomination(tail, end, numbered) {
   if (!match) return null;
   let engine = /^(?:engine|computer|stockfish)/i.test(match[1]);
   let personal = false, length = match[0].length;
-  const constraints = [];
+  let constraints = [];
   // Scan complete complements. A coordinated prepositional phrase can
   // extend the nomination, but a new assertion starts its own scope.
   qualifier.lastIndex = length;
@@ -40,6 +61,14 @@ function nomination(tail, end, numbered) {
     // "and on move 20 I played ..." introduces another subject.
     if (/^,|\band\b/i.test(m[0]) && /^\s*,?\s*(?:I|you|White|Black|(?:\d+\.\s*)?[KQRBN]?[a-h][1-8])\b/i.test(tail.slice(qualifier.lastIndex))) break;
     const { date, actor, opinion, engine: attributed } = m.groups;
+    // "For you personally" may introduce a subjective preference or
+    // name the player in an engine claim. Attribution can come last.
+    const player = opinion && /^for\s+(me|you)\b/i.exec(opinion);
+    if (player) {
+      const stop = end + qualifier.lastIndex;
+      constraints.push({ token: opinion, span: [stop - opinion.length, stop],
+        kind: 'mover', value: player[1], personal: true });
+    }
     const token = date || actor;
     if (token) {
       const stop = end + qualifier.lastIndex;
@@ -54,6 +83,7 @@ function nomination(tail, end, numbered) {
   if (!numbered && !engine) return null;
   const start = match[0].length - match[1].length;
   const preference = { preference: true, length };
+  if (!engine) constraints = constraints.filter(c => !c.personal);
   if (personal && !engine && !constraints.length) return { ...preference, recommendation: true };
   return { ...preference, rank: { token: tail.slice(start, length), span: [end + start, end + length],
     denied: /(?:n['’]t|not|never)\b/i.test(match[0]), personal: personal && !engine, constraints } };
@@ -404,6 +434,7 @@ function predicateClause(tail) {
   const scope = explicit ? unit : qualified;
   const qualifiers = [...scope.matchAll(/\b(?:for|by)\s+(you|me|White|Black)\b/gi)];
   const turns = [...scope.matchAll(/\b(?:on|at|in) move (\d+)\b/gi)];
+  const plies = [...scope.matchAll(/\b(?:on|at|in) ply (\d+)\b/gi)];
   const sources = destinationPiece ? [...scope.matchAll(/\b(?:on|from|at)\s+(?:the\s+)?([a-h][1-8])\b(?:\s+square\b)?/gi)] : [];
   const origins = sources.map(m => m[1].toLowerCase());
   const unresolved = destinationPiece && (
@@ -417,7 +448,7 @@ function predicateClause(tail) {
   // Preserve the words that were actually checked, without claiming a
   // trailing explanation ("... to gain space") or another assertion.
   const length = scope.slice(0, Math.max(verb[0].length + phrase.length, viaEnd || 0,
-    ...[...qualifiers, ...turns, ...sources, ...dates, player, asMove, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
+    ...[...qualifiers, ...turns, ...plies, ...sources, ...dates, player, asMove, destinationPiece && mover].filter(Boolean).map(m => m.index + m[0].length)))
     .replace(/\s+(?:here|(?:right )?now)\s*$/i, '').trimEnd().length;
   const actors = qualifiers.map(m => m[1]);
   if (player?.[1] && /^to\b/i.test(player[0])) actors.push(player[1]);
@@ -429,7 +460,7 @@ function predicateClause(tail) {
   const viaTurn = route?.numbered ? route.raw.slice(0, -route.token.length).trim() : undefined;
   return { length, permission, preference, recommendation, exclusive, denied, actors, destinationPiece, pawnRoute,
     viaSan: route?.token, viaEnd, viaTurn, availability, relation, negativeAdjective, origins, unresolved,
-    turns: turns.map(m => Number(m[1])), dated };
+    turns: turns.map(m => Number(m[1])), plies: plies.map(m => Number(m[1])), dated };
 }
 
 export function pastMoves(text, tokens, facts, history) {
@@ -468,9 +499,10 @@ export function pastMoves(text, tokens, facts, history) {
     const link = proposal && proposalJoin.exec(connector.slice(0, -proposal[0].length));
     const joined = choosing && /^\s*(?:,|,?\s*(?:and|but|or|yet))\s*$/i.test(connector);
     const nominationHere = historical && (t.numbered || joined) && nomination(tail, end, t.numbered);
+    const legality = historical && /^\s*(?:is|isn['’]t|remains)\s+(?:(?:not|also|still|\w+ly)\s+)*(?:legal|illegal|playable)\b/i.test(tail);
     const predicate = nominationHere || (t.bareSquare || previous?.condition ? squarePredicate(tail)
-      : joined && /^\s*(?:is|isn['’]t|remains|looks|can be)\b/i.test(tail) && predicateClause(tail));
-    const assertion = joined && predicate?.permission;
+      : (joined || legality) && /^\s*(?:is|isn['’]t|remains|looks|can be)\b/i.test(tail) && predicateClause(tail));
+    const assertion = joined && nominationHere || (joined || legality) && predicate?.permission;
     const option = !t.bareSquare || t.numbered || !predicate?.description;
     // A new square can follow either an unchecked description or a
     // checked route. Only the latter has advanced past its qualifier.
@@ -490,9 +522,10 @@ export function pastMoves(text, tokens, facts, history) {
       let claim = (choosing || direct) && predicate;
       if (proposal && !claim?.length) {
         const denied = /(?:not|never|n['’]t)\b/i.test(proposal[0]);
-        const date = /^\s+(?:at|on|in) move (\d+)\b/i.exec(tail);
-        if (denied || date) claim = { denied, length: date?.[0].length || 0,
-          offset: denied ? -proposal[0].length - t.raw.length : 0, turns: date && [Number(date[1])] };
+        if (denied) claim = { denied, length: 0, offset: -proposal[0].length - t.raw.length };
+      }
+      if ((proposal || legality) && !claim?.rank && !claim?.destinationPiece) {
+        claim = qualifyProposal(gap, proposal, t, tail, claim);
       }
       const predicates = (claim?.destinationPiece || claim?.relation) && coordinated(tail, claim);
       if (predicates) cursor += predicates.at(-1).length;

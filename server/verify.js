@@ -176,7 +176,9 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
       if (!rankedEnds.has(live.end)) unsupported.push({ text: text.slice(start, end), span: [start, end], kind: 'move preference' });
       if (!predicate.recommendation) continue;
     }
-    if (offer && !rank && !predicate?.destinationPiece && !predicate?.exclusive && !predicate?.denied && live?.replyTo == null && !live?.alternative && !live?.replacement) {
+    const qualified = predicate?.actors?.length || predicate?.plies?.length || predicate?.turns?.length;
+    if (offer && !rank && !qualified && !predicate?.destinationPiece && !predicate?.exclusive && !predicate?.denied &&
+        live?.replyTo == null && !live?.alternative && !live?.replacement) {
       const end = t.index + t.token.length;
       const before = offer.beforeSpan != null && checked.at(-1)?.span?.[0] === offer.beforeSpan;
       checked.splice(before ? -1 : checked.length, 0, { token: t.raw, span: [end - t.raw.length, end], ok: !!offer.move,
@@ -209,7 +211,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             // A wrong actor or turn contradicts a positive proposal. It
             // cannot prove a denial on a different player's turn.
             if (actors.includes(false)) conflict = 'wrong mover';
-            else if (predicate?.viaTurn && predicate.viaTurn !== label || predicate?.turns?.some(n => n !== board.moveNumber()) ||
+            else if (predicate?.plies?.some(n => n !== 2 * board.moveNumber() - Number(board.turn() === 'w')) ||
+                predicate?.viaTurn && predicate.viaTurn !== label || predicate?.turns?.some(n => n !== board.moveNumber()) ||
                 t.numbered && t.raw.replace(/\s/g, '') !== label + t.token) conflict = 'wrong turn';
             const resolved = !predicate?.unresolved && origins.every(sq => {
               const piece = board.get(sq);

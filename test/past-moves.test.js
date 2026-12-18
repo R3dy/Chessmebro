@@ -1709,3 +1709,64 @@ test('personal quality leaves factual roles intact and an attributed grade keeps
     assert.ok(separate.checked.some(c => c.token === 'top move' && c.ok));
   }
 });
+
+test('personal emphasis retains the nominated engine player until attribution is resolved', () => {
+  for (const seat of ['w', 'b']) {
+    const g = game(b, 5, seat), ctx = context(g.rec, [game(a, 4).rec]);
+    const [white, black] = seat === 'w' ? ['you', 'me'] : ['me', 'you'];
+    for (const [top, phrase, ok] of [
+      ['a3', 'engine’s top choice for ' + black + ' personally', false],
+      ['a3', 'engine’s top choice for ' + white + ' personally at ply 17', true],
+      ['a3', 'top move for ' + black + ' personally according to the engine', false],
+      ['a3', 'top move according to the engine for ' + white + ' personally on move 20', false],
+      ['Qd2', 'not the engine’s top choice for ' + black + ' personally on move 9', false],
+      ['Qd2', 'not the engine’s top choice for ' + white + ' personally', true],
+      [null, 'not the top move for ' + white + ' personally according to Stockfish', false],
+      ['Qd2', 'best move for ' + black + ' personally', null],
+    ]) {
+      ctx.engine.positions = top ? [{ fen: g.fen, top: [top] }] : [];
+      const option = '9.a3 is ' + (phrase.startsWith('not ') ? '' : 'the ') + phrase;
+      for (const live of [option + ' and White can play Qd2', 'White can play Qd2 and ' + option]) {
+        for (const text of orders('Last game you played Ba6', live)) {
+          const v = verifyText(text, ctx);
+          const rank = phrase.replace(/^not the /, '');
+          assert.deepEqual(v.bad, ok === false ? [rank] : [], text);
+          assert.equal(v.checked.length, ok === null ? 3 : 4, text);
+          assert.equal(v.checked.find(c => c.token === rank)?.ply, ok === null ? undefined : 17);
+          assert.equal(v.unchecked.length > 0, ok === null);
+          for (const c of v.checked) assert.equal(text.slice(...c.span), c.token);
+        }
+      }
+    }
+  }
+});
+
+test('fronted and trailing facts belong to the independent proposal beside an opinion', () => {
+  for (const seat of ['w', 'b']) {
+    const g = game(b, 5, seat), ctx = context(g.rec, [game(a, 4).rec]);
+    const option = '9.a3 is the best move on move 9 for White in my opinion';
+    for (const [fact, ok] of [
+      ['for White', true], ['for Black', false], ['on move 9', true],
+      ['on move 20', false], ['at ply 17', true], ['at ply 19', false],
+    ]) {
+      const proposal = fact.startsWith('for') ? 'Qd2 is legal' : 'White can play Qd2';
+      for (const other of [fact + ' ' + proposal, proposal + ' ' + fact]) {
+        for (const live of [option + ' and ' + other, other + ' and ' + option]) {
+          for (const text of orders('Last game you played Ba6', live)) {
+            const v = verifyText(text, ctx);
+            assert.deepEqual(v.bad, ok ? [] : ['Qd2'], text);
+            assert.equal(v.checked.length, 5, text);
+            const c = v.checked.find(c => c.token === 'Qd2');
+            assert.equal(c.ok, ok);
+            assert.equal(c.origin || c.checkedFrom, g.fen);
+            assert.equal(text.slice(...c.annotation.span), c.annotation.token);
+            assert.ok(c.annotation.token.includes(fact));
+            assert.equal(v.checked.find(c => c.token === '9.a3').origin, g.fen);
+            const past = v.checked.find(c => c.token === 'Ba6').record;
+            assert.deepEqual([past.game, past.ply], [4, 19]);
+          }
+        }
+      }
+    }
+  }
+});
