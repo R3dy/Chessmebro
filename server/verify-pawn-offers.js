@@ -23,10 +23,10 @@ const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
 // A bare square is a target only as the object of the capture, never
 // just because another square is mentioned in the same clause.
 const pawnName = /\b(?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8])|(?:take|takes|capture|captures) (?:on )?([a-h][1-8]))\b/g;
-// Remove only an excluded argument. In particular, "not" before the
-// capture verb is a predicate denial and must remain in the clause.
-const excludedArgument = /\b(?:instead of|rather than|not) (?:by )?(?:(?:your |the )?(?:[a-h][1-8][- ]pawn|pawn on [a-h][1-8])|(?:my|the) (?:king|rook|bishop|queen|knight|pawn))\b/g;
-const parenthetical = new RegExp(', ' + excludedArgument.source + ',', 'g');
+// An exception narrows its own offer. Keep the argument even when it
+// is parenthetical or follows a comma. Negated verbs stay in the clause.
+const excludedArgument = /\b(?:instead of|rather than|not) (?:(?:taking |capturing )?(?:(?:your |the )?pawn on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?|(?:by )?(?:my|the) (king|rook|bishop|queen|knight|pawn))\b/g;
+const parenthetical = new RegExp(', (' + excludedArgument.source + '),', 'g');
 const sharedVerb = /^(?:it )?(?:(?:can|could|may|will|would|still|also|even|now|only|[a-z]+ly|cannot|can't|not) )*$/;
 const dismissed = /\b(?:not|never|cannot|forget|ignore|disregard|instead of|rather than|\w+n't)\b/;
 const contrast = /^(?:but|yet|whereas|however|instead|i )/;
@@ -34,7 +34,8 @@ const boundary = /([,;:—]|\b(?:but|yet|and|whereas|while|however|instead(?! of
 
 function offerReference(prefix) {
   let offer, subject, mentioned = false, reset = false;
-  const parts = prefix.toLowerCase().replace(parenthetical, '').split(boundary);
+  let pending = [];
+  const parts = prefix.toLowerCase().replace(parenthetical, ' $1').split(boundary);
   for (let i = 0; i < parts.length; i += 2) {
     const separator = parts[i - 1];
     if (!/^(?:and|but|yet|,)$/.test(separator)) subject = undefined;
@@ -43,12 +44,29 @@ function offerReference(prefix) {
     // An explanation after a capture cannot negate it or name a new
     // attacker. A fronted explanation ends at the clause boundary.
     const main = raw.split(/\b(?:because|since|given that)\b/)[0];
-    const clause = main.replace(excludedArgument, '').trim().replace(/ +/g, ' ');
+    const exclusions = [];
+    const clause = main.replace(excludedArgument, (_, square, name) => {
+      exclusions.push(square || attackers[name]);
+      return '';
+    }).trim().replace(/ +/g, ' ');
+    // An unresolved exception is not permission to try every capture.
+    if (/\b(?:instead of|rather than|not (?:it|that one|that pawn|this one))\b/.test(clause)) return null;
     if (!clause) {
-      if (main.trim()) mentioned = true;
+      // “Instead of e6, ...” qualifies the coming predicate, while
+      // “..., but not e6” limits the one just asserted.
+      if (offer) offer.excluded.push(...exclusions);
+      else pending.push(...exclusions);
       continue;
     }
     if (contrast.test(separator)) reset = true;
+    // “Take not e6 but g2” supplies a target for the same predicate.
+    const alternative = separator === 'but' && offer && !offer.target && offer.excluded.length
+      && /^(?:(?:your |the )?pawn on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?$/.exec(clause);
+    if (alternative) {
+      offer.target = alternative[1];
+      offer.excluded.push(...exclusions);
+      continue;
+    }
     const targets = [...clause.matchAll(pawnName)].map(m => m[1] || m[2] || m[3]);
     const action = capture.exec(clause);
     const pieces = [...clause.matchAll(pieceName)].filter(m => m[0] !== 'the pawn');
@@ -62,6 +80,8 @@ function offerReference(prefix) {
         && !dismissed.test(clause.slice(0, actor.index)) ? attackers[actor[1]] : undefined;
     }
     if (!targets.length && !pieces.length && !action) continue;
+    const excluded = pending.concat(exclusions);
+    pending = [];
     const previous = mentioned;
     mentioned = true;
     if (dismissed.test(action ? predicate : clause)) {
@@ -86,22 +106,26 @@ function offerReference(prefix) {
     const piece = shared ? subject : actor && attackers[actor[1]], target = targets[0];
     // A pronoun with competing antecedents is not a fresh target.
     // Two coordinated offers cannot be resolved by trying both captures.
-    if (previous && !target) return null;
+    if (previous && !target && !(excluded.length && /\b(?:another|the other) pawn\b/.test(clause))) return null;
     if (offer && !reset && (offer.piece !== piece || offer.target !== target)) return null;
-    offer = { piece, target };
+    if (offer && !reset) offer.excluded.push(...excluded);
+    else offer = { piece, target, excluded };
     reset = false;
   }
-  return offer || (mentioned ? null : {});
+  return offer || (mentioned || pending.length ? null : {});
 }
 
 function liveTargets(m, prefix, grade) {
   const offer = offerReference(prefix);
   if (!offer) return new Set();
-  const { piece, target } = offer;
+  const { piece, target, excluded = [] } = offer;
   const board = new Chess(m.after);
   const targets = new Set();
   for (const x of board.moves({ verbose: true })) {
     if (x.captured !== 'p' || (piece && piece !== x.piece) || (target && x.to !== target)) continue;
+    // Filter moves before collecting squares. Two attackers can take
+    // the same pawn and only one of them may have been ruled out.
+    if (excluded.includes(x.piece) || excluded.includes(x.to)) continue;
     // Without a named witness, don't promote a standing opportunity
     // on an unrelated turn to a fresh gift. Use the drop threshold
     // from analysis, or the pawn actually moved on this turn.
@@ -114,7 +138,7 @@ function liveTargets(m, prefix, grade) {
   }
   // An unnamed reaction counts once. A named attacker pointing to
   // multiple different pawns does not identify the pawn being counted.
-  return piece && targets.size > 1 ? new Set() : targets;
+  return (piece || excluded.length) && targets.size > 1 ? new Set() : targets;
 }
 
 // A past grade identifies a candidate event, never proof by itself.

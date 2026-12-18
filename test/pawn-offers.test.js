@@ -33,7 +33,7 @@ const claim = "the second pawn you've handed me across two games.";
 function check(g, ply, others, text, ok) {
   const ctx = lineContext(g, { kind: 'reaction', ply }, { others });
   const v = scrubText(text, ctx);
-  const token = text.includes('sixth pawn') ? 'sixth pawn' : text.match(/the \w+ pawn/)[0], start = text.indexOf(token);
+  const token = text.includes('sixth pawn') ? 'sixth pawn' : text.match(/the \w+ pawn/g).at(-1), start = text.lastIndexOf(token);
   assert.equal(v.text === text, ok, text);
   assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
     [[token, [start, start + token.length], ok]], text);
@@ -161,6 +161,26 @@ for (const side of ['w', 'b']) {
       const g = score(2, side, move, fen);
       const kingWins = move === step;
       for (const [lead, ok] of [
+        ["My king can take another pawn instead of your " + king + " pawn", false],
+        ["My king can take another pawn instead of your " + rook + " pawn", kingWins],
+        ["My king can take the other pawn rather than " + king, false],
+        ["My king can take the other pawn rather than " + rook, kingWins],
+        ["My rook can take another pawn instead of your " + rook + " pawn", false],
+        ["My rook can take another pawn instead of your " + king + " pawn", true],
+        ["My rook can take it, but not " + rook, false],
+        ["My rook can take it, but not " + king, true],
+        ["My rook can take it instead of your pawn on " + rook, false],
+        ["My rook can take it instead of your pawn on " + king, true],
+        ["My king can take not your " + king + " pawn but your " + rook + " pawn", false],
+        ["My king can take not your " + rook + " pawn but your " + king + " pawn", kingWins],
+        ["My rook can take not " + king + " but " + rook, true],
+        ["My rook can take not " + king + " but d4", false],
+        ["My rook can take another pawn instead of that one", false],
+        ["Rather than your " + rook + " pawn, " + rookOffer, false],
+        [rookOffer + ", but not by my rook", false],
+        [rookOffer + ", but not by my king", true],
+        [rookOffer + " rather than " + rook, false],
+        ["My king cannot take " + rook + " but my rook can take another pawn instead of " + king, true],
         ["My king cannot take " + king + " but can take " + rook, false],
         ["My king cannot take " + king + " but it can take " + rook, false],
         ["My king cannot take " + king + " but my rook can take " + rook, true],
@@ -209,3 +229,19 @@ for (const side of ['w', 'b']) {
     }
   });
 }
+
+test('an excluded attacker cannot erase a different legal capture of the same pawn', () => {
+  for (const [rank, valid] of [['K3P2r', true], ['K3P3', false]]) {
+    const g = score(2, 'w', 'Ka7', '8/4k3/' + rank + '/8/8/8/8/8 w - - 0 1');
+    for (const p of [prior(), compact(prior())]) {
+      const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [p] });
+      for (const [agent, ok] of [['king', valid], ['rook', true]]) {
+        for (const ending of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+          const text = "Your e6 pawn can be taken, but not by my " + agent + ", and " + ending;
+          const checks = scrubText(text, ctx).checks.filter(c => c.kind === 'count');
+          assert.deepEqual(checks.map(c => c.ok), [ok], text);
+        }
+      }
+    }
+  }
+});
