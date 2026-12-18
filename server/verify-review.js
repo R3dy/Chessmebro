@@ -58,7 +58,7 @@ export function checkReview(review, ctx) {
       let sentence = phraseStreak(narrower, ctx);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
-      if (/\b(?:each|both|all)\b.*\bthreats?\b/i.test(sentence)) {
+      if (/\b(?:each|both|all|never|neither)\b.*\bthreats?\b/i.test(sentence)) {
         const clause = currentClauses(sentence, past);
         const refs = moveReferences(clause, history, voss);
         const groups = parrySubjects(clause, refs.refs);

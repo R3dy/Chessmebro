@@ -387,3 +387,67 @@ for (const voice of ['w', 'b']) {
     }
   });
 }
+
+for (const voice of ['b', 'w']) {
+  test('dates and modifiers stay inside the list of defenses as ' + voice, () => {
+    const c = game('e4 d5 e5 f6 e6', voice);
+    c.history[0].realThreat = false;
+    c.history[2].threat = 'dxe4';
+    c.history[4].threat = 'fxe5';
+    for (const modifier of ['on ply 1', 'on move 1', 'in particular', 'itself', 'in the opening', 'on its own', 'included']) {
+      for (const order of [[1, 3, 5], [5, 1, 3], [3, 5, 1]]) {
+        const moves = order.map(p => p === 1 ? '1.e4 ' + modifier : c.history[p - 1].label);
+        const s = moves[0] + ', ' + moves[1] + ', and ' + moves[2] + ' all parried a real threat.';
+        const r = scrubText(s, c);
+        assert.equal(r.text, '', s);
+        assert.deepEqual(r.checks.filter(x => x.token.includes('parried')).map(x => [x.ply, x.ok]),
+          order.map(p => [p, p !== 1]));
+        const field = { summary: s, keyMoments: [1, 5].map(ply => ({ ply, comment: s })) };
+        checkReview(field, c);
+        assert.deepEqual([field.summary, ...field.keyMoments.map(x => x.comment)], ['', '', ''], s);
+      }
+    }
+    const s = '1.e4 on ply 1, 2.e5 and 3.e6 all parried a real threat.';
+    c.history[2].realThreat = false;
+    const review = { summary: s, headline: '1.e4 opened the game, and 2.e5 and 3.e6 both parried a real threat.' };
+    checkReview(review, c);
+    assert.deepEqual(review, { summary: '', headline: '1.e4 opened the game.' });
+    c.history[2].realThreat = true;
+    c.history[0].realThreat = undefined;
+    assert.equal(scrubText(s, c).text, '');
+  });
+
+  test('an outer denial refutes the complete defense proposition as ' + voice, () => {
+    const c = game('e4 d5 e5 f6 e6', voice);
+    c.history[0].realThreat = c.history[1].realThreat = false;
+    c.history[2].threat = 'dxe4';
+    c.history[4].threat = 'fxe5';
+    const deny = 'It is false that ', end = ' parried a real threat';
+    const yes = '2.e5 and 3.e6 both' + end, no = '1.e4 and 1...d5 both' + end;
+    for (const [subject, witness] of [['1.e4', 0], ['3.e6', 5], ['1.e4 and 1...d5', 0],
+      ['2.e5 and 3.e6', 3], ['1.e4 and 3.e6', 5], ['3.e6 and 1.e4', 5]]) {
+      const never = subject + ' never' + end + '.';
+      if (witness) paired(c, deny + never, never);
+      else paired(c, never, deny + never);
+      const line = (witness ? deny : '') + never;
+      const checks = scrubText(line, c).checks.filter(x => x.token.includes('threat'));
+      assert.equal(checks.length, 1);
+      assert.equal(checks[0].ply, witness || 1);
+      assert.equal(line.slice(...checks[0].span), checks[0].token);
+    }
+    for (const denied of [deny + yes + ' and ' + no, deny + no + ' and ' + yes]) {
+      paired(c, denied + '.', deny + yes + ' and ' + yes + '.');
+      const check = scrubText(denied + '.', c).checks.find(x => x.token.includes('threat'));
+      assert.deepEqual([check.ply, check.token], [1, denied]);
+    }
+    paired(c, deny + no + ', but it is false that ' + no + '.', deny + yes + ', but it is false that ' + no + '.');
+    for (const intro of ['', deny]) {
+      const unknown = intro + '2...f6 never' + end + '.';
+      assert.equal(scrubText(unknown, c).text, '');
+      const field = { headline: unknown };
+      checkReview(field, c);
+      assert.equal(field.headline, '');
+    }
+    paired(c, deny + '2...f6 and 3.e6 never' + end + '.', '2...f6 and 1.e4 never' + end + '.');
+  });
+}
