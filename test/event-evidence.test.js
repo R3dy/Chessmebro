@@ -605,6 +605,28 @@ for (const voice of ['b', 'w']) {
       const actor = voice === by ? 'I' : 'You';
       const withPiece = piece => actor + ' can take ' + theirs + ' ' + king + ' pawn for free with ' +
         mine.toLowerCase() + ' ' + piece + '.';
+      for (const join of [', and ', ', while ', ', but ']) {
+        for (const reversed of [false, true]) for (const target of [rook, empty, king]) {
+          const clauses = [
+            mine + ' rook can take not ' + theirs + ' ' + (target === rook ? king : rook) +
+              ' pawn but ' + theirs + ' ' + target + ' pawn for free',
+            mine + ' king can take the pawn on ' + king + ' for free',
+          ];
+          const s = (reversed ? clauses.reverse() : clauses).join(join) + '.';
+          const v = scrubText(s, ctx);
+          assert.equal(v.text, target === rook ? s : '', s);
+          const checks = v.checks.filter(c => c.kind === 'free material');
+          assert.equal(checks.length, 2, s);
+          for (const c of checks) assert.equal(s.slice(...c.span), c.token);
+          const [r, k] = reversed ? checks.reverse() : checks;
+          assert.equal(r.ok, target === rook, s);
+          if (r.ok) assert.ok(r.via.includes('Rx' + rook), r.via);
+          assert.ok(k.ok && k.via.includes('Kx' + king), s);
+          const review = { summary: s, keyMoments: [{ ply: 1, comment: s }] };
+          checkReview(review, ctx);
+          assert.deepEqual([review.summary, review.keyMoments[0].comment], [v.text, v.text], s);
+        }
+      }
       const yes = claim('rook', rook);
       for (const [s, ok] of [[yes, true], [claim('rook', empty), false], [claim('bishop', rook), false],
         [withPiece('king'), true], [withPiece('rook'), false], [claim('king', rook), false], [mine + ' king can take the pawn on ' + king + ' for free.', true],

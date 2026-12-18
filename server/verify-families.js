@@ -637,7 +637,12 @@ function namedCaptures(text, ctx) {
   for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
     const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:and|whereas|while|but)\b/i).at(-1);
     const start = verb.index + verb[0].length;
-    const [body, sibling] = text.slice(start).split(/[;!?]|\b(?:and|whereas|while|but(?=[^;!?]*?\bcan(?:not|['’]t)?\b))\b/i);
+    // Resolve object contrasts inside each clause. Only a "but" whose
+    // own following phrase contains a capture verb begins a new predicate.
+    const [clause, sibling] = text.slice(start).split(/[;!?]|\b(?:and|whereas|while)\b/i, 2);
+    const parts = clause.split(/\bbut\b/i);
+    const next = parts.findIndex((part, i) => i > 0 && CAN_CAPTURE.test(part));
+    const body = next < 0 ? clause : clause.slice(0, parts.slice(0, next).join('but').length);
     const free = /\b(?:for (?:free|nothing)|gratis|on the house|free)\b/i.exec(body);
     // A shared terminal modifier can qualify two coordinated captures.
     const shared = !free && sibling && CAN_CAPTURE.test(sibling) && /\bfor free\b/i.test(sibling) &&
