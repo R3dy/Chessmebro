@@ -716,3 +716,43 @@ for (const voice of ['b', 'w']) {
     paired(live, rook + ' with ease for free.', rook + ' with check for free.');
   });
 }
+
+for (const voice of ['b', 'w']) {
+  test('a local position and a named instrument constrain each capture as ' + voice, () => {
+    const fen = '8/2bPk3/K3P2p/8/6pP/6r1/6P1/8 w - - 2 48';
+    const [i, my, your, play] = voice === 'b' ? ['I', 'my', 'your', 'you play'] : ['You', 'your', 'my', 'I play'];
+    const opening = 'After 48.Ka7, ' + my + ' king can take ' + your + ' e6 pawn for free';
+    const take = my + ' rook can take ' + your + ' g2 pawn for free';
+    const live = game('Ka7', voice, fen);
+    for (const score of ['Ka7 Bd8 Ka8 Rb3 g3', 'Ka7 Bd8 Ka8 Rb3 g3 Kxe6 h5']) {
+      const ctx = game(score, voice, fen);
+      for (const position of ['in the current position', 'on the current board', 'on this turn',
+        'now', 'at present', 'on this board', 'as things stand', 'at the moment']) {
+        for (const clause of [position + ' ' + take, take + ' ' + position]) {
+          const s = opening + ', but ' + clause + '.';
+          paired(ctx, s.replace('g2', 'g3'), s);
+        }
+      }
+      paired(ctx, opening + ' and ' + take + '.', opening + ' and ' + take.replace('g2', 'g3') + '.');
+      const second = opening + ', but after 50.g3, ' + take + '.';
+      paired(ctx, second.replace('g2', 'g3'), second);
+    }
+    for (const prefix of ['that', 'this', 'only ' + my, 'just ' + my, 'the']) {
+      const verb = i + ' can take ' + your + ' g2 pawn';
+      for (const claim of [verb + ' for free with ' + prefix + ' rook.', verb + ' with ' + prefix + ' rook on g3 for free.']) {
+        const bad = claim.replace('rook', 'king').replace('on g3', 'on e7');
+        paired(live, claim, bad);
+        paired(live, bad.replace('can', 'cannot'), claim.replace('can', 'cannot'));
+        const before = { voss: voice, fens: [fen], history: [] };
+        const intro = 'If ' + play + ' Ka7, ';
+        assert.equal(scrubText(intro + claim, before).text, intro + claim);
+        assert.equal(scrubText(intro + bad, before).text, '');
+        for (const v of ['can', 'cannot']) {
+          const missing = claim.replace('can', v);
+          assert.equal(scrubText(missing, { ...before, fens: [] }).text, '');
+          if (missing.includes('on g3')) assert.equal(scrubText(missing.replace('on g3', 'on h3'), live).text, '');
+        }
+      }
+    }
+  });
+}

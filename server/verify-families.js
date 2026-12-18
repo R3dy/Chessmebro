@@ -624,6 +624,7 @@ function capturingPiece(phrase) {
   return { side, type: PIECE[piece], origin: before || after, conflict: before && after && before !== after };
 }
 
+const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
 const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([a-h][1-8])\s+)?(pawn|bishop|knight|rook|queen|piece|one)\b(?:\s+(?:on|at)\s+([a-h][1-8]))?/i;
 
 // Parse each explicit live predicate before scanning for generic material.
@@ -636,7 +637,7 @@ function namedCaptures(text, ctx) {
   for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
     const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:and|whereas|while|but)\b/i).at(-1);
     const start = verb.index + verb[0].length;
-    const [body, sibling] = text.slice(start).split(/[;!?]|\b(?:and|whereas|while|but(?=\s+(?:if|after|my|your|the)\b[^,;.]*?\bcan))\b/i);
+    const [body, sibling] = text.slice(start).split(/[;!?]|\b(?:and|whereas|while|but(?=[^;!?]*?\bcan(?:not|['’]t)?\b))\b/i);
     const free = /\b(?:for (?:free|nothing)|gratis|on the house|free)\b/i.exec(body);
     // A shared terminal modifier can qualify two coordinated captures.
     const shared = !free && sibling && CAN_CAPTURE.test(sibling) && /\bfor free\b/i.test(sibling) &&
@@ -645,7 +646,7 @@ function namedCaptures(text, ctx) {
     // condition (before or after the verb) or an explicit return to the
     // present starts another position, never a continuation of the line.
     const local = lead + verb[0] + body;
-    if (!position || /\b(?:after|following|if|now|currently|at present)\b/i.test(local)) {
+    if (!position || /\b(?:after|following|if)\b/i.test(local) || CURRENT_POSITION.test(local)) {
       position = { lead, tail: body };
     }
     if (!free && !shared) continue;
@@ -656,8 +657,13 @@ function namedCaptures(text, ctx) {
     if (!square) continue;
     const actor = capturingPiece(lead);
     const subject = actor?.side || /\b(i|you|white|black)\s*$/i.exec(lead)?.[1];
-    const instrument = /\bwith\s+(?=(?:my|your|white's|black's|the|a|an|[a-h][1-8]|king|queen|rook|bishop|knight|pawn)\b)(.+?)(?=\s+(?:for free|with|without|after)\b|[,.;!?]|$)/i.exec(selected);
-    const withPiece = instrument && capturingPiece(instrument[1]);
+    // Inspect the noun in the whole "with" phrase. Its first word may
+    // be a determiner or adverb, and manner adjuncts can precede it.
+    const instruments = [...selected.matchAll(/\bwith\s+(.+?)(?=\s+(?:for free|with|without|after|following|if)\b|[,.;!?]|$)/gi)]
+      .filter(([, phrase]) => /\b(?:king|queen|rook|bishop|knight|pawn|piece|one|[a-h][1-8])\b/i.test(phrase));
+    const withPiece = instruments.length === 1
+      ? capturingPiece(instruments[0][1].replace(/\b(?:only|just)\s+/gi, '').replace(/\s+(?:now|currently)$/i, ''))
+      : null;
     const attacker = actor?.type || withPiece?.type;
     const origin = actor?.origin || withPiece?.origin;
     const denied = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\b/i.test(lead) !==
@@ -667,7 +673,7 @@ function namedCaptures(text, ctx) {
     const board = capturePosition(position, ctx);
     const by = board?.turn();
     const fromPiece = origin && board?.get(origin);
-    const unresolved = !board || (withCheck && withoutCheck) || (!subject && !actor) || (instrument && !withPiece) ||
+    const unresolved = !board || (withCheck && withoutCheck) || (!subject && !actor) || (instruments.length && !withPiece) ||
       (origin && (fromPiece?.color !== by || fromPiece?.type !== attacker)) ||
       actor?.conflict || withPiece?.conflict || (actor && withPiece && actor.type !== withPiece.type) ||
       (actor?.origin && withPiece?.origin && actor.origin !== withPiece.origin) ||
