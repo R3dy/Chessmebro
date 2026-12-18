@@ -11,10 +11,39 @@ const choiceJoin = /^\s*(?:,|,?\s*(?:or|and))\s*$/i;
 const conditionalVerb = /\bif\s+(I|you|White|Black)\s+plays?\s*$/i;
 const proposalVerb = /\b(I|you|White|Black)\s+(?:can(?:not|['’]t)?|could(?:n['’]t)?)\s+(?:\w+\s+){0,3}(play|reply with)\s*$/i;
 const proposalJoin = /^\s*(?:now|here)?\s*,?\s*(?:(?:and|but|yet|or)\s+)?(?:(?:now|here|independently|also)\s+)*(then\s+)?$/i;
-// A joined live option can name an objective rank. An unnumbered
+// A live option can name an objective rank. An unnumbered
 // preference needs an explicit engine attribution. "My first choice"
 // is personal even if the option has a move number.
 const optionRank = /^\s*(?:is|isn['’]t|remains)\s+(?:(?:not|never|also|still|\w+ly)\s+)*(?:the\s+)?((?:(?:engine|computer|stockfish)['’]s\s+)?(?:top (?:choice|move)|best move|first choice))\b/i;
+
+// Bind a present-tense nomination to its own SAN, including when it
+// leads the list. Only adjacent modifiers belong to it. In particular
+// a date or opinion in the next assertion cannot qualify this one.
+function nomination(tail, end, numbered) {
+  const match = optionRank.exec(tail);
+  if (!match) return null;
+  const engine = /^(?:engine|computer|stockfish)/i.test(match[1]);
+  if (!numbered && !engine) return null;
+  const actors = [], turns = [], plies = [];
+  let personal = false, length = match[0].length;
+  const qualifier = /,?\s+(?:(?:at|on|in)\s+(ply|move)\s+(\d+)|(?:for|by)\s+(White|Black|me|you)|(?:in\s+my\s+(?:opinion|view)|according\s+to\s+me|personally)|(?:right\s+)?(?:here|now))\b/iy;
+  qualifier.lastIndex = length;
+  for (let m; (m = qualifier.exec(tail));) {
+    if (m[1]) (m[1].toLowerCase() === 'ply' ? plies : turns).push(Number(m[2]));
+    else if (m[3]) actors.push(m[3]);
+    else if (!/\b(?:here|now)$/i.test(m[0])) personal = true;
+    else continue;
+    length = qualifier.lastIndex;
+  }
+  const start = match[0].length - match[1].length;
+  const preference = { preference: true, length };
+  // Personal evaluation leaves the proposed move open to a legality
+  // check. An explicit engine attribution still needs a recorded grade.
+  if (personal && !engine) return { ...preference, recommendation: true };
+  return { ...preference, rank: { token: tail.slice(start, length), span: [end + start, end + length],
+    denied: /(?:n['’]t|not|never)\b/i.test(match[0]), actors, turns, plies } };
+}
+
 const passive = /^\s*(?:was|had been)\s+(?:(?:also|just|\w+ly)\s+){0,2}played(?: by (me|you))?\b/i;
 const owner = /\b(my|your|I|you)\s+(?:(?:also|then|just|finally|actually|\w+ly)\s+){0,3}(?:(?:played|chose|tried|moved|went(?: for)?|answered with|replied with|took with|captured with)\s+)?$/i;
 const piece = { k: 'king', p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen' };
@@ -423,8 +452,9 @@ export function pastMoves(text, tokens, facts, history) {
     const connector = text.slice(linkStart, start);
     const link = proposal && proposalJoin.exec(connector.slice(0, -proposal[0].length));
     const joined = choosing && /^\s*(?:,|,?\s*(?:and|but|or|yet))\s*$/i.test(connector);
-    const predicate = t.bareSquare || previous?.condition ? squarePredicate(tail)
-      : joined && /^\s*(?:is|isn['’]t|remains|looks|can be)\b/i.test(tail) && predicateClause(tail);
+    const nominationHere = historical && (t.numbered || joined) && nomination(tail, end, t.numbered);
+    const predicate = nominationHere || (t.bareSquare || previous?.condition ? squarePredicate(tail)
+      : joined && /^\s*(?:is|isn['’]t|remains|looks|can be)\b/i.test(tail) && predicateClause(tail));
     const assertion = joined && predicate?.permission;
     const option = !t.bareSquare || t.numbered || !predicate?.description;
     // A new square can follow either an unchecked description or a
@@ -438,7 +468,7 @@ export function pastMoves(text, tokens, facts, history) {
     // the engine's top choice") without proposing a move on this turn.
     const response = predicate?.length && previous?.condition &&
       /^\s*(?:now|here)?\s*,\s*(?:then\s+)?(?:(my|your)\s+)?$/i.exec(gap);
-    const direct = predicate?.length && (response || predicate.availability ||
+    const direct = predicate?.length && (nominationHere || response || predicate.availability ||
       /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
     cursor = end;
     if (t.numbered || !t.bareSquare || choosing || direct) {
@@ -448,13 +478,6 @@ export function pastMoves(text, tokens, facts, history) {
         const date = /^\s+(?:at|on|in) move (\d+)\b/i.exec(tail);
         if (denied || date) claim = { denied, length: date?.[0].length || 0,
           offset: denied ? -proposal[0].length - t.raw.length : 0, turns: date && [Number(date[1])] };
-      }
-      if (historical && joined && claim?.preference && !claim.dated) {
-        const rank = optionRank.exec(tail);
-        if (rank && (t.numbered || /^(?:engine|computer|stockfish)/i.test(rank[1]))) {
-          const at = end + rank[0].length;
-          claim.rank = { token: rank[1], span: [at - rank[1].length, at], denied: claim.denied };
-        }
       }
       const predicates = (claim?.destinationPiece || claim?.relation) && coordinated(tail, claim);
       if (predicates) cursor += predicates.at(-1).length;

@@ -194,7 +194,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         const destinationPiece = predicate?.destinationPiece;
         const origins = predicate?.origins || [];
         const source = origins.length === 1 ? origins[0] : undefined;
-        let legal, board, label, legalCount, routes, conflict;
+        let legal, board, label, legalCount, routes, conflict, rankConflict;
         try {
           board = origin && new Chess(origin);
           const matchesActor = actor => {
@@ -211,6 +211,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
             if (actors.includes(false)) conflict = 'wrong mover';
             else if (predicate?.viaTurn && predicate.viaTurn !== label || predicate?.turns?.some(n => n !== board.moveNumber()) ||
                 t.numbered && t.raw.replace(/\s/g, '') !== label + t.token) conflict = 'wrong turn';
+            if (rank?.actors.some(actor => !matchesActor(actor))) rankConflict = 'wrong mover for rank';
+            else if (rank?.turns.some(n => n !== board.moveNumber())) rankConflict = 'wrong move for rank';
             const resolved = !predicate?.unresolved && origins.every(sq => {
               const piece = board.get(sq);
               return piece?.type === PIECE_TYPE[destinationPiece] && piece.color === board.turn();
@@ -250,11 +252,14 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
           const event = subject ?? history.at(-1);
           const linked = !reviewLinks?.length || reviewLinks.some(l => l.ply === event?.ply);
           const turn = event?.ply != null && event.fenAfter === origin && linked ? event.ply + 1 : undefined;
-          const top = turn && engine?.positions?.find(p => p?.fen === origin)?.top?.[0];
-          const known = ok && top && legalOptions(origin, board).some(m => m.san === top || norm(m.san) === top);
+          if (turn && rank.plies.some(n => n !== turn)) rankConflict = 'wrong ply for rank';
+          const grades = turn && engine?.positions?.filter(p => p?.fen === origin && p.top?.[0]);
+          const top = grades?.[0]?.top[0];
+          if (top && grades.some(p => norm(p.top[0]) !== norm(top))) rankConflict = 'conflicting first choices';
+          const known = !rankConflict && ok && top && legalOptions(origin, board).some(m => m.san === top || norm(m.san) === top);
           const matches = !!known && (norm(top) === san) !== rank.denied;
           const detail = known ? 'after ' + event.label + ', recorded first choice ' + top
-            : 'no legal option and recorded first choice at this turn';
+            : rankConflict || 'no legal option and recorded first choice at this turn';
           checked.unshift({ ...span, token: t.raw, kind: 'consequence', ply: turn, ok,
             ...(ok ? { origin, via: 'legal' } : { why: conflict || 'illegal option' }) });
           checked.push({ token: rank.token, span: rank.span, kind: 'consequence', ply: turn, ok: matches,

@@ -777,7 +777,7 @@ function sameSquareChecks(text, facts) {
 function liveTurn(present, match) {
   if (!present) return false;
   for (const { legalHere, end, predicate, predicates } of present.values()) {
-    if (legalHere && (predicates || [predicate]).some(p => p?.turns?.length &&
+    if (legalHere && (predicates || [predicate]).some(p => (p?.turns?.length || p?.rank?.turns.length) &&
         end + (p.offset || 0) <= match.index && match.index + match[0].length <= end + p.length)) return true;
   }
   return false;

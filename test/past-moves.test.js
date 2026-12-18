@@ -1604,3 +1604,55 @@ test('a numbered live nomination checks the next grade independently of the prec
     }
   }
 });
+
+test('a live rank owns its date, side and opinion in either order, independently of numbered legality', () => {
+  for (const seat of ['w', 'b']) {
+    const g = game(b, 5, seat), ctx = context(g.rec, [game(a, 4).rec]);
+    const sibling = (seat === 'w' ? 'you' : 'I') + ' can play Qd2';
+    for (const [top, phrase, outcome] of [
+      ['a3', 'engine’s top choice at ply 19', false],
+      ['a3', 'engine’s top choice at ply 17', true],
+      ['a3', 'top move on move 9 for White', true],
+      ['a3', 'top move for Black on move 9', false],
+      ['a3', 'best move on move 20', false],
+      ['Qd2', 'first choice for White', false],
+      ['Qd2', 'not the top move at ply 17', true],
+      ['Qd2', 'not the top move at ply 19', false],
+      [null, 'not the top move for White', false],
+      ['Qd2', 'top move in my opinion', null],
+      ['Qd2', 'best move for me personally', null],
+      ['a3', 'not the first choice in my view', null],
+      ['Qd2', 'engine’s top choice in my opinion', false],
+    ]) {
+      ctx.engine.positions = [{ fen: g.rec.moves.at(-1).fenBefore, top: ['a3'] }];
+      if (top) ctx.engine.positions.push({ fen: g.fen, top: [top] });
+      const label = phrase.replace(/^not the /, '');
+      const option = '9.a3 is ' + (phrase.startsWith('not ') ? '' : 'the ') + phrase;
+      for (const live of [sibling + ' and ' + option, option + ' and ' + sibling]) {
+        for (const text of orders('Last game you played Ba6', live)) {
+          const v = verifyText(text, ctx);
+          assert.deepEqual(v.bad, outcome === false ? [label] : [], text);
+          assert.equal(v.checked.length, outcome === null ? 3 : 4, text);
+          for (const x of v.checked) assert.equal(text.slice(...x.span), x.token);
+          const past = v.checked.find(x => x.token === 'Ba6').record;
+          assert.deepEqual([past.game, past.ply], [4, 19]);
+          for (const san of ['9.a3', 'Qd2']) assert.equal(v.checked.find(x => x.token === san).origin, g.fen);
+          if (outcome === null) {
+            assert.deepEqual(v.unchecked.map(x => text.slice(...x.span)), [option.slice(5)]);
+          } else {
+            const rank = v.checked.find(x => x.token === label);
+            assert.equal(rank.ply, 17);
+            assert.equal(rank.ok, outcome);
+          }
+        }
+      }
+    }
+    ctx.engine.positions = [{ fen: g.fen, top: ['Qd2'] }];
+    const text = 'Last game you played Ba6, but 9.a3 is the top move here and ' + sibling + ' in my opinion.';
+    assert.deepEqual(verifyText(text, ctx).bad, ['top move']);
+    ctx.engine.positions = [{ fen: g.fen, top: ['a3'] }];
+    assert.deepEqual(verifyText(text, { ...ctx, reviewLinks: [{ ply: 14 }] }).bad, ['top move']);
+    ctx.engine.positions.push({ fen: g.fen, top: ['Qd2'] });
+    assert.deepEqual(verifyText(text, ctx).bad, ['top move']);
+  }
+});
