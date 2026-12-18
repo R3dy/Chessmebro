@@ -104,6 +104,7 @@ for (const voice of ['b', 'w']) {
 
 test('a mating rook can defend the queen without having changed hands', () => {
   const c = game('e4 e5 Nf3 Nc6 Bb5 a6 O-O axb5 d3 d6 Re1 Bg4 c3 Nf6 h3 Bh5 Qb3 Bxf3 g4 Qd7 Re3 h5 g5 Qxh3 Rxf3 Qxf3 Qb4 Nxb4 Be3 Qd1+ Kg2 Nxd3 Na3 Ne1+ Kf1 Qxa1 gxf6 Nd3+ Ke2 Qxb2+ Kxd3 Rxa3 Bd2 Rxa2 Ke3 Qxd2+ Kf3 Qxf2#', 'b');
+  paired(c, '24...Qxf2# was mate.', '24...Qxf2# was not mate.', 44);
   paired(c, 'Qxf2 was checkmate.', 'Qxf2 was not checkmate.');
   paired(c, 'The rook on a2 was the piece I moved on move 21.', 'The rook on a2 was the piece you gave me on move 21.');
   assert.equal(scrubText('Qxf2 mate, and the rook on a2 guarding my queen is the piece you fed me on move 21.', c).text,

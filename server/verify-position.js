@@ -119,11 +119,6 @@ export function positionFacts(text, h, voss, positions, add) {
       !board().moves({ verbose: true }).some(x => x.to === m[2] && x.captured), 'moved out of attack');
   }
 
-  for (const m of text.matchAll(/\b([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?) (?:was |is )?(not |never )?(?:checkmate|mate)\b/g)) {
-    if (m.index && !/\b(?:was|is) (?:not )?(?:check)?mate$/i.test(m[0])) continue;
-    const matches = h.san === m[1].replace(/[+#]$/, '');
-    check(m, matches && board().isCheckmate() !== !!m[2], 'result after ' + h.label);
-  }
   for (const m of text.matchAll(/\bthe (rook|knight|bishop|queen|pawn) on ([a-h][1-8]) guards (my|your) (queen|rook|knight|bishop|pawn)\b/gi)) {
     const side = color(m[3]);
     check(m, board().findPiece({ color: side, type: types[m[4].toLowerCase()] })

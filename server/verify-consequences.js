@@ -475,6 +475,15 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       add(t.raw, position, { ...result(false, 'the stated player, move and date do not match the game record'), span: [start, end] });
       continue;
     }
+    // A dated result may follow an earlier review link or a different move.
+    const mate = /^\s+(?:(was|is) )?(not |never )?(?:checkmate|mate)\b/i.exec(tail);
+    if (mate && (mate[1] || !start) && !hypothetical) {
+      const turn = t.numbered ? move : move ?? linked ?? h;
+      const ok = turn?.fenAfter && turn.san === norm(t.token) &&
+        positions.board(turn.fenAfter).isCheckmate() !== !!mate[2];
+      const stop = end + mate[0].length;
+      add(text.slice(start, stop), turn, { ...result(!!ok, ok ? 'result after ' + turn.label : 'no matching result'), span: [start, stop] });
+    }
     if (proposal && !hypothetical) {
       let evidence;
       if (replyPly != null && (h?.ply == null || h.ply + 1 !== replyPly)) {
