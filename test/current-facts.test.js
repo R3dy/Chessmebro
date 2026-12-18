@@ -585,6 +585,7 @@ for (const voice of ['w', 'b']) {
         grade.top = top;
         for (const positions of [[grade], [...unrelated, grade]]) {
           ctx.engine = { positions };
+          check(target.label + ' was my top choice.', true);
           for (const [san, name] of [[target.san, target.label], [other, alternative]]) {
             for (const phrase of ['top move', 'top choice', 'engine’s top move', 'best move']) {
               const best = phrase === 'best move' ? top.includes(san) : top[0] === san;

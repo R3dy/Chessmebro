@@ -66,6 +66,11 @@ function bestClaims(text, engine, covered) {
     // the move just played is the subject only when the possessive fits it ("your best move" in a reaction is the
     // player's move; "my best move" there is not)
     const owner = /^(my|our|your|his|their)\b/i.exec(m[0])?.[1]?.toLowerCase();
+    // A stated preference is independent of the ordered engine list.
+    if (owner && /\btop choice$/i.test(m[0])) {
+      unchecked.push({ text: m[0], kind: 'best move', why: 'personal preference' });
+      continue;
+    }
     const subject = engine.subject && (!owner || owner === engine.subjectOwner) ? engine.subject : null;
     let san = after?.[1] || ((pronoun || opens) && subject) || before?.token || (!tokens.length && subject) || null;
     if (!san) { unchecked.push({ text: m[0], kind: 'best move', why: 'no move named' }); continue; }
