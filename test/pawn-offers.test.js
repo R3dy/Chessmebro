@@ -70,3 +70,82 @@ test('the named king must be able to take now, even if a rook can take another p
     check(g, 1, [prior()], text, line.startsWith('Ka7'));
   }
 });
+
+function twoDrops() {
+  const p = score(1, 'w', 'e4 d5 a3 dxe4 f4 e5 h3 exf4');
+  for (const [i, offer] of [[1, 'e4 to dxe4'], [3, 'f4 to exf4']]) {
+    const h = p.humanMoves[i];
+    h.cpLoss = 130;
+    h.tags = [{ tag: 'dropped_pawn', detail: h.label + ' dropped the pawn on ' + offer }];
+  }
+  return p;
+}
+
+for (const side of ['w', 'b']) {
+  test('pawn ordinal polarity requires complete grades through the browser as ' + side, async t => {
+    const store = await import('../public/js/store.js');
+    const storage = new Map();
+    globalThis.localStorage = { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v),
+      removeItem: k => storage.delete(k), key: i => [...storage.keys()][i], get length() { return storage.size; } };
+    t.after(() => { delete globalThis.localStorage; });
+    const wire = p => {
+      storage.clear();
+      store.put(p);
+      return JSON.parse(JSON.stringify(store.history('g2')));
+    };
+    const g = side === 'w' ? score(2, side, 'e4 d5 a3') : score(2, side, 'd4 e5 h3 a6');
+    const h = g.humanMoves.at(-1);
+    h.bestCpHuman = 0;
+    h.playedCpHuman = -120;
+    const third = claim.replace('second', 'third');
+    const testLine = (games, text, ok) => check(g, h.ply, games, text, ok);
+    for (const p of [twoDrops(), compact(twoDrops())]) {
+      const intact = wire(p);
+      for (const neg of ["That's not ", "That isn't ", "That wasn’t ", 'That is not actually ']) {
+        testLine(intact, neg + third, false);
+        testLine(intact, neg + claim, true);
+      }
+      testLine(intact, "I didn't hesitate, and that's " + third, true);
+      testLine(intact, "That's not " + claim.replace("you've handed me", "I've handed you"), false);
+      testLine([p, { ...p, id: 'clone' }], third, false);
+      for (const tags of [undefined, null, {}, [null], [{}], [{ tag: 'unknown' }]]) {
+        const broken = structuredClone(p);
+        broken.humanMoves[1].tags = tags;
+        for (const games of [[broken], wire(broken)]) {
+          testLine(games, claim, false);
+          testLine(games, "That's not " + third, false);
+        }
+      }
+      p.humanMoves[1].tags = [];
+      const empty = wire(p);
+      assert.deepEqual(empty[0].humanMoves[1].tags, []);
+      testLine(empty, claim, true);
+      testLine(empty, third, false);
+    }
+    const recent = compact(twoDrops());
+    delete recent.humanMoves[0].tags;
+    testLine(wire(recent), third, false);
+    const legacy = compact(twoDrops());
+    delete legacy.explicitTags;
+    delete legacy.humanMoves[0].tags;
+    testLine(wire(legacy), third, true);
+    legacy.humanMoves[0].tags = null;
+    testLine(wire(legacy), third, false);
+    legacy.humanMoves[0].tags = [];
+    delete legacy.humanMoves[1].tags;
+    testLine(wire(legacy), claim, false);
+    testLine(wire(legacy), "That isn't " + third, false);
+    testLine([], "That isn't " + claim, false);
+  });
+}
+
+test('pawn ordinal binds both a nominated attacker and its target', () => {
+  const g = score(2, 'w', 'Ka7', '8/2bPk3/K3P3/8/8/6r1/6P1/8 w - - 0 1');
+  for (const [attacker, square] of [['king', 'e6'], ['rook', 'g2']]) {
+    for (const target of ['e6', 'g2']) {
+      const name = 'My ' + attacker + ' is standing right next to your ' + target + ' pawn, and ';
+      check(g, 1, [prior()], name + "that's " + claim, target === square);
+      check(g, 1, [prior()], name + "that isn't " + claim.replace('second', 'third'), target === square);
+    }
+  }
+});

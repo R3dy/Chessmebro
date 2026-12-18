@@ -147,7 +147,7 @@ function currentRecord(current, ply) {
   // array. An unscoped snapshot describes the completed record, whereas
   // a line at its last ply may still precede resignation.
   const endPly = current?.moves?.length || current?.playedMoves?.length || 0;
-  return current ? { id: current.id, humanColor: current.humanColor,
+  return current ? { id: current.id, recordedNum: current.num, humanColor: current.humanColor,
     aiColor: current.aiColor, startFen: current.startFen,
     finished: current.status === 'over' && (ply == null || ply >= endPly - 1)
       ? { ply: endPly, atEnd: ply == null, result: current.result, termination: current.termination } : null,

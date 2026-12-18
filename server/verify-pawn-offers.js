@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { PAWN_DROP_LOSS, TAG_INFO } from './chess/analysis.js';
 import { idx, parseFen, see } from './chess/board.js';
 import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
 
@@ -15,8 +16,9 @@ function offered(m, target, reply) {
 }
 
 function liveTargets(m, prefix, grade) {
-  const piece = /\bmy (king|rook|bishop|queen|knight|pawn) (?:is |was )?(?:standing |sitting )?(?:right )?next to it\b/i.exec(prefix)?.[1];
-  const target = /\byour ([a-h][1-8])[- ]pawn\b/i.exec(prefix)?.[1];
+  const piece = /\bmy (king|rook|bishop|queen|knight|pawn) (?:is |was )?(?:standing |sitting )?(?:right )?(?:next to|beside|adjacent to|can take|can capture)\b/i.exec(prefix)?.[1];
+  const pawn = /\b(?:your|the) (?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8]))\b/i.exec(prefix);
+  const target = (pawn?.[1] || pawn?.[2])?.toLowerCase();
   const by = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
   const board = new Chess(m.after);
   const targets = new Set();
@@ -25,7 +27,7 @@ function liveTargets(m, prefix, grade) {
     // Without a named witness, don't promote a standing opportunity
     // on an unrelated turn to a fresh gift. Use the drop threshold
     // from analysis, or the pawn actually moved on this turn.
-    if (!target && !piece && x.to !== m.to && !(grade.bestCpHuman - grade.playedCpHuman >= 90)
+    if (!target && !piece && x.to !== m.to && !(grade.bestCpHuman - grade.playedCpHuman >= PAWN_DROP_LOSS)
       && !grade.tags?.some(t => t?.tag === 'dropped_pawn'
         && t.detail === grade.label + ' dropped the pawn on ' + x.to + ' to ' + x.san)) continue;
     board.move(x.san);
@@ -38,7 +40,7 @@ function liveTargets(m, prefix, grade) {
 // A past grade identifies a candidate event, never proof by itself.
 // At the reaction ply the grade may still change. Use the board at that
 // boundary, not the eventual reply or any later analysis.
-function gifts(moves, grades, human, prefix, compact) {
+function gifts(moves, grades, human, prefix, legacy) {
   if (!moves?.length || !Array.isArray(grades) || !['w', 'b'].includes(human)) return null;
   const byPly = new Map(grades.map(h => [h.ply, h]));
   if (byPly.size !== grades.length) return null;
@@ -57,9 +59,12 @@ function gifts(moves, grades, human, prefix, compact) {
       return seen.size + 1;
     }
     const h = byPly.get(i + 1);
-    // Older compact records elide empty arrays.
-    if (compact && h && h.tags === undefined) continue;
-    if (!Array.isArray(h?.tags)) return null;
+    if (!h || h.tagsUnknown) return null;
+    // Legacy omissions are safe only when the grading rule itself
+    // excludes a dropped pawn, irrespective of the played reply.
+    if (legacy && h.tags === undefined && Number.isFinite(h.cpLoss)
+      && h.cpLoss >= 0 && h.cpLoss < PAWN_DROP_LOSS) continue;
+    if (!Array.isArray(h.tags) || h.tags.some(t => !Object.hasOwn(TAG_INFO, t?.tag))) return null;
     for (const t of h.tags) {
       if (t?.tag !== 'dropped_pawn') continue;
       const hit = /^(\S+) dropped the pawn on ([a-h][1-8]) to (\S+)$/.exec(t.detail);
@@ -76,23 +81,29 @@ export function pawnOrdinalMatches(m, facts, history, replay) {
   const current = facts?.current;
   if (!current || !facts.games || !['w', 'b'].includes(current.humanColor)
     || n > COUNT_CAP || games < 1 || games > n || current.num < games
-    || (games > 1 && current.ambiguousPrior)) return false;
+    || (games > 1 && (current.ambiguousPrior || (current.recordedNum != null && current.num !== current.recordedNum)))) return false;
   const capture = /^(?:took|taken|captured|won)$/i.test(verb);
   if (!capture && (!/^you$/i.test(actor) || !/^me$/i.test(recipient))) return false;
   if (capture && (!/^I$/i.test(actor) || recipient)) return false;
   if (/^my /i.test(token)) return false;
+  // Collision repair can move a cloned game into the window. Never
+  // treat a renumbered claimant as evidence for an adjacent game.
   const priors = facts.games.slice(0, games - 1);
   if (priors.length !== games - 1 || new Set([current.id, ...priors.map(g => g.id)]).size !== games
-    || priors.some((g, i) => g.num !== current.num - i - 1)) return false;
+    || priors.some((g, i) => g.num !== current.num - i - 1 || (g.rec.num != null && g.num !== g.rec.num))) return false;
+  const prefix = m.input.slice(0, m.index);
+  const denied = /\b(?:not|isn't|wasn't|(?:cannot|can't|couldn't|can not|could not) be)(?: (?:really|actually|even|quite|exactly))*\s+$/i.test(prefix);
   let total = 0;
   for (const g of [...priors, current]) {
     const live = g === current, moves = live ? replay.current : replay.game(g);
     if (!moves?.length) return false;
     const count = capture
       ? moves.filter(x => x.color !== g.humanColor && x.captured === 'p').length
-      : gifts(moves, live ? history : g.rec.humanMoves, g.humanColor, live ? m.input.slice(0, m.index) : null, g.rec?.compact);
+      : gifts(moves, live ? history : g.rec.humanMoves, g.humanColor, live ? prefix : null, g.rec?.compact && !g.rec.explicitTags);
     if (!count) return false;
     total += count;
   }
-  return total === n;
+  // Negation changes only an established verdict. Invalid actors,
+  // windows and missing event evidence above never prove a denial.
+  return denied ? total !== n : total === n;
 }

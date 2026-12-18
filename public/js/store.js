@@ -117,10 +117,13 @@ export function compact(rec) {
   return {
     id: rec.id, createdAt: rec.createdAt, status: rec.status, result: rec.result, termination: rec.termination,
     humanColor: rec.humanColor, aiColor: rec.aiColor, startFen: rec.startFen, rev: rec.rev, num: rec.num, compact: true,
+    // Legacy compact histories omitted empty tag lists. A missing list
+    // in a newly compacted record instead means a grade was unavailable.
+    explicitTags: !rec.compact || rec.explicitTags,
     moves: [],
-    humanMoves: (rec.humanMoves || []).map(({ ply, at, label, san, uci, bestSan, cpLoss, tags, fenBefore, phase, classification, reply }) => {
+    humanMoves: (rec.humanMoves || []).map(({ ply, at, label, san, uci, bestSan, cpLoss, tags, tagsUnknown, fenBefore, phase, classification, reply }) => {
       const next = reply || byPly.get(ply + 1) || null;
-      return { ply, at, label, san, uci: uci || byPly.get(ply)?.uci, bestSan, cpLoss, tags, fenBefore, phase, classification,
+      return { ply, at, label, san, uci: uci || byPly.get(ply)?.uci, bestSan, cpLoss, tags, tagsUnknown, fenBefore, phase, classification,
         ...(next ? { reply: { san: next.san, uci: next.uci, label: next.label } } : {}) };
     }),
     gameTags: rec.gameTags || [],
@@ -265,11 +268,15 @@ export function latestActive() {
 function slim(r) {
   // Keep an explicit empty grade distinct from a missing or malformed one.
   const valid = tags => Array.isArray(tags) && tags.every(t => typeof t?.tag === 'string' && t.tag);
+  const unknown = m => m.tagsUnknown || (!valid(m.tags) && (r.explicitTags || m.tags !== undefined));
   const tagOf = (t) => ({ tag: t.tag, detail: t.detail });
   return { ...r, humanMoves: (r.humanMoves || []).map((m) => (valid(m.tags) && m.tags.length ? { ...m, tags: m.tags.map(tagOf) }
     : { ply: m.ply, at: m.at, label: m.label, san: m.san, cpLoss: m.cpLoss, phase: m.phase, classification: m.classification,
       // Untagged moves can repeat a piece or answer a delayed capture. Old compact records lack UCI.
       uci: m.uci, reply: m.reply, tags: valid(m.tags) ? [] : undefined,
+      // JSON drops undefined. Keep corrupt grades distinct even when
+      // sending an old compact game without the explicitTags flag.
+      ...(unknown(m) && { tagsUnknown: true }),
       ...((m.cpLoss >= 150 || !m.uci || m.ply === 2 || /^O-O/.test(m.san)) && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
     gameTags: (r.gameTags || []).map((t) => ({ ...t, label: undefined, category: undefined })) };
 }
