@@ -612,3 +612,47 @@ for (const voice of ['b', 'w']) {
     }
   });
 }
+
+for (const voice of ['b', 'w']) {
+  test('a free capture retains the origin, target, position and polarity as ' + voice, () => {
+    for (const [fen, move, promotion, by, king, rook, k, r] of [
+      ['8/2bPk3/K3P2p/8/6pP/6r1/6P1/8 w - - 2 48', 'Ka7', 'd8=N', 'b', 'e7', 'g3', 'e6', 'g2'],
+      ['8/6p1/6R1/6Pp/8/k3p2P/2BpK3/8 b - - 2 48', 'Ka2', 'd1=N', 'w', 'e2', 'g6', 'e3', 'g7'],
+    ]) {
+      const live = game(move, voice, fen);
+      const [mine, theirs, play] = voice === by ? ['my', 'your', 'you play'] : ['your', 'my', 'I play'];
+      const take = (actor, sq, verb = 'can') => actor + ' ' + verb + ' take ' + theirs + ' ' + sq + ' pawn for free.';
+      const a = mine + ' rook on ' + rook, b = mine + ' king on ' + king;
+      for (const actor of [a, 'the rook', 'the rook from ' + rook, mine + ' ' + rook + ' rook']) {
+        paired(live, take(actor, r), take(actor, k));
+        paired(live, 'It is false that ' + take(actor, k), 'It is false that ' + take(actor, r));
+        paired(live, take(actor, k, 'cannot'), take(actor, r, 'cannot'));
+      }
+      paired(live, take(b, k), take(b, r));
+      paired(live, take(a, r), take(mine + ' rook on ' + king, r));
+      paired(live, take(a, r), take(theirs + ' rook on ' + rook, r));
+      paired(live, take(a, r), take(a, r).replace('for free', 'for free with check'));
+      const before = { voss: voice, history: [], fens: [fen] };
+      const follow = (san, actor, sq) => 'If ' + play + ' ' + san + ', ' + take(actor, sq);
+      for (const [san, actor, sq, ok] of [[move, a, r, true], [move, b, k, true],
+        [promotion, a, r, true], [promotion, b, k, false]]) {
+        const s = follow(san, actor, sq), v = scrubText(s, before);
+        assert.equal(v.text, ok ? s : '', s);
+        assert.equal(v.checks.find(c => c.kind === 'free material').ok, ok);
+        assert.equal(v.checks.find(c => c.token === san).origin, fen);
+      }
+      for (const verb of ['can', 'cannot']) {
+        assert.equal(scrubText(take(a, r, verb), { voss: voice, history: [], fens: [] }).text, '');
+      }
+      const siblings = follow(move, b, k).slice(0, -1) + ' and ' + follow(promotion, b, k);
+      const gains = scrubText(siblings, before).checks.filter(c => c.kind === 'free material');
+      assert.deepEqual(gains.map(c => c.ok), [true, false]);
+      const contrast = a + ' can take not ' + theirs + ' ' + k + ' pawn but the pawn on ' + r + ' for free.';
+      paired(live, contrast, 'It is false that ' + contrast);
+      const later = game(move + (by === 'b' ? ' Bd8' : ' Bd1'), voice, fen);
+      const dated = 'After ' + live.history[0].label + ', ';
+      paired(later, dated + take(a, r), take(a, r));
+      paired(later, dated + take(b, k), dated + take(a, k));
+    }
+  });
+}
