@@ -671,3 +671,39 @@ for (const voice of ['b', 'w']) {
     }
   });
 }
+
+for (const voice of ['b', 'w']) {
+  test('free captures share the position, not a requirement to give check, as ' + voice, () => {
+    const fen = '8/2bPk3/K3P2p/8/6pP/6r1/6P1/8 w - - 2 48';
+    const before = game('Bc7', voice, '8/3Pk3/Kb2P2p/8/6pP/6r1/6P1/8 b - - 1 47');
+    const late = game('Ka7 Bd8 Ka8 Rb3 g3 Kxe6 h5', voice, fen);
+    const [my, your, play] = voice === 'b' ? ['my', 'your', 'you play'] : ['your', 'my', 'I play'];
+    const king = my + ' king can take ' + your + ' e6 pawn';
+    const rook = my + ' rook can take ' + your + ' g2 pawn';
+    const later = rook.replace('g2', 'g3');
+    const free = ' for free.';
+    for (const [ctx, intro] of [[late, 'After 48.Ka7'], [late, 'Following 48.Ka7'], [before, 'If ' + play + ' Ka7']]) {
+      for (const price of ['', ' for free']) {
+        const prefix = intro + ', ' + king + price + ' and ';
+        paired(ctx, prefix + rook + free, prefix + later + free, ctx.history.length);
+        paired(ctx, prefix + later.replace('can', 'cannot') + free, prefix + rook.replace('can', 'cannot') + free, ctx.history.length);
+      }
+    }
+    const first = 'After 48.Ka7, ' + king + ' for free and ';
+    for (const [lead, tail] of [['after 50.g3, ', ''], ['', ' after 50.g3'], ['now ', ''], ['', ' now']]) {
+      paired(late, first + lead + later + ' for free' + tail + '.', first + lead + rook + ' for free' + tail + '.');
+    }
+    const live = game('Ka7', voice, fen);
+    const checking = { voss: voice, history: [], fens: ['7k/8/8/8/8/6r1/K5P1/8 b - - 0 1'] };
+    for (const modifier of ['without check', 'without giving check', 'but not with check']) {
+      const no = rook + ' for free, ' + modifier + '.', yes = rook + ' for free with check.';
+      paired(live, no, yes);
+      for (const [ctx, ok] of [[checking, false], [before, false], [live, true]]) {
+        assert.equal(scrubText(no, ctx).text, ok ? no : '');
+      }
+      assert.equal(scrubText(yes, checking).text, yes);
+    }
+    paired(live, rook + ' for free with ease.', rook + ' for free with ' + my + ' king.');
+    paired(live, rook + ' with ease for free.', rook + ' with check for free.');
+  });
+}

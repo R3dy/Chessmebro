@@ -632,7 +632,7 @@ const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([
 function namedCaptures(text, ctx) {
   if (!CAN_CAPTURE.test(text)) return [];
   const checks = [];
-  let sharedLead;
+  let position;
   for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
     const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:and|whereas|while|but)\b/i).at(-1);
     const start = verb.index + verb[0].length;
@@ -641,10 +641,13 @@ function namedCaptures(text, ctx) {
     // A shared terminal modifier can qualify two coordinated captures.
     const shared = !free && sibling && CAN_CAPTURE.test(sibling) && /\bfor free\b/i.test(sibling) &&
       /^and\b/i.test(text.slice(start + body.length));
-    // An introductory condition may also govern both captures. An
-    // explicit second condition always begins a separate variation.
-    const positionLead = sharedLead && !/\b(?:after|following|if|now)\b/i.test(lead) ? sharedLead : lead;
-    sharedLead = shared ? positionLead : null;
+    // Repeating the price of a capture does not reset its date. A new
+    // condition (before or after the verb) or an explicit return to the
+    // present starts another position, never a continuation of the line.
+    const local = lead + verb[0] + body;
+    if (!position || /\b(?:after|following|if|now|currently|at present)\b/i.test(local)) {
+      position = { lead, tail: body };
+    }
     if (!free && !shared) continue;
     const exclusion = /^\s*(?:just )?not\b(.*?)\bbut\s+/i.exec(body);
     const selected = body.slice(exclusion?.[0].length ?? 0).split(/\b(?:instead of|rather than|not)\b/i)[0];
@@ -653,17 +656,18 @@ function namedCaptures(text, ctx) {
     if (!square) continue;
     const actor = capturingPiece(lead);
     const subject = actor?.side || /\b(i|you|white|black)\s*$/i.exec(lead)?.[1];
-    const instrument = /\bwith\s+(?!check\b)(.+?)(?=\s+(?:for free|with check|after)\b|[,.;!?]|$)/i.exec(selected);
+    const instrument = /\bwith\s+(?=(?:my|your|white's|black's|the|a|an|[a-h][1-8]|king|queen|rook|bishop|knight|pawn)\b)(.+?)(?=\s+(?:for free|with|without|after)\b|[,.;!?]|$)/i.exec(selected);
     const withPiece = instrument && capturingPiece(instrument[1]);
     const attacker = actor?.type || withPiece?.type;
     const origin = actor?.origin || withPiece?.origin;
     const denied = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\b/i.test(lead) !==
       /^(?:cannot|can't|can not)\b/i.test(verb[0]);
-    const check = /\bwith check\b/i.test(body);
-    const board = capturePosition({ lead: positionLead, tail: body }, ctx);
+    const withoutCheck = /\b(?:not with|without(?: giving)?|with no) check\b/i.test(body);
+    const withCheck = /(?<!\bnot )\bwith check\b/i.test(body);
+    const board = capturePosition(position, ctx);
     const by = board?.turn();
     const fromPiece = origin && board?.get(origin);
-    const unresolved = !board || (!subject && !actor) || (instrument && !withPiece) ||
+    const unresolved = !board || (withCheck && withoutCheck) || (!subject && !actor) || (instrument && !withPiece) ||
       (origin && (fromPiece?.color !== by || fromPiece?.type !== attacker)) ||
       actor?.conflict || withPiece?.conflict || (actor && withPiece && actor.type !== withPiece.type) ||
       (actor?.origin && withPiece?.origin && actor.origin !== withPiece.origin) ||
@@ -674,7 +678,8 @@ function namedCaptures(text, ctx) {
     const type = target[3].toLowerCase();
     const win = !unresolved && board.moves({ verbose: true }).filter(move =>
       move.to === square && move.captured && (!attacker || move.piece === attacker) &&
-      (!origin || move.from === origin) && (!check || /[+#]$/.test(move.san)))
+      (!origin || move.from === origin) &&
+      (!withCheck || /[+#]$/.test(move.san)) && (!withoutCheck || !/[+#]$/.test(move.san)))
       .map(move => captureGain({ move, board: new Chess(move.after) }, type === 'one' ? null : type))
       .find(result => result.ok);
     const ok = !unresolved && (!!win !== denied);
