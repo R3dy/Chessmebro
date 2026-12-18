@@ -117,6 +117,7 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     // In "I then took", then modifies the verb, not the clause boundary.
     const join = [...gap.matchAll(/[;—]|\b(?:and|but|while|whereas|(?<!\b(?:I|you|white|black) )then)\b/gi)].at(-1);
     const clause = end + (join ? join.index + join[0].length : 0);
+    if (threatObject.test(gap)) continue;
     const temporal = lossTime(text, clause, m.index, refs);
     const predicate = lossPredicate(text, m.index + m[0].length, refs, temporal);
     const citations = refs.filter(r => r.cited && r.start >= clause && r.end <= m.index &&
@@ -377,17 +378,54 @@ function pickClaim(text, first, last) {
 // clause, identify independent assertions by the prose between a citation
 // and a clause separator. Do not treat list punctuation or an adverb
 // introducing the next member as a completed predicate.
-const parry = /\b(each|both|all|never|neither)(?:,? in fact,?)? (?:correctly |successfully |actually |really )*(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/gi;
+const parry = /\b(each|both|all|never|neither|ever)(?:,? in fact,?)? (?:correctly |successfully |actually |really )*(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/gi;
 const denial = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\s+$/i;
 const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i;
 
-// A date, phase or emphasis after a move still modifies that move. Only
-// retain a prefix as a sentence if it contains an independent predicate.
+// Only a complete assertion can supply a recoverable prefix. In particular
+// a reduced relative ("played earlier", "followed by ...") describes the
+// move. It does not say that the move itself performed an action.
 function completedPlay(ref, prose, separator) {
-  return threatObject.test(ref.lead) ||
-    (/^[,;—–]$/.test(separator) && /\b(?:I|you|white|black) (?:played|chose|made|found|tried)\s*$/i.test(ref.lead)) ||
-    /^(?:(?:actually|also|then|already|originally|really) )*(?:came|went|took|began|led|won|lost|made|gave|left|kept|put|broke|followed|worked|failed|[a-z]+ed(?=\s+\w))\b/i.test(prose) ||
-    /^(?:was|is|has|had|did|does|sets|starts|opens)\s+\w/i.test(prose);
+  if (/^[,;—–]$/.test(separator) && /\b(?:I|you|white|black) (?:played|chose|made|found|tried)\s*$/i.test(ref.lead)) return true;
+  const action = prose.replace(/^(?:(?:actually|also|then|already|originally|really)\s+)+/i, '');
+  if (/^(?:played|dated|included|listed|mentioned|shown|followed by|added|suggested|chosen|seen)\b/i.test(action)) return false;
+  // Finite third-person present, regular past and irregular verbs.
+  return /^(?:[a-z]{2,}(?:ed|s)|came|went|took|began|led|won|lost|made|gave|left|kept|put|set|broke|had|did|is)\b/i.test(action) &&
+    !/^(?:plus|alongside|as well as)\b/i.test(action);
+}
+
+function defenseClause(text, refs, offset, end) {
+  let start = 0, clause = 0, cut = offset || null;
+  const introductions = [];
+  const candidates = refs.filter(ref => {
+    const temporal = /\b(?:after|before|following|since)\s+$/i.exec(ref.lead);
+    if (!temporal) return true;
+    introductions.push([temporal.index, ref.end + /^\s*,?/.exec(ref.tail)[0].length]);
+    return false;
+  });
+  for (let i = 1; i < candidates.length; i++) {
+    const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
+    if (threatObject.test(gap)) continue;
+    const separator = /[,;—–]|\b(?:and|but|while|whereas|then)\b/i.exec(gap);
+    if (!separator) continue;
+    // A square or reply inside the predicate ("attacks d5", "stopped
+    // Qh1#") is an object. Read from the clause head through that object.
+    const head = candidates[clause], boundary = ref.end + separator.index;
+    const prose = text.slice(head.end, boundary).replace(/\(pl(?:y|ies) [\d, and]+\)/gi, '').trim();
+    if (completedPlay(head, prose, separator[0])) {
+      start = i;
+      cut = boundary;
+    }
+    clause = i;
+  }
+  const group = candidates.slice(start), from = cut ?? offset;
+  let lead = text.slice(from, group[0]?.start ?? end);
+  // Hide only the introductory time adjunct for scope recognition. Leave
+  // its history check intact and keep every receipt in source coordinates.
+  for (const [a, b] of introductions) if (a >= from && b <= from + lead.length) {
+    lead = lead.slice(0, a - from) + ' '.repeat(b - a) + lead.slice(b - from);
+  }
+  return { group, lead, cut };
 }
 
 export function parrySubjects(text, refs) {
@@ -395,34 +433,27 @@ export function parrySubjects(text, refs) {
   let offset = 0;
   for (const predicate of text.matchAll(parry)) {
     const candidates = refs.filter(r => r.start >= offset && r.end <= predicate.index);
-    let start = 0, cut = offset || null;
-    for (let i = 1; i < candidates.length; i++) {
-      const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
-      if (threatObject.test(gap)) continue;
-      const separator = /[,;—–]|\b(?:and|but|while|whereas|then)\b/i.exec(gap);
-      if (!separator) continue;
-      const prose = gap.slice(0, separator.index).replace(/\(pl(?:y|ies) [\d, and]+\)/gi, '').trim();
-      const preface = /\b(?:after|before|following|since)\s+$/i.test(ref.lead);
-      if (preface || completedPlay(ref, prose, separator[0])) {
-        start = i;
-        if (!preface) cut = ref.end + separator.index;
-      }
+    const { group, lead, cut } = defenseClause(text, candidates, offset, predicate.index);
+    let quantifier = predicate[1].toLowerCase();
+    const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(lead);
+    if (quantifier === 'ever') {
+      if (!neither || !/\bnor\b/i.test(text.slice(group[0]?.end ?? predicate.index, predicate.index))) continue;
+      quantifier = 'neither';
     }
-    const group = candidates.slice(start);
-    const lead = text.slice(cut ?? offset, group[0]?.start ?? predicate.index);
-    const denied = denial.exec(lead);
+    const denied = denial.exec(neither ? lead.slice(0, neither.index) : lead);
     if (denied || !hypothetical(lead)) {
-      const index = denied ? (cut ?? offset) + denied.index : predicate.index;
+      const scope = denied || neither;
+      const index = scope ? (cut ?? offset) + scope.index : predicate.index;
       const end = predicate.index + predicate[0].length;
       const prior = groups.at(-1);
       // "It is false that X and Y" denies the conjunction. A second
       // explicit denial, a contrast or a new clause has its own scope.
       if (prior?.denied && prior.span[1] === offset && cut === offset &&
           /^\s*,?\s*and\s*$/i.test(lead)) {
-        prior.parts.push({ predicate, group });
+        prior.parts.push({ quantifier, group });
         prior.span[1] = end;
       } else {
-        groups.push({ parts: [{ predicate, group }], cut, denied: !!denied, span: [index, end] });
+        groups.push({ parts: [{ quantifier, group }], cut, denied: !!denied, span: [index, end] });
       }
     }
     offset = predicate.index + predicate[0].length;
@@ -434,17 +465,17 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
   if (!groups.length) {
     const single = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text);
     if (!single || !/\bthreats?\b/i.test(text) || hypothetical(text.slice(0, single.index))) return;
-    groups = [{ parts: [{ predicate: single, group: refs.filter(r => r.cited && r.t.numbered), single: true }],
+    groups = [{ parts: [{ group: refs.filter(r => r.cited && r.t.numbered), single: true }],
       span: [single.index, single.index + single[0].length] }];
   }
-  function evaluate({ predicate, group, single }) {
+  function evaluate({ quantifier, group, single }) {
     const moves = single && !group.length
       ? links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h]
       : group.map(r => r.invalid ? null : r.move ?? recorded(r.t));
     const distinct = [...new Set(moves.filter(Boolean))];
-    const quantifier = predicate[1]?.toLowerCase();
     const none = quantifier === 'never' || quantifier === 'neither';
-    if (!single && (moves.some(m => !m) || distinct.length < (quantifier === 'never' ? 1 : 2) ||
+    if (!single && (moves.some((m, i) => !m || (group[i].ply != null && group[i].ply !== m.ply)) ||
+        distinct.length < (quantifier === 'never' ? 1 : 2) ||
         (['both', 'neither'].includes(quantifier) && distinct.length !== 2))) return null;
 
     const verdicts = distinct.map(move => move.realThreat === false

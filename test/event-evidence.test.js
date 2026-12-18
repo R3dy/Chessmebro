@@ -451,3 +451,59 @@ for (const voice of ['b', 'w']) {
     paired(c, deny + '2...f6 and 3.e6 never' + end + '.', '2...f6 and 1.e4 never' + end + '.');
   });
 }
+
+for (const voice of ['b', 'w']) {
+  test('a time introduction can move inside or outside a denied defense as ' + voice, () => {
+    const c = game('e4 d5 e5 f6 e6', voice);
+    c.history[0].realThreat = c.history[1].realThreat = false;
+    c.history[2].threat = 'dxe4';
+    c.history[4].threat = 'fxe5';
+    const end = ' parried a real threat.';
+    for (const time of ['after 1.e4', 'following 1.e4']) {
+      for (const lead of [time + ', it is false that ', 'It is false that ' + time + ', ', 'It is false that ' + time + ' ']) {
+        const s = lead + '2.e5 never' + end;
+        paired(c, s, lead + '1...d5 never' + end, 1);
+        paired(c, lead + '1...d5 and 3.e6 both' + end, lead + '2.e5 and 3.e6 both' + end, 5);
+        const proof = scrubText(s, c).checks.filter(x => x.token.includes('threat'));
+        assert.deepEqual(proof.map(x => [x.ply, x.span, x.token]), [
+          [3, [s.toLowerCase().indexOf('it is false'), s.length - 1], s.slice(s.toLowerCase().indexOf('it is false'), -1)],
+        ]);
+        c.history[2].threat = undefined;
+        assert.equal(scrubText(s, c).text, '');
+        const review = { summary: s, keyMoments: [{ ply: 5, comment: s }] };
+        checkReview(review, c);
+        assert.deepEqual([review.summary, review.keyMoments[0].comment], ['', '']);
+        c.history[2].threat = 'dxe4';
+      }
+    }
+    paired(c, 'Neither 1.e4 nor 1...d5 ever' + end, 'Neither 2.e5 nor 3.e6 ever' + end);
+  });
+
+  test('finite actions keep their objects while participles stay in the defense list as ' + voice, () => {
+    const c = game('e4 d5 e5 f6 e6', voice);
+    c.history[0].realThreat = c.history[1].realThreat = false;
+    c.history[2].threat = 'dxe4';
+    c.history[4].threat = 'fxe5';
+    const end = ' both parried a real threat.';
+    for (const action of ['advances the king pawn', 'advanced the king pawn', 'takes space', 'took space',
+      'occupies the center', 'occupied the center', 'set the tone', 'attacks d5', 'put a pawn on e4', 'claims space']) {
+      const first = '1.e4 ' + action;
+      const yes = first + ', and 2.e5 and 3.e6' + end;
+      const no = first + ', and 1...d5 and 2.e5' + end;
+      const result = scrubText(yes, c);
+      assert.equal(result.text, yes);
+      assert.deepEqual(result.checks.filter(x => x.token.includes('parried')).map(x => x.ply), [3, 5]);
+      const field = { headline: yes, summary: no, keyMoments: [{ ply: 1, comment: yes }, { ply: 5, comment: no }] };
+      checkReview(field, c);
+      assert.deepEqual([field.headline, field.summary, ...field.keyMoments.map(m => m.comment)], [yes, first + '.', yes, first + '.']);
+    }
+    for (const modifier of ['played earlier', 'in particular', 'played on ply 1', 'played in the opening', 'as played']) {
+      const s = '1.e4 ' + modifier + ', 2.e5 and 3.e6 all parried a real threat.';
+      const field = { summary: s };
+      checkReview(field, c);
+      assert.equal(field.summary, '');
+      assert.deepEqual(scrubText(s, c).checks.filter(x => x.token.includes('parried')).map(x => x.ply), [1, 3, 5]);
+    }
+    paired(c, '2.e5 played on ply 3 and 3.e6' + end, '2.e5 played on ply 1 and 3.e6' + end);
+  });
+}

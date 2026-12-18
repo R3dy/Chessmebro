@@ -298,7 +298,7 @@ export function moveReferences(text, history, voss) {
     // A date immediately after SAN belongs to this move, even in a
     // hypothetical list. Start the next gap after it, but keep the
     // receipt span on the SAN alone.
-    const suffix = /^\s+(?:at|on)\s+ply\s+(\d+)\b/i.exec(tail);
+    const suffix = /^\s+(?:(?:was )?played\s+)?(?:at|on)\s+ply\s+(\d+)\b/i.exec(tail);
     cursor = end + (suffix?.[0].length ?? 0);
     const proposal = PROPOSAL.exec(lead);
     // "If I had played A and you played B" describes one variation.
