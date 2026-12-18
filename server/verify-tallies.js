@@ -424,30 +424,41 @@ const sideOffset = new RegExp(String.raw`^ +(?:left|right)(?:$|[,.!?;:]| +of\b|(
 // “Right” can intensify a time clause, “left” can describe the
 // files, and “from” can introduce a time or a spatial reference.
 // Require a directional use before discarding an owned group.
-function measuredOffset(text) {
+function measuredReference(text) {
   const tail = text.replace(distanceModifier, '');
-  if (distanceRelation.test(tail) || sideOffset.test(tail)) return true;
-  if (!/^ +from +/i.test(tail)) return false;
-  if (/^ +from +(?:me|you|here|there)\b/i.test(tail)) return true;
-  const words = tail.trimStart().toLowerCase().split(/ +/, 12);
-  for (let i = 1; i < words.length; i++) {
-    const word = words[i];
-    // A boundary takes its meaning from its immediate complement.
-    // Continue through “end of the file”, stopping at “game” even
-    // when another board reference follows in the same clause.
-    if (word === 'near' && /^(?:end|edge|corner|side)$/.test(words[i + 1])) continue;
-    if (/^(?:end|start|beginning)$/.test(word) && words[i + 1] === 'of') {
-      i++;
+  if (distanceRelation.test(tail) || sideOffset.test(tail) ||
+    /^ +from +(?:me|you|here|there)\b/i.test(tail)) return { spatial: true };
+  const from = /^ +from\b/i.exec(tail);
+  if (!from) return { spatial: false, end: 0 };
+
+  // A piece can modify a phase (“rook ending”) or a location
+  // (“rook file”). Use the head of the immediate complement and
+  // keep its endpoint so a later defender cue is still examined.
+  const word = / +([\w-]+)/iy;
+  word.lastIndex = text.length - tail.length + from[0].length;
+  let inComplement = false, spatial = false, end = 0, previous;
+  for (let i = 0; i < 11; i++) {
+    const match = word.exec(text);
+    if (!match) break;
+    const token = match[1].toLowerCase();
+    const next = /^ +([\w-]+)/i.exec(text.slice(word.lastIndex))?.[1].toLowerCase();
+    if (token === 'near' && /^(?:end|edge|corner|side)$/.test(next)) continue;
+    if (/^(?:end|start|beginning)$/.test(token) && next === 'of') {
+      word.exec(text); // Skip the connecting “of”.
+      inComplement = true;
       continue;
     }
-    const token = word.match(/^[\w-]+/)?.[0];
-    if (!token) break;
-    if (boardHead.test(token) || actorNoun.test(token) || /^(?:edge|corner|rim|border|promotion)$/.test(token)) return true;
     if (determiner.test(token)) continue;
-    if (token !== word || preposition.test(token) || phraseBoundary.test(token) ||
-      timeBoundary.test(token) || /^(?:moves?|turns?|games?|matches?|rounds?|start|beginning|opening|end)$/.test(token)) break;
+    if (inComplement && token === 'and' && actorNoun.test(previous) && actorNoun.test(next)) continue;
+    if (spatial && (/^(?:only|just|exactly)$/.test(token) || /^(?:moves?|turns?|plies|seconds?|minutes?)$/.test(next))) break;
+    if (preposition.test(token) || phraseBoundary.test(token) || timeBoundary.test(token)) break;
+    end = word.lastIndex;
+    previous = token;
+    if (/^(?:moves?|turns?|games?|matches?|rounds?|start|beginning|opening|end)$/.test(token)) return { spatial: false, end };
+    spatial = boardHead.test(token) || actorNoun.test(token) || /^(?:edge|corner|rim|border|promotion)$/.test(token);
+    if (spatial && !inComplement) break;
   }
-  return false;
+  return { spatial, end };
 }
 
 function ownedLocationEnd(text) {
@@ -461,8 +472,9 @@ function ownedLocationEnd(text) {
     if (boardHead.test(token)) {
       // “First two ranks” is already an ordered group, even if a
       // directional word follows it.
-      if (!ordered && afterQuantity && distanceUnit.test(token) && measuredOffset(text.slice(word.lastIndex))) return 0;
-      return word.lastIndex;
+      const ref = measuredReference(text.slice(word.lastIndex));
+      if (!ordered && afterQuantity && distanceUnit.test(token) && ref.spatial) return 0;
+      return word.lastIndex + (ref.end ?? 0);
     }
     // “Near e4” is a prepositional phrase, unlike “near flank”.
     if (token === 'near' && /^ +[a-h][1-8]\b/i.test(text.slice(word.lastIndex))) break;

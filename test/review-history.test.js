@@ -2231,6 +2231,9 @@ for (const side of ['w', 'b']) {
       for (const place of ['first two ranks', 'two files', 'two central files']) {
         for (const tail of ['just after the exchange', 'right after the exchange', 'right before I castled',
           'from the very start', 'from the end of the game', 'from the end of the game on the board',
+          'from the start of the rook endgame', 'from the beginning of the pawn ending',
+          'from the end of the queen trade', 'from the start of the pawn storm',
+          'from the start of the rook and pawn ending', 'from the start of the promotion race', 'from the very start of the minor piece ending',
           'from move one', 'left unguarded', 'left open only two moves ago']) {
           const where = ' on my own ' + place + ' ' + tail + '.';
           for (const [lead, ok] of [['You ' + count, true], [passiveCount + ' by you', true],
@@ -2242,6 +2245,11 @@ for (const side of ['w', 'b']) {
           }
         }
       }
+      paired(ctx, ['You ' + count + ' on my own two files from the start of the pawn storm two moves ago.',
+        passiveCount + ' by you on my own two files from the start of the queen trade all on your own.'],
+        ['You ' + count + ' all on my own two squares from the end of the rook file two moves ago.',
+          'You ' + count + ' on my own two files from the start of the queen trade all on my own.',
+          passiveCount + ' on my own two files from the start of the queen trade all on your own.']);
       paired(ctx, ['You ' + count + ' on your own first two ranks right after the exchange.',
         'You ' + count + ' on my own first two ranks from my king.'],
       ['You ' + count + ' on my own first two ranks all on my own.',
@@ -2252,6 +2260,7 @@ for (const side of ['w', 'b']) {
         'two squares from your rook', 'two files from the edge of the board',
         'just two squares from the near end of the chess board', 'two squares from promotion',
         'just two squares from the far end of the board', 'one square from the end of my open file',
+        'two squares from the beginning of the rook file', 'one square from the end of my pawn file',
         'two squares from the opposite end of the long diagonal', 'two squares from the end of your home rank',
         'two squares away', 'just one square away', 'two files over',
         'three squares to the left', 'one rank further back', '2 ranks higher', 'near e4']) {
