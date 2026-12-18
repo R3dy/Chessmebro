@@ -965,6 +965,8 @@ for (const voice of ['w', 'b']) {
       check('only two free pawns by move 8', false);
       check('two free pawns or fewer by move 7', true);
       check('two free pawns or fewer by move 8', false);
+      check('two or fewer free pawns by move 8', false);
+      check('two or more free pawns by move 8', true);
       check('roughly two free pawns by move 8', false);
       check('exactly one free pawn by move 5', false);
       const saved = ctx.history;
@@ -1043,7 +1045,10 @@ test('a gain interval can include castling, en passant and promotion', () => {
   const check = (claim, expected) => checkRankAndGain(ctx, ctx.history[0], 'O-O', 'White ' + claim, expected);
   check('won exactly one free pawn by move four', true);
   check('did not win exactly one free pawn by move four', false);
-  for (const zero of ['0', 'zero']) {
+  for (const zero of ['0', 'zero', 'no']) {
+    check('won ' + zero + ' free pawns by move one', true);
+    check('won ' + zero + ' free pawns by move four', false);
+    if (zero === 'no') continue;
     assert.equal(check('won exactly ' + zero + ' free pawns by move one', true).token, zero + ' free pawns');
     check('won exactly ' + zero + ' free pawns by move four', false);
     check('did not win exactly ' + zero + ' free pawns by move four', true);

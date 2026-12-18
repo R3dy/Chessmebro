@@ -348,7 +348,7 @@ const gainVerb = new RegExp([
   /^(?:(white|black|I|you) )?/.source,
   /(?:(would|could|can|might|did)(?:n't| not)? )?(?:have )?(?:never |not )?/.source,
   /(wins?|won|winning|gains?|gained|gaining)(?: (white|black|me|you))?/.source,
-  `(?: (?:an?|another|(${gainNumber})))?$`,
+  `(?: (?:an?|another|(${gainNumber}|no)(?: or (more|less|fewer))?))?$`,
 ].join(''), 'i');
 
 function gainPredicate(text, end, claim) {
@@ -371,15 +371,20 @@ function gainPredicate(text, end, claim) {
   // A comma can continue a chain of modifiers or start a dated action.
   if (comma !== null && !/^\s*(?:$|[.!?,;]|(?:but|and)\b)/i.test(tail.slice(cursor)))
     qualifiers.length = comma;
-  const [, actor, auxiliary, verb, recipient, count] = match;
+  const [, actor, auxiliary, verb, recipient, count, bound] = match;
   const refs = qualifiers.filter(q => q.groups.move).map(q => {
     const start = q.input === tail ? claim.index + claim[0].length : claim.index - before.length;
     return { raw: q.groups.move, end: start + q.index + q[0].length };
   });
   const comparisons = qualifiers.filter(q => q.groups.comparison).map(q => q.groups.comparison.toLowerCase().replace(/^strictly /, ''));
-  if (suffix) comparisons.push(/^more$/i.test(suffix[1]) ? 'at least' : 'at most');
-  const comparison = comparisons.length > 1 ? 'ambiguous' : (comparisons[0] ?? 'at least');
-  return { actor, recipient, count, comparison, qualifiers, refs, denied: /\b(?:not|never)\b|n't\b/i.test(gap),
+  for (const limit of [bound, suffix?.[1]]) {
+    if (limit) comparisons.push(/^more$/i.test(limit) ? 'at least' : 'at most');
+  }
+  // "Won zero" asserts absence. Only an explicit minimum can be
+  // established by a zero threshold without checking the whole interval.
+  const implicit = /^(?:no|zero|0+)$/i.test(count) ? 'exactly' : 'at least';
+  const comparison = comparisons.length > 1 ? 'ambiguous' : (comparisons[0] ?? implicit);
+  return { actor, recipient, count, bound, comparison, qualifiers, refs, denied: /\b(?:not|never)\b|n't\b/i.test(gap),
     recorded: (/^(?:won|gained)$/i.test(verb) && !auxiliary) || /^did$/i.test(auxiliary) };
 }
 
@@ -464,7 +469,8 @@ function nominatedGain(text, claim, nominations, type, voss, history, offers) {
   const result = evaluateGain(gain, nomination, claim, type, voss, history, offers);
   // A quantified gain is a single board claim, even if evidence is missing.
   if (gain.count) {
-    const count = new RegExp(gain.count + '\\s+$', 'i').exec(text.slice(0, claim.index));
+    const amount = gain.count + (gain.bound ? ' or ' + gain.bound : '');
+    const count = new RegExp(amount + '\\s+$', 'i').exec(text.slice(0, claim.index));
     if (count) {
       const span = [count.index, claim.index + claim[0].length];
       return { ...result, span, token: text.slice(...span) };
@@ -491,7 +497,7 @@ function gainMove(turn, token) {
 function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
   const failure = why => ({ ok: false, why });
   const plural = type && new RegExp(type + 's\\b', 'i').test(claim[0]);
-  const required = gain.count ? numOf(gain.count) : plural ? 2 : 1;
+  const required = /^no$/i.test(gain.count) ? 0 : gain.count ? numOf(gain.count) : plural ? 2 : 1;
   if (!Number.isSafeInteger(required)) return failure('missing gain count');
   let min = 0, max = Infinity;
   switch (gain.comparison) {
