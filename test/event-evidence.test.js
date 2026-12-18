@@ -497,13 +497,14 @@ for (const voice of ['b', 'w']) {
       checkReview(field, c);
       assert.deepEqual([field.headline, field.summary, ...field.keyMoments.map(m => m.comment)], [yes, first + '.', yes, first + '.']);
     }
-    for (const modifier of ['played earlier', 'in particular', 'played on ply 1', 'played in the opening', 'as played']) {
+    for (const modifier of ['played earlier', 'in particular', 'played on ply 1', '(ply 1)', 'played in the opening', 'as played']) {
       const s = '1.e4 ' + modifier + ', 2.e5 and 3.e6 all parried a real threat.';
       const field = { summary: s };
       checkReview(field, c);
       assert.equal(field.summary, '');
       assert.deepEqual(scrubText(s, c).checks.filter(x => x.token.includes('parried')).map(x => x.ply), [1, 3, 5]);
     }
+    paired(c, '2.e5 (ply 3), 3.e6' + end, '2.e5 (ply 1), 3.e6' + end);
     paired(c, '2.e5 played on ply 3 and 3.e6' + end, '2.e5 played on ply 1 and 3.e6' + end);
   });
 }
