@@ -402,12 +402,43 @@ const solo = String.raw`(?:all +)?on +(my|your|our|his|her|its|their) +own`;
 const soloBefore = new RegExp(String.raw`\b${solo}${modifiers},? *$`, 'i');
 const soloIntro = new RegExp(String.raw`(?:^|[.!?;:] |\b(?:and|but) )${solo},? +you${modifiers} +$`, 'i');
 const soloAfter = new RegExp(String.raw`^${modifiers},? *(?:by (?:you|yourself),? +)?${solo}\b`, 'i');
+
+// Consume only the contiguous noun phrase governed by “on ... own”.
+// A modifier such as “weakly” needs its head (“defended back rank”).
+// Stop on punctuation, a new subject or a connective before that head.
+const locationHead = /^(?:kingside|queenside|flank|wing|side|half|territory|camp|outpost|[a-h]-file|[a-h][1-8])$/;
+const clauseBoundary = /^(?:and|but|then|or|yet|while|when|if|because|before|after|although|since|without|during|as|who|that|which|i|you|we|they|he|she|it|today|yesterday|tomorrow|\w+sel(?:f|ves))$/;
+function ownedLocationEnd(text) {
+  const word = / +([\w-]+)\b/y;
+  let match;
+  while ((match = word.exec(text))) {
+    const token = match[1].toLowerCase();
+    if (chessNoun.test(token) || locationHead.test(token)) return word.lastIndex;
+    // Descriptive modifiers are open-ended. A new grammatical phrase
+    // before the head ends this search, even if a later noun matches.
+    if (preposition.test(token) || determiner.test(token) || clauseBoundary.test(token)) break;
+  }
+  return 0;
+}
+
 function trailingCue(after) {
-  const cue = soloAfter.exec(after);
-  if (!cue) return;
-  const next = /^ +(\w+)/.exec(after.slice(cue[0].length))?.[1].toLowerCase();
-  if (!next || preposition.test(next) || trailingAdverb.test(next) ||
-    /^(?:and|but|while|when|before|after|without|during|as|this|too|today|yesterday|\w+sel(?:f|ves))$/.test(next)) return cue;
+  let owner;
+  for (;;) {
+    if (reflexiveAfter.test(after)) return 'conflict';
+    const cue = soloAfter.exec(after);
+    if (!cue) return owner;
+    after = after.slice(cue[0].length);
+    const end = ownedLocationEnd(after);
+    if (end) {
+      after = after.slice(end);
+      continue; // A location may itself be followed by a defender cue.
+    }
+    const next = /^ +(\w+)/.exec(after)?.[1].toLowerCase();
+    if (next && !soloAfter.test(after) && !preposition.test(next) && !trailingAdverb.test(next)
+      && !clauseBoundary.test(next) && !/^(?:this|too)$/.test(next)) return owner;
+    if (cue[1].toLowerCase() !== 'your') return 'conflict';
+    owner = 'human';
+  }
 }
 
 function humanDefense(text, m, re) {
@@ -419,7 +450,7 @@ function humanDefense(text, m, re) {
   const priorCue = re === active && soloBefore.exec(before);
   const intro = re === active && soloIntro.exec(before);
   const nextCue = trailingCue(after);
-  if ([intro, priorCue, nextCue].some(cue => cue && cue[1].toLowerCase() !== 'your')) return false;
+  if (nextCue === 'conflict' || [intro, priorCue].some(cue => cue && cue[1].toLowerCase() !== 'your')) return false;
   const subject = priorCue ? before.slice(0, priorCue.index).replace(/, *$/, ' ') : before;
   if (re === active && !humanSubject(subject)) return false;
   if (m.groups?.subject && !/^you$/i.test(m.groups.subject)) return false;
@@ -427,9 +458,8 @@ function humanDefense(text, m, re) {
   // that subject, but cannot supply a missing one. Scope it to the
   // defense predicate, not a preceding observer or a later clause.
   const lead = re === active ? subject : m[0].slice(0, m[0].toLowerCase().search(defense));
-  if (reflexiveBefore.test(lead) || reflexiveAfter.test(after)) return false;
+  if (reflexiveBefore.test(lead)) return false;
   if (priorCue && reflexiveBefore.test(priorCue[0])) return false;
-  if (nextCue && reflexiveAfter.test(after.slice(nextCue[0].length))) return false;
   let agent = false;
   for (const by of after.matchAll(/\bby +(\w+)/gi)) {
     const word = by[1];

@@ -2169,6 +2169,37 @@ for (const side of ['w', 'b']) {
       assert.equal(targetChecks.length, 1);
       assert.equal(locatedTarget.slice(...targetChecks[0].span), count);
       assert.equal(targetChecks[0].ok, true);
+      // “Own” can modify the location of a defense. Read through the
+      // modifiers to its noun, then check any independent defender cue.
+      const locatedCount = 'You ' + count + ' on my own newly opened file.';
+      const missing = lineContext(rec, { kind: 'review', ply: 2 }, { others: [] });
+      for (const place of ['opened file', 'newly opened file', 'weakly defended back rank',
+        'recently weakened flank', 'very poorly protected queenside', 'heavily guarded diagonal',
+        'recently established forward camp']) {
+        for (const possessor of ['my', 'your']) {
+          const location = ' on ' + possessor + ' own ' + place;
+          const active = 'You ' + count + location;
+          const passive = 'One serious threat was parried by you' + location;
+          paired(ctx, [active + '.', passive + '.', active + ' yourself.',
+            active + ' all on your own.', active + ' while I defended on my own.'],
+          [active + ' myself.', passive + ' on my own.', 'I ' + count + location + '.',
+            'You parried two serious threats' + location + '.', 'One serious threat was parried by me' + location + '.']);
+        }
+      }
+      const conflicting = 'You ' + count + ' on my own yesterday.';
+      paired(ctx, ['You ' + count + ' on your own yesterday.', 'You ' + count + ' all on your own under pressure.'],
+        [conflicting, 'You ' + count + ' all on my own under pressure.',
+          'You ' + count + ' on my own quickly, then I opened the file.',
+          'You ' + count + ' on my own quietly while I defended the back rank.',
+          'You ' + count + ' on your own on my own.']);
+      assert.equal(scrubText(locatedCount, missing).checks.find(c => c.kind === 'count').ok, false);
+      await surfaces(t, rec, others, 'review', [[locatedCount, locatedCount], [conflicting, '']]);
+      for (const text of [locatedCount, conflicting]) {
+        const checks = scrubText(text, ctx).checks;
+        assert.equal(checks.length, 1);
+        assert.deepEqual(checks[0].span, [4, 30]);
+        assert.equal(checks[0].ok, text === locatedCount);
+      }
       // Moving the agent across the offset leaves the observer in
       // charge of the parry. Explicit cues constrain that reading.
       for (const pieces of ['my rook', 'both my rooks', 'one of my rooks']) {
