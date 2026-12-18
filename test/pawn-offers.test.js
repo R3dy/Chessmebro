@@ -161,6 +161,29 @@ for (const side of ['w', 'b']) {
       const g = score(2, side, move, fen);
       const kingWins = move === step;
       for (const [lead, ok] of [
+        ...[king, rook, 'd4'].flatMap(square => {
+          const kingCan = square === king && kingWins, rookCan = square === rook;
+          const one = 'the one on ' + square;
+          return [
+            ['My king can take ' + one, kingCan],
+            ['My king can take ' + one + ' instead of retreating', kingCan],
+            ['Instead of retreating, my rook can take ' + one, rookCan],
+            ['My rook can take ' + one, rookCan],
+            ['My king can capture your pawn on ' + square, kingCan],
+            ['My rook can take not ' + king + ' but ' + one + ' right now', rookCan],
+            ['My king can take not ' + rook + ' but ' + one, kingCan],
+            ['My rook can take another pawn instead of ' + one + ', but only for now', !rookCan],
+            ['My king can take the other pawn rather than ' + one + ', but only just', kingWins && !kingCan],
+          ];
+        }),
+        ['My rook can take another pawn instead of your ' + king + ' pawn, but only for now', true],
+        ['My rook can take another pawn instead of your ' + king + ' pawn, but only because you let it', true],
+        ['Instead of your ' + king + ' pawn, my rook can take another pawn, but only with care', true],
+        ['My rook can take another pawn instead of your ' + king + ' pawn, but your d4 pawn is safe', true],
+        ['My rook can take another pawn instead of your ' + rook + ' pawn, but only just', false],
+        ['Instead of retreating, my rook can take that one', false],
+        ['My rook can take not ' + king + ' but only that one', false],
+        ['My king can take not ' + rook + ' but only the one on ' + king, kingWins],
         ['Instead of retreating, ' + kingOffer, kingWins],
         ['Rather than retreat, ' + rookOffer, true],
         ['Instead of retreating, my king can take your ' + rook + ' pawn', false],

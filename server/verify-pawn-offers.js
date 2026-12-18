@@ -20,13 +20,20 @@ function offered(m, target, reply) {
 const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
 const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/g;
-// A bare square is a target only as the object of the capture, never
-// just because another square is mentioned in the same clause.
-const pawnName = /\b(?:([a-h][1-8])[- ]pawn|pawn on ([a-h][1-8])|(?:take|takes|capture|captures) (?:on )?([a-h][1-8]))\b/g;
+// Parse the same object whether it is asserted, excluded or supplied
+// after "but". An unlabelled square needs a governing capture verb.
+const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:the|that|this) one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
+const captureVerb = /\b(?:take|takes|capture|captures) $/;
+const pawnName = new RegExp('\\b' + pawnObject.source, 'g');
+const alternativeObject = new RegExp('^(?:only )?' + pawnObject.source);
+function pawnTargets(clause) {
+  return [...clause.matchAll(pawnName)]
+    .filter(m => /\b(?:pawn|one)\b/.test(m[0]) || captureVerb.test(clause.slice(0, m.index)))
+    .map(m => m[1]);
+}
+
 // An exception narrows its own offer. Keep the argument even when it
 // is parenthetical or follows a comma. Negated verbs stay in the clause.
-const pawnObject = /(?:(?:(?:your |the )?pawn|the one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
-const alternativeObject = new RegExp('^' + pawnObject.source);
 const excludedArgument = new RegExp(
   String.raw`\b(?:(?:instead of|rather than) (?:(?:take|capture|taking|capturing) )?|not )` +
   '(?:' + pawnObject.source + '|(?:by |with )?(?:my|the) (king|rook|bishop|queen|knight|pawn)\\b)', 'g');
@@ -53,7 +60,9 @@ function offerReference(prefix) {
     // attacker. A fronted explanation ends at the clause boundary.
     const main = raw.split(/\b(?:because|since|given that)\b/)[0];
     const exclusions = [];
-    const clause = main.trim().replace(otherAction, '').replace(excludedArgument, (_, square, name) => {
+    let excludedObject = false;
+    const clause = main.trim().replace(otherAction, '').replace(excludedArgument, (_, square, name, index, source) => {
+      if (square && captureVerb.test(source.slice(0, index))) excludedObject = true;
       exclusions.push(square || attackers[name]);
       return '';
     }).trim().replace(/ +/g, ' ');
@@ -71,17 +80,20 @@ function offerReference(prefix) {
       continue;
     }
     if (contrast.test(separator)) reset = true;
-    // “Take not e6 but g2” supplies a target for the same predicate.
-    if (separator === 'but' && offer && !offer.target && offer.excluded.length && !action) {
+    // “Take not e6 but g2” still needs an object. “Take another pawn
+    // instead of e6” already has one, so a qualification can follow.
+    if (separator === 'but' && offer?.needsTarget && !action) {
       const alternative = alternativeObject.exec(clause);
       // Match the object before any trailing adjunct. Never leave the
       // target open when a contrast supplies an unresolved alternative.
       if (!alternative || pieces.length || /\b(?:or|[a-h][1-8])\b/.test(clause.slice(alternative[0].length))) return null;
       offer.target = alternative[1];
+      offer.needsTarget = false;
       offer.excluded.push(...exclusions);
       continue;
     }
-    const targets = [...clause.matchAll(pawnName)].map(m => m[1] || m[2] || m[3]);
+    const targets = pawnTargets(clause);
+    if (!targets.length && /\b(?:take|takes|capture|captures) (?:that|this|the) one\b/.test(clause)) return null;
     const predicate = action && clause.slice(0, action.index);
     const shared = action && !pieces.length && sharedVerb.test(predicate);
     // Even a denied predicate has a subject. Keep just that subject for
@@ -121,7 +133,7 @@ function offerReference(prefix) {
     if (previous && !target && !(excluded.length && /\b(?:another|the other) pawn\b/.test(clause))) return null;
     if (offer && !reset && (offer.piece !== piece || offer.target !== target)) return null;
     if (offer && !reset) offer.excluded.push(...excluded);
-    else offer = { piece, target, excluded };
+    else offer = { piece, target, excluded, needsTarget: excludedObject && !target };
     reset = false;
   }
   return offer || (mentioned || pending.length ? null : {});
@@ -129,7 +141,7 @@ function offerReference(prefix) {
 
 function liveTargets(m, prefix, grade) {
   const offer = offerReference(prefix);
-  if (!offer || offer.excluded?.includes(unresolved)) return new Set();
+  if (!offer || offer.needsTarget || offer.excluded?.includes(unresolved)) return new Set();
   const { piece, target, excluded = [] } = offer;
   const board = new Chess(m.after);
   const targets = new Set();
