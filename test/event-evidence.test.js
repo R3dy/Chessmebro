@@ -529,19 +529,29 @@ for (const voice of ['w', 'b']) {
         assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text],
           Array(4).fill(expected), s);
       }
-      for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier']) {
+      for (const modifier of ['moments earlier', 'a moment earlier', 'moves earlier', 'seconds before', 'analyzed earlier',
+        'played a few moves earlier', 'played the turn before', 'played a full seven moves earlier',
+        'played several turns earlier', 'listed a minute ago', 'played that turn']) {
         const s = miss.label + ' ' + modifier + ', ' + first.label + ' and ' + last.label + ' all' + end;
         assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[miss.ply, false], [first.ply, true], [last.ply, true]]);
         fields(s, '');
         fields(s.replace(first.label, other.label), '');
       }
-      for (const action of ['advances a pawn', 'advanced a pawn', 'starts it all', 'started it all']) {
+      for (const action of ['advances a pawn', 'advanced a pawn', 'starts it all', 'started it all',
+        'advanced two squares', 'advances 2 squares', 'claimed central space', 'claims valuable central space',
+        'opened lines for the bishop', 'opens lines']) {
         const prefix = opening + ' ' + action;
-        fields(prefix + ', and ' + miss.label + ' and ' + last.label + ' both' + end, prefix + '.');
+        for (const join of [', and ', ', but ']) {
+          const s = prefix + join + first.label + ' and ' + last.label + ' both' + end;
+          assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]]);
+          fields(s, s);
+          fields(s.replace(first.label, miss.label), prefix + '.');
+        }
       }
       const neither = (a, b) => 'neither ' + a.label + ' nor ' + b.label + ' ever' + end;
       const deny = 'it is false that ';
-      for (const date of ['after ' + opening + ' was played', 'following ' + opening + ' in the opening', 'after ' + opening + ' on ply 1']) {
+      for (const date of ['after ' + opening + ' was played', 'following ' + opening + ' in the opening', 'after ' + opening + ' on ply 1',
+        'after ' + opening + ' and ' + ctx.history[1].label + ' were played']) {
         for (const lead of [deny + date + ', ', date + ', ' + deny]) {
           const s = lead + neither(first, last);
           paired(ctx, s, lead + neither(miss, other), miss.ply);
@@ -553,6 +563,9 @@ for (const voice of ['w', 'b']) {
       }
       const lead = deny + 'after ' + opening + ' was played, ';
       delete first.threat;
+      fields(miss.label + ' played a few moves earlier, ' + first.label + ' and ' + last.label + ' all' + end, '');
+      fields(opening + ' advanced two squares, and ' + first.label + ' and ' + last.label + ' both' + end,
+        opening + ' advanced two squares.');
       assert.deepEqual(proof(lead + neither(first, last)).map(c => c.ply), [last.ply]);
       fields(lead + first.label + ' never' + end, '');
       delete last.threat;
