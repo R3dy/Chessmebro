@@ -118,9 +118,13 @@ export function compact(rec) {
     id: rec.id, createdAt: rec.createdAt, status: rec.status, result: rec.result, termination: rec.termination,
     humanColor: rec.humanColor, aiColor: rec.aiColor, startFen: rec.startFen, rev: rec.rev, num: rec.num, compact: true,
     moves: [],
-    humanMoves: (rec.humanMoves || []).map(({ ply, at, label, san, uci, bestSan, cpLoss, tags, fenBefore, phase, classification, reply }) => {
+    humanMoves: (rec.humanMoves || []).map(({ ply, at, label, san, uci, bestSan, cpLoss, tags, fenBefore, phase, classification, reply, isBest, refined, bestCpHuman, playedCpHuman }) => {
       const next = reply || byPly.get(ply + 1) || null;
       return { ply, at, label, san, uci: uci || byPly.get(ply)?.uci, bestSan, cpLoss, tags, fenBefore, phase, classification,
+        // Preserve the inputs to enginePosFromHuman's tie rule. The
+        // recorded first choice alone does not determine a tied grade.
+        ...(isBest && { isBest }), ...(refined && { refined }),
+        ...(cpLoss <= 10 && { bestCpHuman, playedCpHuman }),
         ...(next ? { reply: { san: next.san, uci: next.uci, label: next.label } } : {}) };
     }),
     gameTags: rec.gameTags || [],
@@ -257,27 +261,43 @@ export function latestActive() {
   return x ? get(x.id) : null;
 }
 
-// An earlier game as a request carries it: the player's untagged moves only with what the profile counts (phase,
-// loss, grade); positions and engine choices only for tagged moves, which are the evidence. An untagged move that cost
-// a hung piece's worth keeps its position: the server tags a piece it left en prise from it (issue #72, games stored
-// before the fix).
-// A tag goes as its name and detail; the server has the rest (label, category, polarity) in TAG_INFO.
-function slim(r) {
+// A saved rank can involve a quiet, untagged move. Carry its actual
+// grade and board for the cited turns only. The verifier resolves game,
+// actor and SAN, including conflicting rows for the same ply.
+function rankedTurns(rec) {
+  const turns = new Set();
+  function collect(text) {
+    if (!text || !/\b(?:best|top|first)\b/i.test(text)) return;
+    for (const [, n, black] of text.matchAll(/\b(\d+)\.(\.\.)?\s*(?=[KQRBNOa-h])/g)) {
+      turns.add(2 * n - (black ? 0 : 1));
+    }
+  }
+  for (const line of rec?.transcript || []) collect(line.text);
+  if (rec?.review) collect(JSON.stringify(rec.review));
+  return turns;
+}
+
+// An untagged move that cost a hung piece's worth keeps its position
+// even without a rank, so the server can reconstruct the tag (#72).
+function slim(r, turns) {
   const tagOf = (t) => ({ tag: t.tag, detail: t.detail });
   return { ...r, humanMoves: (r.humanMoves || []).map((m) => (m.tags?.length ? { ...m, tags: m.tags.map(tagOf) }
     : { ply: m.ply, at: m.at, label: m.label, san: m.san, cpLoss: m.cpLoss, phase: m.phase, classification: m.classification,
       // Untagged moves can repeat a piece or answer a delayed capture. Old compact records lack UCI.
       uci: m.uci, reply: m.reply,
-      ...((m.cpLoss >= 150 || !m.uci || m.ply === 2 || /^O-O/.test(m.san)) && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
+      ...(turns.has(m.ply) && { bestSan: m.bestSan, isBest: m.isBest, refined: m.refined,
+        bestCpHuman: m.bestCpHuman, playedCpHuman: m.playedCpHuman }),
+      ...((turns.has(m.ply) || m.cpLoss >= 150 || !m.uci || m.ply === 2 || /^O-O/.test(m.san)) && m.fenBefore ? { fenBefore: m.fenBefore } : {}) })),
     gameTags: (r.gameTags || []).map((t) => ({ ...t, label: undefined, category: undefined })) };
 }
 
 // Earlier games for the server's player profile (compact form), oldest first, each with its game number.
-export function history(excludeId) {
+export function history(excludeId, rec = excludeId && read(PREFIX + excludeId)) {
+  const turns = rankedTurns(rec);
   const ix = index();
   return ix.filter((x) => x.id !== excludeId).slice(-HISTORY_MAX)
     .map((x) => { const r = read(PREFIX + x.id); return r ? { ...(r.compact ? r : compact(r)), num: r.num ?? x.num } : null; })
-    .filter(Boolean).map(slim);
+    .filter(Boolean).map(r => slim(r, turns));
 }
 
 export function count() { return index().length; }

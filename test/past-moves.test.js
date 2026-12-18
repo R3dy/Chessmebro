@@ -2054,3 +2054,36 @@ test('a fronted player and turn belong to the next recorded move, not its neighb
     }
   }
 });
+
+test('compact rank evidence respects first choice, ties and absent grades for both polarities', () => {
+  const now = game('e4 e5', 6).rec;
+  for (const [grade, ranked] of [
+    [{ bestSan: 'e5', cpLoss: 23 }, false],
+    [{ bestSan: 'e5', cpLoss: 4, refined: true }, true],
+    [{ bestSan: 'e5', cpLoss: 4, refined: false }, false],
+    [{ bestSan: 'e5', cpLoss: 0, refined: true, bestCpHuman: 0, playedCpHuman: -9500 }, false],
+    [{ bestSan: 'e5', cpLoss: 0, bestCpHuman: -9200, playedCpHuman: -9500 }, true],
+    [{ bestSan: 'e5', isBest: true }, true],
+    [{ bestSan: null }, null],
+  ]) {
+    const old = game('e4 c5 Nf3 Nc6', 5, 'b').rec;
+    Object.assign(old.humanMoves[0], grade);
+    old.humanMoves[1].bestSan = 'Nc6';
+    for (const rec of [old, compact(old)]) {
+      const ctx = context(now, [rec], 'review');
+      for (const denied of [true, false]) {
+        const v = verifyText('Last game 1...c5 was ' + (denied ? 'not ' : '') + 'the best move for Black.', ctx);
+        assert.equal(v.ok, ranked != null && ranked !== denied, JSON.stringify({ grade, v }));
+        assert.equal(v.checked.length, 2);
+      }
+      for (const name of ['top move', 'first choice']) {
+        for (const denied of [true, false]) {
+          const v = verifyText('Last game 1...c5 was ' + (denied ? 'not ' : '') + 'the ' + name + ' for Black.', ctx);
+          assert.equal(v.ok, !!grade.bestSan && denied, JSON.stringify({ grade, v }));
+        }
+      }
+      const nc6 = verifyText('Last game 2...Nc6 was the best move for Black.', ctx);
+      assert.ok(nc6.ok && nc6.checked.length === 2);
+    }
+  }
+});

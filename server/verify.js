@@ -126,7 +126,10 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
         other.top.every((san, i) => norm(san) === norm(position.top[i]));
     });
     const denied = /\b(?:not|never|wasn['’]t)\b/i.test(token);
-    const ok = !!consistent && position.top.some(s => norm(s) === norm(grade.san)) !== denied;
+    // A recorded near tie supports "best", but only the first entry
+    // supports an explicit first-choice or top-move claim.
+    const exact = /\b(?:top|first choice)\b/i.test(token);
+    const ok = !!consistent && position.top.some((s, i) => (!exact || i === 0) && norm(s) === norm(grade.san)) !== denied;
     checked.push({ token, span, annotation, kind: 'which game', ok, via: ok ? `recorded grade in game ${game}, ply ${grade.ply}` : null });
     if (!ok) bad.push(token);
   }
