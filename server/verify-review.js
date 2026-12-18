@@ -57,17 +57,18 @@ export function checkReview(review, ctx) {
       const subjects = rankSubjects(resolved.refs);
       if (subjects.length) antecedents = subjects;
 
+      const nominations = [];
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;
       } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
-        engine: ctx.engine, links, written: true, positions, resolved }).some(c => !c.ok)) {
+        engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
         continue;
       }
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
-      if (mentionsGainMove(current) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, links, proposalsOnly: true,
+      if ((mentionsGainMove(current) || nominations.length) && freeChecks(lowerPawnMoves(current).text, {
+        history, voss, subject: linked ?? subject, links, nominations, proposalsOnly: true,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);

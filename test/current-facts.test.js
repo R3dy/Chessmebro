@@ -661,3 +661,56 @@ for (const voice of ['w', 'b']) {
     }
   });
 }
+
+for (const voice of ['w', 'b']) {
+  test('a comparison keeps its rank owner and gain on the nominated move, voice ' + voice, () => {
+    for (const [score, ply, nominee, excluded, free] of [
+      ['e4 e5 Bc4 Nc6 Nf3 Nf6 d3', 7, 'c3', 'd3', false],
+      ['e4 e5 Bc4 Nc6 Nf3 Nf6 d3 d5 exd5 Nxd5', 7, 'c3', 'd3', false],
+      ['e4 c5 Nf3 Nc6 d4 g6', 6, 'cxd4', 'g6', false],
+      ['e4 c5 Nf3 Nc6 d4 cxd4 Nxd4', 6, 'cxd4', 'g6', false],
+      ['d4 c5 Qd3 Nc6 Qa3 cxd4 h3', 6, 'cxd4', 'g6', true],
+      ['d4 c5 Qd3 Nc6 Qa3 g6', 6, 'cxd4', 'g6', true],
+      ['e4 d5 exd5', 3, 'exd5', 'e5', false],
+      ['e4 d5 Nf3 Qd6 h3 Qg6 exd5', 7, 'exd5', 'e5', true],
+    ]) {
+      const ctx = game(score, voice), turn = ctx.history[ply - 1];
+      const [side, wrong] = turn.color === 'w' ? ['White', 'Black'] : ['Black', 'White'];
+      const [me, you] = turn.color === voice ? ['me', 'you'] : ['you', 'me'];
+      const a = turn.label.replace(turn.san, nominee), b = turn.label.replace(turn.san, excluded);
+      const grade = { fen: turn.fenBefore };
+      ctx.engine = { positions: [{ fen: ctx.history[ply - 3].fenBefore, top: [nominee] }, grade] };
+      function check(text, ok) {
+        const result = verifyText(text, ctx);
+        const review = { summary: text, keyMoments: [{ ply, comment: text }] };
+        checkReview(review, ctx);
+        assert.equal(result.ok, ok, score + ' ' + text + JSON.stringify(result.checked));
+        assert.equal(review.summary, ok ? text : '', text);
+        assert.equal(review.keyMoments[0].comment, review.summary, text);
+        for (const c of result.checked.filter(c => c.span)) assert.equal(text.slice(...c.span), c.token);
+        return result.checked;
+      }
+      const comparison = a + ', unlike ' + b + ', was ';
+      for (const first of [excluded, null, nominee]) {
+        grade.top = first ? [first] : [];
+        for (const player of [side, wrong]) {
+          const right = player === side && first === nominee;
+          check(comparison + player + '’s best move.', right);
+          check(player + "'s top move was " + a + ', unlike ' + b + '.', right);
+          check('Unlike ' + b + ', for ' + player + ', ' + a + ' was the top move.', right);
+        }
+      }
+      const lead = comparison + 'the engine’s top choice';
+      const won = free && turn.san === nominee;
+      const checks = check(lead + ' and won a free pawn.', won);
+      assert.ok(checks.some(c => c.token === 'engine’s top choice' && c.ok && c.ply === ply));
+      assert.ok(checks.some(c => c.kind === 'free material' && c.ok === won));
+      assert.equal(checks.find(c => c.origin)?.origin, turn.fenBefore);
+      check(lead + ' and would win a free pawn for ' + me + '.', free);
+      check(lead + ' and would win a free pawn for ' + you + '.', false);
+      check('Unlike ' + b + ', ' + a + ' was the best move, winning a free queen.', false);
+      check(side + '’s best move was ' + a + ', unlike ' + b + ', and won a free pawn.', won);
+      if (nominee.includes('x')) check(side + ' played ' + a + ' instead of ' + b + ', winning a free pawn.', won);
+    }
+  });
+}

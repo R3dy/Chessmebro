@@ -125,12 +125,12 @@ function offeredMove(text, tokens, claim, links) {
     const played = !pair && !links.has(before) && /\bwhich\s+won\b/i.test(rest)
       && PLAYED_MOVE.exec(text.slice(0, tokenStart(before)));
     if ((before.token.includes('x') || links.has(before) || suggested || played) &&
-        /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
+        /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|winning|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
       const comparison = links.get(before);
       // In "I played B instead of A, which won ...", only B happened.
       // A hypothetical gain ("would win") can still describe A.
       if (comparison?.played && comparison.otherMove.index < before.index &&
-          /\bwhich\s+won\b/i.test(rest)) {
+          /\b(?:which\s+won|winning)\b/i.test(rest)) {
         return { proposal: before, credited: comparison.otherMove };
       }
       if (suggested) {
@@ -329,6 +329,33 @@ function captureGain({ board, move, why }, type) {
     : { ok: true, via: move.san + ' wins material on ' + move.to };
 }
 
+// A coordinated gain describes the nominated option even across an
+// intervening comparison. A new subject or clause ends that association.
+function nominatedGain(text, claim, nominations, type, voss) {
+  const nomination = nominations?.findLast(n => n.end <= claim.index);
+  if (!nomination) return;
+  const { turn, token, end } = nomination;
+  const gap = text.slice(end, claim.index).replace(OFFER_DATE, '').trim()
+    .replace(/^for (?:white|black|me|you)\b/i, '').replace(/^\s*,?\s*(?:and |which )?(?:also |still |even |just )?/i, '');
+  const match = /^(?:(would|could|can|might) (?:have )?)?(wins?|won|winning|gains?|gained|gaining)(?: (white|black|me|you))?(?: an?| another)?$/i.exec(gap);
+  if (!match) return;
+  const [, modal, verb, recipient] = match;
+  const tail = text.slice(claim.index + claim[0].length);
+  const beneficiary = /^\s+for (white|black|me|you)\b/i.exec(tail)?.[1];
+  const failure = why => ({ ok: false, why });
+  if ([recipient, beneficiary].some(w => w && owner(w, voss) !== turn.color))
+    return failure('the gain belongs to the other player');
+  const board = new Chess(turn.fenBefore);
+  let move;
+  try { move = board.move(token); } catch { return failure('no such option on this turn'); }
+  if (norm(move.san) !== norm(token) || (/[+#]$/.test(token) && !move.san.endsWith(token.at(-1))))
+    return failure('the named move does not match this position');
+  if (!modal && /^(?:won|gained)$/i.test(verb) && (norm(turn.san) !== norm(token) ||
+      turn.uci && turn.uci !== move.lan || turn.fenAfter && turn.fenAfter !== move.after))
+    return failure('the nominated move was not played');
+  return captureGain({ board, move }, type);
+}
+
 export function freeChecks(text, ctx) {
   const { voss, history = [], past, fens = [], current = text, offers = new Map(), proposalsOnly = false } = ctx;
   const out = [];
@@ -352,6 +379,12 @@ export function freeChecks(text, ctx) {
   const human = other(voss);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
     if (negatedBefore(text, m.index)) continue;
+    const type = (m[1] || '').toLowerCase() || null;
+    const gain = nominatedGain(current, m, ctx.nominations, type, voss);
+    if (gain) {
+      out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });
+      continue;
+    }
     const { proposal: candidate, credited, playedBy } = offeredMove(current, tokens, m, links) ?? {};
     const clause = candidate && (links.get(candidate)?.clause ?? captureClause(current, candidate, { claim: m }));
     const proposal = clause && !EARLIER_GAME.test(clause) && current[m.index] !== ' ' && candidate;
@@ -360,7 +393,6 @@ export function freeChecks(text, ctx) {
     // A repeated offer needn't have been accepted. The historical
     // exposure check verifies its square, victim and count.
     if (past?.callbacks && /^free pieces$/i.test(m[0]) && /^ you keep leaving/i.test(text.slice(m.index + m[0].length)) && repeatedOffer(text)) continue;
-    const type = (m[1] || '').toLowerCase() || null;
     const cl = clauseAt(text, m.index, m.index + m[0].length);
     // whose piece went for free: mine ("I gave you a free pawn") or the player's (the usual)
     const deadline = new RegExp(`\\bby\\s+move\\s+(${NW})`, 'i');

@@ -91,14 +91,16 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   }
   // A named free capture has one board, actor and date for both the
   // move receipt and the material check. Other move tokens stay independent.
+  const nominations = [];
+  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review,
+    subject: baseline, links: reviewLinks, nominations });
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
-    offers, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
+    offers, nominations, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const branches = answer ? answerVariations(text, answer, voss, history, past?.callbacks) : [];
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [], plans = [];
-  const more = verifyClaims(text, { previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of extractSanTokens(text)) {
     // A plan for a later turn cannot be illustrated from the board

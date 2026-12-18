@@ -212,7 +212,9 @@ function rankParts(m, source, refs) {
   // A beneficiary can qualify either the predicate or the option
   // ("best move for Black was X", "X was best for Black").
   const owners = [];
-  const intro = /^\s*for (white|black|me|you)\s*,/i.exec(left);
+  const possessive = /\b(white|black)'s\s+$/i.exec(left);
+  if (possessive) owners.push(possessive[1]);
+  const intro = /(?:^|,)\s*for (white|black|me|you)\s*,/i.exec(left);
   if (intro) owners.push(intro[1]);
   for (const at of [end, ref?.end]) {
     if (at == null) continue;
@@ -311,6 +313,13 @@ function rankClaim(m, text, context, put) {
   }
   if (!turn?.fenBefore || !matches(turn) || (!current && !allowed(turn)) || options.some(r => r.invalid)) {
     return put(m, null, false, 'rank has no matching mover, date and position');
+  }
+  // The gain predicate shares this exact option, including the board
+  // before the move. A separate receipt checks whether it was played.
+  if (ref && context.nominations) {
+    const end = Math.max(m.index + m[0].length, ref.end, contrast?.end ?? 0,
+      ...unlike.map(x => x.ref.end));
+    context.nominations.push({ end, turn, token: ref.t.token });
   }
   const board = positions.board(turn.fenBefore);
   const candidates = engine?.positions?.find(p => p?.fen === turn.fenBefore)?.top;
