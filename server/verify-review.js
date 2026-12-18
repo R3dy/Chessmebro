@@ -56,11 +56,16 @@ export function checkReview(review, ctx) {
       // was cut. Links may supply dates, never substitute different moves.
       const subjects = rankSubjects(resolved.refs);
       if (subjects.length) antecedents = subjects;
-
       const nominations = [];
+      let replyStarts;
+
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        if (!verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links }).ok) continue;
+        const verdict = verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links });
+        if (!verdict.ok) continue;
+        // Only replies already verified on a hypothetical continuation
+        // must avoid a second legality check on the actual game board.
+        replyStarts = new Set(verdict.checked.filter(c => c.ok && c.origin && c.after && c.span).map(c => c.span[0]));
       } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
         engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
         continue;
@@ -68,7 +73,7 @@ export function checkReview(review, ctx) {
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
       if ((mentionsGainMove(current) || nominations.length) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, links, nominations, proposalsOnly: true,
+        history, voss, subject: linked ?? subject, links, nominations, proposalsOnly: true, replyStarts,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);

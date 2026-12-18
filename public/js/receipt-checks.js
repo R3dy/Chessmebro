@@ -21,8 +21,10 @@ export function splitSentences(text) {
 
 // Checks of what he says about earlier games (server/verify-callbacks.js) carry a kind of their own (Arbiter, 6c04da2:
 // a passed "5.Bh6 … last game" was labelled "Attack / defence / check").
-const CALLBACK_KINDS = ['which game', 'count', 'earlier position', 'which piece'];
+const CALLBACK_KINDS = ['which game', 'count', 'earlier position', 'earlier location', 'which piece'];
 export function claimKind(c) {
+  if (c.kind === 'legality') return 'legality';
+  if (c.prediction || c.via === 'legal recorded worry') return 'prediction';
   if (CALLBACK_KINDS.includes(c.kind)) return 'callback';
   if (['legal', 'line', 'history', 'earlier game record', 'piece stands there'].includes(c.via)) return 'move';
   if (c.via === 'material on the board') return 'material';
@@ -250,7 +252,9 @@ function claimClauses(sentence, checks = []) {
   };
   const moveToks = new Set();
   for (const c of [...checks].sort((a, b) => Number(!!b.span) - Number(!!a.span))) {
-    if (claimKind(c) === 'move') { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
+    // A bare move check covers just SAN. An explicit legality predicate
+    // has a separate verified range, just like its negative counterpart.
+    if (claimKind(c) === 'move' && !c.annotation) { moveToks.add(norm(String(c.token).replace(/^\d+\.(\.\.)?/, '')).toLowerCase()); continue; }
     const ranges = c.annotation ? locateRanges(orig, c) : [occurrence(c)];
     for (const r of ranges) if (r) masked.fill('\u0001', r[0], r[1]);
   }
