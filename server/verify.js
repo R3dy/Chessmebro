@@ -9,7 +9,7 @@ import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
-import { enginePosFromHuman, verifyEngineClaims } from './verify-engine.js';
+import { recordedRank, verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { pastMoves } from './verify-past-moves.js';
 import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
@@ -118,18 +118,14 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     const [a, b] = span;
     remaining = remaining.slice(0, a) + ' '.repeat(b - a) + remaining.slice(b);
     // A denial needs the same positive evidence of a consistent ranking.
-    const [grade] = grades;
-    const position = enginePosFromHuman(grade);
-    const consistent = position && grades.every(g => {
-      const other = enginePosFromHuman(g);
-      return other && other.top.length === position.top.length &&
-        other.top.every((san, i) => norm(san) === norm(position.top[i]));
-    });
     const denied = /\b(?:not|never|wasn['’]t)\b/i.test(token);
-    // A recorded near tie supports "best", but only the first entry
-    // supports an explicit first-choice or top-move claim.
     const exact = /\b(?:top|first choice)\b/i.test(token);
-    const ok = !!consistent && position.top.some((s, i) => (!exact || i === 0) && norm(s) === norm(grade.san)) !== denied;
+    const [grade] = grades;
+    const rank = recordedRank(grade, exact);
+    const ok = !!rank && rank.matches !== denied && grades.slice(1).every(g => {
+      const other = recordedRank(g, exact);
+      return other?.leader === rank.leader && other.matches === rank.matches;
+    });
     checked.push({ token, span, annotation, kind: 'which game', ok, via: ok ? `recorded grade in game ${game}, ply ${grade.ply}` : null });
     if (!ok) bad.push(token);
   }

@@ -235,3 +235,27 @@ test('recheck history carries only cited untagged grades with their boards, tie 
     assert.equal(store.history()[0].humanMoves[0].bestSan, undefined);
   }
 });
+
+test('repeated compaction and browser history preserve missing tie inputs on tagged and quiet moves', () => {
+  for (const tags of [[], [{ tag: 'development' }]]) {
+    for (const grade of [{}, { refined: true, bestCpHuman: -83, playedCpHuman: -88 }, { refined: false }]) {
+      fresh();
+      const old = game('g_old', 9000);
+      const now = game('g_now', 9001);
+      now.review = { summary: 'Last game 1.Bb5 was not the best move.' };
+      const first = old.humanMoves[0];
+      old.humanMoves = [{ ply: 1, label: '1.Bb5', san: 'Bb5', fenBefore: first.fenBefore, tags,
+        cpLoss: 5, bestSan: 'Nf3', ...grade }];
+      store.put(store.compact(JSON.parse(JSON.stringify(store.compact(old)))));
+      store.put(now);
+      const [prior] = JSON.parse(JSON.stringify(store.history(now.id)));
+      const [row] = prior.humanMoves;
+      assert.equal(row.bestSan, 'Nf3');
+      assert.equal(row.cpLoss, 5);
+      for (const key of ['refined', 'bestCpHuman', 'playedCpHuman', 'isBest']) {
+        assert.equal(Object.hasOwn(row, key), Object.hasOwn(grade, key));
+        assert.equal(row[key], grade[key]);
+      }
+    }
+  }
+});

@@ -2059,8 +2059,8 @@ test('compact rank evidence respects first choice, ties and absent grades for bo
   const now = game('e4 e5', 6).rec;
   for (const [grade, ranked] of [
     [{ bestSan: 'e5', cpLoss: 23 }, false],
-    [{ bestSan: 'e5', cpLoss: 4, refined: true }, true],
-    [{ bestSan: 'e5', cpLoss: 4, refined: false }, false],
+    [{ bestSan: 'e5', cpLoss: 4, refined: true, bestCpHuman: 4, playedCpHuman: 0 }, true],
+    [{ bestSan: 'e5', cpLoss: 4, refined: false, bestCpHuman: 4, playedCpHuman: 0 }, false],
     [{ bestSan: 'e5', cpLoss: 0, refined: true, bestCpHuman: 0, playedCpHuman: -9500 }, false],
     [{ bestSan: 'e5', cpLoss: 0, bestCpHuman: -9200, playedCpHuman: -9500 }, true],
     [{ bestSan: 'e5', isBest: true }, true],
@@ -2084,6 +2084,78 @@ test('compact rank evidence respects first choice, ties and absent grades for bo
       }
       const nc6 = verifyText('Last game 2...Nc6 was the best move for Black.', ctx);
       assert.ok(nc6.ok && nc6.checked.length === 2);
+    }
+  }
+});
+
+test('a lost tie grade cannot prove either best polarity, but the recorded leader still settles first choice', async () => {
+  const now = game('e4 e5 Nf3 d6', 6).rec;
+  const prior = game('e4 c5 Nf3 Nc6', 5, 'b').rec;
+  const before = deps.llmStream;
+  try {
+    for (const [evidence, best] of [
+      [{ cpLoss: 5 }, null], // The old compact format dropped all four tie inputs.
+      [{ cpLoss: 5, refined: true, bestCpHuman: -83, playedCpHuman: -88 }, true],
+      [{ cpLoss: 11 }, false],
+    ]) {
+      const old = compact(prior);
+      Object.assign(old.humanMoves[0], { bestSan: 'e5', ...evidence });
+      const ctx = context(now, [compact(old)], 'review');
+      for (const word of ['best move', 'first choice']) for (const denied of [false, true]) {
+        const rank = word === 'best move' ? best : false;
+        const text = 'Last game 1...c5 was ' + (denied ? 'not ' : '') + 'the ' + word + ' for Black.';
+        const expected = rank !== null && rank !== denied ? text : '';
+        const v = verifyText(text, ctx);
+        assert.equal(v.checked.length, 2);
+        const move = v.checked.find(c => c.record);
+        assert.deepEqual(move.span, [10, 16]);
+        assert.deepEqual(move.annotation.span, [0, 9]);
+        assert.equal(move.record.ply, 2);
+        assert.ok(move.ok);
+        assert.equal(v.ok, !!expected, text);
+        const review = { summary: text, headline: text, strengths: [{ text, refs: [{ ply: 3 }] }],
+          keyMoments: [{ ply: 3, comment: text }] };
+        checkReview(review, ctx);
+        const parts = [];
+        deps.llmStream = async (_, __, { onText }) => {
+          onText(text.slice(0, 20)); onText(text.slice(20));
+          return { text, meta: {} };
+        };
+        const { entry } = await new Game({ ...now, transcript: [] }).speak({ kind: 'review', ply: 4, fallback: null,
+          verifyCtx: ctx, emit: e => { if (e.type === 'speech_part') parts.push(e.text); } });
+        assert.deepEqual([parts.join(' '), entry.text, review.headline, review.summary, review.strengths[0].text,
+          review.keyMoments[0].comment], Array(6).fill(expected));
+      }
+    }
+  } finally { deps.llmStream = before; }
+});
+
+test('historical grade gaps, losses and conflicting ties stay distinct from the leader', () => {
+  const now = game('e4 e5', 6).rec;
+  const old = game('e4 c5 Nf3 Nc6', 5, 'b').rec;
+  const row = { ...old.humanMoves[0], bestSan: 'e5', cpLoss: 10 };
+  const tied = { ...row, refined: true, bestCpHuman: 5, playedCpHuman: -5 };
+  for (const [rows, best] of [
+    [[row], null], [[tied], true], [[tied, tied], true],
+    [[row, tied], null], [[tied, row], null],
+    [[{ ...tied, playedCpHuman: undefined }], null],
+    [[{ ...tied, bestCpHuman: null }], null],
+    [[{ ...tied, refined: undefined }], null],
+    [[{ ...tied, cpLoss: '11' }], null], [[{ ...tied, cpLoss: -1 }], null],
+    [[{ ...tied, cpLoss: undefined }], null],
+    [[{ ...tied, cpLoss: 0, bestCpHuman: -1904, playedCpHuman: -2438 }], true],
+    [[{ ...row, cpLoss: 0, bestCpHuman: -1904, playedCpHuman: -9500 }], false],
+    [[{ ...row, cpLoss: 0, bestCpHuman: -9000, playedCpHuman: -9500 }], true],
+    [[{ ...row, cpLoss: 0 }], null],
+  ]) {
+    const rec = { ...old, humanMoves: [...rows, old.humanMoves[1]] };
+    for (const record of [rec, compact(compact(rec))]) {
+      const ctx = context(now, [record], 'review');
+      for (const deny of [false, true]) {
+        const v = verifyText('Last game 1...c5 was ' + (deny ? 'not ' : '') + 'the best move.', ctx);
+        assert.equal(v.ok, best !== null && deny !== best, JSON.stringify(rows));
+      }
+      assert.ok(verifyText('Last game 1...c5 was not the first choice.', ctx).ok);
     }
   }
 });

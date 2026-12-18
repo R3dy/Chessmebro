@@ -123,7 +123,7 @@ export function compact(rec) {
       return { ply, at, label, san, uci: uci || byPly.get(ply)?.uci, bestSan, cpLoss, tags, fenBefore, phase, classification,
         // Preserve the inputs to enginePosFromHuman's tie rule. The
         // recorded first choice alone does not determine a tied grade.
-        ...(isBest && { isBest }), ...(refined && { refined }),
+        ...(isBest && { isBest }), ...(typeof refined === 'boolean' && { refined }),
         ...(cpLoss <= 10 && { bestCpHuman, playedCpHuman }),
         ...(next ? { reply: { san: next.san, uci: next.uci, label: next.label } } : {}) };
     }),
