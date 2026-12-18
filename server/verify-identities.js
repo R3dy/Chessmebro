@@ -187,6 +187,63 @@ function exchangeChecks(text, history, current, voss, boardAt, refs, check) {
   }
 }
 
+// Compare event objects, never the last occupant of a destination. A pawn
+// remains the same object after promotion, but each step keeps its old type.
+function captureSequences(text, turn, record, voss, check) {
+  const piece = '(pawn|knight|bishop|rook|queen|horse)';
+  const kind = w => /^horse$/i.test(w) ? 'n' : type(w);
+  const captures = (name, side) => record(turn)?.events.filter(e =>
+    e.type === kind(name) && e.piece.color === side && e.victim) ?? [];
+  const pair = new RegExp(String.raw`\b(?:(the same|one|two different|different|two separate) )${piece}s? (?:took|captured|won) (my|your) ${piece}s? on ([a-h][1-8]) and (?:(?:(my|your) )?${piece} on )?([a-h][1-8])\b`, 'gi');
+  for (const m of text.matchAll(pair)) {
+    const victim = owner(m[3], voss), events = captures(m[2], other(victim));
+    const hit = (name, sq) => events.filter(e => e.to === sq && e.victim.type === kind(name));
+    const same = /same|one/i.test(m[1]);
+    const ok = (!m[6] || owner(m[6], voss) === victim) && hit(m[4], m[5]).some(a =>
+      hit(m[7] || m[4], m[8]).some(b => a !== b && (a.piece === b.piece) === same));
+    check(m, turn, ok, ok ? 'capture history on ' + m[5] + ' and ' + m[8] : 'different capture history');
+  }
+
+  const fileCapture = new RegExp(String.raw`\b(my|your|that|the) ([a-h])-pawn(?: of (mine|yours))?[^.;!?]{0,42}?\b(?:ate|took|captured) (my|your) ${piece} on ([a-h][1-8])\b`, 'gi');
+  for (const m of text.matchAll(fileCapture)) {
+    const side = other(owner(m[4], voss));
+    const event = captures('pawn', side).find(e => e.to === m[6] && e.victim.type === kind(m[5]) &&
+      e.piece.origin[0] === m[2] && e.piece.origin[1] === (side === 'w' ? '2' : '7'));
+    const actor = m[3] || m[1];
+    const ok = event && (/^(the|that)$/i.test(actor) || owner(actor, voss) === side);
+    check(m, event?.h ?? turn, ok, ok ? 'pawn from ' + event.piece.origin : 'wrong pawn or capture');
+  }
+  for (const m of text.matchAll(/\b(?:taking|took|captured|capturing) (my|your) (rook|knight|bishop|queen|pawn) on ([a-h][1-8])[^.;!?]{0,55}?\b(?:promoted to|became|ended (?:it )?as) a (queen|rook|knight|bishop) on ([a-h][18])\b/gi)) {
+    const events = captures('pawn', other(owner(m[1], voss)));
+    const origin = /\b([a-h])-pawn\b[^.!?;]{0,55}$/i.exec(text.slice(0, m.index));
+    const ok = events.some(e => (!origin || e.piece.origin[0] === origin[1]) && e.to === m[3] && e.victim.type === type(m[2]) && e.piece.steps.some(p =>
+      p.h.ply >= e.h.ply && p.to === m[5] && p.h.uci[4] === type(m[4])));
+    check(m, turn, ok, ok ? 'same pawn captured and promoted' : 'no matching promotion by the capturing pawn');
+  }
+  for (const m of text.matchAll(/\b(?:both (?:of )?(my|your) (rooks|knights|bishops) (?:just )?(?:collected|taken|won) by (?:the|one|a single) (horse|knight|bishop|rook|queen|pawn)|(my|your) (?:[\w-]+ )?(knight|bishop|rook|queen|pawn) (?:retires |retired )?with (two|both|one) (rooks?|bishops?|knights?) (?:banked|taken|collected))\b/gi)) {
+    const side = m[1] ? other(owner(m[1], voss)) : owner(m[4], voss);
+    const events = captures(m[3] || m[5], side);
+    const target = type((m[2] || m[7]).replace(/s$/i, ''));
+    const last = record(turn)?.events.find(e => e.h === turn);
+    const retires = /retire/i.test(m[0]);
+    // A recap need not follow either capture. Explicit current acts and
+    // retirements still identify the mover and the victim respectively.
+    const recap = m[1] && !/\bjust\b/i.test(m[0]) && !/\b(?:just|now|that['’]s)\s*$/i.test(text.slice(0, m.index));
+    const totals = new Map();
+    for (const e of events) {
+      if (e.victim.type === target) totals.set(e.piece, (totals.get(e.piece) ?? 0) + 1);
+    }
+    const count = recap ? Math.max(0, ...totals.values()) :
+      totals.get(retires ? last?.victim : last?.piece) ?? 0;
+    const currentCapture = m[1] && !recap;
+    if (currentCapture && last?.victim?.type !== target) {
+      check(m, turn, false, 'no matching capture on this move');
+    } else {
+      check(m, turn, count === (/one/i.test(m[6]) ? 1 : 2), count + ' captured by this piece');
+    }
+  }
+}
+
 export function identityChecks(text, history, h, voss, add, boardAt, refs, current) {
   if (!voss || !history.length || !/\b(?:queens?|pawns?|recaptured|rooks?|bishops?|knights?|king|back|left|remaining|queened|promoted)\b/i.test(text)) return;
   const at = m => refs.findLast(r => r.move && r.end <= m.index)?.move ?? h ?? history.at(-1);
@@ -226,9 +283,10 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs, curre
     if (!traces.has(turn)) traces.set(turn, trace(history, turn.ply));
     return traces.get(turn);
   }
+  captureSequences(text, current ?? h ?? history.at(-1), record, voss, check);
   continuityChecks(text, history, current ?? h ?? history.at(-1), voss, boardAt, record, add);
-  if (!/\b(?:back to|returned to|pawn|queened|promoted|queen on|did the same)\b/i.test(text)) return;
-  for (const m of text.matchAll(/\b(my|your) (king|queen|knight|rook|bishop)(?:'s| is| went| came| has)? (?:\w+ )?(?:back to|returned to) ([a-h][1-8])\b/gi)) {
+  if (!/\b(?:back to|returned to|home on|pawn|queened|promoted|queen on|did the same)\b/i.test(text)) return;
+  for (const m of text.matchAll(/\b(my|your) (king|queen|knight|rook|bishop)(?:'s| is| went| came| has)? (?:\w+ )?(?:back to|returned to|home on) ([a-h][1-8])\b/gi)) {
     const turn = at(m), p = record(turn)?.live.get(m[3]);
     if (/\b(?:could|would|if|might)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
     const ok = p?.type === type(m[2]) && p.color === owner(m[1], voss) && p.steps.some(s => s.from === m[3] && s.type === p.type);

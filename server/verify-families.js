@@ -14,7 +14,7 @@
 import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
-import { extractSanTokens } from './chess/motifs.js';
+import { extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
 import { verifiedMove } from './verify-record.js';
 import { namedGames } from './verify-callbacks.js';
@@ -125,12 +125,12 @@ function offeredMove(text, tokens, claim, links) {
     const played = !pair && !links.has(before) && /\bwhich\s+won\b/i.test(rest)
       && PLAYED_MOVE.exec(text.slice(0, tokenStart(before)));
     if ((before.token.includes('x') || links.has(before) || suggested || played) &&
-        /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
+        /^\s*[,—:–]?\s*(?:which\s+)?(?:(?:was|is|for|with|wins?|won|winning(?: (?:white|black|me|you))?|would win)\s+)?(?:(?:a|another|an extra)\s+)?$/i.test(rest)) {
       const comparison = links.get(before);
       // In "I played B instead of A, which won ...", only B happened.
       // A hypothetical gain ("would win") can still describe A.
       if (comparison?.played && comparison.otherMove.index < before.index &&
-          /\bwhich\s+won\b/i.test(rest)) {
+          /\b(?:which\s+won|winning)\b/i.test(rest)) {
         return { proposal: before, credited: comparison.otherMove };
       }
       if (suggested) {
@@ -329,6 +329,244 @@ function captureGain({ board, move, why }, type) {
     : { ok: true, via: move.san + ' wins material on ' + move.to };
 }
 
+// Collect constraints on either side of the material noun. The suffix
+// must start at the noun and stops at the first unrelated clause.
+// Zero is a quantity here, but never a move number.
+const gainNumber = String.raw`(?:${NW}|\bzero\b)`;
+const gainQualifier = new RegExp([
+  OFFER_DATE.source,
+  String.raw`\b(?:on|at)\s+([a-h][1-8])\b`,
+  String.raw`\bfor (white|black|me|you|my opponent|your opponent|the other side)\b`,
+  String.raw`\b(with|without) (check|mate)\b`,
+  String.raw`\b(?:with|by playing)\s+(?<move>${SAN_RE.source})`,
+  String.raw`\b(?<offset>${NW}) moves? later\b`,
+  String.raw`\blater\b`,
+  String.raw`\b(?<comparison>exactly|precisely|only|just|strictly (?:more|less|fewer) than|at (?:least|most)|(?:(?:no|not) )?(?:more|less|fewer) than|over|under|up to|about|roughly|approximately|nearly|almost)\s+(?=${gainNumber}|an?\b)`,
+  String.raw`\b(?:also|still|even|just|right away|already|straight away|(?!nearly|hardly|barely|only)[a-z]{2,}ly)\b`,
+].join('|'), 'gi');
+const gainVerb = new RegExp([
+  /^(?:(white|black|I|you) )?/.source,
+  /(?:(would|could|can|might|did)(?:n't| not)? )?(?:have )?(?:never |not )?/.source,
+  /(wins?|won|winning|gains?|gained|gaining)(?: (white|black|me|you))?/.source,
+  `(?: (?:an?|another|(${gainNumber}|no)(?: or (more|less|fewer))?))?$`,
+].join(''), 'i');
+
+function gainPredicate(text, end, claim) {
+  const before = text.slice(end, claim.index)
+    .replace(/^\s*for (?:white|black|me|you)\s*(?=,|and\b)/i, '');
+  const qualifiers = [...before.matchAll(gainQualifier)];
+  const gap = before.replace(gainQualifier, ' ').replace(/[,\s]+/g, ' ').trim().replace(/^(?:and|which) /i, '');
+  const match = gainVerb.exec(gap);
+  if (!match) return;
+  const tail = text.slice(claim.index + claim[0].length);
+  const suffix = /^\s+or (more|fewer|less)\b/i.exec(tail);
+  let cursor = suffix?.[0].length ?? 0, comma = null;
+  for (const part of tail.matchAll(gainQualifier)) {
+    const separator = tail.slice(cursor, part.index).trim();
+    if (separator && separator !== ',') break;
+    if (separator === ',') comma ??= qualifiers.length;
+    qualifiers.push(part);
+    cursor = part.index + part[0].length;
+  }
+  // A comma can continue a chain of modifiers or start a dated action.
+  if (comma !== null && !/^\s*(?:$|[.!?,;]|(?:but|and)\b)/i.test(tail.slice(cursor)))
+    qualifiers.length = comma;
+  const [, actor, auxiliary, verb, recipient, count, bound] = match;
+  const refs = qualifiers.filter(q => q.groups.move).map(q => {
+    const start = q.input === tail ? claim.index + claim[0].length : claim.index - before.length;
+    return { raw: q.groups.move, end: start + q.index + q[0].length };
+  });
+  const comparisons = qualifiers.filter(q => q.groups.comparison).map(q => q.groups.comparison.toLowerCase().replace(/^strictly /, ''));
+  for (const limit of [bound, suffix?.[1]]) {
+    if (limit) comparisons.push(/^more$/i.test(limit) ? 'at least' : 'at most');
+  }
+  // "Won zero" asserts absence. Only an explicit minimum can be
+  // established by a zero threshold without checking the whole interval.
+  const implicit = /^(?:no|zero|0+)$/i.test(count) ? 'exactly' : 'at least';
+  const comparison = comparisons.length > 1 ? 'ambiguous' : (comparisons[0] ?? implicit);
+  return { actor, recipient, count, bound, comparison, qualifiers, refs, denied: /\b(?:not|never)\b|n't\b/i.test(gap),
+    recorded: (/^(?:won|gained)$/i.test(verb) && !auxiliary) || /^did$/i.test(auxiliary) };
+}
+
+// An explicit move identifies the event. An independent dated statement
+// identifies a recorded action by the actor. Only a shared predicate
+// inherits the ranked option, which need not have been played.
+function gainEvents(gain, nomination, history, voss) {
+  const actor = owner(gain.actor, voss);
+  const dates = gain.qualifiers.filter(q => q[2]);
+  const offset = gain.qualifiers.find(q => q.groups.offset)?.groups.offset;
+  const exact = dates.find(q => !/^by$/i.test(q[1]));
+  const ref = gain.refs[0]?.raw;
+  if (gain.refs.length > 1) return [];
+  // A date on a hypothetical constrains the option. It doesn't replace
+  // it with the different move played on that turn, even in a denial.
+  if (!ref && !gain.recorded) {
+    const { turn } = nomination;
+    if (actor && actor !== turn.color) return [];
+    if (dates.some(([, prep, unit, value]) => !/^by$/i.test(prep) &&
+        (/^ply$/i.test(unit) ? turn.ply : turn.num) !== numOf(value))) return [];
+    return [nomination];
+  }
+  if (!ref && !(actor && (offset || dates.length))) return [nomination];
+
+  const label = /^(\d+)\.(\.\.)?/.exec(ref);
+  const token = ref && extractSanTokens(ref)[0]?.token;
+  if (ref && !token) return [];
+  const color = label ? (label[2] ? 'b' : 'w') : actor ?? nomination.turn.color;
+  if (actor && actor !== color) return [];
+  let turns = history.filter(h => h.color === color);
+  if (label) turns = turns.filter(h => h.num === Number(label[1]));
+  else if (exact) turns = turns.filter(h => (/^ply$/i.test(exact[2]) ? h.ply : h.num) === numOf(exact[3]));
+  else if (offset) turns = turns.filter(h => h.num === nomination.turn.num + numOf(offset));
+  else if (token) turns = turns.filter(h => gain.recorded ? h.san === norm(token) : h.ply === nomination.turn.ply);
+  else {
+    // A deadline covers all of this player's turns through the limit.
+    // Equality, upper bounds and denials require a complete interval.
+    const end = Math.min(...dates.map(([, , unit, value]) => /^ply$/i.test(unit)
+      ? numOf(value) : 2 * numOf(value)));
+    const last = end - Number(end % 2 !== (color === 'w' ? 1 : 0));
+    const score = history.filter(h => h.ply <= last);
+    if (!score.some(h => h.color === color) || (gain.complete && score.length !== last)) return [];
+    if (score.some((h, i) => !h.ply || h.ply !== 2 * h.num - Number(h.color === 'w') ||
+        (gain.complete ? h.ply !== i + 1 : i && h.ply <= score[i - 1].ply))) return [];
+    // Keep the intervening replies. A capture erases its victim, so a
+    // matching resulting board alone cannot prove which piece was taken.
+    return score.map(turn => ({ turn, token: turn.san, interval: true, intervening: turn.color !== color }));
+  }
+  return turns.length === 1 ? [{ turn: turns[0], token: token || turns[0].san }] : [];
+}
+
+function gainOnBoard(gain, type, voss, turn, board, move, nomination) {
+  const failure = why => ({ ok: false, why });
+  const recipients = [gain.actor, gain.recipient];
+  for (const q of gain.qualifiers) {
+    const [, prep, unit, value, square, player, withCheck, check] = q;
+    if (/^later$/i.test(q[0]) && turn.ply <= nomination.turn.ply) return failure('the gain was not later');
+    if (q.groups.offset && turn.num !== nomination.turn.num + numOf(q.groups.offset))
+      return failure('the move interval does not match');
+    if (unit) {
+      const actual = /^ply$/i.test(unit) ? turn.ply : turn.num;
+      if (!actual || (/^by$/i.test(prep) ? actual > numOf(value) : actual !== numOf(value)))
+        return failure('the capture does not match the stated ' + unit + ' ' + value);
+    }
+    if (square && square.toLowerCase() !== move.to) return failure('the capture lands on ' + move.to);
+    if (check && (/^mate$/i.test(check) ? board.isCheckmate() : board.isCheck()) !== /^with$/i.test(withCheck))
+      return failure('the capture does not match ' + withCheck + ' ' + check);
+    if (player) recipients.push(player);
+  }
+  for (const player of recipients.filter(Boolean)) {
+    const side = /^my opponent$/i.test(player) ? other(voss) : /^your opponent$/i.test(player) ? voss : owner(player, voss);
+    if (side !== turn.color) return failure('the gain belongs to the other player');
+  }
+  return captureGain({ board, move }, type);
+}
+
+function nominatedGain(text, claim, nominations, type, voss, history, offers) {
+  const nomination = nominations?.findLast(n => n.end <= claim.index);
+  if (!nomination) return;
+  const gain = gainPredicate(text, nomination.end, claim);
+  if (!gain) return;
+  const result = evaluateGain(gain, nomination, claim, type, voss, history, offers);
+  // A quantified gain is a single board claim, even if evidence is missing.
+  if (gain.count) {
+    const amount = gain.count + (gain.bound ? ' or ' + gain.bound : '');
+    const count = new RegExp(amount + '\\s+$', 'i').exec(text.slice(0, claim.index));
+    if (count) {
+      const span = [count.index, claim.index + claim[0].length];
+      return { ...result, span, token: text.slice(...span) };
+    }
+  }
+  return result;
+}
+
+// A review can ask several questions of the same recorded turns. Share
+// the legal transition only. Recheck all supplied stamps and neighbours
+// on every use, including when a saved record has been edited in place.
+const gainMoves = new WeakMap();
+function gainMove(turn, token) {
+  const saved = gainMoves.get(turn);
+  if (saved && saved.before === turn.fenBefore && saved.token === token &&
+      saved.move.color === turn.color && saved.num === turn.num) return saved;
+  const board = new Chess(turn.fenBefore);
+  if (board.turn() !== turn.color || board.moveNumber() !== turn.num) return null;
+  const step = { board, move: board.move(token), before: turn.fenBefore, token, num: turn.num };
+  if (token === turn.san) gainMoves.set(turn, step);
+  return step;
+}
+
+function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
+  const failure = why => ({ ok: false, why });
+  const plural = type && new RegExp(type + 's\\b', 'i').test(claim[0]);
+  const required = /^no$/i.test(gain.count) ? 0 : gain.count ? numOf(gain.count) : plural ? 2 : 1;
+  if (!Number.isSafeInteger(required)) return failure('missing gain count');
+  let min = 0, max = Infinity;
+  switch (gain.comparison) {
+    case 'exactly': case 'precisely': case 'only': case 'just': min = max = required; break;
+    case 'at least': case 'no fewer than': case 'no less than': case 'not less than': case 'not fewer than': min = required; break;
+    case 'at most': case 'up to': case 'no more than': case 'not more than': max = required; break;
+    case 'over': case 'more than': min = required + 1; break;
+    case 'under': case 'less than': case 'fewer than': max = required - 1; break;
+    default: return failure('uncertain gain count');
+  }
+  const complete = gain.denied || Number.isFinite(max);
+  const events = gainEvents({ ...gain, complete }, nomination, history, voss);
+  if (!events.length) return failure('no unique gain event or complete interval');
+  const witnesses = [];
+  let result;
+  let previous;
+  for (const { turn, token, interval, intervening } of events) {
+    // Resolve the subject and establish legality before applying polarity.
+    if (!turn.fenBefore || !token || !turn.num || (gain.recorded && !turn.san) ||
+        (!turn.ply && gain.qualifiers.some(q => /^ply$/i.test(q[2])))) return failure('missing gain evidence');
+    let step;
+    try {
+      step = gainMove(turn, token);
+      if (!interval && turn.ply > 1) {
+        const prior = history.find(h => h.ply === turn.ply - 1);
+        const replayed = prior?.fenBefore && prior.san && step?.move.captured
+          ? gainMove(prior, prior.san)?.move : null;
+        if ((prior?.fenAfter && prior.fenAfter !== turn.fenBefore) ||
+            (replayed && (replayed.after !== turn.fenBefore || prior.uci && prior.uci !== replayed.lan)))
+          return failure('the previous move ends on a different board');
+      }
+    } catch { return failure('no such option on this turn'); }
+    if (!step) return failure('the named turn does not match this position');
+    const { board, move } = step;
+    if (interval) {
+      if (complete && !turn.fenAfter) return failure('missing gain evidence');
+      // A minimum can use a later saved segment after a gap, but never
+      // use the first move of that segment to establish a victim.
+      if (previous?.ply === turn.ply - 1) {
+        if (previous.after !== turn.fenBefore) return failure('the previous move ends on a different board');
+      } else if (turn.ply > 1 && move.captured && !intervening) {
+        return failure('missing position before the capture');
+      }
+      previous = { ply: turn.ply, after: move.after };
+    }
+    if (norm(move.san) !== norm(token) ||
+        (/[+#]$/.test(token) && !move.san.endsWith(token.at(-1))))
+      return failure('the named move does not match this position');
+    if (gain.recorded && (norm(turn.san) !== norm(token) ||
+        turn.uci && turn.uci !== move.lan || turn.fenAfter && turn.fenAfter !== move.after))
+      return failure('the nominated move was not played');
+    if (intervening) continue;
+    if (gain.refs.length && !gain.recorded)
+      offers.set(gain.refs[0].end - token.length, { move, origin: move.before });
+    result = gainOnBoard(gain, type, voss, turn, board, move, nomination);
+    if (result.ok) witnesses.push(turn.label);
+    if (!complete && witnesses.length >= min) break;
+  }
+  // Apply polarity once, after counting distinct captures that satisfy
+  // all the qualifiers. A singular claim still needs only one witness.
+  if (min !== 1 || Number.isFinite(max) || events.length > 1) {
+    const evidence = witnesses.length + (witnesses.length === 1 ? ' qualifying capture' : ' qualifying captures') +
+      (witnesses.length ? ' (' + witnesses.join(', ') + ')' : '');
+    result = witnesses.length >= min && witnesses.length <= max ? { ok: true, via: evidence } : failure(evidence);
+  }
+  if (gain.denied) result = result.ok ? failure(result.via) : { ok: true, via: result.why };
+  return result;
+}
+
 export function freeChecks(text, ctx) {
   const { voss, history = [], past, fens = [], current = text, offers = new Map(), proposalsOnly = false } = ctx;
   const out = [];
@@ -351,6 +589,14 @@ export function freeChecks(text, ctx) {
   }
   const human = other(voss);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
+    const type = (m[1] || '').toLowerCase() || null;
+    // A separate earlier-game count has its own callback evidence.
+    if (past?.callbacks?.games && ctx.nominations?.length && current[m.index] === ' ') continue;
+    const gain = nominatedGain(current, m, ctx.nominations, type, voss, history, offers);
+    if (gain) {
+      out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });
+      continue;
+    }
     if (negatedBefore(text, m.index)) continue;
     const { proposal: candidate, credited, playedBy } = offeredMove(current, tokens, m, links) ?? {};
     const clause = candidate && (links.get(candidate)?.clause ?? captureClause(current, candidate, { claim: m }));
@@ -360,13 +606,12 @@ export function freeChecks(text, ctx) {
     // A repeated offer needn't have been accepted. The historical
     // exposure check verifies its square, victim and count.
     if (past?.callbacks && /^free pieces$/i.test(m[0]) && /^ you keep leaving/i.test(text.slice(m.index + m[0].length)) && repeatedOffer(text)) continue;
-    const type = (m[1] || '').toLowerCase() || null;
     const cl = clauseAt(text, m.index, m.index + m[0].length);
     // whose piece went for free: mine ("I gave you a free pawn") or the player's (the usual)
     const deadline = new RegExp(`\\bby\\s+move\\s+(${NW})`, 'i');
     const tail = text.slice(m.index + m[0].length, cl.end).replace(deadline, '');
     const recipient = /^\s+for\s+(me|you|us|white|black)\b/i.exec(tail)?.[1]
-      || /\b(?:got|gave|handed|won|gifted)\s+(me|you|us|white|black)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1]
+      || /\b(?:got|gave|handed|won|winning|gifted)\s+(me|you|us|white|black)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1]
       || /\b(I|you|white|black)\s+(?:just\s+)?(?:gets?|got|grabs?|grabbed|takes?|took|wins?|won|ate|collects?|collected|pockets?|pocketed)\s+(?:a\s+)?$/i.exec(text.slice(0, m.index))?.[1];
     const by = deadline.exec(cl.text) || new RegExp(`${deadline.source}\\s*,\\s*$`, 'i').exec(text.slice(0, cl.start));
     const limit = by && numOf(by[1]);
@@ -447,6 +692,11 @@ export function freeChecks(text, ctx) {
         !/^\s+(?:is|was) (?:available|sitting (?:right )?there)\b/i.test(current.slice(end))) continue;
     const clause = link?.clause ?? captureClause(current, t);
     if (EARLIER_GAME.test(clause)) continue;
+    // A comparison of engine ranks does not assert that the other
+    // move was played. The rank verifier checks both legal options.
+    // Actual replacements and gains still have their own checks.
+    if (link && !link.temporal && !link.played && /\b(?:top move|best move|(?:first|top) choice)\b/i.test(clause) &&
+        !/\b(?:played|chose|missed|found|went for|could have|should have)\b/i.test(clause)) continue;
     const offer = checkOffer(t, clause);
     if (proposalsOnly && !offer.move) out.push({ token: t.raw, ok: false, why: offer.why });
   }
@@ -495,6 +745,7 @@ function materialWordChecks(text, { fens = [], voss, engine }) {
     out.push({ token: m[0], ok, via: ok ? 'material on the board' : null, span: [m.index, m.index + m[0].length] });
   }
   for (const m of text.matchAll(LEVEL_POS)) {
+    if (out.some(c => c.via !== 'engine evaluation' && c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     if (hypothetical(text, m.index)) continue;
     // "an even game" about the whole game, "a level ending" ahead: still about the position now
     const neg = negatedBefore(text, m.index);
