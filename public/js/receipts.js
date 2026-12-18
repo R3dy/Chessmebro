@@ -207,6 +207,7 @@ function evidence(c, ctx, S, R) {
     const when = r.ago === 1 ? 'last game' : esc(r.ago) + ' games ago';
     return `Game ${esc(r.game)} (${when}). ${describe(r)}.${r.reply ? ' The reply was ' + describe(r.reply) + '.' : ''}`;
   }
+  if (c.kind === 'earlier location') return 'The piece stood on that square in the earlier game.';
   if (kind === 'callback') return `Matches the record of your earlier games${c.via ? ` (${esc(c.via)})` : ''}.`;
   if (c.origin && c.insteadOf) {
     return { text: `A legal alternative in this game before ${esc(c.insteadOf)}.`, board: { fen: c.origin, san } };

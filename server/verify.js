@@ -470,7 +470,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
 // that game (which game, a count, the earlier position, the earlier record, a repeat); a clause none of them read is
 // withheld, since it cannot be checked. Arbiter (21b9bb5): 28 of 47 shown callbacks had no check at all.
 const DETAIL_RE = new RegExp(`(?:\\b\\d+\\.(?:\\.\\.)?\\s?)?\\b(?:[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|[a-h]x[a-h][1-8]|O-O(?:-O)?)(?![\\w-])|\\b[a-h][1-8]\\b|\\b(?:queen|rook|bishop|knight|pawn)s?\\b|\\b(?:${NW}|${OW}|twice|thrice)(?![\\w-])`, 'gi');
-const CB_KINDS = ['which game', 'count', 'earlier position', 'repeat', 'count this game'];
+const CB_KINDS = ['which game', 'count', 'earlier position', 'earlier location', 'repeat', 'count this game'];
 const CB_VIA = /earlier game|earlier position|game \d|positions of the earlier|count|habit on record|position before/i;
 function earlierDetailGuard(text0, checked, past) {
   const facts = past?.callbacks;
@@ -555,7 +555,7 @@ function uncheckedClaims(text, checked, extra = []) {
   const covered = (i, j) => spans.some(([a, b]) => i >= a && j <= b);
   // an earlier-game phrase in the same clause as a callback check is part of what that check read ("the seventeenth
   // piece you've left hanging across our games")
-  const cbSpans = checked.filter((c) => c.span && ['count', 'which game', 'earlier position', 'repeat'].includes(c.kind)).map((c) => c.span);
+  const cbSpans = checked.filter((c) => c.span && ['count', 'which game', 'earlier position', 'earlier location', 'repeat'].includes(c.kind)).map((c) => c.span);
   const clause = (i) => { const a = Math.max(0, ...[...t.slice(0, i).matchAll(/[,;:—–]/g)].map((x) => x.index + 1)); const e = t.slice(i).search(/[,;:—–]/); return [a, e < 0 ? t.length : i + e]; };
   const inCbClause = (i) => { const [a, b] = clause(i); return cbSpans.some(([x, y]) => x < b && y > a); };
   const out = [...extra];

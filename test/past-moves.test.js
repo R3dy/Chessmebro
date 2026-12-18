@@ -1918,7 +1918,7 @@ test('historical location, castling and exposure remain three distinct facts', (
     assert.equal(v.ok, true, JSON.stringify(v.checked));
     assert.deepEqual(v.checked.map(c => [claimKind(c), c.span, c.kind]), [
       ['callback', [27, 34], 'which game'],
-      ['callback', [44, 58], 'earlier position'],
+      ['callback', [44, 58], 'earlier location'],
       ['callback', [44, 66], 'earlier position'],
     ]);
     assert.equal(v.checked[0].record.ply, 10);

@@ -21,7 +21,7 @@ export function splitSentences(text) {
 
 // Checks of what he says about earlier games (server/verify-callbacks.js) carry a kind of their own (Arbiter, 6c04da2:
 // a passed "5.Bh6 … last game" was labelled "Attack / defence / check").
-const CALLBACK_KINDS = ['which game', 'count', 'earlier position', 'which piece'];
+const CALLBACK_KINDS = ['which game', 'count', 'earlier position', 'earlier location', 'which piece'];
 export function claimKind(c) {
   if (c.kind === 'legality') return 'legality';
   if (c.prediction || c.via === 'legal recorded worry') return 'prediction';

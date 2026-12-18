@@ -981,7 +981,7 @@ function pastGameChecks(text, voss, past, scoped) {
       // the earlier game's own moves (callback facts): "last game you ... dropped your bishop on a6"
       if (!ok && past.callbacks) ok = !!earlierStood(past.callbacks, { type: np.type, sq: np.sq, side: np.color ? (np.color === voss ? 'voss' : 'human') : null }, c, text);
       const start = offset + np.at;
-      out.push({ token: np.text, kind: 'earlier position', span: [start, start + np.text.length], ok, via: ok ? 'earlier game record' : null });
+      out.push({ token: np.text, kind: 'earlier location', span: [start, start + np.text.length], ok, via: ok ? 'earlier game record' : null });
     }
   }
   return out;
