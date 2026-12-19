@@ -400,9 +400,17 @@ function durationStart(phrase) {
       start = i;
       break;
     }
-    // A plural head before the measure can finish the preceding object.
-    if (words[i].endsWith('s')) break;
+    // Until a quantity is found, a connector starts the time clause.
+    // In "moved a pawn and moves later" the article belongs to the pawn.
+    // "Eight or so" is one estimate, not a coordinated pair.
+    if (words[i] === 'so' && i >= 2 && words[i - 1] === 'or' && quantity(words[i - 2])) {
+      start = i - 2;
+      break;
+    }
+    if (/[,;—–]|^(?:and|or|but|while|whereas|then|to)$/.test(words[i]) || words[i].endsWith('s')) break;
   }
+  // A bare unit supplies no right-hand quantity for a range or fraction.
+  const measured = start < words.length;
   // Consume the entire estimate, including multiword bounds. Leaving
   // "about" or "at least" behind would turn "made" into a predicate.
   const modifier = /^(?:about|around|roughly|approximately|nearly|almost|only|just|quite|barely|over|under|full|mere|exactly|precisely)$/;
@@ -411,7 +419,7 @@ function durationStart(phrase) {
     if (quantity(prev) || modifier.test(prev) || /^(?:somewhere|well|between)$/.test(prev)) start--;
     // A conjunction needs a left quantity inside the measure. In
     // "moved the king and half a dozen moves later" it starts a clause.
-    else if (/^(?:and|or)$/.test(prev) && start >= 2 && quantity(words[start - 2])) start--;
+    else if (measured && /^(?:and|or|to)$/.test(prev) && start >= 2 && quantity(words[start - 2])) start--;
     else if (start >= 2 && /^(?:at (?:least|most)|(?:more|less|fewer) than|a (?:little|bit|good)|close to|up to)$/.test(words.slice(start - 2, start).join(' '))) start -= 2;
     else break;
   }

@@ -529,26 +529,36 @@ for (const voice of ['w', 'b']) {
         assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text],
           Array(4).fill(expected), s);
       }
+      function checkOpening(prefix, next, failedPrefix = prefix) {
+        const yes = prefix + next + first.label + ' and ' + last.label + ' both' + end;
+        const no = failedPrefix + next + miss.label + ' and ' + other.label + ' both' + end;
+        assert.deepEqual(proof(yes).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]], yes);
+        assert.deepEqual(proof(no).map(c => [c.ply, c.ok]), [[miss.ply, false], [other.ply, false]], no);
+        fields(yes, yes);
+        fields(no, failedPrefix + '.');
+      }
+      for (const action of ['moved a pawn', 'moved the pawn', 'opened a diagonal', 'opened the diagonal']) {
+        for (const measure of ['moves', 'moments', 'two moves', 'two moments', 'many moves', 'half a dozen moves']) {
+          for (const comma of ['', ',']) {
+            checkOpening(opening + ' ' + action, comma + ' and ' + measure + ' later' + comma + ' ');
+          }
+        }
+      }
       const durations = ['six', 'half a dozen', 'a half dozen', 'about half a dozen',
-        'eight and a half', 'between six and eight', 'somewhere around eight', 'a good eight'];
+        'eight and a half', 'between six and eight', 'seven to eight', 'eight or so', 'somewhere around eight', 'a good eight'];
       const [early, earlier] = miss.ply === 29
         ? ['16.Kg2 moved the king', '9.Qb3 moved the queen']
         : ['2.c4 advanced two squares', '1.d4 advanced two squares'];
       for (const duration of durations) {
         for (const comma of ['', ',']) {
           const next = ' and ' + duration + ' moves later' + comma + ' ';
-          const yes = early + next + first.label + ' and ' + last.label + ' both' + end;
-          const no = earlier + next + miss.label + ' and ' + other.label + ' both' + end;
-          assert.deepEqual(proof(yes).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]], yes);
-          assert.deepEqual(proof(no).map(c => [c.ply, c.ok]), [[miss.ply, false], [other.ply, false]], no);
-          fields(yes, yes);
-          fields(no, earlier + '.');
+          checkOpening(early, next, earlier);
         }
       }
       const estimates = [...durations, 'eight', 'about eight', 'around eight', 'about 8', 'about a dozen', 'about eight and a half', 'nearly half a dozen',
         'a little over 8', 'at least eight', 'fewer than ten', 'a mere two', 'almost twenty-one'];
       for (const duration of [...estimates.map(n => n + ' moves'), 'a few moves', 'a number of moves', 'a handful of moves',
-        'half a dozen moves', 'a handful of pawn moves', 'moments', 'several short moves', 'a good while', 'some time', 'a couple of turns']) {
+        'half a dozen moves', 'a handful of pawn moves', 'moments', 'only moments', 'several short moves', 'a good while', 'some time', 'a couple of turns']) {
         const when = ' ' + duration + ' earlier';
         for (const middle of [first, other]) {
           const pair = middle.label + ' and ' + last.label;
