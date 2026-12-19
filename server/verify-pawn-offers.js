@@ -62,7 +62,7 @@ function replacementTarget(clause) {
   // Decide clause structure independently of what the board can prove.
   // "Left hanging" modifies the pawn. "Is left hanging" and even the
   // idiom "hangs on" have a finite verb with that pawn as its subject.
-  const predicate = rest.replace(/^(?:(?:still|also|even|now|[a-z]+ly) )+/, '');
+  const predicate = rest.replace(/^(?:(?:still|also|even|now|already|just|[a-z]+ly) )+/, '');
   if (/^(?:hangs|falls|sits|stands|lies|goes|survives|escapes|attacks|guards|defends)\b/.test(predicate)
     || /^(?:is|was|has|had|can|could|will|would|isn't|wasn't|can't|won't|remains|looks|seems|stays|keeps|needs|lacks) \S/.test(predicate)) return undefined;
   return !object || /\b(?:or|[a-h][1-8])\b/.test(rest) ? unresolved : object[1];

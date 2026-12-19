@@ -165,13 +165,20 @@ for (const side of ['w', 'b']) {
         for (const offer of [
           `My rook on ${source} can take your ${rook} pawn instead of your ${king} pawn`,
           `My rook can take another pawn instead of ${king}`,
-        ]) for (const observation of ['sits undefended', 'goes undefended', 'still lies unguarded', 'remains undefended', 'still hangs']) {
+        ]) for (const observation of [
+          'sits undefended', 'goes undefended', 'still lies unguarded', 'remains undefended',
+          'just hangs', 'already hangs', 'simply hangs', 'still hangs',
+        ]) {
           for (const ending of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
             const text = `${offer}, but your ${king} pawn ${observation}, and ${ending}`;
             const v = scrubText(text, ctx);
             const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
-            assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
-              [[token, [at, at + token.length], true]], text);
+            const counts = v.checks.filter(c => c.kind === 'count');
+            assert.deepEqual(counts.map(c => [c.token, c.span, c.ok]), [[token, [at, at + token.length], true]], text);
+            if (offer.includes(source) && ending.startsWith("that's")) {
+              if (observation === 'just hangs') assert.deepEqual(counts[0].span, [101, 116]);
+              if (observation === 'already hangs') assert.deepEqual(counts[0].span, [104, 119]);
+            }
             assert.deepEqual(v.checks.filter(c => c.token.includes(king)).map(c => c.ok), [line === step], text);
             assert.equal(v.text === text, line === step, text);
           }
@@ -197,13 +204,13 @@ for (const side of ['w', 'b']) {
           }
           for (const sq of ['d4', rook]) {
             const target = name + sq + (name === 'your ' ? ' pawn' : '');
-            for (const description of ['left hanging by your last move', 'still left completely hanging', 'left en prise']) {
+            for (const description of ['left hanging by your last move', 'just left hanging', 'still left completely hanging', 'left en prise']) {
               verify(`My rook can take a pawn, not the one on ${king} but ${target} ${description}`, sq === rook);
             }
           }
           const lead = `My rook can take your ${rook} pawn instead of ${king}, but your ${king} pawn `;
           verify(lead + 'is left hanging', true);
-          for (const idiom of ['hangs on by a thread', 'still hangs in the balance']) {
+          for (const idiom of ['hangs on by a thread', 'just hangs on by a thread', 'still hangs in the balance']) {
             const v = verify(lead + idiom, true);
             assert.deepEqual(v.checks.map(c => c.kind), ['count']);
             assert.ok(v.text);
@@ -288,7 +295,8 @@ for (const side of ['w', 'b']) {
         [`My rook can take a pawn, not ${king} but the other one`, false],
         [`My rook can take a pawn, not ${king} but a different pawn`, false],
         // After promotion the new knight guards the pawn independently.
-        ...(line === step ? ['is undefended', 'remains undefended', 'still hangs', 'also looks weak'].map(predicate =>
+        ...(line === step ? ['is undefended', 'remains undefended',
+          'just hangs', 'already hangs', 'simply hangs', 'still hangs', 'also looks weak'].map(predicate =>
           [`My rook can take another pawn instead of ${king}, but your ${king} pawn ${predicate}`, true]) : []),
       ];
       for (const [lead, ok] of leads) for (const p of [prior(), compact(prior())]) {
