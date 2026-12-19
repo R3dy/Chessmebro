@@ -383,6 +383,12 @@ const denial = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorre
 const ownership = /\b(?:my|your|white['’]s|black['’]s)\s+$/i;
 const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i;
 
+function boardQuantity(prefix) {
+  // A coordinate or distance can complete the play before the comma.
+  // Its number doesn't share the unit of the following time estimate.
+  return /\b(?:rank|file|row|column|square|move|ply|step|level|number|to|by|advance[ds]|move[ds]|push(?:es|ed)|step(?:s|ped)|travel(?:s|led|ed))$/i.test(prefix.trimEnd());
+}
+
 // Read a trailing measure from its unit back to its own quantifier.
 // "two steps some time" has two quantities. Only the second belongs to
 // the time adjunct. In "a number of quiet moves" the whole phrase does.
@@ -408,7 +414,7 @@ function durationStart(phrase) {
     // immediately before "or". Never search through an unrelated object.
     if (/^(?:more|fewer|less|so)$/.test(words[i])) {
       let connector = i - 1;
-      while (connector >= 0 && /^(?:even|possibly|perhaps|maybe|slightly)$/.test(words[connector])) connector--;
+      while (connector >= 0 && /^(?:even|possibly|perhaps|maybe|slightly|considerably|far|rather|a|few|couple)$/.test(words[connector])) connector--;
       if (connector > 0 && words[connector] === 'or' && amount(words[connector - 1])) {
         start = connector - 1;
         break;
@@ -426,11 +432,17 @@ function durationStart(phrase) {
     if (quantity(prev) || modifier.test(prev) || /^(?:somewhere|well|between)$/.test(prev)) start--;
     // A conjunction needs a left quantity inside the measure. In
     // "moved the king and half a dozen moves later" it starts a clause.
-    else if (measured && /^(?:and|or|to)$/.test(prev) && start >= 2 && amount(words[start - 2])) start--;
-    // Keep an amended estimate ("eight, maybe nine") together only
-    // when both sides name quantities.
-    else if (measured && start >= 2 && /^(?:maybe|perhaps|possibly)$/.test(prev) && amount(words[start]) &&
-             words[start - 2].endsWith(',') && amount(words[start - 2].slice(0, -1))) start -= 2;
+    else if (measured && /^(?:and|or|to)$/.test(prev) && start >= 2 && amount(words[start - 2]) &&
+             !boardQuantity(phrase.slice(0, tokens[start - 2].index))) start--;
+    // Join "eight, maybe nine" only if the left quantity is still
+    // available. Keep the separator in "rank four, maybe nine moves".
+    else if (measured && /^(?:maybe|perhaps|possibly|even)$/.test(prev)) {
+      let left = start - 1;
+      while (left >= 0 && /^(?:maybe|perhaps|possibly|even)$/.test(words[left])) left--;
+      if (left < 0 || !words[left].endsWith(',') || !amount(words[left].slice(0, -1)) ||
+          boardQuantity(phrase.slice(0, tokens[left].index))) break;
+      start = left;
+    }
     else if (start >= 2 && /^(?:at (?:least|most)|(?:more|less|fewer) than|a (?:little|bit|good)|close to|up to)$/.test(words.slice(start - 2, start).join(' '))) start -= 2;
     else break;
   }
@@ -503,7 +515,13 @@ function defenseClause(text, refs, offset, end) {
   for (let i = 0; i < refs.length; i++) {
     const ref = refs[i];
     const temporal = /\b(?:after|before|following|since)\s+$/i.exec(ref.lead.replace(ownership, ''));
-    if (!temporal) {
+    // In "moves before X and Y both parried", X and Y are the subjects
+    // of the following predicate, not introductory time references.
+    const beforePair = temporal && i > 0 && i + 2 === refs.length &&
+      /\b(?:moves?|turns?|plies)\s+before\s+$/i.test(ref.lead) &&
+      /^\s+and\s+$/i.test(text.slice(ref.end, refs[i + 1].start)) &&
+      !text.slice(refs[i + 1].end, end).trim();
+    if (!temporal || beforePair) {
       candidates.push(ref);
       continue;
     }

@@ -544,6 +544,14 @@ for (const voice of ['w', 'b']) {
           }
         }
       }
+      const [turn, spelled] = miss.ply === 29 ? [21, 'twenty-one'] : [7, 'seven'];
+      for (const action of ['moved the pawn to rank four', 'moved the pawn to rank 4',
+        'moved the pawn to the fourth rank', 'claimed space on rank four', 'advanced two']) {
+        for (const next of [', maybe ' + turn + ' moves later ', ', perhaps ' + spelled + ' moves later, ',
+          ' and half a dozen moves later ', ', and maybe ' + turn + ' moves later ', ', possibly ' + spelled + ' moves before ']) {
+          checkOpening(opening + ' ' + action, next);
+        }
+      }
       const durations = ['six', 'half a dozen', 'a half dozen', 'about half a dozen',
         'eight and a half', 'between six and eight', 'seven to eight', 'eight or so', 'somewhere around eight', 'a good eight'];
       const [early, earlier] = miss.ply === 29
@@ -557,7 +565,8 @@ for (const voice of ['w', 'b']) {
       }
       const bounds = ['eight or more', 'at least eight', 'eight or fewer', 'eight or less', 'at most eight',
         '8 or more', '8 or fewer', 'a dozen or more', 'roughly eight or more', 'eight or possibly more',
-        'eight or even fewer', 'eight or more quiet', 'eight, maybe nine'];
+        'eight or even fewer', 'eight or more quiet', 'eight, maybe nine', 'eight, maybe even nine',
+        'eight, maybe a dozen', 'eight or even a few more', 'eight or considerably more'];
       const estimates = [...bounds, ...durations, 'eight', 'about eight', 'around eight', 'about 8', 'about a dozen', 'about eight and a half', 'nearly half a dozen',
         'a little over 8', 'fewer than ten', 'a mere two', 'almost twenty-one'];
       for (const duration of [...estimates.map(n => n + ' moves'), 'a few moves', 'a number of moves', 'a handful of moves',
