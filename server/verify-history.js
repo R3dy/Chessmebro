@@ -386,10 +386,11 @@ const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defuse
 // Read a trailing measure from its unit back to its own quantifier.
 // "two steps some time" has two quantities. Only the second belongs to
 // the time adjunct. In "a number of quiet moves" the whole phrase does.
-function beforeDuration(phrase) {
-  const words = phrase.split(' ');
+function durationStart(phrase) {
+  const tokens = [...phrase.matchAll(/\S+/g)];
+  const words = tokens.map(t => t[0].toLowerCase());
   const unit = words.pop();
-  if (!/^(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/.test(unit)) return phrase;
+  if (!/^(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/.test(unit)) return phrase.length;
   const number = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|eighteen|(?:four|six|seven|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)$/;
   const quantity = word => /^(?:a|an|some|few|several|many|half|dozen|couple)$/.test(word) ||
     word.split('-').every(part => number.test(part));
@@ -407,11 +408,29 @@ function beforeDuration(phrase) {
   const modifier = /^(?:about|around|roughly|approximately|nearly|almost|only|just|quite|barely|over|under|full|mere|exactly|precisely)$/;
   while (start) {
     const prev = words[start - 1];
-    if (quantity(prev) || modifier.test(prev) || /^(?:or|and)$/.test(prev)) start--;
-    else if (start >= 2 && /^(?:at (?:least|most)|(?:more|less|fewer) than|a (?:little|bit)|close to|up to)$/.test(words.slice(start - 2, start).join(' '))) start -= 2;
+    if (quantity(prev) || modifier.test(prev) || /^(?:somewhere|well|between)$/.test(prev)) start--;
+    // A conjunction needs a left quantity inside the measure. In
+    // "moved the king and half a dozen moves later" it starts a clause.
+    else if (/^(?:and|or)$/.test(prev) && start >= 2 && quantity(words[start - 2])) start--;
+    else if (start >= 2 && /^(?:at (?:least|most)|(?:more|less|fewer) than|a (?:little|bit|good)|close to|up to)$/.test(words.slice(start - 2, start).join(' '))) start -= 2;
     else break;
   }
-  return words.slice(0, start).join(' ');
+  return tokens[start].index;
+}
+
+const timeMarker = /\b(?:earlier|later|ago|back|before|after|previously|then|here|there|above|below)\b/i;
+
+// Mask measures once, keeping offsets into the original text for the
+// written cut. Neither a time adjunct nor its connectors supply a predicate.
+function maskDurations(gap) {
+  const times = new RegExp(timeMarker, 'gi');
+  let from = 0;
+  for (const time of gap.matchAll(times)) {
+    const start = from + durationStart(gap.slice(from, time.index));
+    gap = gap.slice(0, start) + ' '.repeat(time.index - start) + gap.slice(time.index);
+    from = time.index + time[0].length;
+  }
+  return gap;
 }
 
 // Only a complete assertion can supply a recoverable prefix. In particular
@@ -429,10 +448,10 @@ function completedPlay(ref, prose, separator) {
   const tail = rest.join(' ');
   if (/^(?:is|was|has|had|did)$/.test(verb)) return !!tail;
   if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
-  const timed = /\b(?:earlier|later|ago|back|before|after|previously|then|here|there|above|below)\b/.exec(tail);
+  const timed = timeMarker.exec(tail);
   let complement = tail;
   if (timed) {
-    complement = beforeDuration(tail.slice(0, timed.index).trimEnd());
+    complement = tail.slice(0, timed.index).trimEnd();
     if (!complement || complement.split(' ').every(word => /^(?:just|much|very|quite|long|well|aside|\w+ly)$/.test(word))) return false;
   }
   if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
@@ -484,12 +503,13 @@ function defenseClause(text, refs, offset, end) {
   for (let i = 1; i < candidates.length; i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
     if (threatObject.test(gap)) continue;
-    const separator = /[,;—–]|\b(?:and(?! (?:a )?half\b)|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(gap);
+    const masked = maskDurations(gap);
+    const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(masked);
     if (!separator) continue;
     // A square or reply inside the predicate ("attacks d5", "stopped
     // Qh1#") is an object. Read from the clause head through that object.
     const head = candidates[clause], boundary = ref.end + separator.index;
-    const prose = text.slice(head.end, boundary).replace(/\(pl(?:y|ies) [\d, and]+\)/gi, '').trim();
+    const prose = (text.slice(head.end, ref.end) + masked.slice(0, separator.index)).replace(/\(pl(?:y|ies) [\d, and]+\)/gi, '').trim();
     if (completedPlay(head, prose, separator[0])) {
       start = i;
       cut = boundary;
