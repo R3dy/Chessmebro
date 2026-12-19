@@ -553,7 +553,7 @@ for (const voice of ['w', 'b']) {
         }
       }
       const durations = ['six', 'half a dozen', 'a half dozen', 'about half a dozen',
-        'eight and a half', 'between six and eight', 'seven to eight', 'eight or so', 'somewhere around eight', 'a good eight'];
+        'eight and a half', 'between six and eight', 'eight to nine and a half', 'seven to eight', 'eight or so', 'somewhere around eight', 'a good eight'];
       const [early, earlier] = miss.ply === 29
         ? ['16.Kg2 moved the king', '9.Qb3 moved the queen']
         : ['2.c4 advanced two squares', '1.d4 advanced two squares'];

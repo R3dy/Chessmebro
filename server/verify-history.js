@@ -386,7 +386,7 @@ const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defuse
 function boardQuantity(prefix) {
   // A coordinate or distance can complete the play before the comma.
   // Its number doesn't share the unit of the following time estimate.
-  return /\b(?:rank|file|row|column|square|move|ply|step|level|number|to|by|advance[ds]|move[ds]|push(?:es|ed)|step(?:s|ped)|travel(?:s|led|ed))$/i.test(prefix.trimEnd());
+  return /\b(?:rank|file|row|column|square|move|ply|step|level|number|(?:advance[ds]|move[ds]|push(?:es|ed)|step(?:s|ped)|travel(?:s|led|ed))(?:\s+(?:to|by))?)$/i.test(prefix.trimEnd());
 }
 
 // Read a trailing measure from its unit back to its own quantifier.
