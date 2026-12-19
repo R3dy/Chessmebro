@@ -244,7 +244,7 @@ function captureSequences(text, turn, record, voss, check) {
   }
 }
 
-export function identityChecks(text, history, h, voss, add, boardAt, refs, current) {
+export function identityChecks(text, history, h, voss, add, boardAt, refs, current, previous) {
   if (!voss || !history.length || !/\b(?:queens?|pawns?|recaptured|rooks?|bishops?|knights?|king|back|left|remaining|queened|promoted)\b/i.test(text)) return;
   const at = m => refs.findLast(r => r.move && r.end <= m.index)?.move ?? h ?? history.at(-1);
   function check(m, turn, ok, detail, kind) {
@@ -283,7 +283,49 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs, curre
     if (!traces.has(turn)) traces.set(turn, trace(history, turn.ply));
     return traces.get(turn);
   }
-  captureSequences(text, current ?? h ?? history.at(-1), record, voss, check);
+  const end = history.at(-1);
+  let turn = current ?? h ?? end;
+  const retirement = /\b(my|your) (knight|rook|bishop|queen) retire[sd] with\b/i.exec(text);
+  if (retirement && !current) {
+    const candidates = record(end)?.events.filter(e => e.victim?.type === type(retirement[2]) &&
+      e.victim.color === owner(retirement[1], voss));
+    const move = previous && candidates?.find(e => e.victim.steps.at(-1)?.h === h);
+    if (move || candidates?.length === 1) turn = (move || candidates[0]).h;
+  }
+  // The same pawn must survive every step from the antecedent through
+  // promotion. A new occupant of a shared square cannot inherit it.
+  for (const m of text.matchAll(/\b(?:it|that pawn) (?:became|promoted (?:to|into)) a (queen|rook|knight|bishop) on ([a-h][18])\b/gi)) {
+    const source = m.index ? text.slice(0, m.index) : previous || '';
+    if (m.index && /\b(?:taking|took|captured|capturing)\b/i.test(source)) continue; // captureSequences
+    const labels = [...source.matchAll(/\b(\d+)\.(\.\.)?\s*([a-h](?:x[a-h])?[1-8])\b/g)];
+    const moves = history.filter(x => labels.some(([,num,black,san]) =>
+      x.num === +num && x.color === (black ? 'b' : 'w') && x.san === san));
+    const log = record(end);
+    const start = moves.length === 1 && log?.events.find(e => e.h === moves[0] && e.type === 'p');
+    const promoted = start && log.promotions.find(e => e.piece === start.piece && e.to === m[2] &&
+      e.h.ply >= start.h.ply && e.piece.type === type(m[1]));
+    check(m, promoted?.h ?? turn, promoted, promoted ? 'same pawn from ' + start.from : 'no matching promotion of the cited pawn');
+  }
+  for (const m of text.matchAll(/\b(the|my|your) (rook|bishop|knight|queen|pawn) on ([a-h][1-8])(?: (?:guarding|protecting|covering) (my|your) (queen|rook|king|knight|bishop|pawn))? (?:is|was) (?:the (?:same )?(?:piece|one|rook|bishop|queen|knight|pawn) )?(?:that )?(I|you) (fed|gave|handed|played|moved)(?: me| you)?(?: back)? on move (\d+)\b/gi)) {
+    const log = record(turn), piece = log?.live.get(m[3]), actor = owner(m[6], voss);
+    const event = log?.events.find(e => e.h.num === +m[8] && e.h.color === actor);
+    const donated = /^(fed|gave|handed)$/i.test(m[7]);
+    const board = boardAt(turn.fenAfter);
+    const guards = !m[4] || board.findPiece({ color: owner(m[4], voss), type: type(m[5]) })
+      .some(s => piece?.color === owner(m[4], voss) && board.attackers(s, piece.color).includes(m[3]));
+    check(m, event?.h ?? turn, piece?.type === type(m[2]) && guards &&
+      (/^the$/i.test(m[1]) || piece.color === owner(m[1], voss)) &&
+      (donated ? event?.victim : event?.piece) === piece, 'piece identity at move ' + m[8]);
+  }
+  for (const m of text.matchAll(/\b(?:dropped|lost|gave up) (\w+|\d+) pawns?\b/gi)) {
+    const steps = refs.filter(r => r.start < m.index && r.t.numbered).map(r => r.move);
+    if (!steps.length || !Number.isFinite(numOf(m[1]))) continue;
+    const log = record(end);
+    const pawns = new Set(steps.map(x => log?.events.find(e => e.h === x && e.type === 'p')?.piece));
+    const lost = log?.events.filter(e => e.victim && pawns.has(e.victim) && e.victim.type === 'p');
+    check(m, steps.at(-1), !pawns.has(undefined) && lost?.length === numOf(m[1]), 'captured members of the named pawn group');
+  }
+  captureSequences(text, turn, record, voss, check);
   continuityChecks(text, history, current ?? h ?? history.at(-1), voss, boardAt, record, add);
   if (!/\b(?:back to|returned to|home on|pawn|queened|promoted|queen on|did the same)\b/i.test(text)) return;
   for (const m of text.matchAll(/\b(my|your) (king|queen|knight|rook|bishop)(?:'s| is| went| came| has)? (?:\w+ )?(?:back to|returned to|home on) ([a-h][1-8])\b/gi)) {

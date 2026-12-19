@@ -105,10 +105,18 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
 
 // Engine data for the spoken review (as game.js reviewEngine).
 export function reviewEngine(r) {
+  const moves = new Map((r.moves || []).map(m => [m.ply, m]));
   const last = r.evals?.at(-1);
-  return { positions: (r.humanMoves || []).map((h) => enginePosFromHuman({ refined: true, ...h })).filter(Boolean),
+  const positions = (r.humanMoves || []).map(h => enginePosFromHuman({ refined: true, ...h })).filter(Boolean);
+  for (const d of r.decisions || []) {
+    const move = moves.get(d.ply);
+    if (!move || (d.fenBefore && d.fenBefore !== move.fenBefore)) continue;
+    const position = enginePosFromCands(move.fenBefore, d.candidates, move.san);
+    if (position) positions.push(position);
+  }
+  return { positions,
     evalVoss: last ? (r.aiColor === 'w' ? last.cpWhite : -last.cpWhite) : null, subject: null,
-    evals: (r.evals || []).map((x) => ({ ply: x.ply, label: r.moves.find((m) => m.ply === x.ply)?.label || null, cpVoss: r.aiColor === 'w' ? x.cpWhite : -x.cpWhite })) };
+    evals: (r.evals || []).map((x) => ({ ply: x.ply, label: moves.get(x.ply)?.label || null, cpVoss: r.aiColor === 'w' ? x.cpWhite : -x.cpWhite })) };
 }
 
 // Re-check one saved line. Sentences that were withheld stay withheld (with their recorded checks); the shown
@@ -138,10 +146,21 @@ export function reverifyLine(e, ctx) {
     ? [] : removed.map(r => r.sentence));
   const checks = [], unchecked = [], spoken = [];
   const verify = sentenceVerifier(ctx);
-  for (const raw of splitSentences(e.text || '')) {
-    if (legacyRemoved.has(raw)) continue;
-    const s = phraseStreak(raw, ctx);
-    const v = verify(s);
+  // Streamed checks retain ordering even when the rejected text was
+  // already deleted. Never let a later gain jump back over that cut.
+  const cuts = new Map();
+  let pending;
+  for (const c of old.checks || []) {
+    if (c.removedIndex != null) pending = removed[c.removedIndex]?.sentence;
+    if (pending && c.shownIndex != null) {
+      cuts.set(c.shownIndex, pending);
+      pending = undefined;
+    }
+  }
+  for (const [i, raw] of splitSentences(e.text || '').entries()) {
+    if (legacyRemoved.has(raw)) { verify.skip(raw); continue; }
+    if (cuts.has(i)) verify.skip(cuts.get(i));
+    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const text = spoken.join(' ').trim();

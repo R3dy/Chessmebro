@@ -1,3 +1,4 @@
+import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank } from './verify-choices.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
@@ -30,7 +31,8 @@ export function buildHistory(rec) {
   const threats = new Map((rec.aiThreats || []).filter(t => !t.check).map(t => [t.ply + 1, t.san]));
   const worries = new Map((rec.decisions || []).map(d => [d.ply + 1, d.intent?.predictions?.worry?.map(p => norm(p.move))]));
   const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
-  return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
+  return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, realThreat: grades.get(m.ply)?.aiThreatBefore?.real,
+    bestReply: grades.get(m.ply)?.aiReply?.san, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
     worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
@@ -145,7 +147,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // move receipt and the material check. Other move tokens stay independent.
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
-    offers, nominations, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
+    offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
@@ -155,8 +157,10 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     const earlier = scoped.get(tokenStart);
     // A plan for a later turn cannot be illustrated from the board
     // before the move just made. Leave it unverified until a reply exists.
-    if (!earlier && !t.numbered && /\bnext up,?\s*$/i.test(text.slice(0, t.index)) &&
-        voss && history.at(-1)?.color === voss && !t.bareSquare) {
+    const planLead = text.slice(0, t.index);
+    const plan = /\bnext up,?\s*$|\bnext (?:I'd|I’d|I would|I want|I plan)\b[^;!?]*$|\b(?:plan|job)\b[^;!?]*:\s*(?:[KQRBN][a-h][1-8],?\s*)*$|\b(?:my |the )?plan is\b[^;!?]*\bwith\s*\.{0,3}$/i.test(planLead);
+    const shelved = /^\s+(?:just )?(?:got |was |is )?(?:shelved|postponed|on hold)\b/i.test(text.slice(t.index + t.token.length));
+    if (!earlier && !t.numbered && voss && !t.bareSquare && (shelved || plan && history.at(-1)?.color === voss)) {
       unsupported.push({ text: t.raw, kind: 'future plan' });
       continue;
     }
@@ -616,18 +620,24 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
   return result.ok;
 }
 
-// Keep the same review context across live scrubbing and saved-line
-// rechecks. A rejected sentence changes neither the text nor the turn.
+// A cut leaves the review turn intact, but breaks adjacency. Never
+// resolve a dependent gain through it to an older accepted sentence.
 export function sentenceVerifier(ctx) {
-  let previous = '', reviewTurn = null;
-  return sentence => {
-    const result = verifyText(sentence, { ...ctx, previous, reviewTurn });
+  let previous = '', reviewTurn = null, cut;
+  function verify(raw, current = ctx) {
+    const sentence = verify.prepare(raw);
+    const result = verifyText(sentence, { ...current, previous, reviewTurn });
     if (result.ok) {
       previous = sentence;
-      if (ctx.review) reviewTurn = retainedTurn(currentClauses(sentence, ctx.past), ctx.history ?? [], reviewTurn, ctx.voss) ?? null;
-    }
-    return result;
-  };
+      cut = undefined;
+      if (current.review) reviewTurn = retainedTurn(currentClauses(sentence, current.past),
+        current.history ?? [], reviewTurn, current.voss) ?? null;
+    } else verify.skip(raw);
+    return { ...result, sentence };
+  }
+  verify.prepare = raw => nameAfterCut(raw, cut);
+  verify.skip = raw => { previous = ''; cut = raw; };
+  return verify;
 }
 
 // Remove sentences that contain unverifiable move claims.
@@ -636,8 +646,7 @@ export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
   const verify = sentenceVerifier(ctx);
   for (const raw of splitSentences(text)) {
-    const s = phraseStreak(raw, ctx);
-    const v = verify(s);
+    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };
@@ -1199,6 +1208,8 @@ export function relationClaims(sentence, voss = null) {
       [owner, noun, onSq] = [sm[1], sm[2], sm[3]];
       fill = fill.replace(/^\s+and\b/i, '');
     }
+    // "Keep my queen checking" is an instruction about later play.
+    if (verb === 'checking' && /\bkeep\s+$/i.test(text.slice(0, m.index))) continue;
     const isCheck = /check/.test(verb);
     // bare "check" is a verb only after "to" ("is check", "in check" are not claims)
     if (verb === 'check' && !/\bto$/i.test(fill.trim())) continue;

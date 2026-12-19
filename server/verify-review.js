@@ -1,3 +1,5 @@
+import { nameAfterCut } from './verify-position.js';
+import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects } from './verify-choices.js';
 import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
@@ -30,10 +32,15 @@ export function checkReview(review, ctx) {
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
     let antecedents = [];
+    let prior, cut;
     for (const raw of sentences) {
+      // Only adjacent accepted sentences can supply an implied subject.
+      const previous = prior;
+      prior = undefined;
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
-      let named = raw;
+      let named = nameAfterCut(raw, cut);
+      cut = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
         const moves = links?.map(l => history.find(h => h.ply === l.ply));
         const labels = moves?.map(h => h?.label);
@@ -48,7 +55,20 @@ export function checkReview(review, ctx) {
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
-      const sentence = phraseStreak(narrower, ctx);
+      let sentence = phraseStreak(narrower, ctx);
+      // A separately named group can fail without discrediting the
+      // earlier, individually dated move. Check the retained prefix anew.
+      if (/\b(?:each|both|all|never|neither)\b.*\bthreats?\b/i.test(sentence)) {
+        const clause = currentClauses(sentence, past);
+        const refs = moveReferences(clause, history, voss);
+        const groups = parrySubjects(clause, refs.refs);
+        if (groups.some(g => g.cut != null)) {
+          const checks = consequenceChecks(clause, { history, voss, subject, linked, engine: ctx.engine,
+            links, written: true, positions, resolved: refs });
+          const failed = groups.find(g => checks.some(c => !c.ok && c.span?.[0] === g.span[0]));
+          if (failed?.cut != null) sentence = sentence.slice(0, failed.cut).trimEnd() + '.';
+        }
+      }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
@@ -61,22 +81,24 @@ export function checkReview(review, ctx) {
 
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        const verdict = verifyText(sentence, { ...ctx, previous: kept.at(-1), reviewTurn: subject, reviewLinks: links });
+        const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: links });
         if (!verdict.ok) continue;
         // Only replies already verified on a hypothetical continuation
         // must avoid a second legality check on the actual game board.
         replyStarts = new Set(verdict.checked.filter(c => c.ok && c.origin && c.after && c.span).map(c => c.span[0]));
-      } else if (consequenceChecks(current, { history, voss, subject, linked, previous: kept.at(-1),
+      } else if (consequenceChecks(current, { history, voss, subject, linked, previous,
         engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
         continue;
       }
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
       if ((mentionsGainMove(current) || nominations.length) && freeChecks(lowerPawnMoves(current).text, {
-        history, voss, subject: linked ?? subject, links, nominations, proposalsOnly: true, replyStarts,
+        history, voss, subject: linked ?? subject, links, nominations, previous, proposalsOnly: true, replyStarts,
       }).some(c => !c.ok)) continue;
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
+      prior = sentence;
+      cut = undefined;
     }
     if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');
   }
