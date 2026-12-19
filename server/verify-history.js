@@ -394,6 +394,8 @@ function durationStart(phrase) {
   const number = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|eighteen|(?:four|six|seven|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)$/;
   const quantity = word => /^(?:a|an|some|few|several|many|half|dozen|couple)$/.test(word) ||
     word.split('-').every(part => number.test(part));
+  // An article can start a measure but cannot stand alone as a bound.
+  const amount = word => word !== 'a' && word !== 'an' && quantity(word);
   let start = words.length;
   for (let i = start - 1; i >= 0; i--) {
     if (quantity(words[i])) {
@@ -402,10 +404,15 @@ function durationStart(phrase) {
     }
     // Until a quantity is found, a connector starts the time clause.
     // In "moved a pawn and moves later" the article belongs to the pawn.
-    // "Eight or so" is one estimate, not a coordinated pair.
-    if (words[i] === 'so' && i >= 2 && words[i - 1] === 'or' && quantity(words[i - 2])) {
-      start = i - 2;
-      break;
+    // A trailing bound ("eight or even more") modifies the quantity
+    // immediately before "or". Never search through an unrelated object.
+    if (/^(?:more|fewer|less|so)$/.test(words[i])) {
+      let connector = i - 1;
+      while (connector >= 0 && /^(?:even|possibly|perhaps|maybe|slightly)$/.test(words[connector])) connector--;
+      if (connector > 0 && words[connector] === 'or' && amount(words[connector - 1])) {
+        start = connector - 1;
+        break;
+      }
     }
     if (/[,;—–]|^(?:and|or|but|while|whereas|then|to)$/.test(words[i]) || words[i].endsWith('s')) break;
   }
@@ -419,7 +426,11 @@ function durationStart(phrase) {
     if (quantity(prev) || modifier.test(prev) || /^(?:somewhere|well|between)$/.test(prev)) start--;
     // A conjunction needs a left quantity inside the measure. In
     // "moved the king and half a dozen moves later" it starts a clause.
-    else if (measured && /^(?:and|or|to)$/.test(prev) && start >= 2 && quantity(words[start - 2])) start--;
+    else if (measured && /^(?:and|or|to)$/.test(prev) && start >= 2 && amount(words[start - 2])) start--;
+    // Keep an amended estimate ("eight, maybe nine") together only
+    // when both sides name quantities.
+    else if (measured && start >= 2 && /^(?:maybe|perhaps|possibly)$/.test(prev) && amount(words[start]) &&
+             words[start - 2].endsWith(',') && amount(words[start - 2].slice(0, -1))) start -= 2;
     else if (start >= 2 && /^(?:at (?:least|most)|(?:more|less|fewer) than|a (?:little|bit|good)|close to|up to)$/.test(words.slice(start - 2, start).join(' '))) start -= 2;
     else break;
   }

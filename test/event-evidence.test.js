@@ -555,8 +555,11 @@ for (const voice of ['w', 'b']) {
           checkOpening(early, next, earlier);
         }
       }
-      const estimates = [...durations, 'eight', 'about eight', 'around eight', 'about 8', 'about a dozen', 'about eight and a half', 'nearly half a dozen',
-        'a little over 8', 'at least eight', 'fewer than ten', 'a mere two', 'almost twenty-one'];
+      const bounds = ['eight or more', 'at least eight', 'eight or fewer', 'eight or less', 'at most eight',
+        '8 or more', '8 or fewer', 'a dozen or more', 'roughly eight or more', 'eight or possibly more',
+        'eight or even fewer', 'eight or more quiet', 'eight, maybe nine'];
+      const estimates = [...bounds, ...durations, 'eight', 'about eight', 'around eight', 'about 8', 'about a dozen', 'about eight and a half', 'nearly half a dozen',
+        'a little over 8', 'fewer than ten', 'a mere two', 'almost twenty-one'];
       for (const duration of [...estimates.map(n => n + ' moves'), 'a few moves', 'a number of moves', 'a handful of moves',
         'half a dozen moves', 'a handful of pawn moves', 'moments', 'only moments', 'several short moves', 'a good while', 'some time', 'a couple of turns']) {
         const when = ' ' + duration + ' earlier';
