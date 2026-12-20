@@ -891,15 +891,12 @@ function overFiveChecks(text) {
 
 // Resolve a defense date within its own predicate. A separate result
 // or numbered move elsewhere in the sentence cannot date the tally.
-function defenseWindow(text, m, facts) {
+function defenseWindow(clause, facts) {
   if (!facts?.games) return null;
-  const boundary = /[;:]|\b(?:and|but|while|then) (?:I|you)\b/i;
-  const before = text.slice(0, m.index).split(boundary).at(-1);
-  const after = text.slice(m.index + m[0].length).split(boundary)[0];
-  const refs = [...(before + m[0] + after).matchAll(REF_RE)];
+  const refs = [...clause.matchAll(REF_RE)];
   if (!refs.length) return undefined;
   if (refs.length !== 1) return null;
-  const date = resolveRef(refs[0][0], facts, text);
+  const date = resolveRef(refs[0][0], facts, clause);
   if (date?.current) return date.games.length ? null : facts.current;
   return date?.games.length === 1 ? date.games[0] : null;
 }

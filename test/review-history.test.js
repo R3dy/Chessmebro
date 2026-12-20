@@ -3032,3 +3032,28 @@ test('compaction cannot shorten a score by dropping a final ungraded turn', () =
   past.moves.pop();
   paired(ctx(wire(past)), [yes], [no]);
 });
+
+for (const format of ['full', 'compact']) {
+  test(format + ' seat, owner and interval constrain the same defense opportunities', () => {
+    const g = defenseGame();
+    const ctx = () => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
+      { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+    const claim = words => 'Last game, ' + words + '.';
+    const two = 'you parried 2 of 3 serious threats';
+    paired(ctx(), [
+      two, 'as Black, ' + two, two + ' as Black', two + ' before move four',
+      'you parried both threats in moves 2-3', 'you did not parry all my threats',
+      'as Black, you parried most of my threats', 'you parried all my threats after move one',
+      'you parried one of two threats before move three', 'you did not parry any threats on move one',
+      'you parried both threats from move two through move three', two + ', including bxa5',
+    ].map(claim), [
+      'as White, ' + two, two + ' as White', 'as White, you parried most of my threats',
+      'you parried 2 of 3 of your serious threats', two + ' before move one', two + ' before move three',
+      'before move two, ' + two, two + ' after move one', two + ', including exd6+',
+      two + ' and never missed one', two + ' and I parried all three', 'you parried both threats in moves 1-2',
+      'you did not parry any threats', 'you never parry my threats before move one',
+    ].map(claim));
+    g.humanMoves[0].tagsUnknown = true;
+    paired(ctx(), [], [two, 'you did not parry any threats on move one', 'you never parry my threats'].map(claim));
+  });
+}
