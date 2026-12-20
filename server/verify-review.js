@@ -61,7 +61,7 @@ export function checkReview(review, ctx) {
       if (/\b(?:each|both|all|never|neither)\b.*\bthreats?\b/i.test(sentence)) {
         const clause = currentClauses(sentence, past);
         const refs = moveReferences(clause, history, voss);
-        const groups = parrySubjects(clause, refs.refs);
+        const groups = parrySubjects(clause, refs.refs, voss);
         if (groups.some(g => g.cut != null)) {
           const checks = consequenceChecks(clause, { history, voss, subject, linked, engine: ctx.engine,
             links, written: true, positions, resolved: refs });

@@ -378,7 +378,7 @@ function pickClaim(text, first, last) {
 // clause, identify independent assertions by the prose between a citation
 // and a clause separator. Do not treat list punctuation or an adverb
 // introducing the next member as a completed predicate.
-const parry = /\b(each|both|all|never|neither|ever)(?:,? in fact,?)? (?:correctly |successfully |actually |really )*(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/gi;
+const parry = /\b(?:(each|both|all|never|neither|ever)(?:,? in fact,?)?\s+)?(?:correctly |successfully |actually |really )*(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/gi;
 const denial = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\s+$/i;
 const ownership = /\b(?:my|your|white['’]s|black['’]s)\s+$/i;
 const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i;
@@ -509,37 +509,68 @@ function completedPlay(ref, prose, separator) {
     !/^(?:perhaps|plus|as|moments|seconds|minutes|hours|turns|plies|days|years)$/.test(verb);
 }
 
-// Only an unqualified count or an explicit exact count asserts a fixed gap.
-// Approximate dates can introduce a pair without claiming this equality.
-const fixedGap = new RegExp(`\\b(?:(exactly|precisely) )?(${NW}) (moves?|turns?|ply|plies)$`, 'i');
+// Keep source offsets even when the measure contains non-breaking spaces.
+// A bound and its quantity are one constraint, never just the trailing count.
+const endpointActor = /\b(?:(my|your|white['’]s|black['’]s)|(white|black|I|you)\s+played)\s+$/i;
+const bound = /\b(?:exactly|precisely|at\s+(?:least|most)|(?:no\s+)?(?:more|less|fewer)\s+than|up\s+to|over|under|only|just|a\s+mere|between)\b/i;
+const measure = new RegExp(String.raw`^(?:(${bound.source})\s+)?(${NW}|zero)(?:\s+and\s+(${NW}))?\s+(?:(full|whole)\s+)?(moves?|turns?|ply|plies)$`, 'i');
 
-function defenseClause(text, refs, offset, end) {
+const trailingCount = new RegExp(String.raw`\b(?:${NW}|zero|\d+\.\d+)\s+(?:[a-z]+\s+)?(?:moves?|turns?|ply|plies)$`, 'i');
+
+function defenseInterval(prior, phrase, end) {
+  const start = durationStart(phrase);
+  const explicit = bound.exec(phrase);
+  const count = trailingCount.exec(phrase);
+  // "rank four 7 moves" has two numbers but only the latter is a date.
+  const at = explicit?.index ?? (boardQuantity(phrase.slice(0, start)) && count
+    ? count.index : Math.min(start, count?.index ?? phrase.length));
+  const prefix = phrase.slice(0, at);
+  const raw = phrase.slice(at).replace(/\s+/g, ' ').toLowerCase();
+  const m = measure.exec(raw);
+  const approximate = /\b(?:maybe|perhaps|possibly|even)\s*$/i.test(prefix) ||
+    /^(?:about|around|roughly|approximately|nearly|almost|somewhere|close to)\b/.test(raw);
+  if (approximate || (!explicit && !m && !count)) return;
+  const negative = /\bnot(?:\s+\w+)?\s*$/i.exec(prefix);
+  const interval = { prior, span: [prior.end + (negative?.index ?? at), end], negated: !!negative };
+  // Leave an unsupported explicit measure unresolved, including a fraction
+  // misread as its last digit or a full-move adjective on a ply count.
+  if (!m || /\d\.$/.test(prefix) || !!m[3] !== (m[1] === 'between') || (m[4] && /^pl/.test(m[5]))) return interval;
+  const unit = /^pl/.test(m[5]) ? 1 : 2;
+  const n = numOf(m[2]) * unit;
+  switch (m[1]) {
+    case 'between': interval.range = [n, numOf(m[3]) * unit]; break;
+    case 'under': case 'less than': case 'fewer than': interval.range = [0, n - 1]; break;
+    case 'over': case 'more than': interval.range = [n + 1, Infinity]; break;
+    case 'up to': case 'at most': case 'no more than': interval.range = [0, n]; break;
+    case 'at least': case 'no less than': case 'no fewer than': interval.range = [n, Infinity]; break;
+    default: interval.range = [n, n];
+  }
+  return interval;
+}
+
+function matchesActor(ref, move, voss) {
+  const actor = endpointActor.exec(ref.lead);
+  return !actor || (!!move && actorColor(actor[1] || actor[2], voss) === move.color);
+}
+
+function defenseClause(text, refs, offset, end, voss) {
   let start = 0, clause = 0, cut = offset || null, pairStart, interval;
   const introductions = [], candidates = [];
   for (let i = 0; i < refs.length; i++) {
     const ref = refs[i];
-    const temporal = /\b(?:after|before|following|since)\s+$/i.exec(ref.lead.replace(ownership, ''));
+    const intro = ref.lead.replace(endpointActor, '').replace(/\bboth\s+$/i, '');
+    const temporal = /\b(?:after|before|following|since)\s+$/i.exec(intro);
     // In "moves before X and Y both parried", X and Y are the subjects
     // of the following predicate, not introductory time references.
     const beforePair = temporal && i > 0 && i + 2 === refs.length &&
-      /\b(?:moves?|turns?|ply|plies)\s+before\s+$/i.test(ref.lead) &&
-      /^\s*,?\s+and\s+$/i.test(text.slice(ref.end, refs[i + 1].start)) &&
+      /\b(?:moves?|turns?|ply|plies)\s+before\s+$/i.test(intro) &&
+      /^\s*,?\s+and(?:,?\s+(?:then|later),?)?\s+$/i.test(text.slice(ref.end, refs[i + 1].start).replace(endpointActor, '')) &&
       !text.slice(refs[i + 1].end, end).trim();
     if (beforePair) {
       pairStart = candidates.length;
       const prior = refs[i - 1];
       const phrase = text.slice(prior.end, temporal.index).trimEnd();
-      const count = fixedGap.exec(phrase);
-      if (count) {
-        // A bare count can follow a board number ("rank four 7 moves").
-        // Do not read just the final number of an estimate or range.
-        const at = durationStart(phrase);
-        const fixed = count[1] || count.index === at || boardQuantity(phrase.slice(0, at));
-        if (fixed && !/\b(?:maybe|possibly|perhaps|even)\s*$/i.test(phrase.slice(0, count.index))) {
-          const plies = numOf(count[2]) * (/^pl/i.test(count[3]) ? 1 : 2);
-          interval = { prior, plies, span: [prior.end + count.index, temporal.index + temporal[0].trimEnd().length] };
-        }
-      }
+      interval = defenseInterval(prior, phrase, temporal.index + temporal[0].trimEnd().length);
     }
     if (!temporal || beforePair) {
       candidates.push(ref);
@@ -575,6 +606,8 @@ function defenseClause(text, refs, offset, end) {
     }
     clause = i;
   }
+  // Removing a failed interval cannot validate the wrong player's opening.
+  if (interval && !matchesActor(interval.prior, interval.prior.move, voss)) cut = offset || null;
   const group = candidates.slice(pairStart ?? start), from = cut ?? offset;
   let lead = text.slice(from, group[0]?.start ?? end);
   // Hide only the introductory time adjunct for scope recognition. Leave
@@ -585,13 +618,15 @@ function defenseClause(text, refs, offset, end) {
   return { group, lead, cut, interval };
 }
 
-export function parrySubjects(text, refs) {
+export function parrySubjects(text, refs, voss) {
   const groups = [];
   let offset = 0;
   for (const predicate of text.matchAll(parry)) {
+    if (!predicate[1] && !/\bbefore\b/i.test(text)) continue;
     const candidates = refs.filter(r => r.start >= offset && r.end <= predicate.index);
-    const { group, lead, cut, interval } = defenseClause(text, candidates, offset, predicate.index);
-    let quantifier = predicate[1].toLowerCase();
+    const { group, lead, cut, interval } = defenseClause(text, candidates, offset, predicate.index, voss);
+    if (!predicate[1] && !interval) continue;
+    let quantifier = predicate[1]?.toLowerCase() ?? 'both';
     const subjectLead = lead.replace(ownership, '');
     const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(subjectLead);
     if (quantifier === 'ever') {
@@ -599,7 +634,7 @@ export function parrySubjects(text, refs) {
       quantifier = 'neither';
     }
     const denied = denial.exec(neither ? subjectLead.slice(0, neither.index).replace(ownership, '') : subjectLead);
-    if (denied || !hypothetical(lead)) {
+    if (denied || !hypothetical(interval?.negated ? lead.replace(/\bnot\b/i, '') : lead)) {
       const scope = denied || neither;
       const index = scope ? (cut ?? offset) + scope.index : predicate.index;
       const end = predicate.index + predicate[0].length;
@@ -619,7 +654,7 @@ export function parrySubjects(text, refs) {
   return groups;
 }
 
-function defenseChecks(text, groups, { history, refs, links, h, stopped, add, recorded }) {
+function defenseChecks(text, groups, { history, refs, links, h, stopped, add, recorded, voss }) {
   if (!groups.length) {
     const single = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text);
     if (!single || !/\bthreats?\b/i.test(text) || hypothetical(text.slice(0, single.index))) return;
@@ -632,9 +667,11 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
       ? links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h]
       : group.map(resolve);
     if (interval) {
-      const { prior, plies, span } = interval;
+      const { prior, range, span, negated } = interval;
       const opening = resolve(prior), first = moves[0];
-      const ok = first?.ply - opening?.ply === plies && plies > 0;
+      const plies = first?.ply - opening?.ply;
+      const attributed = matchesActor(prior, opening, voss) && group.every((r, i) => matchesActor(r, moves[i], voss));
+      const ok = !!range && range[0] <= range[1] && attributed && plies > 0 && ((plies >= range[0] && plies <= range[1]) !== negated);
       add(text.slice(...span), first, { ...evidence(ok, ok
         ? opening.label + ' to ' + first.label + ' is ' + plies + ' plies'
         : 'the recorded turns do not establish this interval'), span });
@@ -679,7 +716,7 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
 
 export function historyChecks(text, ctx) {
   const { history, h, voss, engine, previous, refs, add } = ctx;
-  const groups = parrySubjects(text, refs);
+  const groups = parrySubjects(text, refs, voss);
   if (!history.length || !voss) {
     for (const { span } of groups) add(text.slice(...span), null, { ...evidence(false, 'missing defense history'), span });
     return;

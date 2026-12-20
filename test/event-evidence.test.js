@@ -553,6 +553,38 @@ for (const voice of ['w', 'b']) {
         }
       }
       const pair = first.label + ' and ' + last.label + ' both' + end;
+      const gap = (first.ply - 1) / 2, reply = ctx.history[1].label;
+      for (const [from, measure, valid] of [
+        ['White’s ' + opening, 'at most 2 moves', false],
+        ["White's " + opening, 'at most ' + gap + ' moves', true],
+        [opening, 'no more than ' + (gap + 1) + ' moves', true],
+        [opening, 'more than ' + gap + ' moves', false],
+        [opening, 'at least ' + (gap - 1) + ' moves', true],
+        [opening, 'no fewer than ' + (gap + 1) + ' moves', false],
+        [opening, 'exactly   two full moves', false],
+        [opening, 'precisely ' + (gap === 21 ? 'twenty-one' : 'seven') + ' whole moves', true],
+        [opening, 'exactly two more moves', false],
+        [opening, 'less than ' + (gap + 1) + ' moves', true],
+        ['Black’s ' + opening, 'exactly ' + gap + ' moves', false],
+        ["White's " + reply, 'exactly ' + (2 * gap - 1) + ' plies', false],
+        ["Black's " + reply, 'exactly ' + (2 * gap - 1) + ' plies', true],
+        ['My ' + reply, 'at least  2 plies', voice === 'b'],
+        [last.label, 'at most 100 moves', false],
+      ]) {
+        const s = from + ' occurred ' + measure + ' before ' + pair;
+        assert.equal(scrubText(s, ctx).text, valid ? s : '', s);
+        assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]], s);
+        fields(s, valid ? s : '');
+      }
+      const timed = opening + ' occurred at least 2 moves before ' + pair;
+      for (const drop of [1, first.ply, last.ply]) {
+        assert.equal(scrubText(timed, { ...ctx, history: ctx.history.filter(m => m.ply !== drop) }).text, '');
+      }
+      for (const owner of ['', 'White’s ', 'Black’s ']) {
+        const prefix = owner + opening + ' opened the game';
+        fields(prefix + ', at most 2 moves before ' + pair, owner === 'Black’s ' ? '' : prefix + '.');
+      }
+      fields(opening + ' occurred exactly 2 moves before both ' + pair.replace(' both', ''), '');
       fields(opening + ' advanced two exactly two moves before ' + pair, '');
       fields(opening + ' moved the pawn to rank four 2 moves before ' + pair, '');
       fields(opening + ' opened the game, exactly two moves before ' + pair, opening + ' opened the game.');
