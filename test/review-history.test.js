@@ -3009,6 +3009,30 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], on('1 of 1', 'on moves 1 and 2'));
   });
 
+  test(format + ' each named example must be a stop in the selected defense window', () => {
+    const g = defenseGame();
+    const rate = 'you parried both threats';
+    const cite = examples => [
+      'Last game, ' + rate + ' after move one, including ' + examples + '.',
+      'Last game, ' + rate + ', including ' + examples + ', after move one.',
+      'Last game, after move one, ' + rate + ', including ' + examples + '.',
+    ];
+    paired(ctx(g), [
+      ...cite('bxa5'), ...cite('gxh5'), ...cite('bxa5 and gxh5'),
+      ...cite('gxh5, bxa5'), ...cite('bxa5, and gxh5'),
+      'Last game, you parried one threat on move two as Black, including bxa5.',
+    ], [
+      ...cite('Qh4#'), ...cite('exd6+'), ...cite('bxa5 and Qh4#'),
+      ...cite('bxa5, exd6+'), ...cite('Qh4# and gxh5'), ...cite('bxa5, and Qh4#'),
+      'Last game, you parried one threat on move two, including gxh5.',
+      'Last game, you parried one threat as White, including bxa5, on move two.',
+      'Last game, you parried 2 of 3 threats including bxa5 and exd6+.',
+      'Last game, you parried 2 of 3 threats including bxa5, including Qh4#.',
+    ]);
+    g.humanMoves[1].tagsUnknown = true;
+    paired(ctx(g), [], cite('bxa5 and gxh5'));
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);

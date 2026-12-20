@@ -1,3 +1,4 @@
+import { SAN_RE } from './chess/motifs.js';
 import { pawnOrdinal, pawnOrdinalMatches } from './verify-pawn-offers.js';
 import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
 import { completeHistory, evidence } from './verify-comparisons.js';
@@ -731,6 +732,26 @@ function selectTurns(events, [, prep, first, end, list]) {
   }
 }
 
+// Examples can precede or follow the interval. Only consume coordinated
+// moves here, leaving later clauses and other move claims independent.
+function stoppedExamples(clause, events) {
+  for (const marker of clause.matchAll(/\b(?:including|such as)\s+/gi)) {
+    const move = new RegExp(SAN_RE.source, 'y');
+    const join = /(?:, *(?:and |or )?| (?:and|or) )/y;
+    move.lastIndex = marker.index + marker[0].length;
+    let m = move.exec(clause);
+    if (!m) return false;
+    do {
+      const turn = parseInt(m[0], 10);
+      if (!events.some(e => e.stopped && e.san === m[1] && (Number.isNaN(turn) || e.turn === turn))) return false;
+      join.lastIndex = move.lastIndex;
+      if (!join.test(clause)) break;
+      move.lastIndex = join.lastIndex;
+    } while ((m = move.exec(clause)));
+  }
+  return true;
+}
+
 // Filter the verified turns, never the stored grades or a previously
 // computed ratio. A second clause can use a different game or interval.
 function scopedDefenses(text, m, facts, history, replay, windowFor) {
@@ -750,9 +771,7 @@ function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const tail = text.slice(m.index + m[0].length);
   if (/^,? (?:and|but) I (?:parried|stopped|defused) (?:all|both)\b/i.test(tail)) return null;
   if (/^,? (?:and|but) never missed (?:one|any)\b/i.test(tail) && !events.every(e => e.stopped)) return null;
-  const example = /^,? including (\S+?)(?=[,.;!? ]|$)/i.exec(after);
-  if (example && !events.some(e => e.stopped && e.san === example[1])) return null;
-  return events;
+  return stoppedExamples(clause, events) ? events : null;
 }
 
 function supported(m, events) {
