@@ -168,3 +168,36 @@ test('capture lists check sequence, scope and the independently attributed move'
     expect('Honestly, 1...Kd7 was checkmate.', ctx, false);
   }
 });
+
+test('pin ownership, target and date survive a conflicting link', () => {
+  const history = play('Bb4 Ra6', 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1');
+  for (const voss of ['w', 'b']) {
+    const ctx = { history, voss, linked: history[0] };
+    for (const [owner, ok] of [['my', voss === 'b'], ['your', voss === 'w'], ['Black’s', true], ["White's", false]]) {
+      const s = 'After 1...Ra6, e7 is pinned to ' + owner + ' rook on f8 and hanging.';
+      expect(s, ctx, ok);
+      const proof = consequenceChecks(s, ctx);
+      assert.deepEqual(proof.map(c => [c.ply, c.ok]), [[2, ok], [2, true]]);
+      for (const c of proof) assert.equal(s.slice(...c.span), c.token);
+    }
+    expect('At ply 2, e7 is pinned to the rook on b8.', ctx, false);
+    expect('At ply 2, e7 is pinned to the queen on f8.', ctx, false);
+    expect('At ply 3, e7 is pinned to the rook.', ctx, false);
+    expect("It's false that e7 is pinned and hanging.", ctx, false);
+  }
+});
+
+test('a dated source or legal reply overrides the enclosing board', () => {
+  const history = play('e4 d5 Bb5+ c6');
+  const ctx = { history, voss: 'w', linked: history.at(-1) };
+  for (const prefix of ['After 1...d5, ', 'At ply 2, ']) {
+    expect(prefix + 'my bishop attacks b5 from f1.', ctx, true);
+    expect(prefix + 'I can play Bb5+ right now.', ctx, true);
+    expect(prefix + 'Neither queen can play Qh5 right now.', ctx, false);
+  }
+  expect('At ply 4, my bishop attacks b5 from f1.', ctx, false);
+  expect('At ply 4, I can play Bb5+ right now.', ctx, false);
+  const unlinked = { history, voss: 'w', written: true };
+  assert.equal(consequenceChecks('My bishop attacks b5 from f1 and my bishop attacks a4 from b5.', unlinked).some(c => !c.ok), true);
+  assert.equal(consequenceChecks('I can play Bb5+ right now.', unlinked).some(c => !c.ok), true);
+});

@@ -629,7 +629,42 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   }
   datedEvents(text, history, resolved.refs, voss, positions, add, anchor ?? subject);
   tradeEvents(text, anchor ?? subject, history, resolved.refs, voss, positions, add);
-  positionEvents(text, anchor ?? subject, voss, positions, add, proposals);
+  // A field link is a default. An explicit board within that field has
+  // its own scope, including in speech and when multiple dates are cited.
+  const dated = /\b(?:pinned|hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
+  const dates = dated ? [...text.matchAll(/\b(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi)] : [];
+  const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
+  if (!dates.length) {
+    positionEvents(text, fallback, voss, positions, add, proposals);
+  } else {
+    const prefix = text.slice(0, dates[0].index);
+    if (prefix.trim()) positionEvents(prefix, fallback, voss, positions, add, proposals);
+    for (const [i, date] of dates.entries()) {
+      const [, san, unit, number] = date;
+      const candidates = history.filter(t => san ? (t.label === san || norm(t.label) === san)
+        : /^ply$/i.test(unit) ? t.ply === +number : t.num === +number);
+      const turn = candidates.length === 1 ? candidates[0] : candidates.find(t => t === fallback);
+      const clause = ' '.repeat(date.index) + text.slice(date.index, dates[i + 1]?.index);
+      if (turn?.fenAfter) {
+        positionEvents(clause, turn, voss, positions, add);
+        continue;
+      }
+      // An unqualified move number covers both halves. Unless a link
+      // disambiguates, only certify predicates supported on both boards.
+      if (candidates.length === 2 && candidates.every(h => h.fenAfter) && /^move$/i.test(unit)) {
+        const views = candidates.map(t => {
+          const results = [];
+          positionEvents(clause, t, voss, positions, (token, _, proof) => results.push({ token, proof }));
+          return results;
+        });
+        if (views[0].length && views.every(view => view.every(c => c.proof.ok))) {
+          for (const { token, proof } of views[0]) add(token, null, { ...proof, via: 'both positions on move ' + number });
+          continue;
+        }
+      }
+      add(date[0], null, { ok: false, span: [date.index, date.index + date[0].length], why: 'missing or ambiguous board' });
+    }
+  }
   if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous);
   // A linked or dated board is needed for these present-tense facts.
   // A different position somewhere in the game cannot prove "just".
@@ -639,18 +674,21 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   }
   if (!anchor && needsAdjacencyBoard(text)) {
     add(text, null, { ok: false, why: 'no board for the referenced piece' });
-  } else if (!anchor && written && history.length && /\b(?:occupies|stands on|sits on|now sits on|is (?:on|at)|only escapes|defended by|attacks [a-h][1-8] from|cannot take|can play \S+ (?:right )?now|ahead by \d+ points|doubled|right next to|last pawn beside|up for a pawn|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
+  } else if (!dates.length && !fallback && written && history.length && /\b(?:pinned|hanging|occupies|stands on|sits on|now sits on|is (?:on|at)|only escapes|defended by|attacks [a-h][1-8] from|cannot take|can play \S+ (?:right )?now|ahead by \d+ points|doubled|right next to|last pawn beside|up for a pawn|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
     // Undated summaries have no unique board. Reject a relation that
     // never existed, but don't present an arbitrary turn as evidence.
-    const possible = new Map();
+    let failed;
     for (const turn of history) {
+      if (!turn.fenAfter) continue;
+      const failures = [];
       for (const inspect of [positionEvents, positionFacts]) inspect(text, turn, voss, positions, (token, _, check) => {
-        if (!possible.get(token)?.ok) possible.set(token, check);
+        if (!check.ok) failures.push({ token, check });
       });
-      if (possible.size && [...possible.values()].every(c => c.ok)) break;
-      if (!possible.size) break;
+      failed = failures;
+      if (!failed.length) break;
     }
-    for (const [token, check] of possible) if (!check.ok) add(token, null, { ...check, why: 'no matching position in the game' });
+    // Possibility is not proof. No success receipt without a known board.
+    for (const { token, check } of failed || []) add(token, null, { ...check, why: 'no common matching position in the game' });
   }
   movementChecks(text, history, current, voss, resolved.refs, add);
   identityChecks(text, history, h, voss, add, positions.board, resolved.refs, written && !linked && /\bretire[sd] with\b/i.test(text) ? undefined : linked ?? current, previous);

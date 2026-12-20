@@ -407,6 +407,8 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     // including the speaker and check suffix. The review's final board
     // cannot provide additional evidence for it.
     if (more.checked.some(c => c.kind === 'consequence' && c.span?.[0] === t.index && c.token === t.raw)) continue;
+    if (more.checked.some(c => c.kind === 'consequence' && c.span && c.span[0] <= t.index &&
+        c.span[1] >= t.index + t.token.length && /\bcan play \S+ (?:right )?now$/i.test(c.token))) continue;
     if (t.bareSquare && !capAt.has(t.index)) continue; // "the f7 square" is not a move claim ("B3, a quiet move" is)
     const shown = capAt.has(t.index) ? text0.slice(t.index, t.index + t.token.length) : t.token;
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
@@ -451,7 +453,9 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   // isolation would discard its owner and could bind it to a later move.
   let relations = text;
   for (const c of more.checked) {
-    if (!c.coordinated) continue;
+    // An explicit attack from a named square has already been resolved
+    // on its dated board. Do not test that span again on the live board.
+    if (!c.coordinated && !(c.kind === 'consequence' && /\battacks [a-h][1-8] from [a-h][1-8]$/i.test(c.token))) continue;
     const [a, b] = c.span;
     relations = relations.slice(0, a) + ' '.repeat(b - a) + relations.slice(b);
     delete c.coordinated;

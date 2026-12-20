@@ -59,15 +59,26 @@ export function positionEvents(text, turn, voss, positions, add, proposals) {
     const failed = raceChecks(text, board(), voss);
     if (failed) check(failed, false, 'unsupported race on this board');
   }
-  for (const m of text.matchAll(/\b([a-h][1-8]) (?:is |was |stays )?(?:still )?(?:absolutely |relatively )?pinned(?: to (?:the |my |your )?(king|rook|queen))?( and hanging)?\b/gi)) {
-    const piece = board().get(m[1]);
+  const pins = /\b(?:(my|your) (pawn|knight|bishop|rook|queen) on )?([a-h][1-8]) (?:is |was |stays )?(?:still )?(not )?(absolutely |relatively )?pinned(?: to (?:(the|my|your|white['’]s|black['’]s) )?(king|rook|queen|bishop|knight|pawn)(?: on ([a-h][1-8]))?)?( and hanging)?\b/gi;
+  for (const m of text.matchAll(pins)) {
+    const [, whose, type, sq, not, mode, targetOwner, target, destination, loose] = m;
+    const piece = board().get(sq);
     const pin = piece && pinsAgainst(parseFen(fenAfter).board, piece.color)
-      .find(p => p.pinned === m[1] && (!/absolutely/i.test(m[0]) || p.absolute) &&
-        (!/relatively/i.test(m[0]) || !p.absolute) && (!m[2] || p.toPiece === types[m[2].toLowerCase()]));
-    const persists = !/still|stays/i.test(m[0]) || (pin && fenBefore && pinsAgainst(parseFen(fenBefore).board, piece?.color)
-      .some(p => p.pinned === m[1] && p.pinnerPiece === pin.pinnerPiece && p.to === pin.to));
-    check({ 0: m[0].replace(/ and hanging$/i, ''), index: m.index }, pin && persists, pin ? pin.pinner + ' through ' + m[1] + ' to ' + pin.to : 'no pin through ' + m[1]);
-    if (m[3]) check({ 0: 'hanging', index: m.index + m[0].length - 7 }, hanging(m[1]), 'legal winning capture on ' + m[1]);
+      .find(p => p.pinned === sq && (!mode || p.absolute === /^absolute/i.test(mode)) &&
+        (!target || p.toPiece === types[target.toLowerCase()]) && (!destination || p.to === destination) &&
+        (!targetOwner || /^the$/i.test(targetOwner) || board().get(p.to)?.color === color(targetOwner)));
+    const persists = !/still|stays/i.test(m[0]) || (pin && fenBefore && pinsAgainst(parseFen(fenBefore).board, piece.color)
+      .some(p => p.pinned === sq && p.pinnerPiece === pin.pinnerPiece && p.to === pin.to));
+    const valid = piece && (!whose || piece.color === color(whose) && piece.type === types[type.toLowerCase()]);
+    const { claim, denied } = proposition(text, m);
+    const pinned = !!(pin && persists) !== !!not;
+    const detail = pin ? pin.pinner + ' through ' + sq + ' to ' + pin.to : 'no matching pin through ' + sq;
+    if (denied) {
+      check(claim, valid && !(pinned && (!loose || hanging(sq))), detail);
+    } else {
+      check({ 0: m[0].replace(/ and hanging$/i, ''), index: m.index }, valid && pinned, detail);
+      if (loose) check({ 0: 'hanging', index: m.index + m[0].length - 7 }, hanging(sq), 'legal winning capture on ' + sq);
+    }
   }
   function hanging(sq) {
     const victim = board().get(sq);
@@ -155,13 +166,16 @@ export function positionEvents(text, turn, voss, positions, add, proposals) {
     check(m, board().turn() === color(m[1]) && legal.length === 2 && m[2] !== m[3] &&
       legal.includes(m[2]) && legal.includes(m[3]), 'legal replies ' + legal.join(', '));
   }
-  for (const m of text.matchAll(/\b(I|you|white|black) can play ([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?) (?:right )?now\b/gi)) {
+  for (const m of text.matchAll(/\b(I|you|white|black|neither queen) can play ([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?) (?:right )?now\b/gi)) {
     // A live proposal already checks this actor and SAN on its own board.
     if (proposals?.has(m.index + m[0].indexOf(m[2]))) continue;
-    check(m, board().turn() === color(m[1]) && board().moves().some(s => s === m[2] || s.replace(/[+#]/g, '') === m[2]), 'legal move for ' + m[1]);
+    const legal = board().moves().some(s => s === m[2] || s.replace(/[+#]/g, '') === m[2]);
+    const neither = /^neither/i.test(m[1]);
+    check(m, neither ? /^Q/.test(m[2]) && !legal : board().turn() === color(m[1]) && legal,
+      (legal ? 'legal' : 'unavailable') + ' on the recorded turn');
   }
   for (const m of text.matchAll(/\b(my|your) (rook|bishop|knight|queen) attacks ([a-h][1-8]) from ([a-h][1-8])\b/gi)) {
-    check(m, board().get(m[4])?.type === types[m[2]] && board().attackers(m[3], color(m[1])).includes(m[4]), 'attack from ' + m[4]);
+    check(m, board().get(m[4])?.type === types[m[2].toLowerCase()] && board().attackers(m[3], color(m[1])).includes(m[4]), 'attack from ' + m[4]);
   }
   for (const m of text.matchAll(/\b(I|you) have no (pawns|knights|rooks|bishops|queens) left\b/gi)) {
     check(m, squares(color(m[1]), types[m[2].slice(0, -1)]).length === 0, 'remaining ' + m[2]);
