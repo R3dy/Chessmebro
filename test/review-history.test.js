@@ -2727,12 +2727,22 @@ for (const format of ['compact', 'full']) {
       'I took only two', 'I took two of them', 'I took all of them'];
     const single = ['I only took one', 'I took only one', 'I took every one but one', 'I took every one except one',
       'I took all but one', 'I captured exactly one'];
+    both.push('I took two out of two', 'I took two in total', 'I took two, one per game',
+      'I took every single one, too', 'I took every one of the two', 'I managed to take just two');
+    single.push('I captured one out of two', 'I took every one, except for one', 'I managed to take just one');
     paired(intro(bishop, knight), both.map(quantity), single.map(quantity));
+    const wrong = ['I took two out of three', 'I took two out of one', 'I took two, two per game',
+      'I took two of the three', 'I took all two except one', 'I took two and you lost one'];
+    paired(intro(bishop, knight), [quantity('I took two and you lost two')], wrong.map(quantity));
+    paired(intro(escaped, knight), [], ['I took one out of one', 'I took one, one per game'].map(quantity));
     paired(intro(escaped, knight), single.map(quantity), [claim, ...both.map(quantity)]);
     const four = 'In every one of our four games you left a piece hanging, two knights and two bishops, and I took all four.';
     const fourGames = lineContext(game(5, 'w', 'e4'), { kind: 'intro', ply: 0 }, { others: records(bishop, knight,
       { ...bishop, num: 3, id: 'game3', createdAt: new Date(3000).toISOString() },
       { ...knight, num: 4, id: 'game4', createdAt: new Date(4000).toISOString() }) });
+    const took = words => four.replace('all four', words);
+    paired(fourGames, ['four out of four', 'four in total', 'four, one per game', 'every single one, too'].map(took),
+      ['three out of four', 'four out of five', 'four, two per game', 'every one but one'].map(took));
     paired(fourGames, [four, four.replace('took all four', 'captured all four of them'), four.replace('all', 'exactly')],
       [four.replace('all four', 'all three'), four.replace('took all four', 'only took one')]);
     paired(intro(knight), [], [claim]);

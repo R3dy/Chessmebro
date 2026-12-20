@@ -455,15 +455,27 @@ const victimNumber = new RegExp('\\b(knight|bishop|rook|queen) number (' + NW + 
 const victimTypes = new RegExp('\\b(a|an|' + NW + ') (knight|rook|bishop|queen)s?\\b', 'gi');
 // Consume the entire quantity. A number after "all" names the size
 // of the group, while an exception reduces the number actually taken.
-function captureQuantity(phrase, size) {
-  const count = /^(all|every (?:single )?one|none|(?:only |exactly |just )?\w+)(?: (\w+))?(?: of them)?(?: (?:except|but) (\w+))?$/i;
+function captureQuantity(phrase, size, rows) {
+  // A distribution adds a per-game constraint to the same collection.
+  // Neither a trailing aside nor an exception supplies a second victim.
+  const suffix = /(?:,? (?:too|myself|in total|as promised|fair and square|(\w+) per game|in (?:those|our) (\w+) games))$/i.exec(phrase);
+  if (suffix) {
+    if (suffix[1] && rows.some(r => r.filter(v => v.taken).length !== numOf(suffix[1]))) return null;
+    if (suffix[2] && numOf(suffix[2]) !== rows.length) return null;
+    phrase = phrase.slice(0, suffix.index);
+  }
+  const exception = /,? (?:except(?: for)?|but) (\w+)$/i.exec(phrase);
+  if (exception) phrase = phrase.slice(0, exception.index);
+  const count = /^(?:only |exactly |just )?(all|every (?:single )?one|both|none|the lot|\w+)(?: (?:out )?of (?:the )?(\w+)| (\w+)|\/(\d+))?(?: of them)?$/i;
   const m = count.exec(phrase.toLowerCase());
   if (!m) return null;
-  const whole = /^(all|every )/.test(m[1]);
-  if (m[2] && (!whole || numOf(m[2]) !== size)) return null;
-  const n = whole || (m[1] === 'both' && size === 2) ? size : m[1] === 'none' ? 0 : numOf(m[1].split(' ').at(-1));
-  if (!m[3]) return n;
-  const except = numOf(m[3]);
+  const whole = /^(all|every |the lot)/.test(m[1]);
+  const denominator = m[2] || m[3] || m[4];
+  if (m[3] && m[1] !== 'all') return null;
+  if (denominator && denominator !== 'them' && numOf(denominator) !== size) return null;
+  const n = whole || (m[1] === 'both' && size === 2) ? size : m[1] === 'none' ? 0 : numOf(m[1]);
+  if (!exception) return n;
+  const except = numOf(exception[1]);
   return whole && except != null && except <= size ? size - except : null;
 }
 
@@ -558,10 +570,10 @@ function collectionChecks(text, facts, replay, games) {
       victims.map(v => v.piece).sort().join() === expected.sort().join();
     const start = list[0].index;
     out.push(receipt({ index: start, 0: text.slice(start, list.at(-1).index + list.at(-1)[0].length) }, ok, 'count'));
-    const collected = /\b(I|you) (?:(?:only|just) )?(took|captured|lost) ([^.;!?]+)/i.exec(text);
-    if (collected) {
+    const actions = /\b(I|you) (?:(?:only|just) )?(took|captured|lost|managed to (?:take|capture)) ([^.;!?]+?)(?=,? (?:and|but) (?:I|you) |[.;!?]|$)/gi;
+    for (const collected of text.matchAll(actions)) {
       const lost = /^lost$/i.test(collected[2]);
-      const n = captureQuantity(collected[3], victims.length);
+      const n = captureQuantity(collected[3], victims.length, rows);
       out.push(receipt(collected, ok && lost === /^you$/i.test(collected[1]) &&
         n === victims.filter(v => v.taken).length, 'count'));
     }
