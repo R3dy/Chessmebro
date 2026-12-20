@@ -86,7 +86,11 @@ const coordinatedHanging = new RegExp(
 
 export function positionEvents(text, turn, voss, positions, add, proposals, history = [], dated = false) {
   if (!turn?.fenAfter || !voss) {
-    if (turn && /\b(?:pinned|hanging)\b/i.test(text)) add(text.trim(), turn, { ok: false, why: 'missing board for position claim' });
+    // Past "was/left hanging" claims use the game history, even when
+    // the review turn itself is missing a snapshot.
+    if (turn && (/\bpinned\b/i.test(text) || text.search(directHanging) !== -1)) {
+      add(text.trim(), turn, { ok: false, why: 'missing board for position claim' });
+    }
     return;
   }
   const { fenBefore, fenAfter, uci } = turn;
