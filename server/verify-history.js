@@ -532,7 +532,11 @@ function defenseInterval(prior, phrase, end) {
   const m = measure.exec(raw);
   const approximate = /\b(?:maybe|perhaps|possibly|even)\s*$/i.test(prefix) ||
     /^(?:about|around|roughly|approximately|nearly|almost|somewhere|close to)\b/.test(raw);
-  if (approximate || (!bound.test(raw) && !m && !count)) return;
+  // An estimate or bare “before” still asserts order. Cite only the
+  // relation, without certifying an unmeasured distance.
+  if (approximate || (!bound.test(raw) && !m && !count)) {
+    return { prior, span: [end - 'before'.length, end], orderOnly: true };
+  }
   const negative = /\bnot(?:\s+\w+)?\s*$/i.exec(prefix);
   const interval = { prior, span: [prior.end + (negative?.index ?? at), end], negated: !!negative };
   // Leave an unsupported explicit measure unresolved, including a fraction
@@ -625,7 +629,7 @@ function defenseClause(text, refs, offset, end, voss) {
   for (const [a, b] of introductions) if (a >= from && b <= from + lead.length) {
     lead = lead.slice(0, a - from) + ' '.repeat(b - a) + lead.slice(b - from);
   }
-  return { group, lead, cut, interval, owners, beforePair: pairStart != null };
+  return { group, lead, cut, interval, owners };
 }
 
 export function parrySubjects(text, refs, voss) {
@@ -634,8 +638,8 @@ export function parrySubjects(text, refs, voss) {
   for (const predicate of text.matchAll(parry)) {
     if (!predicate[1] && !/\bbefore\b/i.test(text)) continue;
     const candidates = refs.filter(r => r.start >= offset && r.end <= predicate.index);
-    const { group, lead, cut, interval, owners, beforePair } = defenseClause(text, candidates, offset, predicate.index, voss);
-    if (!predicate[1] && !beforePair) continue;
+    const { group, lead, cut, interval, owners } = defenseClause(text, candidates, offset, predicate.index, voss);
+    if (!predicate[1] && !interval) continue;
     let quantifier = predicate[1]?.toLowerCase() ?? 'both';
     const subjectLead = lead.replace(ownership, '');
     const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(subjectLead);
@@ -690,14 +694,20 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
       ? links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h]
       : group.map(resolve);
     if (interval) {
-      const { prior, range, span, negated } = interval;
+      const { prior, range, span, negated, orderOnly } = interval;
       const opening = resolve(prior), first = moves[0];
       const plies = first?.ply - opening?.ply;
       const attributed = matchesActor(prior, opening, voss) && group.every((r, i) => matchesActor(r, moves[i], voss));
-      const ok = !!range && range[0] <= range[1] && attributed && plies > 0 && ((plies >= range[0] && plies <= range[1]) !== negated);
-      add(text.slice(...span), first, { ...evidence(ok, ok
-        ? opening.label + ' to ' + first.label + ' is ' + plies + ' plies'
-        : 'the recorded turns do not establish this interval'), span });
+      // The measure ends at the first named move. Chronology applies to
+      // every subject, including an earlier defense listed second.
+      const ordered = !!opening && moves.every(move => move?.ply > opening.ply);
+      const ok = ordered && (orderOnly || (!!range && range[0] <= range[1] && attributed &&
+        ((plies >= range[0] && plies <= range[1]) !== negated)));
+      let reason = 'the recorded turns do not establish this interval';
+      if (ok) reason = orderOnly
+        ? opening.label + ' precedes ' + moves.map(move => move.label).join(' and ')
+        : opening.label + ' to ' + first.label + ' is ' + plies + ' plies';
+      add(text.slice(...span), first, { ...evidence(ok, reason), span });
     }
     const distinct = [...new Set(moves.filter(Boolean))];
     const none = quantifier === 'never' || quantifier === 'neither';

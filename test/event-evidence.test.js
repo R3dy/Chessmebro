@@ -511,9 +511,9 @@ for (const voice of ['b', 'w']) {
 
 for (const voice of ['w', 'b']) {
   for (const [score, turns] of [
-    ['e4 e5 Nf3 Nc6 Bb5 a6 O-O axb5 d3 d6 Re1 Bg4 c3 Nf6 h3 Bh5 Qb3 Bxf3 g4 Qd7 Re3 h5 g5 Qxh3 Rxf3 Qxf3 Qb4 Nxb4 Be3 Qd1+ Kg2 Nxd3 Na3 Ne1+ Kf1 Qxa1 gxf6 Nd3+ Ke2 Qxb2+ Kxd3 Rxa3 Bd2 Rxa2 Ke3',
+    ['e4 e5 Nf3 Nc6 Bb5 a6 O-O axb5 d3 d6 Re1 Bg4 c3 Nf6 h3 Bh5 Qb3 Bxf3 g4 Qd7 Re3 h5 g5 Qxh3 Rxf3 Qxf3 Qb4 Nxb4 Be3 Qd1+ Kg2 Nxd3 Na3 Ne1+ Kf1 Qxa1 gxf6 Nd3+ Ke2 Qxb2+ Kxd3 Rxa3 Bd2 Rxa2 Ke3 Qxd2+ Kf3',
       [[29, 'Nxd3', false], [33, 'Qg4+', false], [43, 'Rxc3#', true], [45, 'Qxd2#', true]]],
-    ['d4 c6 c4 e6 Nc3 d6 Nf3 Nf6 Bg5 Nbd7 e3 h6 Bd3 Be7 Bh4 O-O Qe2 e5 Nd2 exd4 exd4 Qb6 Nf3 Qd8 O-O a6 a4 a5 c5 g5 Bg3',
+    ['d4 c6 c4 e6 Nc3 d6 Nf3 Nf6 Bg5 Nbd7 e3 h6 Bd3 Be7 Bh4 O-O Qe2 e5 Nd2 exd4 exd4 Qb6 Nf3 Qd8 O-O a6 a4 a5 c5 g5 Bg3 Re8 Qc2',
       [[13, 'hxg5', true, 'hxg5'], [17, 'a6', false], [15, 'hxg5', true], [31, 'gxh4', true]]],
   ]) {
     test('defense lists distinguish a date from a complete play after ' + score.slice(0, 2) + ' as ' + voice, () => {
@@ -522,10 +522,10 @@ for (const voice of ['w', 'b']) {
         Object.assign(ctx.history[ply - 1], { threat, realThreat, bestReply }));
       const opening = ctx.history[0].label, end = ' parried a real threat.';
       const proof = s => scrubText(s, ctx).checks.filter(c => c.token.includes('parried'));
-      function fields(s, expected) {
+      function fields(s, expected, context = ctx) {
         const review = { summary: s, headline: s, keyMoments: [{ ply: first.ply, comment: s }],
           strengths: [{ refs: [{ ply: miss.ply }], text: s }] };
-        checkReview(review, ctx);
+        checkReview(review, context);
         assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text],
           Array(4).fill(expected), s);
       }
@@ -612,6 +612,36 @@ for (const voice of ['w', 'b']) {
           }
         }
       }
+      // The first named defense is not necessarily the earliest one.
+      const between = ctx.history[first.ply], later = ctx.history[last.ply + 1];
+      for (const [a, b] of [[first, last], [last, first]]) {
+        const defenses = a.label + ' and ' + b.label + ' both' + end;
+        for (const [intro, when, ordered] of [
+          [opening, '', true], ['White’s ' + opening, 'about ' + gap + ' moves ', true],
+          [later.label, '', false], ['White’s ' + later.label, 'about two moves ', false],
+          [between.label, '', false], [b.label, '', false],
+          [between.label, 'exactly ' + Math.abs(a.ply - between.ply) + ' plies ', false],
+        ]) {
+          const s = intro + ' occurred ' + when + 'before ' + defenses;
+          const v = scrubText(s, ctx);
+          assert.equal(v.text, ordered ? s : '', s);
+          fields(s, v.text);
+          assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[a.ply, true], [b.ply, true]], s);
+          const token = when.startsWith('exactly') ? when + 'before' : 'before';
+          assert.deepEqual(v.checks.filter(c => c.token.endsWith('before')).map(c => [s.slice(...c.span), c.ok]),
+            [[token, ordered]], s);
+        }
+      }
+      for (const drop of [1, first.ply, last.ply]) {
+        const sparse = { ...ctx, history: ctx.history.filter(m => m.ply !== drop) };
+        for (const when of ['', 'about two moves ']) {
+          const s = opening + ' occurred ' + when + 'before ' + pair;
+          assert.equal(scrubText(s, sparse).text, '', s);
+          fields(s, '', sparse);
+        }
+      }
+      fields(opening + ' opened the game, ' + later.label + ' occurred before ' + pair,
+        opening + ' opened the game.');
       const timed = opening + ' occurred at least 2 moves before ' + pair;
       for (const drop of [1, first.ply, last.ply]) {
         assert.equal(scrubText(timed, { ...ctx, history: ctx.history.filter(m => m.ply !== drop) }).text, '');
