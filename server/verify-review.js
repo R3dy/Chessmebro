@@ -1,7 +1,7 @@
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects } from './verify-choices.js';
-import { mentionsTally } from './verify-tallies.js';
+import { defenseRate, mentionsTally } from './verify-tallies.js';
 import { mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
@@ -83,7 +83,17 @@ export function checkReview(review, ctx) {
       const nominations = [];
       let replyStarts;
 
-      if (mentionsHistory(text, past)) {
+      // A frequency followed by worked examples has two scopes.
+      // Check the rate against all grades, and each reply against
+      // its own numbered board, just as for a standalone example.
+      const rate = defenseRate(text);
+      const examples = rate && text.indexOf(':', rate.index + rate[0].length);
+      if (examples > 0 && resolved.refs.some(r => r.t.numbered)) {
+        if (!verifyText(sentence.slice(0, examples), ctx).ok ||
+            resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)) ||
+            consequenceChecks(current, { history, voss, subject, linked, previous,
+              engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) continue;
+      } else if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: links });
         if (!verdict.ok) continue;

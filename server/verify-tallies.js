@@ -11,12 +11,18 @@ const explicitOwner = String.raw`(?:(?:for|by) (?:me|you)|on (?:my|your) side)`;
 const tailOwner = String.raw`(?:,? (?<owner>${explicitOwner}))?`;
 const modifiers = String.raw`(?:['’]ve| have| had)?(?:,? (?:now|already|somehow|myself|yourself|too|also|just|still|even|very|really|once|again|[a-z]+ly))*`;
 const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)${tailOwner}\b`, 'i');
-const defense = /parried|stopped|defused|dealt with|answered|neutralized|defended against/;
-const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|a majority|more than half|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
+const defense = /managed to parry|handled|parried|stopped|defused|dealt with|answered|neutralized|defended against/;
+const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|(?:a|the) majority|more than half|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
 const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
+const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|defuse|defused|find a sound answer)(?: (it|(?:my |your )?(?:serious )?threats?))?\b/i;
+export function defenseRate(text) {
+  const m = frequency.exec(text);
+  if (!m || !/\bthreats?\b/i.test(text) || (!m[3] && !/answer$/i.test(m[0]))) return null;
+  return m;
+}
 export function mentionsTally(text) {
-  return [castleRun, fraction, together, castles, active, passive, pawnOrdinal].some(re => re.test(text));
+  return !!defenseRate(text) || [castleRun, fraction, together, castles, active, passive, pawnOrdinal].some(re => re.test(text));
 }
 
 const subjectOwner = new RegExp(String.raw`\b(I|you|my|your|${explicitOwner})${modifiers}(?: last)?,? $`, 'i');
@@ -651,15 +657,17 @@ function defenses(moves, grades, human, positions) {
   return { stopped, total, unknown };
 }
 
-function defenseTotals(facts, history, replay) {
+function defenseTotals(facts, history, replay, window) {
   if (!completeHistory(facts) || !facts.current.startFen) return null;
   const positions = boardEvidence(), rows = [];
+  if (window === null) return null;
   for (const g of facts.games) {
+    if (window && window !== g) continue;
     const row = replay.defense(g, () => defenses(replay.game(g), g.rec.humanMoves, g.humanColor, positions));
     if (!row) return null;
     rows.push(row);
   }
-  if (history.length) {
+  if (history.length && (!window || window === facts.current)) {
     rows.push(replay.defense(facts.current, () => defenses(replay.current, history, facts.current.humanColor, positions)));
   }
   return rows;
@@ -681,7 +689,7 @@ function supported(m, rows) {
   const sum = key => rows.reduce((n, row) => n + row[key], 0);
   const total = sum('total'), stopped = sum('stopped'), denominator = numOf(m[2]);
   if (!total || (denominator != null && denominator !== total)) return false;
-  if (/^(?:most|a majority|more than half)$/i.test(m[1])) return stopped * 2 > total;
+  if (/^(?:most|(?:a|the) majority|more than half)$/i.test(m[1])) return stopped * 2 > total;
   if (/^(all|every|both)$/i.test(m[1])) return stopped === total && (!/^both$/i.test(m[1]) || total === 2);
   const n = numOf(m[1]) ?? 0;
   const upper = stopped + sum('unknown');
@@ -692,7 +700,7 @@ function supported(m, rows) {
   return stopped === upper && n === stopped;
 }
 
-export function tallyChecks(text, facts, history, replay = evidence(facts, history)) {
+export function tallyChecks(text, facts, history, replay = evidence(facts, history), windowFor) {
   const out = [];
   for (const m of text.matchAll(new RegExp(pawnOrdinal, 'gi'))) {
     if (numOf(m[2]) > COUNT_CAP) continue; // overFiveChecks supplies the policy receipt
@@ -702,11 +710,20 @@ export function tallyChecks(text, facts, history, replay = evidence(facts, histo
   for (const re of [fraction, together, castles]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
     out.push(receipt(m, deadlineMatches(text, re, m, facts, history, replay)));
   }
-  let rows;
+  // All counts on this pass share the same replay, but each chooses
+  // its own game window before summing the verified defenses.
+  const totals = m => defenseTotals(facts, history, replay, windowFor?.(text, m, facts));
+  const rate = defenseRate(text);
+  if (rate) {
+    const quantity = /always/i.test(rate[2]) ? 'all' : /never/i.test(rate[2]) ? 'zero' : 'most';
+    const ok = /^you$/i.test(rate[1]) && !/^your /i.test(rate[3]) &&
+      supported([rate[0], quantity], totals(rate));
+    out.push(receipt(rate, ok));
+  }
   for (const re of [active, passive]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
     // Only human turns carry defense grades.
     const ok = humanDefense(text, m, re) && ![m[1], m[2]].some(word => numOf(word) > COUNT_CAP)
-      && supported(m, rows ??= defenseTotals(facts, history, replay));
+      && supported(m, totals(m));
     out.push(receipt(m, ok));
   }
   return out;

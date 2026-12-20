@@ -2719,9 +2719,10 @@ for (const format of ['compact', 'full']) {
     const intro = (...games) => lineContext(game(3, 'w', 'e4'), { kind: 'intro', ply: 0 }, { others: records(...games) });
     const claim = "In every one of our two games you've left a piece hanging, a knight and a bishop, and I took every single one.";
     paired(intro(bishop, knight), [claim], [claim.replace('knight', 'rook'), claim.replace('a bishop', 'two bishops'),
-      claim.replace('I took', 'you took')]);
+      claim.replace('I took', 'you took'), claim.replace('every single one', 'none of them'),
+      claim.replace('every single one', 'only one')]);
     const escaped = game(1, 'w', 'd4 h6 Bg5 a6 Bf4', 'Bg5');
-    paired(intro(escaped, knight), [], [claim]);
+    paired(intro(escaped, knight), [claim.replace('every single one', 'only one')], [claim]);
     paired(intro(knight), [], [claim]);
   });
   test(format + ' distinguishes moving into capture from ignoring an existing attack', () => {
@@ -2855,5 +2856,40 @@ for (const format of ['compact', 'full']) {
     const line = 'Leaving pieces en prise is a pattern in every game, including the bishop on a6 last game.';
     paired(pos, [line, line.replace('a6 last game', 'g5 two games ago')],
       [line.replace('last game', 'two games ago'), line.replace('every game', 'no game')]);
+  });
+}
+
+for (const format of ['compact', 'full']) {
+  const records = games => format === 'compact' ? games.map(compact) : games;
+
+  test(format + ' defense rates and dated majorities use their own denominator', () => {
+    const context = wins => {
+      const games = Array.from({ length: 4 }, (_, i) => {
+        const stopped = i < wins;
+        const g = game(i + 1, 'w', stopped ? 'e4 d5 e5' : 'e4 d5 a3 dxe4');
+        const move = g.humanMoves[1];
+        move.tags = [{ tag: stopped ? 'parried_threat' : 'missed_threat', detail: move.label + ' dealt with my threat of dxe4' }];
+        return g;
+      });
+      return lineContext(game(5, 'b', 'e4 e5'), { kind: 'review', ply: 2 }, { others: records(games) });
+    };
+    const rates = ['You handled most of my serious threats.', 'You stopped the majority of my serious threats.',
+      'You managed to parry most of my serious threats.', 'Most of my serious threats were successfully parried by you.',
+      'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
+    const zero = 'You never parried my serious threats.';
+    paired(context(0), [zero], rates);
+    paired(context(3), [...rates, 'You parried most of my serious threats two games ago.'],
+      [zero, 'You parried most of my serious threats last game.', 'I usually parry your serious threats.']);
+  });
+
+  test(format + ' a future streak goal depends on a live run and the current seat', () => {
+    const games = Array.from({ length: 5 }, (_, i) => ({
+      ...game(i + 1, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate',
+    }));
+    const intro = () => lineContext(game(6, 'b', 'e4 e5'), { kind: 'intro', ply: 0 }, { others: records(games) });
+    const goal = "I've got White and a streak I fully intend to stretch to six.";
+    paired(intro(), [goal], [goal.replace('White', 'Black'), goal.replace('six', 'five')]);
+    games.pop();
+    paired(intro(), [], [goal]);
   });
 }

@@ -449,8 +449,13 @@ function collectionChecks(text, facts, replay, games) {
       victims.map(v => v.piece).sort().join() === expected.sort().join();
     const start = list[0].index;
     out.push(receipt({ index: start, 0: text.slice(start, list.at(-1).index + list.at(-1)[0].length) }, ok, 'count'));
-    const collected = /\b(?:I|you) (?:took|captured) every (?:single )?one/i.exec(text);
-    if (collected) out.push(receipt(collected, ok && took, 'count'));
+    const collected = /\b(I|you) (?:took|captured) (every (?:single )?one|none(?: of them)?|(?:only )?\w+(?: of them)?)/i.exec(text);
+    if (collected) {
+      const amount = collected[2].toLowerCase();
+      const n = amount.startsWith('every') ? victims.length : amount.startsWith('none') ? 0 :
+        numOf(amount.replace(/^only /, '').split(' ')[0]);
+      out.push(receipt(collected, ok && /^I$/i.test(collected[1]) && n === victims.filter(v => v.taken).length, 'count'));
+    }
   }
   if (numbered) {
     const places = /\bafter ([a-h][1-8]) last game and ([a-h][1-8]) the one before/i.exec(text);
@@ -644,6 +649,7 @@ const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|
 const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\b', 'i');
 // A bare run following mate omits the word "wins". Only an actual
 // terminal result can supply its owner. A future mate is never a win.
+const streakGoal = /\bI(?:'ve| have) got (White|Black) and a (?:winning )?streak I (?:\w+ )?intend to (?:stretch|extend) to (\w+)\b/i;
 const bareRun = new RegExp("^(?:that['’]s (?:check)?mate,? and )?(?:that['’]s )?(" + NW + ") (?:straight|in a row)(?=[,.!]|$)", 'i');
 const mateRun = new RegExp("\\b(" + NW + ") (?:straight|consecutive) games ending (?:with|in) (?:a )?(?:check)?mate you let in\\b", 'i');
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
@@ -716,7 +722,7 @@ function prospective(text, match) {
 }
 
 export function mentionsResults(text) {
-  return bareRun.test(text) || mateRun.test(text) || perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
+  return streakGoal.test(text) || bareRun.test(text) || mateRun.test(text) || perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
     || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
 }
@@ -927,6 +933,15 @@ function resultClaims(text, snapshot) {
 export function resultChecks(text, facts, history, review, readResults) {
   if (!mentionsResults(text)) return [];
   const snapshot = readResults ? readResults() : results(facts, history, review), out = [];
+  const goal = streakGoal.exec(text);
+  if (goal) {
+    // The goal is prospective. Only the seat and the existing run
+    // need proof, and a goal must be beyond that run.
+    const ended = snapshot.list.findIndex(r => r.human !== false);
+    const wins = ended < 0 ? snapshot.list.length : ended;
+    const side = goal[1].toLowerCase()[0];
+    out.push(receipt(goal, side === facts?.current?.aiColor && wins >= 2 && numOf(goal[2]) > wins, 'streak'));
+  }
   for (const { match, ok, n, total } of resultClaims(text, snapshot)) {
     out.push(receipt(match, ok && n <= COUNT_CAP && (total == null || total <= COUNT_CAP), 'count'));
   }

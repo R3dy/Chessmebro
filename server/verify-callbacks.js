@@ -889,11 +889,26 @@ function overFiveChecks(text) {
   return out;
 }
 
+// Resolve a defense date within its own predicate. A separate result
+// or numbered move elsewhere in the sentence cannot date the tally.
+function defenseWindow(text, m, facts) {
+  if (!facts?.games) return null;
+  const boundary = /[;:]|\b(?:and|but|while|then) (?:I|you)\b/i;
+  const before = text.slice(0, m.index).split(boundary).at(-1);
+  const after = text.slice(m.index + m[0].length).split(boundary)[0];
+  const refs = [...(before + m[0] + after).matchAll(REF_RE)];
+  if (!refs.length) return undefined;
+  if (refs.length !== 1) return null;
+  const date = resolveRef(refs[0][0], facts, text);
+  if (date?.current) return date.games.length ? null : facts.current;
+  return date?.games.length === 1 ? date.games[0] : null;
+}
+
 export function verifyCallbacks(sentence, { scoped, present, review, readResults, replay, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
-  out.push(...resultChecks(text, facts, history, review, readResults), ...tallyChecks(text, facts, history, replay));
+  out.push(...resultChecks(text, facts, history, review, readResults), ...tallyChecks(text, facts, history, replay, defenseWindow));
   if (!facts || !('games' in facts)) return out;
   const refs = [...text.matchAll(REF_RE)];
   for (const m of refs) {
