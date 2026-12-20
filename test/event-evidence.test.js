@@ -585,6 +585,7 @@ for (const voice of ['w', 'b']) {
         fields(prefix + ', at most 2 moves before ' + pair, owner === 'Black’s ' ? '' : prefix + '.');
       }
       fields(opening + ' occurred exactly 2 moves before both ' + pair.replace(' both', ''), '');
+      checkOpening(opening + ' pushed ahead two', ' and ' + gap + ' moves before ');
       fields(opening + ' advanced two exactly two moves before ' + pair, '');
       fields(opening + ' moved the pawn to rank four 2 moves before ' + pair, '');
       fields(opening + ' opened the game, exactly two moves before ' + pair, opening + ' opened the game.');
@@ -598,7 +599,7 @@ for (const voice of ['w', 'b']) {
       }
       const [turn, spelled] = miss.ply === 29 ? [21, 'twenty-one'] : [7, 'seven'];
       for (const action of ['moved the pawn to rank four', 'moved the pawn to rank 4',
-        'moved the pawn to the fourth rank', 'claimed space on rank four', 'advanced two']) {
+        'moved the pawn to the fourth rank', 'claimed space on rank four', 'advanced two', 'pushed ahead two']) {
         for (const next of [', maybe ' + turn + ' moves later ', ', perhaps ' + spelled + ' moves later, ',
           ' and half a dozen moves later ', ', and maybe ' + turn + ' moves later ', ', possibly ' + spelled + ' moves before ']) {
           checkOpening(opening + ' ' + action, next);
