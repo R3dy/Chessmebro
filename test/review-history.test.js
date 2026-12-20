@@ -3140,6 +3140,19 @@ for (const format of ['full', 'compact']) {
     ].map(claim));
   });
 
+  test(format + ' a finite clause can follow a complete list but cannot complete a dangling join', () => {
+    const claim = end => 'Last game, you parried both threats after move one, including bxa5 and gxh5' + end + '.';
+    paired(ctx(defenseGame()), [
+      ', but the game went on', ', and that was impressive', ', which impressed me',
+      ', and you parried one threat on move two, including bxa5',
+      ', and you parried one on move two, including bxa5',
+    ].map(claim), [
+      ' and then', ' and also Qh4#', ', plus Qh4#', ' and the threat of Qh4#',
+      ', and you parried one threat on move two, including gxh5',
+      ', and you parried one on move two, including gxh5',
+    ].map(claim));
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);

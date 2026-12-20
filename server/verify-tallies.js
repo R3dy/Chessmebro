@@ -15,6 +15,7 @@ const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles?
 const defense = /managed to parry|handled|parried|stopped|defused|dealt with|answered|neutralized|defended against/;
 const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|(?:a|the) majority|more than half|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your opponent's|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
+const continuedDefense = new RegExp(String.raw`\b(?:${defense.source}) (one)(?= on move\b)`, 'i');
 const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
 const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|defuse|defused|find a sound answer)(?: (it|(?:my |your )?(?:(?:serious|direct) )?threats?))?\b/i;
 const negativeRate = /\b(I|you) (?:did not|didn't) (?:parry|stop|handle|defuse) (any|all)(?: of)? (?:the |my |your )?(?:(?:direct|serious) )?threats?\b/gi;
@@ -832,18 +833,37 @@ function splitExplanation(after) {
   };
 }
 
+// Stop consuming examples only when a new subject has its own predicate.
+// A conjunction alone can still introduce a further required witness.
+function exampleEnd(after) {
+  const subject = /,? (?:and |but |while |then )?(which|that|it|this|we|they|the [a-z]+) /gi;
+  for (const m of after.matchAll(subject)) {
+    if (!m[0].includes(',') && !/ (?:and|but|while|then) /i.test(m[0])) continue;
+    const [verb] = predicateWords(after.slice(m.index + m[0].length));
+    if (finiteVerb(verb) || /^(?:is|are|can|could|will|would)$/.test(verb)) return after.slice(0, m.index);
+  }
+  return after;
+}
+
 // Filter the verified turns, never the stored grades or a previously
 // computed ratio. A second clause can use a different game or interval.
 function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const boundary = /[;:]|\b(?:and|but|while|then) (?:I|you)\b/i;
   const before = text.slice(0, m.index).split(boundary).at(-1);
   const after = text.slice(m.index + m[0].length).split(boundary)[0];
-  const { outer, replies } = splitExplanation(after);
+  const { outer, replies } = splitExplanation(exampleEnd(after));
   if (!replies) return null;
   const clause = before + m[0] + outer;
   if (/\b(?:your(?! opponent's)|our)\b/i.test(m[0])) return null;
   const seats = [...clause.matchAll(defenseSeat)].map(x => x[1][0].toLowerCase());
-  const rows = defenseTotals(facts, history, replay, windowFor?.(clause, facts), seats);
+  let window = windowFor?.(clause, facts);
+  // A coordinated second tally can retain the first tally's game,
+  // but never its narrower turn filter or examples.
+  const prefix = text.slice(0, m.index);
+  if (window === undefined && /\b(?:and|but) (?:I|you) $/i.test(prefix) && active.test(prefix)) {
+    window = windowFor?.(prefix, facts);
+  }
+  const rows = defenseTotals(facts, history, replay, window, seats);
   if (!rows || rows.some(r => !r)) return null;
   // History is newest first, but each score runs forward.
   let events = rows.reverse().flat();
@@ -898,7 +918,10 @@ export function tallyChecks(text, facts, history, replay = evidence(facts, histo
     const ok = /^you$/i.test(rate[1]) && supported([rate[0], quantity], totals(rate));
     out.push(receipt(rate, ok));
   }
-  for (const re of [active, passive]) for (const m of text.matchAll(new RegExp(re, 'gi'))) {
+  for (const pattern of [active, passive, continuedDefense]) for (const m of text.matchAll(new RegExp(pattern, 'gi'))) {
+    // "You parried one threat ... and you parried one on move N."
+    const re = pattern === continuedDefense ? active : pattern;
+    if (pattern === continuedDefense && !active.test(text.slice(0, m.index))) continue;
     // Only human turns carry defense grades.
     const ok = humanDefense(text, m, re) && ![m[1], m[2]].some(word => numOf(word) > COUNT_CAP)
       && supported(m, totals(m));
