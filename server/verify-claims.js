@@ -635,7 +635,7 @@ function earlierPositions(past, clause, sentence) {
 const toMove = (fen) => String(fen).split(' ')[1];
 const EARLIER_GAME = /\b(?:games?\s+ago|(?:last|previous|prior|other)\s+(?:game|round|match)|(?:in\s+)?game\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|(?:the\s+)?game\s+before)\b/i;
 function hangingChecks(text, voss, pos, fens, history, past, consequences) {
-  const out = [];
+  const out = [], covered = new Set();
   const nps = nounPhrases(text, voss);
   const RE = /\b(?:(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)|(?:(?:still|now|just|simply|already)\s+)*(hangs|hang)(?!\s+(?:on|in|around|out|back|together|tough|over|onto|by)\b))\b/gi;
   const claims = [];
@@ -687,7 +687,18 @@ function hangingChecks(text, voss, pos, fens, history, past, consequences) {
       if (!ps) { out.push({ token, ok: false, via: null }); continue; }
       boards = ps;
     } else if (c.past) boards = gamePositions(history, fens);
-    else { out.push({ token, ...presentHangs(pos, np, taker, fens) }); continue; }
+    else {
+      const verdict = presentHangs(pos, np, taker, fens);
+      out.push({ token, ...verdict });
+      // Keep the fuller named-attacker proof only if both checks passed
+      // for this occurrence on the same board, outside any variation.
+      if (taker && verdict.ok) {
+        const short = consequences.find(x => x.ok && x.span?.[0] === np.at && x.span[1] === c.end &&
+          history?.find(h => h.ply === x.ply)?.fenAfter === fens.at(-1));
+        if (short && presentHangs({ current: [pos.after] }, np, taker, fens).ok) covered.add(short);
+      }
+      continue;
+    }
     // Possessives follow the players across a change of sides. Explicit
     // colours and unowned pieces keep their usual meanings.
     const inGame = (n, speaker) => speaker && n ? { ...n, color: ownerColor(n.text.split(/\s/)[0], speaker) } : n;
@@ -702,7 +713,7 @@ function hangingChecks(text, voss, pos, fens, history, past, consequences) {
     }
     out.push({ token, ok, ...(sentenceRef && { span: [np.at, np.at + token.length] }), via: ok ? (sentenceRef ? 'positions of the earlier game on record' : 'attacks and defenders in a position of this game') : null });
   }
-  return out;
+  return { checks: out, covered };
 }
 function presentHangs(pos, np, taker, fens) {
   const fen = fens[fens.length - 1];
@@ -1126,6 +1137,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
     if (original.replace(/’/g, "'") === c.token) c.token = original;
   }
   const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past));
+  const hanging = hangingChecks(text, voss, pos, fens, history, past, consequences);
   const results = [
     ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0], consequences),
     ...historyChecks(text, voss, history, pos.after),
@@ -1134,10 +1146,10 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
     ...doubledChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
-    ...hangingChecks(text, voss, pos, fens, history, past, consequences),
+    ...hanging.checks,
     // Keep the record check when occupancy independently confirms the
     // same occurrence on the same board. Never hide conflicting checks.
-    ...consequences.filter(c => !(c.ok && c.via?.startsWith('occupant of ') &&
+    ...consequences.filter(c => !hanging.covered.has(c) && !(c.ok && c.via?.startsWith('occupant of ') &&
       history.find(h => h.ply === c.ply)?.fenAfter === fens.at(-1) &&
       turns.some(t => t.ok && t.token === c.token && t.span[0] === c.span[0] && t.span[1] === c.span[1])))
     // A reply in an explicit variation is checked on the proposed

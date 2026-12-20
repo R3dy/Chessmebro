@@ -1302,3 +1302,15 @@ test('a changed hanging subject needs its own unique victim on the cited board',
     }
   }
 });
+
+test('a matching named taker subsumes only the same successful hanging occurrence', () => {
+  const ctx = game('Re3 O-O Bxb4 Ra6', 'w', '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+  const victim = 'Your e7 pawn is hanging';
+  const full = victim + ' to my b4 bishop';
+  const good = verifyText(full + '.', ctx);
+  assert.deepEqual(good.checked.filter(c => /hanging/.test(c.token)).map(c => c.token), [full]);
+  assert.ok(good.ok);
+  const wrong = verifyText(victim + ' to my d2 bishop.', ctx);
+  assert.equal(wrong.ok, false);
+  assert.ok(wrong.checked.some(c => c.ok && c.token === victim));
+});
