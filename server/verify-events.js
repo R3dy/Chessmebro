@@ -1,5 +1,6 @@
 // A transition needs evidence at both endpoints. A final evaluation or
 // the legality of a nearby move cannot supply either missing snapshot.
+import { locationModifiers, sourcePrep } from './verify-capture-origin.js';
 import { actorColor, proposition } from './verify-history.js';
 import { VALUES, other, pinsAgainst, parseFen, nullMoveFen, see, idx } from './chess/board.js';
 import { numOf } from './numwords.js';
@@ -79,7 +80,11 @@ const locatedSubject = /\b(?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s
 const pins = new RegExp(locatedSubject.source + String.raw`((?:(?:is|was|stays|remains) )?(?:no longer |still (?:not )?|not (?:still )?)?|(?:is|was)n['’]t (?:still )?)(absolutely |relatively )?pinned\b`, 'gi');
 const namedSubject = /\b(?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s)?) )?(pawn|knight|bishop|rook|queen) /;
 const victimSubject = `(?:${locatedSubject.source}(?:on ([a-h][1-8]) )?|${namedSubject.source})`;
-const takerSubject = /(?: to (?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s)?) )?(?:([a-h][1-8]) )?(pawn|knight|bishop|rook|queen|king)\b(?: (?:on|at|from) ([a-h][1-8])\b)?)?/;
+// Consume the full location before matching a legal source. Otherwise
+// "bishop over on d2" can stop at "bishop" and borrow another origin.
+const takerSubject = new RegExp(
+  String.raw`(?: to (?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s)?) )?(?:([a-h][1-8]) )?(pawn|knight|bishop|rook|queen|king)\b` +
+  String.raw`(?:${locationModifiers}(?: (?:sitting|standing|waiting|parked|camped)${locationModifiers})? ${sourcePrep} ([a-h][1-8])\b)?)?`);
 const hangingPredicate = /(?:(?:now|also|still|not) )*(?:left )?hanging\b(?: on ([a-h][1-8])\b)?/;
 const directHanging = new RegExp(victimSubject + String.raw`is(?:n['’]t)? ` + hangingPredicate.source + takerSubject.source, 'gi');
 const coordinatedHanging = new RegExp(

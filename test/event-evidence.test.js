@@ -1436,6 +1436,37 @@ test('a named taker and victim must match on the same cited position', () => {
   }
 });
 
+test('a location modifier stays in the named capture proof and cannot hide an absent source', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+    const white = voice === 'w' ? 'my' : 'your', black = voice === 'w' ? 'your' : 'my';
+    for (const modifier of ['over on', 'sitting on', 'still sitting right on']) {
+      for (const [date, actor, wins] of [
+        ['21...O-O', 'bishop ' + modifier + ' d2', false],
+        ['21...O-O', 'rook ' + modifier + ' e3', true],
+        ['22...Ra6', 'bishop ' + modifier + ' b4', true],
+        ['22...Ra6', 'bishop ' + modifier + ' d2', null],
+        ['22...Ra6', 'b4 bishop ' + modifier + ' d2', null],
+      ]) {
+        for (const denied of [false, true]) {
+          const claim = `${black} pawn on e7 ${denied ? "isn't" : 'is'} hanging to ${white} ${actor}`;
+          const text = `After ${date}, ${claim}.`;
+          const ok = wins != null && wins !== denied;
+          const v = verifyText(text, ctx);
+          assert.equal(v.ok, ok, text);
+          const receipt = v.checked.find(c => c.token === claim);
+          assert.equal(receipt?.ok, ok, text);
+          assert.equal(text.slice(...receipt.span), claim);
+          const r = { summary: text, keyMoments: [{ ply: 4, comment: text }] };
+          checkReview(r, ctx);
+          assert.equal(r.summary, ok ? text : '', text);
+          assert.equal(r.keyMoments[0].comment, r.summary);
+        }
+      }
+    }
+  }
+});
+
 test('a profitable pawn capture cannot cover a losing queen capture of the same rook', () => {
   const ctx = game('Kh8', 'w', '6k1/5p2/4r3/3P4/8/4Q3/8/7K b - - 0 1');
   const claim = 'After 1...Kh8, your e6 rook is hanging to my ';

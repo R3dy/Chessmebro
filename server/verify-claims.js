@@ -303,11 +303,15 @@ function elapsedChecks(text, previous, history, voss, board, add) {
   }
 }
 
-function turnChecks(text, voss, history, pos, fens, previous) {
+function turnChecks(text, voss, history, pos, fens, previous, consequences) {
   const out = [];
   const add = (m, ok) => out.push({ token: m[0], span: [m.index, m.index + m[0].length], ok: !!ok, via: ok ? 'game record' : null });
   const last = history.at(-1);
   for (const m of text.matchAll(/\b(?:(my|your|our|the)\s+)?(pawn|knight|bishop|rook|queen|king)(?:'s|\s+is)?\s+(?:still\s+(?:(?:sitting|standing|parked|camped)\s+)?|(?:sitting|standing|parked|camped)\s+)(?:on|at)\s+([a-h][1-8])\b/gi)) {
+    // An embedded taker location is already tested on the capture's
+    // cited board. A later snapshot may contain a different occupant.
+    if (consequences.some(c => c.span?.[1] === m.index + m[0].length && c.span[0] < m.index &&
+        /\bhanging to\b/i.test(c.token))) continue;
     const p = pos.after[m[3].toLowerCase()], color = ownerColor(m[1], voss);
     add(m, p?.type === PIECE[m[2].toLowerCase()] && (!color || p.color === color));
   }
@@ -1139,7 +1143,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
     const original = sentence.slice(...c.span);
     if (original.replace(/’/g, "'") === c.token) c.token = original;
   }
-  const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past));
+  const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past), consequences);
   const hanging = hangingChecks(text, voss, pos, fens, history, past, consequences);
   const results = [
     ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0], consequences),
