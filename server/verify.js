@@ -1,3 +1,4 @@
+import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank } from './verify-choices.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
@@ -427,12 +428,24 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
     }
     // "now Bc3 is eyeing f6": a piece letter and square naming where that piece already stands is a location
     const here = !legal.has(san) && /^[KQRBN][a-h][1-8]$/.test(t.token) && moveFens.some((f) => standsOn(f, t.token));
+    // A recalled mating threat belongs immediately before the named
+    // defence. Replay both sides of that defence on its own boards.
+    const recall = /^ mate (?:lined up|threatened)[^.;!?]*?with (\d+\.(?:\.\.)?[a-zA-Z0-9=+#-]+)/i.exec(text.slice(t.index + t.token.length));
+    if (recall) {
+      const defence = history.find(h => norm(h.label) === norm(recall[1]));
+      const fen = defence?.fenBefore && nullMoveFen(defence.fenBefore);
+      const mates = f => legalOptions(f, new Chess(f)).some(m => m.color === voss && norm(m.san) === san && m.san.endsWith('#'));
+      const ok = !!(fen && defence.fenAfter && mates(fen) && !mates(defence.fenAfter));
+      checked.push({ ...span, token: shown, ok, via: ok ? 'mate prevented by ' + defence.label : null });
+      if (!ok) bad.push(shown);
+      continue;
+    }
     const isThreat = !legal.has(san) && threat.has(san) && threatToken(text, t);
     const ok = legal.has(san) || inLines.has(san) || hist.has(san) || inPast || here || isThreat;
     checked.push({ ...span, token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
   }
-  const mat = verifyMaterial(text, { fens, lines, voss, answer, branches });
+  const mat = verifyMaterial(text, { fens, lines, voss, answer, branches, history });
   checked.push(...mat.checked); bad.push(...mat.bad);
   // Resolve a coordinated subject once. Reading the second piece in
   // isolation would discard its owner and could bind it to a later move.
@@ -462,6 +475,7 @@ export function verifyText(text0, { readResults, previous = '', review = false, 
   bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   for (const c of fam) {
+    if (c.kind === 'mobility' && more.checked.some(x => x.forcedMate && x.span[0] === c.span[0] && x.span[1] === c.span[1])) continue;
     const move = c.span && present.get(c.span[0]);
     // The dated alternative already checks material on the named turn.
     // A generic tactic receipt can also read other games for this SAN.
@@ -589,7 +603,7 @@ function uncheckedClaims(text, checked, extra = []) {
 // Split into sentences without breaking "12...Rd8" or "1.e4".
 // A move number can precede spaced SAN. An explicit date can end a sentence.
 function moveNumber(piece) {
-  return /\b\d+\.{1,3}$/.test(piece) && !/\b(?:ply|move)\s+\d+\.$/i.test(piece);
+  return /\b\d+\.{1,3}$/.test(piece) && !/\b(?:ply|move|game)\s+\d+\.$/i.test(piece);
 }
 
 export function splitSentences(text) {
@@ -854,6 +868,13 @@ function claimHolds(c, mat, voss) {
     if (!ok && c.loosePieces) {
       const pieces = ['n', 'b', 'r', 'q'].reduce((s, t) => s + mat.counts[col][t] - mat.counts[opp][t], 0) * c.sign;
       ok = pieces === c.loosePieces && bal >= 2 * c.loosePieces && bal <= c.hi;
+    }
+    // A named surplus describes the pieces still on the board, even
+    // with pawn compensation. Do not relax a stated point total.
+    const minor = /^(?:a|one) (knight|bishop|piece)$/i.exec(c.text);
+    if (!ok && minor && bal > 0 && mat.counts[col].q === mat.counts[opp].q && mat.counts[col].r === mat.counts[opp].r) {
+      const surplus = t => (mat.counts[col][t] - mat.counts[opp][t]) * c.sign;
+      ok = surplus('n') + surplus('b') === 1 && (minor[1] === 'piece' || surplus(NOUN[minor[1]]) === 1);
     }
     if (c.extra && !ok) { // "my extra bishop": also true when that piece type is simply outnumbered
       const k = NOUN[c.noun];
@@ -1130,7 +1151,20 @@ export function verifyMaterial(text, { fens = [], lines = [], voss = null, answe
     // ("after Nxe5 I'll be a piece up") may also match a position along a verified line
     const holds = m => claimHolds(c, m, voss);
     let ok = variation ? !!variation.fen && holds(fenMaterial(variation.fen)) : now.some(holds);
-    if (!ok && !variation && c.future) {
+    // A retrospective gift names the offered piece. Follow it only
+    // until it moves or falls, never through a later replacement.
+    const gift = /^(?: after (my|your) (\d+\.(?:\.\.)?\S+) gift)\b/i.exec(text.slice(c.span[1]));
+    if (gift && !variation) {
+      const offered = history.find(h => norm(h.label) === norm(gift[2]));
+      const sq = offered?.uci?.slice(2, 4);
+      const next = sq && history.find(h => h.ply > offered.ply && (h.uci?.startsWith(sq) || h.uci?.slice(2, 4) === sq));
+      ok = !!(offered && offered.color === actorColor(gift[1], voss) && next?.captured && next.color !== offered.color &&
+        next.fenAfter && (holds(fenMaterial(next.fenAfter)) ||
+          (/^a full piece$/i.test(c.text) && !c.negated && c.sign === 1 &&
+           c.side === 'voss' && next.color === voss && /[bn]/.test(next.captured) &&
+           claimHolds({ ...c, text: 'a piece' }, fenMaterial(next.fenAfter), voss))));
+    }
+    if (!gift && !ok && !variation && c.future) {
       later ??= linePositions(boards, lines).map(fenMaterial);
       ok = later.some(holds);
     }

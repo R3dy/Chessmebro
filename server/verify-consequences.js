@@ -111,6 +111,12 @@ function counterplay(h, before, reply, lines) {
   const moved = h.uci.slice(2, 4);
   const board = new Chess(reply.after);
   const answers = board.moves({ verbose: true });
+  // A pawn push can still be legal but concede a newly attacked piece.
+  if (reply.piece === 'p' && !reply.captured && board.isAttacked(moved, reply.color) &&
+      board.attackers(moved, reply.color).includes(reply.to)) {
+    const gain = answers.find(m => m.from === moved && VALUES[m.captured] >= 3 && !losesMaterial(m) && !allowsMate(m));
+    if (gain) return reply.san + ' allows ' + gain.san;
+  }
   const ep = answers.find(m => m.isEnPassant() && m.from === moved && !losesMaterial(m));
   if (ep && !allowsMate(ep)) return ep.san + ' removes the advancing pawn en passant';
 
@@ -648,7 +654,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   identityChecks(text, history, h, voss, add, positions.board, resolved.refs, written && !linked && /\bretire[sd] with\b/i.test(text) ? undefined : linked ?? current, previous);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
-    positionChecks(text, h, voss, add, history, positions.board);
+    positionChecks(text, h, voss, add, history, positions.board, h === history.at(-1) ? lines : []);
     balanceChecks(text, h, voss, add);
   }
   return checks;
@@ -672,7 +678,23 @@ function balanceChecks(text, h, voss, add) {
   }
 }
 
-function positionChecks(text, h, voss, add, history, boardAt) {
+// A king can be boxed in even with one legal step if the recorded
+// continuation forces that step and immediately mates. Never search for it.
+function forcedMate(fen, lines) {
+  return lines.some(line => {
+    if (!line?.[2]?.endsWith('#')) return false;
+    try {
+      const board = new Chess(fen);
+      board.move(line[0]);
+      if (!board.inCheck() || board.moves().length !== 1) return false;
+      board.move(line[1]);
+      board.move(line[2]);
+      return board.isCheckmate();
+    } catch { return false; }
+  });
+}
+
+function positionChecks(text, h, voss, add, history, boardAt, lines) {
   const to = h.uci?.slice(2, 4);
   for (const m of text.matchAll(/\b(you|I) had a free (?:bite|shot|capture) (?:at|on) (my|your|the) cent(?:er|re)\b/gi)) {
     if (!h.fenBefore) continue;
@@ -739,6 +761,11 @@ function positionChecks(text, h, voss, add, history, boardAt) {
     const sq = m[3], p = board.get(sq);
     const fen = p && board.turn() !== p.color ? nullMoveFen(h.fenAfter) : h.fenAfter;
     if (!fen) continue;
+    if (p?.type === 'k' && p.color !== board.turn() && /boxed in/i.test(m[0]) &&
+        piece(sq, m[2], owner(m[1], voss)) && forcedMate(h.fenAfter, lines)) {
+      add(m[0], h, { ok: true, via: 'forced mate on the recorded line', forcedMate: true, span: [m.index, m.index + m[0].length] });
+      continue;
+    }
     const escape = boardAt(fen).moves({ square: sq, verbose: true }).find(m => !losesMaterial(m));
     add(m[0], h, result(piece(sq, m[2], owner(m[1], voss)) && !escape, escape ? escape.san + ' is available' : 'no safe legal exit'));
   }

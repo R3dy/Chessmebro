@@ -90,3 +90,9 @@ test('a unique graded defence differs from the only legal move', () => {
   h.onlyMoveGap = 0;
   expect('You found the only good move with 1...e5.', ctx, false);
 });
+
+test('retreat direction and prior visits have different witnesses', () => {
+  const history = play('e4 d5 Nf3 d4 Ne5 d3 Nxd3');
+  expect('My knight steps back to d3.', { history, voss: 'w' }, true);
+  expect('My knight returned to d3.', { history, voss: 'w' }, false);
+});
