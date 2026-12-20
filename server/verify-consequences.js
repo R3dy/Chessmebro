@@ -631,7 +631,9 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   tradeEvents(text, anchor ?? subject, history, resolved.refs, voss, positions, add);
   // A field link is a default. An explicit board within that field has
   // its own scope, including in speech and when multiple dates are cited.
-  const dated = /\b(?:pinned|hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
+  // Past-tense hanging claims have a separate history check. Only date
+  // the present-tense square predicate handled by positionEvents here.
+  const dated = /\b(?:pinned|[a-h][1-8] is (?:still )?hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
   const dates = dated ? [...text.matchAll(/\b(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi)] : [];
   const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
   if (!dates.length) {
