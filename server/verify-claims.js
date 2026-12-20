@@ -1090,7 +1090,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   const text = String(sentence).replace(/[’]/g, "'");
   if (!fens.length) {
     if (/\b(?:only|engine|computer|stockfish)\b/i.test(text)) {
-      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links, nominations });
+      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links, nominations, present });
       return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
     }
     return { checked, bad };
@@ -1104,7 +1104,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous, nominations });
+  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous, nominations, present });
   // Keep typographic apostrophes in receipt tokens. The normalised text
   // has identical offsets, but the browser locates the original wording.
   if (sentence.includes('’')) for (const c of consequences) {

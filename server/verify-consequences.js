@@ -415,7 +415,7 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, linked, engine, previous, links, written = false,
-  positions = boardEvidence(), resolved, nominations }) {
+  positions = boardEvidence(), resolved, nominations, present: proposals }) {
   // Some older records supply the final board separately. Complete the
   // turn before resolving references so paths still find it in history.
   if (!written && history.length && !history.at(-1).fenAfter && fens.length >= 2) {
@@ -629,7 +629,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   }
   datedEvents(text, history, resolved.refs, voss, positions, add, anchor ?? subject);
   tradeEvents(text, anchor ?? subject, history, resolved.refs, voss, positions, add);
-  positionEvents(text, anchor ?? subject, voss, positions, add);
+  positionEvents(text, anchor ?? subject, voss, positions, add, proposals);
   if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous);
   // A linked or dated board is needed for these present-tense facts.
   // A different position somewhere in the game cannot prove "just".

@@ -41,7 +41,7 @@ const types = { pawn: 'p', bishop: 'b', knight: 'n', rook: 'r', queen: 'q', king
 const fileDistance = (a, b) => Math.abs(a.charCodeAt(0) - b.charCodeAt(0));
 const distance = (a, b) => Math.max(fileDistance(a, b), Math.abs(a[1] - b[1]));
 
-export function positionEvents(text, turn, voss, positions, add) {
+export function positionEvents(text, turn, voss, positions, add, proposals) {
   if (!turn?.fenAfter || !voss) return;
   const { fenBefore, fenAfter, uci } = turn;
   const color = word => actorColor(word, voss);
@@ -152,6 +152,8 @@ export function positionEvents(text, turn, voss, positions, add) {
       legal.includes(m[2]) && legal.includes(m[3]), 'legal replies ' + legal.join(', '));
   }
   for (const m of text.matchAll(/\b(I|you|white|black) can play ([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?) (?:right )?now\b/gi)) {
+    // A live proposal already checks this actor and SAN on its own board.
+    if (proposals?.has(m.index + m[0].indexOf(m[2]))) continue;
     check(m, board().turn() === color(m[1]) && board().moves().some(s => s === m[2] || s.replace(/[+#]/g, '') === m[2]), 'legal move for ' + m[1]);
   }
   for (const m of text.matchAll(/\b(my|your) (rook|bishop|knight|queen) attacks ([a-h][1-8]) from ([a-h][1-8])\b/gi)) {
