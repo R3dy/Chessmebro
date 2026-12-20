@@ -642,6 +642,23 @@ for (const voice of ['w', 'b']) {
       }
       fields(opening + ' opened the game, ' + later.label + ' occurred before ' + pair,
         opening + ' opened the game.');
+      const near = ctx.history.slice(first.ply - 3, first.ply - 1);
+      for (const event of [...near, later]) {
+        const earlier = event.ply < first.ply;
+        for (const qualifier of ['not too long', 'not very long', 'not much', 'not far', 'not all that long',
+          'after ' + opening + ' but shortly', 'after ' + reply + ' and about two moves']) {
+          const s = event.label + ' was played ' + qualifier + ' before ' + pair;
+          const v = scrubText(s, ctx);
+          assert.equal(v.text, earlier ? s : '', s);
+          fields(s, v.text);
+          assert.deepEqual(v.checks.filter(c => c.token.endsWith('before')).map(c => [s.slice(...c.span), c.ok]),
+            [['before', earlier]], s);
+          assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]], s);
+        }
+        const s = event.label + ' was not played shortly before ' + pair;
+        fields(s, earlier ? '' : s);
+        fields(s, '', { ...ctx, history: ctx.history.filter(m => m !== event) });
+      }
       for (const action of ['was played', 'was not played', 'wasn’t played', "wasn't played",
         'had not been played', 'hadn’t been played', "hadn't been played", 'did not happen', 'never occurred']) {
         for (const event of [opening, later.label]) {

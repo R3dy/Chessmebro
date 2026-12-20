@@ -569,8 +569,12 @@ function defenseOrder(text, refs, i, temporal) {
   const gap = text.slice(previous.end, temporal.index);
   const modifier = subject && /\b(after|before|unlike)\s+$/i.exec(previous.lead.replace(endpointActor, ''));
   const interval = defenseInterval(previous, gap.trimEnd(), end);
-  const connector = text.slice(previous.end, interval.span[0]);
-  const shared = modifier && /^\s*,?\s*(?:(?:but|and)\s+)?(?:well\s+)?$/i.test(connector);
+  // Distance qualifiers, including “not very long”, still assert
+  // positive order. Keep them out of both the connector and the event.
+  const distance = /\bnot\s+(?:(?:too|very|so|all|that|quite|much|particularly|terribly)\s+)*(?:long|far|much)(?:\s+at all)?\s*$/i.exec(gap);
+  const event = gap.slice(0, distance?.index ?? durationStart(gap));
+  const connector = event.slice(0, interval.span[0] - previous.end);
+  const shared = modifier && /^\s*,?\s*(?:(?:but|and)\s+)?(?:(?:well|shortly|long|right|immediately|just|directly|only)\s+)*$/i.test(connector);
   const prior = shared ? subject : previous;
   if (shared) {
     interval.prior = prior;
@@ -578,7 +582,8 @@ function defenseOrder(text, refs, i, temporal) {
   }
   if (interval.orderOnly) {
     const outer = /\bit (?:is (?:false|not true)|isn['’]t true) that\s+$/i.exec(prior.lead);
-    const negative = /\b(?:(?:was|had|did) (?:not|never)|(?:was|had|did)n['’]t|never|not(?!\s+long\b))\b/i.exec(gap);
+    const negative = /\b(?:(?:was|had|did) (?:not|never)|(?:was|had|did)n['’]t|never|not)\b/i.exec(event);
+    if (distance) interval.proximity = true;
     if (outer || negative) {
       interval.negated = !!outer !== !!negative;
       interval.span[0] = outer ? outer.index : previous.end + negative.index;
@@ -676,7 +681,7 @@ export function parrySubjects(text, refs, voss) {
       quantifier = 'neither';
     }
     const denied = denial.exec(neither ? subjectLead.slice(0, neither.index).replace(ownership, '') : subjectLead);
-    const premise = interval?.orderOnly && (interval.negated != null || /\bnot long before\b/i.test(lead))
+    const premise = interval?.orderOnly && (interval.negated != null || interval.proximity)
       ? lead.replace(/\b(?:not|never|didn't)\b/gi, '')
       : interval?.negated ? lead.replace(/\bnot\b/i, '') : lead;
     if (denied || !hypothetical(premise)) {
