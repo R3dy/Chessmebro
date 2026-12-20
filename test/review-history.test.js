@@ -2848,6 +2848,9 @@ for (const format of ['compact', 'full']) {
     paired(pos, [line, line.replace('you played', 'White played')], [line.replace('you played', 'Black played'),
       line.replace('you played', 'I played'), line.replace('played', 'never played'),
       line.replace('three', 'two'), line.replace('to g5', 'to h4')]);
+    const actor = name => line.replace('you played', name);
+    paired(pos, ['White also played', 'Black never played', 'you played as White', 'on move three you played'].map(actor),
+      ['Black also played', 'your opponent played', 'you played as Black', 'on move four you played', 'White never played'].map(actor));
     assert.ok(verifyText(line, pos).checked.some(c => c.token.includes('you played') && c.token.includes('at home')));
   });
 
@@ -2855,6 +2858,12 @@ for (const format of ['compact', 'full']) {
     const pos = ctx(game(2, 'b', 'd4 Nc6 c3 Nb4 cxb4'), game(1, 'b', 'e4 Nc6 a3 Nb4 axb4'));
     const loss = 'The same knight hop to b4 cost you a piece last game.';
     const taken = 'Last game a knight of yours died on b4, with my a-pawn doing the honors.';
+    const source = who => taken.replace('my a-pawn', who);
+    paired(pos, ['my pawn from a3', 'my a-file pawn', 'my a-pawn, not my c-pawn,'].map(source),
+      ['my pawn from c3', 'my c-file pawn', 'my c-pawn, not my a-pawn,'].map(source));
+    const by = piece => loss.replace('a piece', 'a piece to ' + piece);
+    paired(pos, [by('my pawn'), by('my a-pawn'), loss.replace('cost you', 'did not cost me')],
+      [by('my rook'), by('your pawn'), by('my bishop'), by('my c-pawn')]);
     paired(pos, [loss, taken, loss.replace('a piece', 'your knight')], [loss.replace('a piece', 'my knight'),
       loss.replace('you', 'me'), loss.replace('cost', 'never cost'),
       taken.replace('yours', 'mine'), taken.replace('my a-', 'your a-'), taken.replace('a-pawn', 'c-pawn')]);
@@ -2866,6 +2875,11 @@ for (const format of ['compact', 'full']) {
     const pos = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3'), prior);
     paired(pos, [offer], [offer.replace('without', 'with'), offer.replace('same', 'not the same')]);
     const check = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 a6 Kd2'), prior);
+    const effect = value => offer.replace('without check', value);
+    paired(check, [effect('with check, not mate'), effect('with check but without mate')],
+      [effect('without checking you'), effect('with mate'), effect('and gives no check')]);
+    paired(pos, [effect('without checking you'), effect('without giving mate')],
+      [effect('with mate'), effect('and checks you')]);
     paired(check, [offer.replace('without', 'with')], [offer, offer.replace('without', 'without giving'),
       offer.replace('without', 'with no')]);
   });
