@@ -679,6 +679,10 @@ for (const voice of ['w', 'b']) {
           fields(s, '', sparse);
         }
       }
+      for (const action of ['advanced two squares', 'pushed ahead two']) {
+        const fact = opening + ' ' + action;
+        fields(fact + ', not more than 2 moves before ' + pair, fact + '.');
+      }
       const timed = opening + ' occurred at least 2 moves before ' + pair;
       for (const drop of [1, first.ply, last.ply]) {
         assert.equal(scrubText(timed, { ...ctx, history: ctx.history.filter(m => m.ply !== drop) }).text, '');

@@ -626,7 +626,7 @@ function defenseClause(text, refs, offset, end, voss) {
   for (let i = 1; i < candidates.length && (pairStart == null || i <= pairStart); i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
     // Never cut between constraints or detach a denial from its event.
-    if (ref === interval?.prior && (interval.anchor || interval.negated)) continue;
+    if (ref === interval?.prior && (interval.anchor || (interval.orderOnly && interval.negated))) continue;
     if (threatObject.test(gap)) continue;
     const masked = maskDurations(gap);
     const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(masked);
