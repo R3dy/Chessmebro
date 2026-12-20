@@ -699,7 +699,37 @@ export function repeatedDefense(facts, replay = evidence(facts, [])) {
   return false;
 }
 
-const turnLimit = new RegExp(String.raw`\b(before|after|by|through|from|on|at|until|to|between|in|during) (?:moves?|turns?) (\d+|${NW})(?:(?: (?:and|through|to) (?:move )?|[-–])(\d+|${NW}))?\b`, 'gi');
+const turnNumber = String.raw`(?:\d+|${NW})\b`;
+const turnList = String.raw`(?:(?:, *(?:and )?| and )(?:on )?(?:(?:move|turn) )?${turnNumber})+`;
+const turnLimit = new RegExp(String.raw`\b(before|after|by|through|from|on|at|until|to|between|in|during) (?:moves?|turns?) (${turnNumber})(?:(?: (?:through|to) | *[-–] *)(?:(?:move|turn) )?(${turnNumber})|(${turnList}))?`, 'gi');
+const ordinalLimit = new RegExp(String.raw`\b(before|after|by|through|on|at|until|in|during) (?:your|the) (${OW}) (?:move|turn)\b`, 'gi');
+
+function selectTurns(events, [, prep, first, end, list]) {
+  const a = numOf(first), op = prep.toLowerCase();
+  if (!a) return [];
+  if (list) {
+    const turns = [...list.matchAll(new RegExp(turnNumber, 'gi'))].map(m => numOf(m[0]));
+    if (turns.some(t => !t)) return [];
+    // "Between 1 and 3" includes 2. "On 1 and 3" does not.
+    if (op !== 'between') {
+      if (!/^(on|at|in|during)$/.test(op)) return [];
+      const selected = new Set([a, ...turns]);
+      return events.filter(e => selected.has(e.turn));
+    }
+    if (turns.length !== 1) return [];
+    end = turns[0];
+  }
+  const b = numOf(end);
+  if (end && (!b || b < a)) return [];
+  switch (op) {
+    case 'between': return events.filter(e => e.turn >= a && e.turn <= b);
+    case 'from': return events.filter(e => e.turn >= a && (!b || e.turn <= b));
+    case 'after': return events.filter(e => e.turn > a);
+    case 'before': case 'until': return events.filter(e => e.turn < a);
+    case 'during': case 'in': case 'on': case 'at': return events.filter(e => e.turn >= a && e.turn <= (b || a));
+    default: return events.filter(e => e.turn <= a);
+  }
+}
 
 // Filter the verified turns, never the stored grades or a previously
 // computed ratio. A second clause can use a different game or interval.
@@ -709,22 +739,12 @@ function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const after = text.slice(m.index + m[0].length).split(boundary)[0];
   const clause = before + m[0] + after;
   if (/\b(?:your(?! opponent's)|our)\b/i.test(m[0])) return null;
-  const seats = [...clause.matchAll(/\bas (white|black)\b/gi)].map(x => x[1][0].toLowerCase());
+  const seats = [...clause.matchAll(/\b(?:as|playing) (white|black)\b/gi)].map(x => x[1][0].toLowerCase());
   const rows = defenseTotals(facts, history, replay, windowFor?.(clause, facts), seats);
   if (!rows || rows.some(r => !r)) return null;
   let events = rows.flat();
-  for (const [, prep, first, last] of clause.matchAll(turnLimit)) {
-    const a = numOf(first), b = numOf(last);
-    if (!a || (last && (!b || b < a))) return null;
-    if (/^between$/i.test(prep) && !last) return null;
-    switch (prep.toLowerCase()) {
-      case 'between':
-      case 'from': events = events.filter(e => e.turn >= a && (!b || e.turn <= b)); break;
-      case 'after': events = events.filter(e => e.turn > a); break;
-      case 'before': case 'until': events = events.filter(e => e.turn < a); break;
-      case 'during': case 'in': case 'on': case 'at': events = events.filter(e => e.turn >= a && e.turn <= (b || a)); break;
-      default: events = events.filter(e => e.turn <= a);
-    }
+  for (const re of [turnLimit, ordinalLimit]) {
+    for (const limit of clause.matchAll(re)) events = selectTurns(events, limit);
   }
   // A claim about the other side cannot inherit the human's grades.
   const tail = text.slice(m.index + m[0].length);

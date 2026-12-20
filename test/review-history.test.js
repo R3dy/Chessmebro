@@ -2986,6 +2986,29 @@ function defenseGame() {
 for (const format of ['full', 'compact']) {
   const ctx = g => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
     { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+  test(format + ' named defense turns select only their members, unlike inclusive ranges', () => {
+    const g = defenseGame();
+    const on = (count, turns) => ['Last game, you parried ' + count + ' threats ' + turns + '.',
+      'Last game, ' + turns + ', you parried ' + count + ' threats.'];
+    paired(ctx(g), [
+      ...on('1 of 2', 'on moves 1 and 3'), ...on('1 of 2', 'on move three and move one'),
+      ...on('2 of 3', 'on moves 1, 2, and 3'), ...on('both', 'on moves 2 and 3'), ...on('2 of 3', 'between moves 1 and 3'),
+      ...on('2 of 3', 'from move 1 through move 3'), ...on('2 of 3', 'during moves 1–3'),
+    ], [
+      ...on('both', 'on moves 1 and 3'), ...on('2 of 3', 'on moves 1 and 3'),
+      ...on('1 of 2', 'from move one to move three'), ...on('2 of 3', 'before your first move'),
+      ...on('2 of 3', 'playing White'),
+    ]);
+    g.humanMoves[0].tags = [];
+    g.humanMoves[2].tags = [];
+    paired(ctx(g), on('1 of 1', 'from move 1 through move 3'), [
+      ...on('1 of 1', 'on moves 1 and 3'), ...on('2 of 3', 'on moves 1, 2, and 3'), ...on('both', 'on moves 2 and 3'),
+      'Last game, you did not parry any threats on moves 1 and 3.',
+    ]);
+    g.humanMoves[0].tagsUnknown = true;
+    paired(ctx(g), [], on('1 of 1', 'on moves 1 and 2'));
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
