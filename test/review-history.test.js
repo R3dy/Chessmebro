@@ -2708,3 +2708,35 @@ for (const format of ['full', 'compact']) {
       [hop.replace('b4', 'd4'), taken.replace('a-pawn', 'c-pawn')]);
   });
 }
+
+for (const format of ['compact', 'full']) {
+  const records = (...gs) => format === 'compact' ? gs.map(compact) : gs;
+  test(format + ' counts exposed victims once and requires an actual capture of each', () => {
+    const bishop = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const knight = game(2, 'b', 'e4 Nc6 a3 Nb4 axb4');
+    knight.humanMoves[1].tags = [{ tag: 'hung_piece', detail: '2...Nb4 left the knight on b4 en prise' }];
+    knight.humanMoves[1].cpLoss = 350;
+    const intro = (...games) => lineContext(game(3, 'w', 'e4'), { kind: 'intro', ply: 0 }, { others: records(...games) });
+    const claim = "In every one of our two games you've left a piece hanging, a knight and a bishop, and I took every single one.";
+    paired(intro(bishop, knight), [claim], [claim.replace('knight', 'rook'), claim.replace('a bishop', 'two bishops'),
+      claim.replace('I took', 'you took')]);
+    const escaped = game(1, 'w', 'd4 h6 Bg5 a6 Bf4', 'Bg5');
+    paired(intro(escaped, knight), [], [claim]);
+    paired(intro(knight), [], [claim]);
+  });
+  test(format + ' distinguishes moving into capture from ignoring an existing attack', () => {
+    const now = game(2, 'w', 'e4 e5 Nf3');
+    const ctx = score => ({ ...lineContext(now, { kind: 'review', ply: 3 }, { others: records(game(1, 'w', score)) }),
+      previous: 'You ignored the attack.' });
+    const claim = 'This is the same leak that cost you the bishop on g5 last game.';
+    assert.equal(verifyText(claim, ctx('d4 h6 Bg5 hxg5')).ok, false);
+    assert.equal(verifyText(claim, ctx('d4 a6 Bg5 h6 a3 hxg5')).ok, true);
+    paired(ctx('e4 e5 Ke2'), [], ['Your king walking into tactics is a repeat from earlier games.']);
+  });
+  test(format + ' rechecks a repeated capture across streamed speech and linked fields', async t => {
+    const line = 'e4 d5 a3 d4 Nc3 dxc3';
+    const s = 'Last game 3.Nc3 lost a knight to that same dxc3 capture.';
+    await surfaces(t, game(2, 'w', line), records(game(1, 'w', line)), 'review',
+      [[s, s], [s.replace('knight', 'bishop'), '']]);
+  });
+}

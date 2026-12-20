@@ -97,7 +97,7 @@ const denial = /\b(?:(?:did not|didn't|never) (?:take|capture|eat|get|win|took|c
 const immediate = /\b(?:immediately|straight away|right away|in reply|next move)\b/i;
 const escape = /\b(?:escaped|got away|survived)\b/i;
 
-function comparison(text, previous, toks, games, liveTurn) {
+function comparison(text, previous, toks, games, liveTurn, replay) {
   const follow = /^(?:this|that|it|the same thing)\b.*\b(?:earlier games|last game|previous game|games ago|game \d+)/i.test(text);
   // A list after a colon supplies examples, not a new subject. An
   // explicit comparison to exposure alone doesn't imply a later loss.
@@ -115,7 +115,7 @@ function comparison(text, previous, toks, games, liveTurn) {
   }
   if (!games.length || !(move || inherited)) return [];
   const ok = games.length && games.every(g => {
-    const moves = verifiedGame(g);
+    const moves = replay.game(g);
     if (!moves) return false;
     const { events } = track(moves);
     const owner = /\b(my|your) (?:piece|knight|bishop|rook|queen|pawn)\b/i.exec(subject)?.[1];
@@ -213,6 +213,23 @@ function motifChecks(text, previous, games, facts, replay) {
     });
     return legs(past).some(e => legs(now).some(l => l.from === e.from && l.m.lan === e.m.lan));
   });
+  const walk = /\byour king walk(?:ing)? into tactics\b.*?\bearlier games\b/i.exec(text);
+  if (walk) {
+    const walked = (moves, side) => moves?.some((m, i) => m.color === side && m.piece === 'k' &&
+      !m.isKingsideCastle() && !m.isQueensideCastle() && moves[i + 1]?.san.endsWith('#'));
+    out.push(receipt(walk, walked(replay.current, current?.humanColor) &&
+      facts.games.filter(g => walked(replay.game(g), g.humanColor)).length >= 2));
+  }
+  const leak = /\bsame (?:leak|mistake) that cost you (?:the|your) (queen|rook|bishop|knight) on ([a-h][1-8])/i.exec(text);
+  if (leak && /\b(?:ignored|already (?:attacked|under attack))\b/i.test(previous)) {
+    const g = games.length === 1 && games[0];
+    const moves = g && replay.game(g);
+    out.push(receipt(leak, moves && moves.some((m, i) => {
+      if (!i || m.color === g.humanColor || m.to !== leak[2] || type(m.captured) !== leak[1]) return false;
+      const before = new Chess(moves[i - 1].before);
+      return before.get(m.to)?.color === g.humanColor && moves[i - 1].to !== m.to && before.isAttacked(m.to, m.color);
+    })));
+  }
   const different = /\bdifferent pawn this time, same (?:free )?knight(?: target)?\b/i.exec(text);
   if (different) {
     const target = /\bmy ([a-h][1-8]) pawn\b/i.exec(text);
@@ -241,8 +258,82 @@ function motifChecks(text, previous, games, facts, replay) {
   return out;
 }
 
+// An offer is a turn, a victim is an individual, and a collection is
+// an actual capture. Repeated offers of one piece are one souvenir.
+function collectionChecks(text, facts, replay) {
+  const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\bevery game\b/i.exec(text);
+  const list = [...text.split(/, (?:so|but) /i)[0].matchAll(new RegExp('\\b(a|an|' + NW + ') (knight|rook|bishop|queen)s?\\b', 'gi'))];
+  const split = /\b(?:souvenirs|left a piece hanging)\b/i.test(text) && list.length >= 2;
+  const numbered = new RegExp('\\b(knight|bishop|rook|queen) number (' + NW + ') (?:handed|given) over in (' + NW + ') games', 'i').exec(text);
+  const repeated = /\b(?:leaving pieces en prise|hanging a piece) [^.;]*game after game\b/i.exec(text);
+  if (!all && !split && !numbered && !repeated) return [];
+  const prior = facts.games;
+  const group = [...prior].reverse();
+  if (!split && replay.current.length) group.push(facts.current);
+  const habit = facts.habits.find(h => h.tag === 'hung_piece');
+  const instances = [...(habit?.instances || []), ...(habit?.liveOne ? [habit.liveOne] : [])];
+  const records = new Map();
+  let valid = completeHistory(facts) && !!prior.length;
+  for (const g of group) {
+    const live = g === facts.current;
+    const moves = live ? replay.current : replay.game(g);
+    if (!moves?.length) { valid = false; continue; }
+    const { events } = track(moves);
+    const offers = new Map();
+    for (const x of instances.filter(x => x.gameId === g.id)) {
+      const turn = moves[x.ply - 1];
+      if (turn?.color !== g.humanColor || norm(turn.san) !== norm(x.san)) { valid = false; continue; }
+      const board = new Chess(turn.after);
+      for (const [i, sq] of x.squares.entries()) {
+        const victim = board.get(sq);
+        if (victim?.color !== g.humanColor || type(victim.type) !== x.pieces[i] ||
+            !board.moves({ verbose: true }).some(m => m.to === sq && m.captured)) continue;
+        const id = events.slice(0, x.ply).findLast(e => e.m.to === sq)?.from || sq;
+        const taken = events.slice(x.ply).find(e => e.from === id || e.victim === id)?.victim === id;
+        const row = offers.get(id) || { piece: type(victim.type), squares: new Set() };
+        row.squares.add(sq);
+        row.taken ||= taken;
+        offers.set(id, row);
+      }
+    }
+    records.set(g, [...offers.values()]);
+  }
+  const rows = [...records.values()];
+  const out = [];
+  if (all || repeated) {
+    const example = /\bincluding (?:the|your) (rook|queen|bishop|knight) on ([a-h][1-8]) last game\b/i.exec(text);
+    const ok = valid && (all ? rows.every(r => r.length) : rows.filter(r => r.length).length >= 2)
+      && (!example || records.get(prior[0])?.some(r => r.piece === example[1] && r.squares.has(example[2])));
+    out.push(receipt(all || repeated, ok, 'count'));
+  }
+  if (split) {
+    const expected = list.flatMap(m => Array(Math.min(COUNT_CAP + 1, numOf(m[1]) ?? 1)).fill(m[2].toLowerCase()));
+    const victims = rows.flat();
+    const total = new RegExp('\\b(?:first |our )(' + NW + ') (souvenirs|games)', 'i').exec(text);
+    const took = /\b(?:I (?:took|captured) every (?:single )?one|souvenirs from you)\b/i.test(text);
+    const ok = valid && expected.length <= COUNT_CAP && total &&
+      numOf(total[1]) === (total[2] === 'games' ? group.length : expected.length) &&
+      rows.every(r => r.length) && victims.length === expected.length &&
+      !/\b(?:I(?:'ve)? left|you (?:took|captured)|never|not|didn't)\b/i.test(text) &&
+      (!took || victims.every(v => v.taken)) &&
+      victims.map(v => v.piece).sort().join() === expected.sort().join();
+    const start = list[0].index;
+    out.push(receipt({ index: start, 0: text.slice(start, list.at(-1).index + list.at(-1)[0].length) }, ok, 'count'));
+    const collected = /\b(?:I|you) (?:took|captured) every (?:single )?one/i.exec(text);
+    if (collected) out.push(receipt(collected, ok && took, 'count'));
+  }
+  if (numbered) {
+    const places = /\bafter ([a-h][1-8]) last game and ([a-h][1-8]) the one before/i.exec(text);
+    const has = (g, sq) => records.get(g)?.some(v => v.piece === numbered[1] && v.squares.has(sq));
+    out.push(receipt(numbered, valid && numOf(numbered[3]) === group.length &&
+      numOf(numbered[2]) === rows.flat().filter(r => r.piece === numbered[1]).length &&
+      (!places || has(prior[0], places[1]) && has(prior[1], places[2])), 'count'));
+  }
+  return out;
+}
+
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
-  const out = [...motifChecks(text, previous, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn)];
+  const out = [...collectionChecks(text, facts, replay), ...motifChecks(text, previous, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
@@ -250,12 +341,12 @@ export function comparisonChecks(text, previous, toks, games, facts, history, li
     const tk = toks[0], human = !ordinal || /^your$/i.test(ordinal[1]);
     const has = (moves, color) => moves?.some((m, i) => i + 1 === tk.num * 2 - (tk.color === 'w' ? 1 : 0)
       && (m.color === color) === human && norm(m.san) === tk.san);
-    const current = has(currentMoves(history, facts.current?.startFen), facts.current?.humanColor);
+    const current = has(replay.current, facts.current?.humanColor);
     if (ordinal) {
-      const n = numOf(ordinal[2]), prior = facts.games.map(g => has(verifiedGame(g), g.humanColor));
+      const n = numOf(ordinal[2]), prior = facts.games.map(g => has(replay.game(g), g.humanColor));
       out.push(receipt(ordinal, completeHistory(facts) && current && prior.every(x => x != null) && n <= COUNT_CAP && n === 1 + prior.filter(Boolean).length
         && (!ordinal[3] || numOf(ordinal[3]) === tk.num), 'count'));
-    } else out.push(receipt(copied, current && games.length && games.every(g => has(verifiedGame(g), g.humanColor))));
+    } else out.push(receipt(copied, current && games.length && games.every(g => has(replay.game(g), g.humanColor))));
   }
   if (trip && games.length) {
     const matches = (moves, color) => {
@@ -263,7 +354,7 @@ export function comparisonChecks(text, previous, toks, games, facts, history, li
       return moves.some((m, i) => m.color === color && norm(m.san) === trip[1] && type(m.piece) === trip[2]
         && tripNumber(moves, i + 1) === numOf(trip[3]));
     };
-    out.push(receipt(trip, matches(currentMoves(history, facts.current?.startFen), facts.current?.humanColor) && games.every(g => matches(verifiedGame(g), g.humanColor))));
+    out.push(receipt(trip, matches(replay.current, facts.current?.humanColor) && games.every(g => matches(replay.game(g), g.humanColor))));
   }
   return out;
 }

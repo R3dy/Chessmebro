@@ -8,7 +8,7 @@ import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
-import { gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
+import { evidence, gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { hangingOutcome, positionAt } from './callback-history.js';
 import { Chess } from 'chess.js';
@@ -632,7 +632,7 @@ function habitCountChecks(text, toks, facts, live, claims) {
 // ---- the board in an earlier game: "your knights were still asleep" at the move cited ----
 const HOME = { w: { n: ['b1', 'g1'], b: ['c1', 'f1'] }, b: { n: ['b8', 'g8'], b: ['c8', 'f8'] } };
 const ASLEEP = '(?:asleep|sleeping|in\\s+bed|at\\s+home|undeveloped|unmoved|in\\s+the\\s+stable|on\\s+(?:their|its|the)\\s+(?:starting|home|original)\\s+squares?|(?:had|has|have)(?:\\s+not|n\'t)\\s+moved|not\\s+(?:yet\\s+)?developed)';
-function developmentChecks(text, toks) {
+function developmentChecks(text, toks, facts, history) {
   const out = [];
   const res = [
     new RegExp(`\\b(?:(my|your|his|their)\\s+)?(knights?|bishops?|minor\\s+pieces)\\b(?:\\s+[\\w']+){0,3}?\\s+(?:still\\s+)?${ASLEEP}`, 'gi'),
@@ -647,13 +647,24 @@ function developmentChecks(text, toks) {
     const g = tk.game;
     const color = m[1]?.toLowerCase() === 'my' ? (g.humanColor === 'w' ? 'b' : 'w') : g.humanColor;
     if (!color) continue;
+    const square = /\bon ([a-h][1-8])\b/.exec(m[0])?.[1];
+    // A comparison introduced after a present-tense observation dates
+    // the example, not the piece that is still at home on this board.
+    if (square && /\bis still\b/i.test(m[0]) && /, (?:the )?same .* as $/i.test(text.slice(at + m[0].length, tk.start))) {
+      const side = m[1]?.toLowerCase() === 'my' ? facts.current?.aiColor : facts.current?.humanColor;
+      const piece = boardOf(history.at(-1)?.fenAfter || '')[square];
+      const ok = !!piece && piece.color === side && HOME[side]?.[piece.type]?.includes(square) &&
+        pieceOf(piece.type.toUpperCase()) === m[2] && history.every(h => h.uci && !h.uci.startsWith(square));
+      out.push({ token: m[0], span: [at, at + m[0].length], ok: !!ok, kind: 'development', via: ok ? 'history' : null });
+      continue;
+    }
     const board = boardOf(g.moves.get(tk.key).fenBefore);
     const kind = m[2].toLowerCase();
     const types = /minor/.test(kind) ? ['n', 'b'] : [kind[0] === 'k' ? 'n' : 'b'];
     const plural = /s$/.test(kind);
     const own = Object.entries(board).filter(([, p]) => p.color === color && types.includes(p.type));
     const home = own.filter(([sq, p]) => HOME[color][p.type].includes(sq));
-    const ok = own.length > 0 && (plural ? home.length === own.length : home.length > 0);
+    const ok = own.length > 0 && (!square || home.some(([sq]) => sq === square)) && (plural ? home.length === own.length : home.length > 0);
     out.push({ token: `${m[0]} … ${tk.raw}`, ok, via: ok ? `position before ${tk.raw} in game ${g.num}` : null, span: [Math.min(at, tk.start), Math.max(at + m[0].length, tk.end)], kind: 'earlier position' });
   }
   return out;
@@ -894,6 +905,11 @@ export function verifyCallbacks(sentence, { scoped, present, review, readResults
   const games = namedGames(facts, text, text) || [];
   const antecedent = /^different pawn this time/i.test(text) ? namedGames(facts, previous, previous) : null;
   out.push(...comparisonChecks(text, previous, attribute(text, facts, history), antecedent || games, facts, history, m => liveTurn(present, m), replay));
+  const strength = /^that(?:'s| is) a strength\b.*\bacross our games\b/i.exec(text);
+  if (strength && (!previous || /\b(?:stopped|parried|defused)\b/i.test(previous))) {
+    const ok = !!previous && repeatedDefense(facts, replay);
+    out.push({ token: strength[0], span: [0, strength[0].length], ok, kind: 'repeat', via: ok ? 'earlier game record' : null });
+  }
   out.push(...againChecks(text, facts, history));
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // a question asserts nothing else, but what comes before "here's my question:" does (Arbiter 8409103, G6-2:
@@ -1639,7 +1655,20 @@ function coordinatedLosses(parts, facts) {
   }
 }
 
-function scopedOutcomes(text, toks, facts, history) {
+function scopedOutcomes(text, toks, facts, history, replay) {
+  // Two current losses followed by a generalization with a dated
+  // example. That date belongs only to the example.
+  const pair = /^your (knight|queen|bishop|rook) on ([a-h][1-8]) and your (knight|queen|bishop|rook) on ([a-h][1-8]) were both (?:simply )?(?:captured|taken)(?=, and leaving pieces en prise)/i.exec(text);
+  if (pair) {
+    const moves = (replay || evidence(facts, history)).current;
+    return [1, 3].map(i => {
+      const token = pair[i] + ' on ' + pair[i + 1];
+      const start = i === 1 ? pair[0].indexOf(token) : pair[0].lastIndexOf(token);
+      const ok = pair[2] !== pair[4] && moves.some(m => m.color !== facts.current.humanColor &&
+        m.to === pair[i + 1] && m.captured && pieceOf(m.captured.toUpperCase()) === pair[i]);
+      return { token, span: [start, start + token.length], ok, kind: 'capture', via: ok ? 'game record' : null };
+    });
+  }
   const parts = outcomeParts(text, facts);
   if (parts.length === 1) return [...historicalOutcomeChecks(text, toks, facts), ...outcomeChecks(text, toks, facts)];
   coordinatedLosses(parts, facts);
@@ -1665,11 +1694,11 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present, rep
   const positions = positionChecks(text, games, facts, history, namedGames);
   const offers = exposureChecks(text, facts, games, history);
   out.push(...positions, ...offers);
-  const outcomes = scopedOutcomes(text, toks, facts, history);
+  const outcomes = scopedOutcomes(text, toks, facts, history, replay);
   out.push(...historyChecks(text, toks, facts, scoped), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens, replay), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
-      ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks),
+      ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks, facts, history),
     ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions], present, history));
   return out;
 }
