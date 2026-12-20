@@ -2889,6 +2889,9 @@ for (const format of ['compact', 'full']) {
     const old = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
     const pos = ctx(game(3, 'w', 'd4 h6 Bg5 hxg5', 'Bg5'), old, past);
     const line = 'Leaving pieces en prise is a pattern in every game, including the bishop on a6 last game.';
+    const extra = suffix => line.slice(0, -1) + ' ' + suffix + '.';
+    paired(pos, [extra('taken by my pawn'), extra('on move three'), extra('that I took')],
+      [extra('taken by your pawn'), extra('taken by my rook'), extra('on move two'), extra('that I never took')]);
     paired(pos, [line, line.replace('a6 last game', 'g5 two games ago')],
       [line.replace('last game', 'two games ago'), line.replace('every game', 'no game')]);
   });

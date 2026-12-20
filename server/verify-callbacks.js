@@ -919,7 +919,10 @@ export function verifyCallbacks(sentence, { scoped, present, review, readResults
   }
   const games = namedGames(facts, text, text) || [];
   const antecedent = /^different pawn this time/i.test(text) ? namedGames(facts, previous, previous) : null;
-  out.push(...comparisonChecks(text, previous, attribute(text, facts, history), antecedent || games, facts, history, m => liveTurn(present, m), replay));
+  const comparisons = comparisonChecks(text, previous, attribute(text, facts, history), antecedent || games, facts, history, m => liveTurn(present, m), replay);
+  out.push(...comparisons);
+  // A dated victim need not have moved on its exposure turn.
+  const examples = comparisons.filter(c => /^including /i.test(c.token));
   const strength = /^that(?:'s| is) a strength\b.*\bacross our games\b/i.exec(text);
   if (strength) {
     const ok = /\bthreats?\b/i.test(previous) && /\b(?:stopped|parried|defused)\b/i.test(previous) &&
@@ -932,9 +935,9 @@ export function verifyCallbacks(sentence, { scoped, present, review, readResults
     // "You've also reached move ten without castling three times now, so here's my question: can ...?")
     const cut = text.lastIndexOf(':');
     if (cut < 0) return out;
-    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens, scoped, present, replay)];
+    return [...out, ...claimChecks(text.slice(0, cut), facts, history, voss, fens, scoped, present, replay, examples)];
   }
-  return [...out, ...claimChecks(text, facts, history, voss, fens, scoped, present, replay)];
+  return [...out, ...claimChecks(text, facts, history, voss, fens, scoped, present, replay, examples)];
 }
 // ---- repeats with no number (#84, item 3): "You keep doing this", "Party snacks, again", "You've hung a bishop
 // again", "another game uncastled at move ten", "you keep leaving pieces en prise". Arbiter (21b9bb5) found 28 of 47
@@ -1700,7 +1703,7 @@ function scopedOutcomes(text, toks, facts, history, replay) {
   });
 }
 
-function claimChecks(text, facts, history, voss, fens = [], scoped, present, replay) {
+function claimChecks(text, facts, history, voss, fens = [], scoped, present, replay, examples) {
   const out = [];
   const toks = attribute(text, facts, history).filter(t => {
     const move = present?.get(t.start);
@@ -1715,7 +1718,7 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present, rep
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens, replay), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
       ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks, facts, history),
-    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions], present, history));
+    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions, ...examples], present, history));
   return out;
 }
 

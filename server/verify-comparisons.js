@@ -465,6 +465,25 @@ function captureQuantity(phrase, size) {
   return whole && except != null && except <= size ? size - except : null;
 }
 
+// Exposure is distinct from the subsequent capture. Preserve the
+// turn, location and first action involving that victim together.
+function exampleMatches(text, victim, game, rows) {
+  if (!victim || !rows || /\bfor free\b/i.test(text)) return false;
+  const turn = /\bon move (\w+)/i.exec(text);
+  const by = /\btaken by ((?:my |your |the )?\w+)/i.exec(text);
+  const action = /\b(I|you) (never |didn't |did not )?(took|take|captured|capture|saved)\b/i.exec(text);
+  return rows.some(row => row.piece === victim[1] && row.offers.some(({ sq, number, capture }) => {
+    if (sq !== victim[2] || (turn && numOf(turn[1]) !== number)) return false;
+    if (by && !captureAgent(by[1], capture, game.humanColor)) return false;
+    if (action) {
+      if (action[3] === 'saved') return false;
+      const taken = capture?.m.color === namedSide(action[1], game.humanColor);
+      if (taken === !!action[2]) return false;
+    }
+    return true;
+  }));
+}
+
 function collectionChecks(text, facts, replay, games) {
   const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\b(every|no) game\b/i.exec(text);
   if (!all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
@@ -497,10 +516,11 @@ function collectionChecks(text, facts, replay, games) {
         if (victim?.color !== g.humanColor || type(victim.type) !== x.pieces[i] ||
             !captures.some(m => m.to === sq)) { valid = false; continue; }
         const id = events.slice(0, x.ply).findLast(e => e.m.to === sq)?.from || sq;
-        const taken = events.slice(x.ply).find(e => e.from === id || e.victim === id)?.victim === id;
-        const row = offers.get(id) || { piece: type(victim.type), squares: new Set() };
-        row.squares.add(sq);
-        row.taken ||= taken;
+        const next = events.slice(x.ply).find(e => e.from === id || e.victim === id);
+        const capture = next?.victim === id ? next : null;
+        const row = offers.get(id) || { piece: type(victim.type), offers: [] };
+        row.offers.push({ sq, number: Math.ceil(x.ply / 2), capture });
+        row.taken ||= !!capture;
         offers.set(id, row);
       }
     }
@@ -514,8 +534,11 @@ function collectionChecks(text, facts, replay, games) {
     const ok = valid && (all ? /^every$/i.test(all[1]) && rows.every(r => r.length) : rows.filter(r => r.length).length >= 2);
     out.push(receipt(all || repeated, ok, 'count'));
     if (example) {
-      const dated = victim && games.length === 1 && records.get(games[0]);
-      out.push(receipt(example, dated && dated.some(r => r.piece === victim[1] && r.squares.has(victim[2]))));
+      const contrast = /(?:, not|rather than) (?:\w+ games? ago|last game|game \w+)/i.test(example[0]);
+      const matches = g => exampleMatches(example[0], victim, g, records.get(g));
+      const proven = valid && games.length === (contrast ? 2 : 1) && matches(games[0]) &&
+        (!contrast || (records.has(games[1]) && !matches(games[1])));
+      out.push(receipt(example, proven));
     }
   }
   if (split) {
@@ -541,7 +564,7 @@ function collectionChecks(text, facts, replay, games) {
   }
   if (numbered) {
     const places = /\bafter ([a-h][1-8]) last game and ([a-h][1-8]) the one before/i.exec(text);
-    const has = (g, sq) => records.get(g)?.some(v => v.piece === numbered[1] && v.squares.has(sq));
+    const has = (g, sq) => records.get(g)?.some(v => v.piece === numbered[1] && v.offers.some(o => o.sq === sq));
     out.push(receipt(numbered, valid && numOf(numbered[3]) === group.length &&
       numOf(numbered[2]) === rows.flat().filter(r => r.piece === numbered[1]).length &&
       (!places || has(prior[0], places[1]) && has(prior[1], places[2])), 'count'));
