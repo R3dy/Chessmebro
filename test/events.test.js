@@ -61,3 +61,14 @@ test('a passed pawn can be neither doubled nor on the square it guards', () => {
   expect('My d5 pawn is doubled.', ctx, false);
   expect('My d5 pawn occupies e6.', ctx, false);
 });
+
+test('two rooks cannot pool their captures under a singular subject', () => {
+  const fen = '4k3/8/8/8/p6p/8/p6p/R3K2R w - - 0 1';
+  const ctx = { history: play('Rxa2 Kd7 Rxa4 Kc6 Rxh2', fen), voss: 'w' };
+  expect('That rook of mine ate a2 and a4.', ctx, true);
+  expect('That rook of mine ate a2, a4 and h2.', ctx, false);
+  expect('My rook on a4 started on a1.', ctx, true);
+  expect('My rook on a4 started on h1.', ctx, false);
+  expect('My rook took your bishop on h2.', ctx, false);
+  expect('My rook took your pawn on h2.', ctx, true);
+});

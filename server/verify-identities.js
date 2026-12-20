@@ -194,6 +194,30 @@ function captureSequences(text, turn, record, voss, check) {
   const kind = w => /^horse$/i.test(w) ? 'n' : type(w);
   const captures = (name, side) => record(turn)?.events.filter(e =>
     e.type === kind(name) && e.piece.color === side && e.victim) ?? [];
+  // The same type and colour can describe more than one physical piece.
+  // Consume each capture once in the history of one candidate.
+  const list = /\b(my|your|that|the same) (bishop|rook|knight|queen|pawn)(?: of (mine|yours))? (?:ate|took|captured) ([a-h][1-8](?:(?:, |,? and )[a-h][1-8])+)\b/gi;
+  for (const m of text.matchAll(list)) {
+    const squares = m[4].match(/[a-h][1-8]/gi);
+    const side = m[3] || (/my|your/i.test(m[1]) && m[1]);
+    const candidates = record(turn)?.events.filter(e => e.type === kind(m[2]) && e.victim &&
+      (!side || e.piece.color === owner(side, voss))) ?? [];
+    const found = candidates.find(e => {
+      const hits = candidates.filter(x => x.piece === e.piece).map(x => x.to);
+      return squares.every(s => hits.includes(s) && hits.splice(hits.indexOf(s), 1).length);
+    });
+    check(m, turn, found, found ? 'one ' + m[2] + ' from ' + found.piece.origin : 'no single piece made these captures');
+  }
+  for (const m of text.matchAll(/\b(the same|two different) (knight|bishop|rook|queen|pawn)s? (?:took|captured) (?:both )?(my|your) (rook|bishop|knight)s\b/gi)) {
+    const events = captures(m[2], other(owner(m[3], voss))).filter(e => e.victim.type === type(m[4]));
+    const ok = events.some(a => events.some(b => a.victim !== b.victim && (a.piece === b.piece) === /same/i.test(m[1])));
+    check(m, turn, ok, 'capturers from ' + events.map(e => e.piece.origin).join(', '));
+  }
+  for (const m of text.matchAll(/\b(my|your) (rook|bishop|knight|queen) (?:took|captured) (my|your) (rook|bishop|knight|queen|pawn) on ([a-h][1-8])\b/gi)) {
+    const event = captures(m[2], owner(m[1], voss)).find(e => e.to === m[5] &&
+      e.victim.color === owner(m[3], voss) && e.victim.type === type(m[4]));
+    check(m, event?.h ?? turn, event, event?.h.label ?? 'no matching victim');
+  }
   const pair = new RegExp(String.raw`\b(?:(the same|one|two different|different|two separate) )${piece}s? (?:took|captured|won) (my|your) ${piece}s? on ([a-h][1-8]) and (?:(?:(my|your) )?${piece} on )?([a-h][1-8])\b`, 'gi');
   for (const m of text.matchAll(pair)) {
     const victim = owner(m[3], voss), events = captures(m[2], other(victim));
@@ -325,12 +349,31 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs, curre
     const lost = log?.events.filter(e => e.victim && pawns.has(e.victim) && e.victim.type === 'p');
     check(m, steps.at(-1), !pawns.has(undefined) && lost?.length === numOf(m[1]), 'captured members of the named pawn group');
   }
+  for (const m of text.matchAll(/\b(my|your) (rook|bishop|knight|queen) on ([a-h][1-8]) started on ([a-h][1-8])\b/gi)) {
+    const p = record(turn)?.live.get(m[3]);
+    check(m, turn, p?.type === type(m[2]) && p.color === owner(m[1], voss) && p.origin === m[4], 'recorded origin ' + p?.origin);
+  }
+  for (const m of text.matchAll(/\bthe pawn from ([a-h][27]) promoted on ([a-h][18])\b/gi)) {
+    const promotion = record(turn)?.promotions.find(e => e.piece.origin === m[1] && e.to === m[2]);
+    check(m, promotion?.h ?? turn, promotion, promotion?.h.label ?? 'no promotion from that origin');
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h])-pawn (survived|was captured) on ([a-h][1-8])\b/gi)) {
+    const log = record(turn), from = m[2] + (owner(m[1], voss) === 'w' ? '2' : '7');
+    const ok = /^survived/i.test(m[3]) ? log?.live.get(m[4])?.origin === from :
+      log?.events.some(e => e.victim?.origin === from && e.to === m[4]);
+    check(m, turn, ok, 'pawn path from ' + from);
+  }
   captureSequences(text, turn, record, voss, check);
   continuityChecks(text, history, current ?? h ?? history.at(-1), voss, boardAt, record, add);
   if (!/\b(?:back to|returned to|home on|pawn|queened|promoted|queen on|did the same)\b/i.test(text)) return;
   for (const m of text.matchAll(/\b(my|your) (king|queen|knight|rook|bishop)(?:'s| is| went| came| has)? (?:\w+ )?(?:back to|returned to|home on) ([a-h][1-8])\b/gi)) {
     const turn = at(m), p = record(turn)?.live.get(m[3]);
     if (/\b(?:could|would|if|might)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
+    const last = p?.steps.at(-1);
+    if (/steps? back/i.test(m[0]) && last?.h === turn && (last.from[1] - last.to[1]) * (p.color === 'w' ? 1 : -1) > 0) {
+      check(m, turn, p.type === type(m[2]) && p.color === owner(m[1], voss), 'retreat from ' + last.from);
+      continue;
+    }
     const ok = p?.type === type(m[2]) && p.color === owner(m[1], voss) && p.steps.some(s => s.from === m[3] && s.type === p.type);
     check(m, turn, ok, ok ? 'same piece previously left ' + m[3] : 'no prior visit by this piece');
   }
