@@ -14,7 +14,7 @@ import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from '
 
 function mentionsHistory(text, past) {
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
-  return named || /both times a king move (?:ignored|stopped)|castled yet again|different pawn this time|game after game|souvenirs from you|that pawn left [a-h][1-8] on move/i.test(text) || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
+  return named || /both times a king move (?:ignored|stopped)|moving the same piece|castled yet again|different pawn this time|game after game|souvenirs from you|that pawn left [a-h][1-8] on move/i.test(text) || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
 }
 
 // Walk the mapped fields once. Neither a current-game failure nor a
@@ -88,12 +88,10 @@ export function checkReview(review, ctx) {
       // its own numbered board, just as for a standalone example.
       const rate = defenseRate(text);
       const examples = rate && text.indexOf(':', rate.index + rate[0].length);
-      if (examples > 0 && resolved.refs.some(r => r.t.numbered)) {
-        if (!verifyText(sentence.slice(0, examples), ctx).ok ||
-            resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)) ||
-            consequenceChecks(current, { history, voss, subject, linked, previous,
-              engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) continue;
-      } else if (mentionsHistory(text, past)) {
+      const datedExamples = examples > 0 && resolved.refs.some(r => r.t.numbered);
+      if (datedExamples && (!verifyText(sentence.slice(0, examples), ctx).ok ||
+          resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
+      if (!datedExamples && mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
         const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: links });
         if (!verdict.ok) continue;

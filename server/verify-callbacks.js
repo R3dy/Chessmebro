@@ -922,7 +922,8 @@ export function verifyCallbacks(sentence, { scoped, present, review, readResults
   out.push(...comparisonChecks(text, previous, attribute(text, facts, history), antecedent || games, facts, history, m => liveTurn(present, m), replay));
   const strength = /^that(?:'s| is) a strength\b.*\bacross our games\b/i.exec(text);
   if (strength) {
-    const ok = /\b(?:stopped|parried|defused)\b/i.test(previous) && repeatedDefense(facts, replay);
+    const ok = /\bthreats?\b/i.test(previous) && /\b(?:stopped|parried|defused)\b/i.test(previous) &&
+      repeatedDefense(facts, replay);
     out.push({ token: strength[0], span: [0, strength[0].length], ok, kind: 'repeat', via: ok ? 'earlier game record' : null });
   }
   out.push(...againChecks(text, facts, history));

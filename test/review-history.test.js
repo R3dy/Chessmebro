@@ -2803,7 +2803,12 @@ for (const format of ['compact', 'full']) {
     const old = game(1, 'w', 'Nf3 e5 Ng5');
     const claim = 'Moving the same piece twice while others sit at home is a recurring theme.';
     const check = 'Your knight on b8 and bishop on c8 still haven\'t moved, an old story by move two.';
-    assert.ok(verifyText(claim, ctx(now, old)).ok);
+    paired(ctx(now, old), [claim], ['Never ' + claim, 'My habit of ' + claim, claim.replace('twice', 'three times')]);
+    const state = 'Your knight and bishop stayed home, and you reached move two uncastled yet again.';
+    const development = line => verifyText(line, ctx(now, game(1, 'w', 'e4 e5 d4 d5'))).checked.find(c => c.kind === 'development');
+    assert.ok(development(state).ok);
+    assert.ok(!development(state.replace('Your', 'My')).ok);
+    assert.ok(!development(state.replace('uncastled', 'castled')).ok);
     assert.ok(verifyText(check, ctx(now, old)).ok);
     assert.ok(!verifyText(check.replace('b8', 'g8'), ctx(now, old)).ok);
     assert.ok(!verifyText(claim, ctx(now, game(1, 'w', 'e4 e5 Bc4'))).ok);
@@ -2878,6 +2883,10 @@ for (const format of ['compact', 'full']) {
       'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
     const zero = 'You never parried my serious threats.';
     paired(context(0), [zero], rates);
+    const linked = "That's a strength you've shown across our games, not a one-off.";
+    for (const previous of ['', 'Good game.', 'The clock stopped.']) {
+      assert.ok(!verifyText(linked, { ...context(3), previous }).ok);
+    }
     paired(context(3), [...rates, 'You parried most of my serious threats two games ago.'],
       [zero, 'You parried most of my serious threats last game.', 'I usually parry your serious threats.']);
   });
