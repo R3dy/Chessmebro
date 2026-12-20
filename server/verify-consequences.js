@@ -179,7 +179,7 @@ function counterplay(h, before, reply, lines) {
   }
 }
 
-function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
+function threatOutcome(positions, h, san, who, effect, lines, playedReply, named = false) {
   if (!h?.fenBefore || !h.fenAfter || !san) return result(false, 'missing move or threat evidence');
   const fen = nullMoveFen(h.fenBefore);
   const piece = /^O-O/.test(san) ? 'k' : /^[KQRBN]/.test(san) ? san[0].toLowerCase() : 'p';
@@ -200,7 +200,7 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   // follows with check. For a checking capture, losing only the check
   // does not refute the material threat against the same victim.
   const sameVictim = before.captured && reply.captured === before.captured && h.uci?.slice(0, 2) !== before.to;
-  if (!works(reply) && (effect || mate || !sameVictim))
+  if (!works(reply) && (effect || mate || named || !sameVictim))
     return result(true, mate ? 'reply no longer mates' : 'reply no longer checks');
   if (!effect && (norm(h.bestReply) === norm(reply.san) || playedReply?.uci === reply.lan &&
       playedReply.fenBefore === h.fenAfter && playedReply.fenAfter === reply.after))
@@ -423,7 +423,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const at = ply => history.find(h => h.ply === ply);
-  const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect, move === history.at(-1) ? lines : [], move && at(move.ply + 1));
+  const stopped = (move, san, who, effect, named) => threatOutcome(positions, move, san, who, effect,
+    move === history.at(-1) ? lines : [], move && at(move.ply + 1), named);
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
@@ -591,7 +592,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       } else {
         // Phrase receipts deliberately overlap the SAN. The renderer
         // reserves standalone reply spans for the proposed move itself.
-        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
+        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect, true));
       }
       continue;
     }

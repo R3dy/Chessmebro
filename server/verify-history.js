@@ -764,7 +764,9 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
 
     const verdicts = distinct.map(move => move.realThreat === false
       ? evidence(false, 'the recorded idea was not a real threat')
-      : stopped(move, move.threat, other(move.color)));
+      // A precise answer to one named checking idea can avert the
+      // check. An aggregate still has to stop the underlying threat.
+      : stopped(move, move.threat, other(move.color), null, single));
     // A missing proof is not a counterexample. For "never", a single
     // verified parry refutes the claim, even if another grade is absent.
     const parries = distinct.filter((m, i) => verdicts[i].ok);

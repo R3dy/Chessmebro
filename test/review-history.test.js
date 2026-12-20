@@ -2970,7 +2970,9 @@ for (const format of ['full', 'compact']) {
 test('an explicit check defense and the underlying capture have different evidence', async () => {
   const { boardEvidence, threatOutcome } = await import('../server/verify-consequences.js');
   const [, turn, reply] = defenseGame().moves;
-  const verdict = effect => threatOutcome(boardEvidence(), turn, 'exd6+', 'w', effect, [], reply);
+  const verdict = (effect, named, san = 'exd6+') => threatOutcome(boardEvidence(), turn, san, 'w', effect, [], reply, named);
+  assert.equal(verdict(null, true).ok, true);
+  assert.equal(verdict(null, true, 'exd6').counterexample, true);
   assert.equal(verdict('check').ok, true);
   assert.equal(verdict(null).counterexample, true);
 });
