@@ -851,3 +851,6 @@ function positionChecks(text, h, voss, add, history, boardAt, lines) {
     add(m[0], h, result(exchange, exchange ? 'legal capture and recapture on ' + to : 'no legal exchange on ' + to));
   }
 }
+
+// Historical tallies use the same local test as a single cited defense.
+export { threatOutcome };
