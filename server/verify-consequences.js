@@ -191,7 +191,7 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   // Disambiguation and the check suffix can both change. Follow the
   // original piece even when SAN now needs a file or rank qualifier.
   const reply = positions.legal(h.fenAfter, piece).find(m =>
-    m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
+    !!m.captured === !!before.captured && m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
     (m.from === before.from || norm(m.san) === norm(san)));
   if (!reply) return result(true, 'reply no longer legal');
   if (effect === 'illegal') return result(false, reply.san + ' remains legal');

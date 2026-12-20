@@ -1782,6 +1782,13 @@ for (const side of ['w', 'b']) for (const format of ['full', 'compact']) {
       await surfaces(t, last, prior(first, middle), 'review', [[most, most], [all, stops ? all : ''],
         [exact, stops ? '' : exact], [passive, stops ? '' : passive], [passive.replace('Two of three', '29 of 34'), '']]);
     }
+    const forms = ['defused most', 'dealt with most', 'parried a majority', 'stopped more than half']
+      .map(action => 'You ' + action + ' of my serious threats.');
+    for (const wins of [0, 2, 3]) {
+      const scores = [1, 2, 3, 4].map(n => threat(n, n % 2 ? other : side, n <= wins));
+      const ctx = lineContext(scores.pop(), { kind: 'review', ply: side === 'w' ? 3 : 4 }, { others: prior(...scores) });
+      paired(ctx, wins > 2 ? forms : [], wins > 2 ? forms.map(s => s.replace('You ', 'I ')) : forms);
+    }
     delete first.humanMoves.at(-1).aiThreatBefore;
     delete first.humanMoves.at(-1).tags[0].detail;
     const lower = 'You stopped at least two serious threats across our games.';

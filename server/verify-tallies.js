@@ -11,8 +11,8 @@ const explicitOwner = String.raw`(?:(?:for|by) (?:me|you)|on (?:my|your) side)`;
 const tailOwner = String.raw`(?:,? (?<owner>${explicitOwner}))?`;
 const modifiers = String.raw`(?:['’]ve| have| had)?(?:,? (?:now|already|somehow|myself|yourself|too|also|just|still|even|very|really|once|again|[a-z]+ly))*`;
 const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)${tailOwner}\b`, 'i');
-const defense = /parried|stopped|answered|neutralized|defended against/;
-const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
+const defense = /parried|stopped|defused|dealt with|answered|neutralized|defended against/;
+const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|a majority|more than half|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
 const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
 export function mentionsTally(text) {
@@ -681,7 +681,7 @@ function supported(m, rows) {
   const sum = key => rows.reduce((n, row) => n + row[key], 0);
   const total = sum('total'), stopped = sum('stopped'), denominator = numOf(m[2]);
   if (!total || (denominator != null && denominator !== total)) return false;
-  if (/^most$/i.test(m[1])) return stopped * 2 > total;
+  if (/^(?:most|a majority|more than half)$/i.test(m[1])) return stopped * 2 > total;
   if (/^(all|every|both)$/i.test(m[1])) return stopped === total && (!/^both$/i.test(m[1]) || total === 2);
   const n = numOf(m[1]) ?? 0;
   const upper = stopped + sum('unknown');
