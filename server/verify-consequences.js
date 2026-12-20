@@ -1,4 +1,4 @@
-import { evaluationEvents, positionEvents, tradeEvents } from './verify-events.js';
+import { evaluationEvents, positionEvents, tradeEvents, datedEvents } from './verify-events.js';
 import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
@@ -193,6 +193,7 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   const before = fen && positions.legal(fen, piece).find(m => norm(m.san) === norm(san));
   const mate = /#/.test(san) || effect === 'mate';
   const check = mate || /\+/.test(san) || effect === 'check';
+  if (before && /\+$/.test(san) && /#$/.test(before.san)) return result(false, 'the threat was mate, not a non-mating check');
   const works = m => mate ? /#/.test(m.san) : !check || /[+#]/.test(m.san);
   if (!before || (who && who !== before.color) || !works(before)) return result(false, 'no such threat before the move');
   // Disambiguation and the check suffix can both change. Follow the
@@ -447,7 +448,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
       span: [m.index, m.index + m[0].length] });
   }
-  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|top move|best move|worst move|unlike|in contrast to)\b/i.test(text)) {
+  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|top move|best move|ranked last|worst move|unlike|in contrast to)\b/i.test(text)) {
     choiceChecks(text, { history, nominations, refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
   }
   for (const m of text.matchAll(/\b(?:shut|shuts|shutting) (my|your) (knight|bishop|rook|king|queen|pawn) out of ([a-h][1-8])\b/gi)) {
@@ -626,6 +627,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       if (arrivals.length === 1) anchor = arrivals[0];
     }
   }
+  datedEvents(text, history, resolved.refs, voss, positions, add, anchor ?? subject);
   tradeEvents(text, anchor ?? subject, history, resolved.refs, voss, positions, add);
   positionEvents(text, anchor ?? subject, voss, positions, add);
   if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous);
@@ -637,12 +639,12 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   }
   if (!anchor && needsAdjacencyBoard(text)) {
     add(text, null, { ok: false, why: 'no board for the referenced piece' });
-  } else if (!anchor && written && history.length && /\b(?:occupies|stands on|sits on|is (?:on|at)|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
+  } else if (!anchor && written && history.length && /\b(?:occupies|stands on|sits on|now sits on|is (?:on|at)|only escapes|defended by|attacks [a-h][1-8] from|cannot take|can play \S+ (?:right )?now|ahead by \d+ points|doubled|right next to|last pawn beside|up for a pawn|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
     // Undated summaries have no unique board. Reject a relation that
     // never existed, but don't present an arbitrary turn as evidence.
     const possible = new Map();
     for (const turn of history) {
-      positionFacts(text, turn, voss, positions, (token, _, check) => {
+      for (const inspect of [positionEvents, positionFacts]) inspect(text, turn, voss, positions, (token, _, check) => {
         if (!possible.get(token)?.ok) possible.set(token, check);
       });
       if (possible.size && [...possible.values()].every(c => c.ok)) break;

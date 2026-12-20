@@ -1,12 +1,13 @@
 // Engine rank belongs to one position. A score gap between sampled moves
 // is never a certificate about all legal alternatives.
+import { NW, numOf } from './numwords.js';
 import { other } from './chess/board.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
 export function namesEngineRank(phrase) {
   return /\b(?:engine|computer|stockfish)\b/i.test(phrase) && new RegExp(rank.source, 'i').test(phrase);
 }
-const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|best move|worst move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
+const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|ranked last|best move|worst move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
 const norm = s => s?.replace(/[+#!?]/g, '');
 const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;
 
@@ -26,7 +27,7 @@ const boundary = /;|\b(?:but|then|and|while|whereas|although|(?:even )?though|wh
 const negative = /\b(?:not|never|\w+n['’]t)\b/i;
 const action = /\b(I|you|white|black) ((?:[\w']+ ){0,4}?)(played|play|found|find|missed|miss|chose|choose)\b/i;
 const exclusion = /^[\s,:()—–]*(?:instead of|rather than|not)[\s,:()—–]+(?:(?:your|my|white's|black's)\s+)?$/i;
-const rankDate = /\b(?:(?:at|on)\s+)?(ply|move)\s+(\d+)\b/gi;
+const rankDate = new RegExp(String.raw`\b(?:(?:at|on)\s+)?(ply|move)\s+(${NW})\b`, 'gi');
 const relativeAction = new RegExp(String.raw`,?\s*\b(?:which|that) ${action.source}`, 'gi');
 
 // Recover a dependent "when you played X" on either side of the rank.
@@ -82,7 +83,7 @@ function adjacentActions(source, refs, start, stop) {
 function datedTurn(h, dates, t) {
   const date = t?.numbered && /^(\d+)\.(\.\.)?/.exec(t.raw);
   return (!date || h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) &&
-    dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]);
+    dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === numOf(d[2]));
 }
 
 // Check and mate may be omitted, but an explicit suffix must agree

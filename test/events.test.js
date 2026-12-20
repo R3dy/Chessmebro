@@ -96,3 +96,20 @@ test('retreat direction and prior visits have different witnesses', () => {
   expect('My knight steps back to d3.', { history, voss: 'w' }, true);
   expect('My knight returned to d3.', { history, voss: 'w' }, false);
 });
+
+test('a still-legal reply, a defender and an immediate victim use the named turn', () => {
+  const history = play('e4 e5 Nf3');
+  const ctx = { history, voss: 'b' };
+  expect('After Nf3 I can still play Nc6.', ctx, true);
+  expect('After Nf3 I can no longer play Nc6.', ctx, false);
+  expect('Your e4 pawn had no defenders before Nf3.', ctx, true);
+  expect('Your e4 pawn had one defender before Nf3.', ctx, false);
+  expect('2.Nf3 immediately won a queen.', ctx, false);
+});
+
+test('explicit movement and board damage are distinct', () => {
+  const ctx = at('3k4/8/8/8/1B6/8/8/3K4 w - - 0 1');
+  expect('My bishop attacks d6 from b4.', ctx, true);
+  expect('My bishop attacks d6 from a3.', ctx, false);
+  expect('My bishop can still take your rook.', ctx, false);
+});

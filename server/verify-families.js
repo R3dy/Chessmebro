@@ -110,7 +110,7 @@ function captures(history) {
 const CAN_CAPTURE = /\b(?:can(?:not| not)?|can['’]t)\s+(?:(?:now|still|just)\s+)?(?:take|grab|capture)\b/i;
 export function mentionsGainMove(text) {
   if (CAN_CAPTURE.test(text) && /\b(?:free|nothing|gratis|on the house)\b/i.test(text)) return true;
-  return /x[a-h][1-8]|\b(?:won|wins?|gained|gains?)\b[^;!?]*\bfree\b|\bwhich\s+won\b/i.test(text);
+  return /x[a-h][1-8]|\b(?:won|wins?|gained|gains?|picked up)\b[^;!?]*\bfree\b|\bwhich\s+won\b/i.test(text);
 }
 
 // "Play A instead of B for a free pawn" credits A. A direct reference
@@ -355,7 +355,7 @@ const gainQualifier = new RegExp([
 const gainVerb = new RegExp([
   /^(?:(white|black|I|you) )?/.source,
   /(?:(would|could|can|might|did)(?:n't| not)? )?(?:have )?(?:never |not )?/.source,
-  /(wins?|won|winning|gains?|gained|gaining)(?: (white|black|me|you))?/.source,
+  /(wins?|won|winning|gains?|gained|gaining|picked up)(?: (white|black|me|you))?/.source,
   `(?: (?:an?|another|(${gainNumber}|no)(?: or (more|less|fewer))?))?$`,
 ].join(''), 'i');
 
@@ -393,7 +393,7 @@ function gainPredicate(text, end, claim) {
   const implicit = /^(?:no|zero|0+)$/i.test(count) ? 'exactly' : 'at least';
   const comparison = comparisons.length > 1 ? 'ambiguous' : (comparisons[0] ?? implicit);
   return { actor, recipient, count, bound, comparison, qualifiers, refs, denied: /\b(?:not|never)\b|n't\b/i.test(gap),
-    recorded: (/^(?:won|gained)$/i.test(verb) && !auxiliary) || /^did$/i.test(auxiliary) };
+    recorded: (/^(?:won|gained|picked up)$/i.test(verb) && !auxiliary) || /^did$/i.test(auxiliary) };
 }
 
 // An explicit move identifies the event. An independent dated statement
@@ -767,9 +767,9 @@ export function freeChecks(text, ctx) {
     // Resolve a dependent gain before the generic capture scan. If the
     // previous sentence was dropped, a remote capture is not evidence.
     const prefix = current.slice(0, m.index);
-    const dependent = /^(?:it|that move|this move) (?:\w+ly )?(?:won|wins?|gained|gains?)\b/i.test(prefix);
+    const dependent = /^(?:it|that move|this move) (?:\w+ly )?(?:won|wins?|gained|gains?|picked up)\b/i.test(prefix);
     let nominations = ctx.nominations;
-    if (dependent || !nominations?.length && /\b(?:won|wins?|gained|gains?)\b/i.test(prefix)) {
+    if (dependent || !nominations?.length && /\b(?:won|wins?|gained|gains?|picked up)\b/i.test(prefix)) {
       const refs = extractSanTokens(dependent ? ctx.previous || '' : prefix).filter(t => t.numbered);
       if (refs.length === 1) {
         const t = refs[0], date = /^(\d+)\.(\.\.)?/.exec(t.raw);

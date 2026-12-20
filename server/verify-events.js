@@ -131,6 +131,30 @@ export function positionEvents(text, turn, voss, positions, add) {
     const legal = positions.legal(fenAfter, types[m[2].toLowerCase()]).some(r => r.captured === types[m[5].toLowerCase()]);
     check(m, board().turn() === side && side !== color(m[4]) && legal !== /^cannot$/i.test(m[3]), 'capture options for ' + m[2]);
   }
+  for (const m of text.matchAll(/\b(my|your) only escapes are (Kx?[a-h][1-8]) and (Kx?[a-h][1-8])\b/gi)) {
+    const legal = positions.legal(fenAfter).map(x => x.san.replace(/[+#]/g, ''));
+    check(m, board().turn() === color(m[1]) && legal.length === 2 && m[2] !== m[3] &&
+      legal.includes(m[2]) && legal.includes(m[3]), 'legal replies ' + legal.join(', '));
+  }
+  for (const m of text.matchAll(/\b(I|you|white|black) can play ([KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?) (?:right )?now\b/gi)) {
+    check(m, board().turn() === color(m[1]) && board().moves().some(s => s === m[2] || s.replace(/[+#]/g, '') === m[2]), 'legal move for ' + m[1]);
+  }
+  for (const m of text.matchAll(/\b(my|your) (rook|bishop|knight|queen) attacks ([a-h][1-8]) from ([a-h][1-8])\b/gi)) {
+    check(m, board().get(m[4])?.type === types[m[2]] && board().attackers(m[3], color(m[1])).includes(m[4]), 'attack from ' + m[4]);
+  }
+  for (const m of text.matchAll(/\b(I|you) have no (pawns|knights|rooks|bishops|queens) left\b/gi)) {
+    check(m, squares(color(m[1]), types[m[2].slice(0, -1)]).length === 0, 'remaining ' + m[2]);
+  }
+  for (const m of text.matchAll(/\b(I am|I'm|you are) (?:a|one) (knight|bishop|rook|queen) up for a pawn\b/gi)) {
+    const side = color(m[1]);
+    const delta = t => squares(side, t).length - squares(other(side), t).length;
+    check(m, delta('p') === -1 && ['n','b','r','q'].every(t => delta(t) === Number(t === types[m[2]])), 'piece surplus and pawn deficit');
+  }
+  for (const m of text.matchAll(/\b(I am|I'm|you are) ahead by (\d+) points\b/gi)) {
+    const side = color(m[1]);
+    const lead = parseFen(fenAfter).board.reduce((n, p) => p ? n + (p.c === side ? 1 : -1) * VALUES[p.t] : n, 0);
+    check(m, lead === +m[2], 'material difference ' + lead);
+  }
 }
 
 // Follow the exchange to a quiet square. Every branch removes one piece.
@@ -173,5 +197,54 @@ export function tradeEvents(text, turn, history, refs, voss, positions, add) {
       (!recovery.captured || VALUES[recovery.captured] < VALUES[victim]);
     add(m[0], move, { ok, span: [m.index, m.index + m[0].length],
       ...(ok ? { via: reply.label + ' without equal recovery' } : { why: 'no verified net loss after the reply' }) });
+  }
+}
+
+// Compare the two sides of the claimed onset. A later visit to the same
+// square is not proof of when an attack began.
+export function datedEvents(text, history, refs, voss, positions, add, anchor) {
+  function recorded(ref) {
+    if (!ref || ref.invalid) return;
+    if (ref.move) return ref.move;
+    const san = ref.t.token.replace(/[+#]/g, '');
+    if (anchor?.san === san) return anchor;
+    const matches = history.filter(h => h.san === san);
+    if (matches.length === 1) return matches[0];
+  }
+  function check(m, turn, ok, detail) {
+    add(m[0], turn, { span: [m.index, m.index + m[0].length], ok: !!ok,
+      ...(ok ? { via: detail } : { why: 'no matching event: ' + detail }) });
+  }
+  for (const m of text.matchAll(/\b(my|your) (?:([a-h][1-8]) )?(pawn|rook|queen|bishop|knight) (?:started attacking|has attacked) (?:(my|your) (pawn|rook|queen|bishop|knight) on )?([a-h][1-8]) (?:on|since) move (\w+)\b/gi)) {
+    const color = actorColor(m[1], voss);
+    const turn = history.find(h => h.num === numOf(m[7]) && h.color === color);
+    function attacks(fen) {
+      if (!fen) return false;
+      const b = positions.board(fen), target = b.get(m[6]);
+      return (!m[5] || target?.type === types[m[5]] && target.color === actorColor(m[4], voss)) &&
+        b.attackers(m[6], color).some(s => (!m[2] || m[2] === s) && b.get(s).type === types[m[3]]);
+    }
+    const ok = turn?.fenBefore && attacks(turn.fenAfter) && (/started/i.test(m[0]) ?
+      !attacks(turn.fenBefore) : history.filter(h => h.ply >= turn.ply).every(h => attacks(h.fenAfter)));
+    check(m, turn, ok, 'attack history at move ' + m[7]);
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (pawn|rook|bishop|knight|queen) had (no|one|two|\d+) defenders? before\b/gi)) {
+    const turn = recorded(refs.find(r => r.start >= m.index + m[0].length));
+    const board = turn?.fenBefore && positions.board(turn.fenBefore);
+    const side = actorColor(m[1], voss);
+    check(m, turn, board && board.get(m[2])?.color === side && board.get(m[2]).type === types[m[3]] &&
+      board.attackers(m[2], side).length === (/no/i.test(m[4]) ? 0 : numOf(m[4])), 'defenders before ' + turn?.label);
+  }
+  for (const m of text.matchAll(/\bafter ([^ ,;]+) (I|you|white|black) (can still|can no longer|cannot) play ([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)\b/gi)) {
+    const turn = recorded(refs.find(r => r.start === m.index + 6));
+    const b = turn?.fenAfter && positions.board(turn.fenAfter);
+    const allowed = b && b.moves().some(san => san.replace(/[+#]/g, '') === m[4]);
+    check(m, turn, b && b.turn() === actorColor(m[2], voss) && allowed === /still/i.test(m[3]), 'legal replies after ' + m[1]);
+  }
+  for (const m of text.matchAll(/\bimmediately (?:won|gained) (?:a |the )?(queen|rook|bishop|knight|pawn)\b/gi)) {
+    const ref = refs.findLast(r => r.end <= m.index && r.t.numbered);
+    if (!ref) continue;
+    const turn = recorded(ref);
+    check(m, turn, turn?.captured === types[m[1]] && turn.san === ref.t.token.replace(/[+#]/g, ''), 'victim at ' + turn?.label);
   }
 }
