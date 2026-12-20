@@ -160,6 +160,46 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
+// A repeated opening habit belongs to the human in each game. A piece
+// that went out and came back no longer counts as undeveloped.
+function openingChecks(text, facts, replay) {
+  const twice = /\bmoving the same piece twice while others (?:sit|stay) at home\b/i.exec(text);
+  const deadline = /\b(?:by|at|reached) move (\w+)\b/i.exec(text);
+  const dormant = deadline && /\b(?:familiar habit|old story|again)\b/i.test(text) && /\b(?:minors still asleep|still haven't moved|stayed home)\b/i.exec(text);
+  const uncastled = deadline && /\buncastled yet again\b/i.exec(text);
+  if (!twice && !dormant && !uncastled) return [];
+  const limit = deadline ? numOf(deadline[1]) : 10;
+  const named = [...text.matchAll(/\b(knight|bishop) on ([a-h][1-8])\b/gi)];
+  const number = /\b(\w+) minors still asleep\b/i.exec(text);
+  function witness(moves, side, current) {
+    if (!moves?.length || !limit) return false;
+    const end = 2 * limit - Number(side === 'w');
+    const opening = moves.slice(0, end);
+    const home = new Set(['b', 'c', 'f', 'g'].map(f => f + (side === 'w' ? 1 : 8)));
+    const moved = new Set();
+    for (const e of track(opening).events) {
+      home.delete(e.m.to);
+      home.delete(e.m.from);
+      if (e.m.color !== side || e.m.piece === 'p') continue;
+      if (twice && moved.has(e.from) && home.size) return true;
+      moved.add(e.from);
+    }
+    if (twice || moves.length < end) return false;
+    if (uncastled && opening.some(m => m.color === side && /^O-O/.test(m.san))) return false;
+    if (!dormant) return true;
+    const board = new Chess(opening.at(-1).after);
+    const asleep = [...home].filter(s => board.get(s)?.color === side && /[bn]/.test(board.get(s).type));
+    // A comparison to the habit does not say that the same squares
+    // or the same number of pieces were involved in the earlier game.
+    if (!current) return asleep.length > 0;
+    return asleep.length > 0 && (!number || numOf(number[1]) === asleep.length) &&
+      named.every(([, piece, sq]) => asleep.includes(sq) && type(board.get(sq).type) === piece.toLowerCase());
+  }
+  const ok = witness(replay.current, facts.current?.humanColor, true) &&
+    facts.games.some(g => witness(replay.game(g), g.humanColor, false));
+  return [receipt(twice || dormant || uncastled, ok, 'development')];
+}
+
 // A repeated capture can have the same geometry but a different pawn.
 // A hop can repeat without the same reply. Keep those tests independent.
 const pawnDeparture = new RegExp('\\bthat pawn left ([a-h][1-8]) on move (' + NW + ')\\b', 'i');
@@ -258,6 +298,24 @@ function motifChecks(text, previous, toks, games, facts, replay) {
       !m.isKingsideCastle() && !m.isQueensideCastle() && moves[i + 1]?.san.endsWith('#'));
     out.push(receipt(walk, walked(replay.current, current?.humanColor) &&
       facts.games.filter(g => walked(replay.game(g), g.humanColor)).length >= 2));
+  }
+  // A linked 'both times' needs the two referenced moves and the
+  // actual captures, each available before the corresponding king move.
+  const ignored = /\bboth times a king move ignored\b/i.exec(text);
+  if (ignored) {
+    const anchors = [...previous.matchAll(/\b(\d+)(\.{1,3})(K[a-h][1-8])[+#]? let (?:me play |\d+\.{1,3})(\w+x[a-h][1-8])/g)];
+    const matches = (moves, side, anchor) => {
+      if (!anchor) return false;
+      const i = +anchor[1] * 2 - (anchor[2] === '.' ? 2 : 1);
+      const move = moves?.[i], reply = moves?.[i + 1];
+      return move?.color === side && norm(move.san) === anchor[3] && reply?.captured &&
+        norm(reply.san) === anchor[4] && new Chess(move.before).attackers(reply.to, reply.color).includes(reply.from);
+    };
+    const prior = facts.games[0];
+    out.push(receipt(ignored, prior && prior.num === current?.num - 1 && anchors.length === 2 &&
+      /\blast game $/i.test(previous.slice(0, anchors[1].index)) &&
+      matches(replay.current, current.humanColor, anchors[0]) &&
+      matches(replay.game(prior), prior.humanColor, anchors[1])));
   }
   const leak = /\bsame (?:leak|mistake) that cost you (?:the|your) (queen|rook|bishop|knight) on ([a-h][1-8])/i.exec(text);
   if (leak && (!previous || /\b(?:ignored|already (?:attacked|under attack))\b/i.test(previous))) {
@@ -377,7 +435,7 @@ function collectionChecks(text, facts, replay) {
 }
 
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
-  const out = [...collectionChecks(text, facts, replay), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
+  const out = [...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);

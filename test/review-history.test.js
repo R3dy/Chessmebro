@@ -2793,3 +2793,28 @@ test('the final date qualifies the historical example, not the two current victi
     assert.equal(verifyText(claim, ctx).ok, true);
   }
 });
+
+for (const format of ['compact', 'full']) {
+  const ctx = (now, past) => lineContext(now, { kind: 'review', ply: now.moves.length },
+    { others: [format === 'compact' ? compact(past) : past] });
+  test(format + ' early repeats and home pieces follow the human through seat changes', () => {
+    const now = game(2, 'b', 'e4 Nf6 e5 Ng8');
+    const old = game(1, 'w', 'Nf3 e5 Ng5');
+    const claim = 'Moving the same piece twice while others sit at home is a recurring theme.';
+    const check = 'Your knight on b8 and bishop on c8 still haven\'t moved, an old story by move two.';
+    assert.ok(verifyText(claim, ctx(now, old)).ok);
+    assert.ok(verifyText(check, ctx(now, old)).ok);
+    assert.ok(!verifyText(check.replace('b8', 'g8'), ctx(now, old)).ok);
+    assert.ok(!verifyText(claim, ctx(now, game(1, 'w', 'e4 e5 Bc4'))).ok);
+  });
+
+  test(format + ' the two ignored attacks must precede the two cited king moves', () => {
+    const now = game(2, 'w', 'd4 a6 Bg5 h6 Kd2 hxg5');
+    const old = game(1, 'w', 'd4 a6 Bg5 h6 Kd2 hxg5');
+    const previous = '3.Kd2 let 3...hxg5 take your bishop, and last game 3.Kd2 let me play hxg5.';
+    const line = 'Both times a king move ignored what I was threatening.';
+    assert.ok(verifyText(line, { ...ctx(now, old), previous }).ok);
+    assert.ok(!verifyText(line, { ...ctx(now, old), previous: previous.replace('play hxg5', 'play hxg4') }).ok);
+    assert.ok(!verifyText(line, ctx(now, old)).ok);
+  });
+}
