@@ -14,7 +14,7 @@ import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from '
 
 function mentionsHistory(text, past) {
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
-  return named || /both times a king move ignored|uncastled yet again|different pawn this time|game after game|souvenirs from you|that pawn left [a-h][1-8] on move/i.test(text) || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
+  return named || /both times a king move (?:ignored|stopped)|castled yet again|different pawn this time|game after game|souvenirs from you|that pawn left [a-h][1-8] on move/i.test(text) || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
 }
 
 // Walk the mapped fields once. Neither a current-game failure nor a

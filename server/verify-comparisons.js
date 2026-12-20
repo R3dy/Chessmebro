@@ -163,11 +163,11 @@ export function completeHistory(facts) {
 // A repeated opening habit belongs to the human in each game. A piece
 // that went out and came back no longer counts as undeveloped.
 function openingChecks(text, facts, replay) {
-  const twice = /\bmoving the same piece twice while others (?:sit|stay) at home\b/i.exec(text);
+  const trips = /\bmoving the same piece (twice|\w+ times) while others (?:sit|stay) at home\b/i.exec(text);
   const deadline = /\b(?:by|at|reached) move (\w+)\b/i.exec(text);
   const dormant = deadline && /\b(?:familiar habit|old story|again)\b/i.test(text) && /\b(?:minors still asleep|still haven't moved|stayed home)\b/i.exec(text);
-  const uncastled = deadline && /\buncastled yet again\b/i.exec(text);
-  if (!twice && !dormant && !uncastled) return [];
+  const castle = deadline && /\b(uncastled|castled) yet again\b/i.exec(text);
+  if (!trips && !dormant && !castle) return [];
   const limit = deadline ? numOf(deadline[1]) : 10;
   const named = [...text.matchAll(/\b(knight|bishop) on ([a-h][1-8])\b/gi)];
   const number = /\b(\w+) minors still asleep\b/i.exec(text);
@@ -176,17 +176,23 @@ function openingChecks(text, facts, replay) {
     const end = 2 * limit - Number(side === 'w');
     const opening = moves.slice(0, end);
     const home = new Set(['b', 'c', 'f', 'g'].map(f => f + (side === 'w' ? 1 : 8)));
-    const moved = new Set();
+    const moved = new Map();
     for (const e of track(opening).events) {
       home.delete(e.m.to);
       home.delete(e.m.from);
       if (e.m.color !== side || e.m.piece === 'p') continue;
-      if (twice && moved.has(e.from) && home.size) return true;
-      moved.add(e.from);
+      const count = (moved.get(e.from) || 0) + 1;
+      if (trips && count === (trips[1] === 'twice' ? 2 : numOf(trips[1].split(' ')[0])) && home.size) return true;
+      moved.set(e.from, count);
     }
-    if (twice || moves.length < end) return false;
-    if (uncastled && opening.some(m => m.color === side && /^O-O/.test(m.san))) return false;
+    if (trips || moves.length < end) return false;
+    if (castle && opening.some(m => m.color === side && /^O-O/.test(m.san)) !== /^castled$/i.test(castle[1])) return false;
+    if (current && dormant && /knight and bishop/i.test(text) &&
+        (!/\byour knight and bishop\b/i.test(text) || ![...home].some(s => /^[bg]/.test(s)) ||
+          ![...home].some(s => /^[cf]/.test(s)))) return false;
     if (!dormant) return true;
+    // The deadline cannot precede a cited example.
+    if (current && [...text.matchAll(/\b(\d+)\.{1,3}[a-h][1-8]\b/g)].some(m => Number(m[1]) > limit)) return false;
     const board = new Chess(opening.at(-1).after);
     const asleep = [...home].filter(s => board.get(s)?.color === side && /[bn]/.test(board.get(s).type));
     // A comparison to the habit does not say that the same squares
@@ -195,9 +201,10 @@ function openingChecks(text, facts, replay) {
     return asleep.length > 0 && (!number || numOf(number[1]) === asleep.length) &&
       named.every(([, piece, sq]) => asleep.includes(sq) && type(board.get(sq).type) === piece.toLowerCase());
   }
-  const ok = witness(replay.current, facts.current?.humanColor, true) &&
+  const ok = !/\b(?:never|not|my habit of|I (?:keep|kept)) moving\b|\bmy (?:knight|bishop)\b/i.test(text) &&
+    witness(replay.current, facts.current?.humanColor, true) &&
     facts.games.some(g => witness(replay.game(g), g.humanColor, false));
-  return [receipt(twice || dormant || uncastled, ok, 'development')];
+  return [receipt(trips || castle || dormant, ok, 'development')];
 }
 
 // A repeated capture can have the same geometry but a different pawn.
@@ -206,13 +213,19 @@ const pawnDeparture = new RegExp('\\bthat pawn left ([a-h][1-8]) on move (' + NW
 function motifChecks(text, previous, toks, games, facts, replay) {
   const out = [];
   const current = facts.current;
+  // Keep the local assertion together. A denial of an introductory
+  // prediction is independent of a comparison introduced by "but".
   const compare = (match, predicate) => {
     if (!match) return;
     const game = games.length === 1 && games[0];
     const moves = game && replay.game(game);
-    out.push(receipt(match, moves && current?.humanColor === game.humanColor &&
-      !/\b(?:never|not|didn't)\s+(?:take|lose|play|capture|eat)\b/i.test(text) &&
-      predicate(track(moves).events, track(replay.current).events, game.humanColor)));
+    const lead = text.slice(0, match.index);
+    const local = lead.split(/;\s*|\bbut\s+/i).at(-1);
+    const index = match.index - local.length;
+    const scope = text.slice(index).split(/, so\b|;/i)[0].replace(/[.!?]$/, '');
+    out.push(receipt({ index, 0: scope }, moves && current?.humanColor === game.humanColor &&
+      !/\b(?:never|not|didn't|wasn't|haven't|saved|escaped)\b/i.test(scope) &&
+      predicate(track(moves).events, track(replay.current).events, game.humanColor, scope)));
   };
   // The colour of a numbered move belongs to that score. Compare
   // player seats, not just SAN, even when both sides made a king move.
@@ -256,27 +269,38 @@ function motifChecks(text, previous, toks, games, facts, replay) {
       (identity ? e.sq === identity[1] && type(e.m.captured) === identity[2] : norm(e.m.san) === pattern[1]);
     const namedVictim = /\b(?:ate|took|captured|lost) (?:a|the|your) (queen|bishop|rook|knight|pawn)\b/i.exec(text);
     const anchor = toks.find(t => /^ lost\b/i.test(text.slice(t.end)));
-    const projected = /\bmy ([a-h][1-8]) pawn takes it( with check)?\b/i.exec(text);
+    const projected = /\b(my|your|the) ([a-h][1-8]) pawn takes it\b/i.exec(text);
+    const check = /\b(without|with) check\b/i.exec(text);
+    if (projected && /^your$/i.test(projected[1])) return false;
     const live = projected && now.length
       ? new Chess(now.at(-1).m.after).moves({ verbose: true }).filter(m =>
-        m.from === projected[1] && (!projected[2] || /[+#]/.test(m.san))).map(m => ({ m, sq: m.to }))
+        m.from === projected[2] && (!check || /[+#]/.test(m.san) === /^with$/i.test(check[1]))).map(m => ({ m, sq: m.to }))
       : now;
     return past.some((e, i) => captures(e) && (!namedVictim || type(e.m.captured) === namedVictim[1]) && (!anchor || (i === 2 * anchor.num - Number(anchor.color === 'w') &&
       norm(past[i - 1].m.san) === anchor.san && past[i - 1].m.to === e.sq)) &&
       live.some(l => captures(l) && l.m.lan === e.m.lan && l.m.captured === e.m.captured && (!identity || l.from === e.from)));
   });
-  const taker = /\bmy ([a-h])-pawn\b.*?\b(?:ate|took|captured) it with ([a-h]x[a-h][1-8])/i.exec(text);
+  const taker = /\b(?:my|your) ([a-h])-pawn\b.*?\b(?:ate|took|captured) it with ([a-h]x[a-h][1-8])/i.exec(text);
   if (games.length && taker) {
     const at = /\byour (knight|bishop|rook|queen|pawn) (?:landed )?on ([a-h][1-8])/i.exec(text);
-    out.push(receipt(taker, games.length === 1 && track(replay.game(games[0]) || []).events.some(e =>
+    out.push(receipt(taker, /^my /i.test(taker[0]) && games.length === 1 && track(replay.game(games[0]) || []).events.some(e =>
       e.m.color !== games[0].humanColor && e.m.piece === 'p' && e.from[0] === taker[1] &&
       norm(e.m.san) === taker[2] && (!at || (type(e.m.captured) === at[1] && e.sq === at[2])))));
   }
   const hop = /\b(?:same|this exact) knight hop\b(?: to ([a-h][1-8]))?(?: with (\w+) minor pieces still (?:asleep )?at home)?/i.exec(text);
-  const died = /\b(?:a|the) knight of yours (?:also )?(?:died|fell) on ([a-h][1-8])/i.exec(text);
-  const pawn = /\bmy ([a-h])-pawn\b/i.exec(text);
-  if (games.length) compare(hop || died, (past, now, human) => {
-    const sq = (hop || died)[1] || now.at(-1)?.m.to;
+  const died = /\b(?:a|the) knight of (yours|mine) (?:also )?(?:never )?(?:died|fell) on ([a-h][1-8])/i.exec(text);
+  if (games.length) compare(hop || died, (past, now, human, claim) => {
+    const loss = /\bcost (you|me) (?:a|the|your|my) (\w+)/i.exec(claim);
+    const pawn = /\b(my|your|the) ([a-h])[- ]pawn\b/i.exec(claim);
+    if (/\b[a-h][- ]pawn\b/i.test(claim) && !pawn) return false;
+    if (died && died[1] !== 'yours' || pawn && /^your$/i.test(pawn[1])) return false;
+    if (/\bcost\b/i.test(claim) && (!loss || loss[1] !== 'you' || !/^(piece|knight)$/i.test(loss[2]))) return false;
+    if (/\b(?:I|we|they|he|she|my|our)\b.*\b(?:played|made|hop)\b/i.test(claim)) return false;
+    if (/\bminor pieces\b/i.test(claim) && !hop?.[2]) return false;
+    const sq = died?.[2] || hop[1] || now.at(-1)?.m.to;
+    const spoken = /\bN([a-h][1-8])\b/.exec(text);
+    if (spoken && spoken[1] !== sq) return false;
+    if (hop?.[2] && now.at(-1)?.m.piece === 'n' && now.at(-1).m.to !== sq) return false;
     const legs = events => events.filter((e, i) => {
       if (e.m.piece !== 'n' || e.m.color !== human || e.m.to !== sq) return false;
       if (hop?.[2]) {
@@ -286,9 +310,9 @@ function motifChecks(text, previous, toks, games, facts, replay) {
         if (home.filter(s => !moved.has(s) && board.get(s)?.color === human &&
           ['n', 'b'].includes(board.get(s).type)).length !== numOf(hop[2])) return false;
       }
-      if (!died && !/\bcost you\b/i.test(text)) return true;
+      if (!died && !loss && !pawn) return true;
       const reply = events[i + 1];
-      return reply?.victim === e.from && (events !== past || !pawn || (reply.m.piece === 'p' && reply.from[0] === pawn[1]));
+      return reply?.victim === e.from && (events !== past || !pawn || (reply.m.piece === 'p' && reply.from[0] === pawn[2]));
     });
     return legs(past).some(e => legs(now).some(l => l.from === e.from && l.m.lan === e.m.lan));
   });
@@ -301,7 +325,7 @@ function motifChecks(text, previous, toks, games, facts, replay) {
   }
   // A linked 'both times' needs the two referenced moves and the
   // actual captures, each available before the corresponding king move.
-  const ignored = /\bboth times a king move ignored\b/i.exec(text);
+  const ignored = /\bboth times a king move (ignored|stopped) what (I|you) (?:was|were) (?:already )?threatening\b/i.exec(text);
   if (ignored) {
     const anchors = [...previous.matchAll(/\b(\d+)(\.{1,3})(K[a-h][1-8])[+#]? let (?:me play |\d+\.{1,3})(\w+x[a-h][1-8])/g)];
     const matches = (moves, side, anchor) => {
@@ -312,7 +336,7 @@ function motifChecks(text, previous, toks, games, facts, replay) {
         norm(reply.san) === anchor[4] && new Chess(move.before).attackers(reply.to, reply.color).includes(reply.from);
     };
     const prior = facts.games[0];
-    out.push(receipt(ignored, prior && prior.num === current?.num - 1 && anchors.length === 2 &&
+    out.push(receipt(ignored, ignored[1] === 'ignored' && ignored[2] === 'I' && prior && prior.num === current?.num - 1 && anchors.length === 2 &&
       /\blast game $/i.test(previous.slice(0, anchors[1].index)) &&
       matches(replay.current, current.humanColor, anchors[0]) &&
       matches(replay.game(prior), prior.humanColor, anchors[1])));
@@ -337,7 +361,7 @@ function motifChecks(text, previous, toks, games, facts, replay) {
     const moves = g && replay.game(g);
     const old = moves && prior && track(moves).events[index];
     const hop = moves?.[index - 1];
-    const ok = target && last?.piece === 'n' && last.color === current?.humanColor &&
+    const ok = target && !/\b(?:never|not|isn't)\b/i.test(text) && last?.piece === 'n' && last.color === current?.humanColor &&
       last.color === g?.humanColor && hop?.lan === last.lan && hop.piece === 'n' &&
       old?.m.captured === 'n' && old.sq === last.to && norm(old.m.san) === prior[3] &&
       new Chess(last.after).moves({ verbose: true }).some(m => m.from === target[1] &&
@@ -349,7 +373,7 @@ function motifChecks(text, previous, toks, games, facts, replay) {
     const last = /^(\d+)(\.{1,3})([a-h][1-8])\b/.exec(previous);
     const index = last && +last[1] * 2 - (last[2] === '.' ? 2 : 1);
     const matches = (moves, side) => last && moves?.[index]?.color === side && norm(moves[index].san) === last[3];
-    out.push(receipt(dates, games.length > 1 && matches(replay.current, current?.humanColor)
+    out.push(receipt(dates, new Set(games).size === dates[0].match(/game /gi).length && games.length > 1 && matches(replay.current, current?.humanColor)
       && games.every(g => matches(replay.game(g), g.humanColor))));
   }
   return out;
@@ -359,8 +383,8 @@ function motifChecks(text, previous, toks, games, facts, replay) {
 // an actual capture. Repeated offers of one piece are one souvenir.
 const victimNumber = new RegExp('\\b(knight|bishop|rook|queen) number (' + NW + ') (?:handed|given) over in (' + NW + ') games', 'i');
 const victimTypes = new RegExp('\\b(a|an|' + NW + ') (knight|rook|bishop|queen)s?\\b', 'gi');
-function collectionChecks(text, facts, replay) {
-  const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\bevery game\b/i.exec(text);
+function collectionChecks(text, facts, replay, games) {
+  const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\b(every|no) game\b/i.exec(text);
   if (!all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
   const list = [...text.split(/, (?:so|but) /i)[0].matchAll(victimTypes)];
   const split = /\b(?:souvenirs|left a piece hanging)\b/i.test(text) && list.length > 0;
@@ -403,10 +427,14 @@ function collectionChecks(text, facts, replay) {
   const rows = [...records.values()];
   const out = [];
   if (all || repeated) {
-    const example = /\bincluding (?:the|your) (rook|queen|bishop|knight) on ([a-h][1-8]) last game\b/i.exec(text);
-    const ok = valid && (all ? rows.every(r => r.length) : rows.filter(r => r.length).length >= 2)
-      && (!example || records.get(prior[0])?.some(r => r.piece === example[1] && r.squares.has(example[2])));
+    const example = /\bincluding\b([^.;]*)/i.exec(text);
+    const victim = example && /\b(?:the|your) (rook|queen|bishop|knight) on ([a-h][1-8])\b/i.exec(example[1]);
+    const ok = valid && (all ? /^every$/i.test(all[1]) && rows.every(r => r.length) : rows.filter(r => r.length).length >= 2);
     out.push(receipt(all || repeated, ok, 'count'));
+    if (example) {
+      const dated = victim && games.length === 1 && records.get(games[0]);
+      out.push(receipt(example, dated && dated.some(r => r.piece === victim[1] && r.squares.has(victim[2]))));
+    }
   }
   if (split) {
     const expected = list.flatMap(m => Array(Math.min(COUNT_CAP + 1, numOf(m[1]) ?? 1)).fill(m[2].toLowerCase()));
@@ -435,7 +463,7 @@ function collectionChecks(text, facts, replay) {
 }
 
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
-  const out = [...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
+  const out = [...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
