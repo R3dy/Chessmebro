@@ -622,6 +622,8 @@ const capturer = /\b(?:(my|your|white's|black's|the)\s+)?((?:(?:[a-h][1-8]|[a-h]
 const originPhrase = new RegExp('^' + sourcePrep + ' (' + location + ')');
 
 function capturingPiece(phrase) {
+  // A parenthetical contrast excludes a piece from the subject.
+  phrase = phrase.replace(/,\s*not\s+[^,]+,\s*$/i, '');
   const m = [...phrase.matchAll(capturer)].at(-1);
   if (!m) return;
   const [, side, before, piece] = m.map(w => w?.toLowerCase());
@@ -632,8 +634,8 @@ function capturingPiece(phrase) {
   let rest = phrase.slice(m.index + m[0].length).trim().toLowerCase();
   while (rest) {
     // Aiming at a target describes intent, not another source square.
-    if (/^(?:with (?:its|my|your) sights on|aiming at) [a-h][1-8]$/.test(rest)) break;
-    const modifier = /^(?:still|now|currently|already|just|right|over|sitting|waiting|standing|parked|there)\b/.exec(rest);
+    if (/^(?:with (?:its|my|your) sights on|aiming at|threatening|bearing down on) [a-h][1-8]$/.test(rest)) break;
+    const modifier = /^(?:still|now|currently|already|just|right|over|[a-z]+ly|sitting|waiting|standing|parked|there)\b/.exec(rest);
     if (modifier) {
       rest = rest.slice(modifier[0].length).trim();
       continue;

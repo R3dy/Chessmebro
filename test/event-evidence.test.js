@@ -1117,6 +1117,9 @@ for (const voice of ['b', 'w']) {
       const take = ' can take ' + yours + ' ' + dest + ' pawn';
       const paid = take + ' for free.';
       paired(live, actor + paid, actor.replace(rank, wrong) + paid);
+      paired(live, actor + ', not ' + mine + ' king,' + paid, mine + ' king, not ' + actor + ',' + paid);
+      paired(live, actor + ' bearing down on ' + dest + paid,
+        actor.replace(rank, wrong) + ' bearing down on ' + dest + paid);
       paired(live, actor + paid, actor.replace(mine, yours) + paid);
       paired(live, actor + paid, actor + paid.replace(dest, otherPawn));
       const first = actor + ' cannot take ' + yours + ' ' + otherPawn + ' pawn but ';
