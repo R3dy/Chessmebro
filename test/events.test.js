@@ -162,6 +162,7 @@ test('capture lists check sequence, scope and the independently attributed move'
       expect(pre + claim, ctx, false);
       expect(pre + claim.replace('a4', 'h2'), ctx, true);
       expect(pre + claim, { history: history.slice(1), voss }, false);
+      expect(pre + claim, { history: [], voss }, false);
     }
     expect('Honestly, 1...Kd7 was played by White.', ctx, false);
     expect('Honestly, 1...Kd7 was played by Black.', ctx, true);
