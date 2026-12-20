@@ -238,11 +238,15 @@ function captureAgent(description, reply, human) {
 // necessarily mate, and declining one effect need not deny the other.
 function effectsMatch(clause, move) {
   for (const part of clause.split(/,|\b(?:and|but)\b/i)) {
-    // In "without check or mate" the same denial governs both
-    // effects. A contrast such as "check but not mate" starts anew.
-    const denied = /\b(?:without|not|no|neither|never|doesn't|misses)\b/i.test(part);
+    // Read polarity left to right. "Without check or mate" shares
+    // one sign, but "with check without mate" has two.
+    let denied = false, start = 0;
     for (const effect of part.matchAll(/\b(?:check(?:s|ing)?|(?:check)?mat(?:es?|ing))\b/gi)) {
       if (/\b(?:double|discovered|me)\b/i.test(part)) return false;
+      const lead = part.slice(start, effect.index);
+      if (/\b(?:without|not|no|neither|never|doesn't|misses)\b/i.test(lead)) denied = true;
+      else if (/\bwith\b/i.test(lead)) denied = false;
+      start = effect.index + effect[0].length;
       const present = /mat/i.test(effect[0]) ? /#/.test(move.san) : /[+#]/.test(move.san);
       if (denied === present) return false;
     }

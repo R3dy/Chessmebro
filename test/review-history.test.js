@@ -2891,12 +2891,18 @@ for (const format of ['compact', 'full']) {
     const effect = value => offer.replace('without check', value);
     const neither = ['without check or mate', 'without giving check or mate', 'with neither check nor mate',
       'without checking or mating you'].map(effect);
-    const onlyCheck = ['with check but not mate', 'giving check but no mate'].map(effect);
+    const onlyCheck = ['with check but not mate', 'giving check but no mate',
+      'with check without giving mate', 'giving check without mate', 'with check without mating you',
+      'with check, without mating you', 'with check but without giving mate',
+      'without giving mate with check'].map(effect);
     const mates = ['with check and mate', 'and checkmates you'].map(effect);
     const mate = ctx(game(2, 'w', 'Nc3', undefined, '2r4k/8/8/8/3p4/3PP3/2PKP3/1NRQB3 w - - 0 1'), prior);
     paired(mate, mates, [...neither, ...onlyCheck]);
     paired(check, onlyCheck, [...neither, ...mates]);
     paired(pos, neither, [...onlyCheck, ...mates]);
+    const quiet = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 a6 Nf3'), prior);
+    paired(quiet, neither, [...onlyCheck, ...mates]);
+    paired(ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 a6 Kd2')), [], onlyCheck);
     paired(check, [effect('with check, not mate'), effect('with check but without mate')],
       [effect('without checking you'), effect('with mate'), effect('and gives no check')]);
     paired(pos, [effect('without checking you'), effect('without giving mate')],
