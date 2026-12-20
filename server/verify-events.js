@@ -77,12 +77,14 @@ function pinState(qualifier, now, prior) {
 // a different piece. Keep the auxiliary and its polarity in the receipt.
 const locatedSubject = /\b(?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s)?) )?(?:(pawn|knight|bishop|rook|queen) on )?([a-h][1-8]) (?:(pawn|knight|bishop|rook|queen) )?/;
 const pins = new RegExp(locatedSubject.source + String.raw`((?:(?:is|was|stays|remains) )?(?:no longer |still (?:not )?|not (?:still )?)?|(?:is|was)n['’]t (?:still )?)(absolutely |relatively )?pinned\b`, 'gi');
-const locatedHanging = new RegExp(locatedSubject.source +
-  String.raw`(?:is(?:n['’]t)? )(?:(?:now|also|still|not) )*hanging\b(?: on ([a-h][1-8])\b)?`, 'gi');
+const namedSubject = /\b(?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s)?) )?(pawn|knight|bishop|rook|queen) /;
+const victimSubject = `(?:${locatedSubject.source}(?:on ([a-h][1-8]) )?|${namedSubject.source})`;
+const hangingPredicate = /(?:(?:now|also|still|not) )*(?:left )?hanging\b(?: on ([a-h][1-8])\b)?/;
+const directHanging = new RegExp(victimSubject + String.raw`is(?:n['’]t)? ` + hangingPredicate.source, 'gi');
 const coordinatedHanging = new RegExp(
-  String.raw`^,?\s+(?:and|but|yet)\s+((?:${locatedSubject.source}|(?:the |(my|your) )(pawn|knight|bishop|rook|queen) |it )?(?:also )?(?:(?:is|was)(?:n['’]t)? )?(?:also |still )?(?:not )?hanging)\b`, 'i');
+  String.raw`^,?\s+(?:and|but|yet)\s+((?:${victimSubject}|it )?(?:also )?(?:(?:is|was)(?:n['’]t)? |remains )?${hangingPredicate.source})`, 'i');
 
-export function positionEvents(text, turn, voss, positions, add, proposals, history = []) {
+export function positionEvents(text, turn, voss, positions, add, proposals, history = [], dated = false) {
   if (!turn?.fenAfter || !voss) {
     if (turn && /\b(?:pinned|hanging)\b/i.test(text)) add(text.trim(), turn, { ok: false, why: 'missing board for position claim' });
     return;
@@ -141,15 +143,9 @@ export function positionEvents(text, turn, voss, positions, add, proposals, hist
       continue;
     }
 
-    const [tail, phrase, owner, noun, location, kind, repeatedOwner, repeatedType] = loose;
-    const square = location || sq;
-    const victim = board().get(square);
-    const known = victim && owned(owner || repeatedOwner, victim.color) &&
-      [noun, kind, repeatedType].every(name => !name || victim.type === types[name.toLowerCase()]);
-    const negative = /\bnot\b|n['’]t\b/i.test(phrase);
-    const wins = known ? hanging(square) : null;
-    const price = wins !== negative;
-    const evidence = wins == null ? 'unverified victim or capture on ' + square : (wins ? 'legal winning capture on ' : 'no winning capture on ') + square;
+    const [tail, phrase, ...subject] = loose;
+    const { square, wins, evidence } = victimEvidence(subject, sq);
+    const price = wins !== /\bnot\b|n['’]t\b/i.test(phrase);
     const endIndex = m.index + m[0].length + tail.length;
     handled.add(endIndex);
     // A denial of a shared conjunction needs both observations before
@@ -169,16 +165,34 @@ export function positionEvents(text, turn, voss, positions, add, proposals, hist
     return fen && positions.legal(fen).some(move => move.to === sq && move.captured)
       && see(parseFen(fen).board, idx(sq), side, { pins: true }) > 0;
   }
-  for (const m of text.matchAll(locatedHanging)) {
+  function victimEvidence([owner, noun, location, kind, second, namedOwner, name, post], previous) {
+    const side = color(owner || namedOwner);
+    const matches = sq => {
+      const piece = board().get(sq);
+      return piece && (!side || piece.color === side) &&
+        [noun, kind, name].every(word => !word || piece.type === types[word.toLowerCase()]);
+    };
+    // An elided subject or a matching repeated noun can refer back to the
+    // pin. A different noun needs its own unique victim on this board.
+    let square = location;
+    if (!square && previous && (!name || matches(previous))) square = previous;
+    if (!square && name) {
+      const candidates = post ? [post] : (side ? [side] : ['w', 'b']).flatMap(c => squares(c, types[name.toLowerCase()]));
+      if (candidates.length === 1) square = candidates[0];
+    }
+    const consistent = square && (!second || second === square) && (!post || post === square);
+    const wins = consistent && matches(square) ? hanging(square) : null;
+    const evidence = wins == null ? 'unverified victim or capture' :
+      (wins ? 'legal winning capture on ' : 'no winning capture on ') + square;
+    return { square, wins, evidence };
+  }
+  for (const m of text.matchAll(directHanging)) {
     if (handled.has(m.index + m[0].length)) continue;
-    const [, owner, noun, square, kind, location] = m;
+    // Undated general piece claims may concern a proposal or an earlier game.
+    if (!m[3] && !m[8] && !dated) continue;
     const { claim, denied } = proposition(text, m, /\bnot\b|n['’]t\b/i.test(m[0]));
-    const victim = board().get(square);
-    const known = victim && (!owner || victim.color === color(owner)) && (!location || location === square) &&
-      [noun, kind].every(name => !name || victim.type === types[name.toLowerCase()]);
-    const wins = known ? hanging(square) : null;
-    check(claim, wins != null && wins !== denied, wins == null ? 'unverified victim or capture on ' + square :
-      (wins ? 'legal winning capture on ' : 'no winning capture on ') + square);
+    const { wins, evidence } = victimEvidence(m.slice(1));
+    check(claim, wins != null && wins !== denied, evidence);
   }
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (knight|pawn|rook|bishop|queen) (?:still )?dangles\b/gi)) {
     check(m, squares(color(m[1]), types[m[3].toLowerCase()]).includes(m[2]) && hanging(m[2]), 'legal winning capture on ' + m[2]);

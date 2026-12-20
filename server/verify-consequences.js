@@ -654,7 +654,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       const turn = candidates.length === 1 ? candidates[0] : candidates.find(t => t === fallback);
       const clause = ' '.repeat(starts[i]) + text.slice(starts[i], starts[i + 1]);
       if (turn?.fenAfter) {
-        positionEvents(clause, turn, voss, positions, add, undefined, history);
+        positionEvents(clause, turn, voss, positions, add, undefined, history, true);
         continue;
       }
       // An unqualified move number covers both halves. Unless a link
@@ -662,7 +662,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       if (candidates.length === 2 && candidates.every(h => h.fenAfter) && /^move$/i.test(unit)) {
         const views = candidates.map(t => {
           const results = [];
-          positionEvents(clause, t, voss, positions, (token, _, proof) => results.push({ token, proof }), undefined, history);
+          positionEvents(clause, t, voss, positions, (token, _, proof) => results.push({ token, proof }), undefined, history, true);
           return results;
         });
         if (views[0].length && views.every(view => view.every(c => c.proof.ok))) {

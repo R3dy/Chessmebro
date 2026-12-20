@@ -1262,7 +1262,7 @@ test('a dated hanging receipt establishes the whole victim before either sign', 
       assert.equal(checks[0].token, fact);
       assert.deepEqual(checks[0].span, [lead.length, lead.length + fact.length]);
     }
-    for (const noun of [white + ' pawn on e7', black + ' bishop on e7', 'the white pawn on e7',
+    for (const noun of [white + ' pawn on e7', black + ' bishop on e7', 'the white pawn on e7', black + ' f7 pawn on e7',
       'your knight on e7', 'the black pawn on d7']) {
       for (const sign of [' is hanging.', ' isn’t hanging.']) {
         paired(ctx, lead + 'e7 is hanging.', lead + noun + sign);
@@ -1270,5 +1270,35 @@ test('a dated hanging receipt establishes the whole victim before either sign', 
     }
     paired(ctx, 'After 21.Re3, the black pawn on e7 is not hanging.',
       'After 21.Re3, the black pawn on e7 is hanging.');
+  }
+});
+
+test('a changed hanging subject needs its own unique victim on the cited board', () => {
+  for (const voice of ['w', 'b']) {
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    for (const [rank, unique] of [['4p1b1', true], ['1b2p1b1', false]]) {
+      const ctx = game('Re3 O-O Bxb4 Ra6', voice, '4k2r/' + rank + '/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+      for (const [date, source, wins] of [['21.Re3', 'rook on e3', false], ['22...Ra6', 'bishop on b4', true]]) {
+        const pin = 'After ' + date + ', ' + black + ' e7 pawn is pinned by ' + white + ' ' + source;
+        const bishop = pin + ', but ' + black + ' bishop';
+        const denial = bishop + " isn't hanging.";
+        const named = bishop + " on g7 isn't hanging.";
+        paired(ctx, named, bishop + ' is hanging.');
+        paired(ctx, unique ? denial : named, unique ? bishop + ' on e7 isn’t hanging.' : denial);
+        const dateLead = 'After ' + date + ', ' + black + ' bishop';
+        paired(ctx, dateLead + (unique ? " isn't hanging." : " on g7 isn't hanging."),
+          dateLead + (unique ? ' is hanging.' : " isn't hanging."));
+        const checks = verifyText(unique ? denial : named, ctx).checked.filter(c => c.span);
+        assert.equal(checks.length, 2);
+        assert.match(checks[1].via, /g7/);
+        assert.equal((unique ? denial : named).slice(...checks[1].span), checks[1].token);
+        paired(ctx, pin + (wins ? ' and is now hanging.' : " but it isn't hanging."),
+          pin + (wins ? ' and is hanging on f7.' : ' and is now hanging.'));
+        const absent = { ...ctx, history: ctx.history.filter(h => !h.label.startsWith(date)) };
+        for (const end of [" isn't hanging.", ' is hanging.']) {
+          assert.equal(verifyText(bishop + end, absent).ok, false);
+        }
+      }
+    }
   }
 });
