@@ -923,6 +923,17 @@ for (const voice of ['b', 'w']) {
         paired(live, take(actor, k, 'cannot'), take(actor, r, 'cannot'));
         paired(live, take(actor, k, 'can’t'), take(actor, r, 'can’t'));
       }
+      for (const where of ['sitting right there on', 'waiting there on', 'still sitting on', 'there on']) {
+        const located = mine + ' rook ' + where + ' ' + rook;
+        const wrong = 'h' + rook[1];
+        paired(live, take(located, r), take(located.replace(rook, wrong), r));
+        paired(live, take(located, r), take(located.replace('rook', wrong + ' rook'), r));
+        paired(live, take(located, r), take(located, k));
+        if (by === 'b') {
+          const protectedPawn = game('Kh2', voice, '8/2bPk3/4P2p/8/6pP/6r1/6P1/7K w - - 2 48');
+          paired(protectedPawn, take(located, r, 'cannot'), take(located, r));
+        }
+      }
       paired(live, take(b, k), take(b, r));
       paired(live, take(a, r), take(mine + ' rook on ' + king, r));
       paired(live, take(a, r), take(theirs + ' rook on ' + rook, r));

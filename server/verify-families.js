@@ -618,7 +618,7 @@ function capturePosition(context, { links, history = [], fens = [], voss }) {
 }
 
 function capturingPiece(phrase) {
-  const m = /\b(?:(my|your|white's|black's|the)\s+)?(?:([a-h][1-8])\s+)?(king|queen|rook|bishop|knight|pawn)(?:\s+(?:on|at|from)\s+([a-h][1-8]))?\s*$/i.exec(phrase);
+  const m = /\b(?:(my|your|white's|black's|the)\s+)?(?:([a-h][1-8])\s+)?(king|queen|rook|bishop|knight|pawn)(?:\s+(?:still\s+)?(?:(?:sitting|waiting|standing|parked)\s+)?(?:(?:right\s+)?there\s+)?(?:on|at|from)\s+([a-h][1-8]))?\s*$/i.exec(phrase);
   if (!m) return;
   const [, side, before, piece, after] = m.map(w => w?.toLowerCase());
   return { side, type: PIECE[piece], origin: before || after, conflict: before && after && before !== after };
