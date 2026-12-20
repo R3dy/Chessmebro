@@ -560,6 +560,33 @@ function matchesActor(ref, move, voss) {
   return !actor || (!!move && actorColor(actor[1] || actor[2], voss) === move.color);
 }
 
+// A second time phrase can share the event of the first. In “X was
+// played after A but before B and C”, A is a constraint on X, not the
+// event to compare with B and C. Keep the two proofs separate.
+function defenseOrder(text, refs, i, temporal) {
+  const previous = refs[i - 1], subject = refs[i - 2];
+  const end = temporal.index + temporal[0].trimEnd().length;
+  const gap = text.slice(previous.end, temporal.index);
+  const modifier = subject && /\b(after|before|unlike)\s+$/i.exec(previous.lead.replace(endpointActor, ''));
+  const interval = defenseInterval(previous, gap.trimEnd(), end);
+  const connector = text.slice(previous.end, interval.span[0]);
+  const shared = modifier && /^\s*,?\s*(?:(?:but|and)\s+)?(?:well\s+)?$/i.test(connector);
+  const prior = shared ? subject : previous;
+  if (shared) {
+    interval.prior = prior;
+    interval.anchor = { ref: previous, relation: modifier[1].toLowerCase(), span: [modifier.index, previous.end] };
+  }
+  if (interval.orderOnly) {
+    const outer = /\bit (?:is (?:false|not true)|isn['’]t true) that\s+$/i.exec(prior.lead);
+    const negative = /\b(?:(?:was|had|did) (?:not|never)|(?:was|had|did)n['’]t|never|not(?!\s+long\b))\b/i.exec(gap);
+    if (outer || negative) {
+      interval.negated = !!outer !== !!negative;
+      interval.span[0] = outer ? outer.index : previous.end + negative.index;
+    }
+  }
+  return interval;
+}
+
 function defenseClause(text, refs, offset, end, voss) {
   let start = 0, clause = 0, cut = offset || null, pairStart, interval;
   const introductions = [], candidates = [];
@@ -574,10 +601,9 @@ function defenseClause(text, refs, offset, end, voss) {
       /^\s*,?\s+and(?:,?\s+(?:then|later),?)?\s+$/i.test(text.slice(ref.end, refs[i + 1].start).replace(endpointActor, '')) &&
       !text.slice(refs[i + 1].end, end).trim();
     if (beforePair) {
+      interval = defenseOrder(text, refs, i, temporal);
+      if (interval.anchor && candidates.at(-1) === interval.anchor.ref) candidates.pop();
       pairStart = candidates.length;
-      const prior = refs[i - 1];
-      const phrase = text.slice(prior.end, temporal.index).trimEnd();
-      interval = defenseInterval(prior, phrase, temporal.index + temporal[0].trimEnd().length);
     }
     if (!temporal || beforePair) {
       candidates.push(ref);
@@ -599,6 +625,8 @@ function defenseClause(text, refs, offset, end, voss) {
   // conjunction inside the pair can never be a written recovery point.
   for (let i = 1; i < candidates.length && (pairStart == null || i <= pairStart); i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
+    // Never cut between constraints or detach a denial from its event.
+    if (ref === interval?.prior && (interval.anchor || interval.negated)) continue;
     if (threatObject.test(gap)) continue;
     const masked = maskDurations(gap);
     const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(masked);
@@ -648,7 +676,10 @@ export function parrySubjects(text, refs, voss) {
       quantifier = 'neither';
     }
     const denied = denial.exec(neither ? subjectLead.slice(0, neither.index).replace(ownership, '') : subjectLead);
-    if (denied || !hypothetical(interval?.negated ? lead.replace(/\bnot\b/i, '') : lead)) {
+    const premise = interval?.orderOnly && (interval.negated != null || /\bnot long before\b/i.test(lead))
+      ? lead.replace(/\b(?:not|never|didn't)\b/gi, '')
+      : interval?.negated ? lead.replace(/\bnot\b/i, '') : lead;
+    if (denied || !hypothetical(premise)) {
       const scope = denied || neither;
       const index = scope ? (cut ?? offset) + scope.index : predicate.index;
       const end = predicate.index + predicate[0].length;
@@ -700,12 +731,23 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
       const attributed = matchesActor(prior, opening, voss) && group.every((r, i) => matchesActor(r, moves[i], voss));
       // The measure ends at the first named move. Chronology applies to
       // every subject, including an earlier defense listed second.
-      const ordered = !!opening && moves.every(move => move?.ply > opening.ply);
+      if (interval.anchor) {
+        const { ref, relation, span: anchorSpan } = interval.anchor;
+        const anchor = resolve(ref);
+        const valid = !!opening && !!anchor && (relation === 'unlike'
+          ? moves.every(move => move?.ply < anchor.ply)
+          : relation === 'after' ? opening.ply > anchor.ply : opening.ply < anchor.ply);
+        add(text.slice(...anchorSpan), anchor, { ...evidence(valid, valid
+          ? opening.label + ' ' + relation + ' ' + anchor.label
+          : 'the recorded turns do not establish this comparison'), span: anchorSpan });
+      }
+      const reversed = orderOnly && negated;
+      const ordered = !!opening && moves.every(move => reversed ? move?.ply < opening.ply : move?.ply > opening.ply);
       const ok = ordered && (orderOnly || (!!range && range[0] <= range[1] && attributed &&
         ((plies >= range[0] && plies <= range[1]) !== negated)));
       let reason = 'the recorded turns do not establish this interval';
       if (ok) reason = orderOnly
-        ? opening.label + ' precedes ' + moves.map(move => move.label).join(' and ')
+        ? opening.label + (reversed ? ' follows ' : ' precedes ') + moves.map(move => move.label).join(' and ')
         : opening.label + ' to ' + first.label + ' is ' + plies + ' plies';
       add(text.slice(...span), first, { ...evidence(ok, reason), span });
     }

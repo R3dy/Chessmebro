@@ -67,6 +67,7 @@ export function checkReview(review, ctx) {
             links, written: true, positions, resolved: refs });
           const failed = groups.find(g => checks.some(c => !c.ok && c.span &&
             (c.span[0] === g.span[0] || g.parts.some(p => p.interval?.span[0] === c.span[0] ||
+              p.interval?.anchor?.span[0] === c.span[0] ||
               p.owners.some(owner => owner.span[0] === c.span[0])))));
           if (failed?.cut != null) sentence = sentence.slice(0, failed.cut).trimEnd() + '.';
         }

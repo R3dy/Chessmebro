@@ -642,6 +642,43 @@ for (const voice of ['w', 'b']) {
       }
       fields(opening + ' opened the game, ' + later.label + ' occurred before ' + pair,
         opening + ' opened the game.');
+      for (const action of ['was played', 'was not played', 'wasn’t played', "wasn't played",
+        'had not been played', 'hadn’t been played', "hadn't been played", 'did not happen', 'never occurred']) {
+        for (const event of [opening, later.label]) {
+          const s = event + ' ' + action + ' before ' + pair;
+          const valid = (event === opening) === (action === 'was played');
+          const v = scrubText(s, ctx);
+          assert.equal(v.text, valid ? s : '', s);
+          fields(s, v.text);
+          const relation = v.checks.find(c => c.token.endsWith('before'));
+          assert.equal(relation.ok, valid, s);
+          assert.equal(s.slice(...relation.span), action === 'was played' ? 'before' : action + ' before');
+          assert.deepEqual(proof(s).map(c => c.ply), [first.ply, last.ply]);
+        }
+      }
+      for (const anchor of [opening, reply]) {
+        for (const [subject, from, lower, upper] of [[miss.label, anchor, true, true],
+          [later.label, anchor, true, false], [anchor, later.label, false, true]]) {
+          for (const join of [' but ', ', but ', ' and ']) {
+            const s = subject + ' was played after ' + from + join + 'before ' + pair;
+            const v = scrubText(s, ctx);
+            assert.equal(v.text, lower && upper ? s : '', s);
+            fields(s, v.text);
+            assert.deepEqual(v.checks.filter(c => c.token === 'after ' + from || c.token === 'before')
+              .map(c => [s.slice(...c.span), c.ok]), [['after ' + from, lower], ['before', upper]], s);
+            assert.deepEqual(proof(s).map(c => c.ply), [first.ply, last.ply]);
+          }
+        }
+      }
+      for (const drop of [1, miss.ply, first.ply, last.ply, later.ply]) {
+        const sparse = { ...ctx, history: ctx.history.filter(m => m.ply !== drop) };
+        for (const s of [later.label + ' wasn’t played before ' + pair,
+          miss.label + ' was played after ' + opening + ' but before ' + pair]) {
+          if (!s.includes(ctx.history[drop - 1].label)) continue;
+          assert.equal(scrubText(s, sparse).text, '', s);
+          fields(s, '', sparse);
+        }
+      }
       const timed = opening + ' occurred at least 2 moves before ' + pair;
       for (const drop of [1, first.ply, last.ply]) {
         assert.equal(scrubText(timed, { ...ctx, history: ctx.history.filter(m => m.ply !== drop) }).text, '');
