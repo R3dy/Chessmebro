@@ -1,4 +1,4 @@
-import { combineOrigins, location, locationModifiers, matchesOrigin, origin, sourcePrep, unresolved } from './verify-capture-origin.js';
+import { captureAsides, combineOrigins, location, locationModifiers, matchesOrigin, origin, sourcePrep, unresolved } from './verify-capture-origin.js';
 import { Chess } from 'chess.js';
 import { PAWN_DROP_LOSS, TAG_INFO } from './chess/analysis.js';
 import { idx, parseFen, see } from './chess/board.js';
@@ -74,7 +74,7 @@ function replacementTarget(clause) {
 function offerReference(prefix) {
   let offer, subject, mentioned = false, reset = false;
   let pending = [];
-  const parts = prefix.toLowerCase().replace(parenthetical, ' $1').split(boundary);
+  const parts = captureAsides(prefix.toLowerCase()).replace(parenthetical, ' $1').split(boundary);
   for (let i = 0; i < parts.length; i += 2) {
     const separator = parts[i - 1];
     if (!/^(?:and|but|yet|,)$/.test(separator)) subject = undefined;

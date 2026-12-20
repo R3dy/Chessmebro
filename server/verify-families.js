@@ -19,7 +19,7 @@ import { repeatedOffer } from './verify-comparisons.js';
 import { verifiedMove } from './verify-record.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
-import { combineOrigins, location, matchesOrigin, origin, sourcePrep, unresolved as ambiguous } from './verify-capture-origin.js';
+import { captureAsides, combineOrigins, location, matchesOrigin, origin, sourcePrep, unresolved as ambiguous } from './verify-capture-origin.js';
 import { NW, numOf } from './numwords.js';
 
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -622,9 +622,22 @@ const capturer = /\b(?:(my|your|white's|black's|the)\s+)?((?:(?:[a-h][1-8]|[a-h]
 const originPhrase = new RegExp('^' + sourcePrep + ' (' + location + ')');
 
 function capturingPiece(phrase) {
-  // A parenthetical contrast excludes a piece from the subject.
-  phrase = phrase.replace(/,\s*not\s+[^,]+,\s*$/i, '');
-  const m = [...phrase.matchAll(capturer)].at(-1);
+  phrase = captureAsides(phrase);
+  // Select the asserted noun before reading its source. The contrasting
+  // noun and its locations belong together, commas or no commas.
+  const pieces = [...phrase.matchAll(capturer)];
+  const last = pieces.at(-1);
+  if (pieces.length > 1) {
+    const lead = phrase.slice(0, last.index);
+    const contrast = /(?:,\s*|\s+)(?:not|rather than|instead of)\s+$/i.exec(lead);
+    if (contrast) {
+      phrase = lead.slice(0, contrast.index);
+      pieces.pop();
+    } else if (/\bor\s*$/i.test(lead)) {
+      return { type: PIECE[last[3].toLowerCase()], from: ambiguous };
+    }
+  }
+  const m = pieces.at(-1);
   if (!m) return;
   const [, side, before, piece] = m.map(w => w?.toLowerCase());
   let from;
@@ -635,7 +648,7 @@ function capturingPiece(phrase) {
   while (rest) {
     // Aiming at a target describes intent, not another source square.
     if (/^(?:with (?:its|my|your) sights on|aiming at|threatening|bearing down on) [a-h][1-8]$/.test(rest)) break;
-    const modifier = /^(?:still|now|currently|already|just|right|over|[a-z]+ly|sitting|waiting|standing|parked|there)\b/.exec(rest);
+    const modifier = /^(?:still|now|currently|already|just|right|over|down|[a-z]+ly|sitting|waiting|standing|parked|there)\b/.exec(rest);
     if (modifier) {
       rest = rest.slice(modifier[0].length).trim();
       continue;
@@ -645,7 +658,7 @@ function capturingPiece(phrase) {
     from = combineOrigins(from, origin(source[1]));
     rest = rest.slice(source[0].length).trim();
   }
-  return { side, type: PIECE[piece], from };
+  return { side, type: PIECE[piece], from, contrasted: m !== last };
 }
 
 const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
@@ -680,7 +693,8 @@ function namedCaptures(source, ctx) {
     const inherited = prior && /^\s*,?\s*(?:but|and)\s+(?:it\s+)?$/i.test(text.slice(prior.end, verb.index));
     const actor = inherited ? prior.actor : capturingPiece(lead);
     const subject = actor?.side || /\b(i|you|white|black)\s*$/i.exec(lead)?.[1];
-    const legalOnly = !free && !shared && (!!actor?.from || terminal && /^(?:while|whereas)\b/i.test(connector));
+    const localActor = actor && (actor.from || actor.contrasted || prior?.actor);
+    const legalOnly = !free && !shared && (localActor || terminal && /^(?:while|whereas)\b/i.test(connector));
     // Repeating the price of a capture does not reset its date. A new
     // condition (before or after the verb) or an explicit return to the
     // present starts another position, never a continuation of the line.

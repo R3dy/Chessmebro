@@ -1,5 +1,12 @@
 import { numOf } from './numwords.js';
 
+// An aside inside a subject is not a clause boundary. Keep the aiming
+// phrase intact so its square cannot be read as a second location.
+export function captureAsides(phrase) {
+  return phrase.replace(/,\s*(?:for example|for instance|as you can see)\s*,/gi, '')
+    .replace(/,\s*(aiming at [a-h][1-8])\s*,/gi, ' $1');
+}
+
 // Keep locative modifiers inside the source phrase. Stop at its preposition
 // so an intervening capture verb cannot turn the target into an origin.
 export const locationModifiers = /(?: (?:still|now|already|just|right|over|[a-z]+ly))*/.source;

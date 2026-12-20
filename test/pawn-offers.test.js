@@ -583,6 +583,19 @@ for (const [human, fen, step, rank, wrong, square, target, otherPawn] of [
 ]) {
   test('the same located rook must satisfy the price and the independent ordinal as ' + human, () => {
     const rec = score(2, human, step, fen);
+    for (const others of [[], [prior()], [compact(prior())]]) {
+      const ctx = lineContext(rec, { kind: 'reaction', ply: 1 }, { others });
+      for (const price of ['', ' for free']) {
+        const text = 'My rook at ' + square + ', aiming at ' + target + ', can take your ' + target +
+          ' pawn' + price + ", and that's " + claim;
+        const v = scrubText(text, ctx);
+        assert.equal(v.text === text, !!others.length);
+        const capture = v.checks.find(c => c.kind === (price ? 'free material' : 'legal capture'));
+        assert.equal(capture?.ok, true);
+        assert.equal(text.slice(...capture.span), capture.token);
+        assert.equal(v.checks.some(c => c.kind === 'count' && c.ok), !!others.length);
+      }
+    }
     for (const others of [[prior()], [compact(prior())]]) {
       const ctx = lineContext(rec, { kind: 'reaction', ply: 1 }, { others });
       for (const [actor, ok] of [
@@ -590,6 +603,11 @@ for (const [human, fen, step, rank, wrong, square, target, otherPawn] of [
         ['g-file rook on the ' + rank + ' rank', true],
         ['rook at ' + square + ' on the ' + wrong + ' rank', false],
         ['rook on the g-file at ' + square, true],
+        ['rook down on ' + square, true], ['rook down on ' + square.replace('g', 'h'), false],
+        ['rook on ' + square + ', for example,', true],
+        ['rook at ' + square + ', aiming at ' + target + ',', true],
+        ['rook at ' + square + ' rather than my king', true],
+        ['king rather than my rook at ' + square, false],
       ]) for (const shared of ['', 'cannot take your ' + otherPawn + ' pawn but it ']) {
         const lead = 'My ' + actor + ' ' + shared + 'can take your ' + target + ' pawn for free';
         for (const suffix of ['.', ", and that's " + claim]) {

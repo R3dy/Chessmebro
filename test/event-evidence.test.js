@@ -1125,6 +1125,21 @@ for (const voice of ['b', 'w']) {
       const first = actor + ' cannot take ' + yours + ' ' + otherPawn + ' pawn but ';
       paired(live, first + 'it' + paid, first + mine + ' king' + paid);
       paired(game(save, voice, defended), actor + take + '.', actor + paid);
+      const square = by === 'b' ? 'g3' : 'g6';
+      const rook = mine + ' rook at ' + square, king = mine + ' king at ' + (by === 'b' ? 'e7' : 'e2');
+      for (const price of ['.', ' for free.']) {
+        const end = take + price;
+        for (const comma of ['', ',']) {
+          const contrast = comma + ' rather than ';
+          paired(live, rook + contrast + king + comma + end, king + contrast + rook + comma + end);
+        }
+        for (const subject of [mine + ' rook down on ' + square, rook + ', for example,', rook + ', aiming at ' + dest + ',']) {
+          paired(live, subject + end, subject.replace(square, square.replace('g', 'h')) + end);
+        }
+        paired(live, first + 'it' + end, first + mine + ' king' + end);
+      }
+      const protectedBoard = game(save, voice, defended);
+      paired(protectedBoard, rook + ', for example,' + take + '.', rook + ', for example,' + paid);
     }
   });
 }
