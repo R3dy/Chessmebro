@@ -55,11 +55,22 @@ function priorBoard(turn, history, positions) {
   if (!before || prior && prior !== before || !turn.uci || !turn.san) return;
   try {
     const played = positions.legal(before).find(m => m.lan === turn.uci);
-    if (played && played.after === turn.fenAfter && played.color === turn.color &&
+    const suffix = /[+#]/.exec(turn.recordedSan || turn.san)?.[0];
+    if (played && (!suffix || played.san.endsWith(suffix)) && played.after === turn.fenAfter && played.color === turn.color &&
         played.san.replace(/[+#]$/, '') === turn.san.replace(/[+#]$/, '')) return before;
   } catch {
     // An unreadable position supplies no evidence for either polarity.
   }
+}
+
+// In "still not pinned" the negative applies at both endpoints.
+// In "not still pinned" it applies to the continuation itself.
+function pinState(qualifier, now, prior) {
+  if (/no longer/i.test(qualifier)) return prior && !now;
+  if (/still not|(?:stays|remains) not/i.test(qualifier)) return !prior && !now;
+  const persists = /still|stays|remains/i.test(qualifier);
+  const negative = /not|n['’]t/i.test(qualifier);
+  return (now && (!persists || prior)) !== negative;
 }
 
 export function positionEvents(text, turn, voss, positions, add, proposals, history = []) {
@@ -79,25 +90,29 @@ export function positionEvents(text, turn, voss, positions, add, proposals, hist
     const failed = raceChecks(text, board(), voss);
     if (failed) check(failed, false, 'unsupported race on this board');
   }
-  const pins = /\b(?:(my|your|white['’]s|black['’]s) (?:(pawn|knight|bishop|rook|queen) on )?)?([a-h][1-8]) (?:(pawn|knight|bishop|rook|queen) )?(?:is |was |stays )?(?:still )?(not |(?:is|was)n['’]t )?(absolutely |relatively )?pinned(?: to (?:(the|my|your|white['’]s|black['’]s) )?(king|rook|queen|bishop|knight|pawn)(?: on ([a-h][1-8]))?)?( and hanging)?\b/gi;
+  const pins = /\b(?:(my|your|white['’]s|black['’]s) (?:(pawn|knight|bishop|rook|queen) on )?)?([a-h][1-8]) (?:(pawn|knight|bishop|rook|queen) )?((?:(?:is|was|stays|remains) )?(?:no longer |still (?:not )?|not (?:still )?)?|(?:is|was)n['’]t (?:still )?)(absolutely |relatively )?pinned(?: to (?:(the|my|your|white['’]s|black['’]s) )?(king|rook|queen|bishop|knight|pawn)(?: on ([a-h][1-8]))?)?( and hanging)?\b/gi;
   for (const m of text.matchAll(pins)) {
-    const [, whose, type, sq, suffix, not, mode, targetOwner, target, destination, loose] = m;
+    const [, whose, type, sq, suffix, qualifier, mode, targetOwner, target, destination, loose] = m;
     const piece = board().get(sq);
-    const pin = piece && pinsAgainst(parseFen(fenAfter).board, piece.color)
-      .find(p => p.pinned === sq && (!mode || p.absolute === /^absolute/i.test(mode)) &&
-        (!target || p.toPiece === types[target.toLowerCase()]) && (!destination || p.to === destination) &&
-        (!targetOwner || /^the$/i.test(targetOwner) || board().get(p.to)?.color === color(targetOwner)));
-    const continued = /still|stays/i.test(m[0]);
-    const before = continued && priorBoard(turn, history, positions);
-    const persists = !continued || (pin && before && pinsAgainst(parseFen(before).board, piece.color)
-      .some(p => p.pinned === sq && p.pinnedPiece === pin.pinnedPiece &&
-        p.pinnerPiece === pin.pinnerPiece && p.to === pin.to && p.toPiece === pin.toPiece));
-    const valid = (!continued || before) && piece && (!whose || piece.color === color(whose)) &&
-      (!type || piece.type === types[type.toLowerCase()]) && (!suffix || piece.type === types[suffix.toLowerCase()]);
+    function relation(fen) {
+      return pinsAgainst(parseFen(fen).board, piece.color)
+        .find(p => p.pinned === sq && (!mode || p.absolute === /^absolute/i.test(mode)) &&
+          (!target || p.toPiece === types[target.toLowerCase()]) && (!destination || p.to === destination) &&
+          (!targetOwner || /^the$/i.test(targetOwner) || positions.board(fen).get(p.to)?.color === color(targetOwner)));
+    }
+    const temporal = /still|stays|remains|no longer/i.test(qualifier);
+    const before = temporal && priorBoard(turn, history, positions);
+    const earlier = before && positions.board(before).get(sq);
+    const valid = piece && (!whose || piece.color === color(whose)) &&
+      (!type || piece.type === types[type.toLowerCase()]) && (!suffix || piece.type === types[suffix.toLowerCase()]) &&
+      (!temporal || earlier?.color === piece.color && earlier.type === piece.type);
+    const pin = valid && relation(fenAfter);
+    const prior = valid && before && relation(before);
     const { claim, denied } = proposition(text, m);
-    const pinned = !!(pin && persists) !== !!not;
-    const detail = continued && !before ? 'unverified previous board' :
-      pin && !persists ? 'pin did not persist' : pin ? pin.pinner + ' through ' + sq + ' to ' + pin.to : 'no matching pin through ' + sq;
+    const pinned = pinState(qualifier, !!pin, !!prior);
+    const describe = p => p ? p.pinner + ' through ' + sq + ' to ' + p.to : 'no matching pin through ' + sq;
+    const detail = !valid ? 'unverified piece or board' : temporal ?
+      'before ' + describe(prior) + ', after ' + describe(pin) : describe(pin);
     if (denied) {
       check(claim, valid && !(pinned && (!loose || hanging(sq))), detail);
     } else {

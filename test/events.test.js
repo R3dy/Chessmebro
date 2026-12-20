@@ -248,6 +248,7 @@ test('a persistent pin requires a verified transition even under denial', () => 
       [h => { h[2].fenAfter = h[1].fenAfter; }, false],
       [h => { h[3].uci = 'a5a7'; }, false],
       [h => { h[3].san = 'Ra7'; }, false],
+      [h => { h[3].recordedSan = 'Ra6#'; }, false],
       [h => h.unshift(h[2]), false],
     ]) {
       const history = structuredClone(moves);
@@ -263,5 +264,30 @@ test('a persistent pin requires a verified transition even under denial', () => 
       }
     }
     expect('It is false that after 2.Bb4, e7 is still pinned.', { history: moves, voss }, true);
+  }
+});
+
+test('pin duration applies to the inner state before an outer denial', () => {
+  const history = play('Kc2 Ra5 Bb4 Ra6 Bc3', 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1');
+  for (const [ply, prior, now] of [[2, false, false], [3, false, true], [4, true, true], [5, true, false]]) {
+    for (const [verb, truth] of [
+      ['is pinned', now], ['is not pinned', !now], ["isn't pinned", !now],
+      ['is still pinned', prior && now], ['is still not pinned', !prior && !now],
+      ['is not still pinned', !(prior && now)], ['isn’t still pinned', !(prior && now)],
+      ['is no longer pinned', prior && !now],
+    ]) {
+      for (const denial of ['', "It's false that "]) {
+        const text = denial + 'at ply ' + ply + ', your e7 pawn ' + verb + '.';
+        const ctx = { history, voss: 'w' };
+        expect(text, ctx, truth !== !!denial);
+        const [proof] = consequenceChecks(text, ctx);
+        assert.deepEqual(proof.span, [denial ? 0 : text.indexOf('your'), text.length - 1]);
+        if (/still|no longer/.test(verb)) {
+          const broken = structuredClone(history);
+          broken[ply - 1].uci = 'h1h8';
+          expect(text, { ...ctx, history: broken }, false);
+        }
+      }
+    }
   }
 });

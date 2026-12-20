@@ -637,7 +637,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const dates = dated ? [...text.matchAll(/\b(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi)] : [];
   const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
   if (!dates.length) {
-    if (!fallback && /\b(?:still|stays) (?:not )?(?:(?:absolutely|relatively) )?pinned\b/i.test(text)) {
+    if (!fallback && /\b(?:still|stays|remains|no longer) (?:not )?(?:(?:absolutely|relatively) )?pinned\b/i.test(text)) {
       add(text, null, { ok: false, why: 'no transition for persistent pin' });
     }
     positionEvents(text, fallback, voss, positions, add, proposals, history);
