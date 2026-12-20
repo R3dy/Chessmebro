@@ -1,6 +1,7 @@
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
 import { narrowChoice } from './verify-choices.js';
+import { other } from './chess/board.js';
 import { Chess } from 'chess.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { NW, OW, numOf, COUNT_CAP } from './numwords.js';
@@ -594,7 +595,56 @@ export function resultChecks(text, facts, history, review, readResults) {
 
 // Only rephrase a supported lead. Every remaining claim, including any
 // second count, still passes through the ordinary verifier with fresh spans.
-export function phraseStreak(text, { past, history = [], review, readResults, voss }) {
+// Preserve independently supported observations when the explanation
+// overstates them. The reduced statement still goes through verification.
+function narrowObservation(text, history, voss, engine) {
+  const move = history.at(-1);
+  if (!move?.fenAfter || !voss) return text;
+  // A played continuation or a recorded first reply refutes prevention.
+  const stopped = /\b([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?) (?:snuffed out|stopped|killed|shut down) (my|your) ([KQRBN][a-h1-8]?x?[a-h][1-8][+#]?) (?:idea|plan) and now (my|your) (\w+)'s poking at ([a-h][1-8])/i.exec(text);
+  if (stopped && norm(stopped[1]) === move.san && move.bestReply && norm(move.bestReply) === norm(stopped[3])) {
+    const board = new Chess(move.fenAfter);
+    if (board.moves().includes(stopped[3]) && board.turn() === (/^my$/i.test(stopped[2]) ? voss : other(voss)))
+      text = text.replace(stopped[0], stopped[1] + ', and now ' + stopped[4] + " " + stopped[5] + "'s poking at " + stopped[6]);
+  }
+  // A support line is independent of an attribution about how the
+  // supporting piece got there. Only keep it on the actual mate board.
+  const support = /\bthe (rook|bishop|knight|queen|pawn) on ([a-h][1-8]) guarding (my|your) (queen|rook|bishop|knight|pawn) (?:is|was) the piece (?:you|I) (?:fed|gave|handed) (?:me|you)\b[^.!?]*[.!]?$/i.exec(text);
+  if (support) {
+    const b = new Chess(move.fenAfter), side = /^my$/i.test(support[3]) ? voss : other(voss);
+    const p = b.get(support[2]), target = move.uci?.slice(2, 4);
+    if (target && b.isCheckmate() && p?.color === side && type(p.type) === support[1].toLowerCase() &&
+        type(b.get(target)?.type) === support[4].toLowerCase() && b.attackers(target, side).includes(support[2]))
+      text = text.replace(support[0], 'the ' + support[1] + ' on ' + support[2] + ' guards ' + support[3] + ' ' + support[4] + '.');
+  }
+  // A proven first choice need not have been the only good move.
+  if (/\bonly move that\b/i.test(text) && move.fenBefore && engine?.positions?.some(p => p?.fen === move.fenBefore && norm(p.top?.[0] || '') === move.san))
+    text = text.replace(/\bthe only move that keeps (?:my|your) grip\b/i, "the engine's top choice");
+  const gain = /\b(?:I'm|I am) up a queen and change\b/i.exec(text);
+  if (gain) {
+    const values = { k: 0, p: 1, n: 3, b: 3, r: 5, q: 9 };
+    const lead = new Chess(move.fenAfter).board().flat().reduce((sum, p) =>
+      p ? sum + (p.color === voss ? 1 : -1) * values[p.type] : sum, 0);
+    if (lead > 12) text = text.replace(gain[0], "I'm up " + lead + ' points');
+  }
+  // "Beat me ... and gave it back" means a temporary winning lead.
+  // Count separate evaluations above three pawns reset by loss of the lead.
+  const swings = /\byou (?:beat|had) me(?: in this game)?,? (twice|once),? (?:and |but )(?:then )?gave it back\b/i.exec(text);
+  if (swings) {
+    let ahead = false, reversals = 0;
+    for (const e of engine?.evals || []) {
+      if (!Number.isFinite(e.cpVoss)) continue;
+      if (e.cpVoss <= -300) ahead = true;
+      if (ahead && e.cpVoss >= 0) { reversals++; ahead = false; }
+    }
+    if (reversals === (/twice/i.test(swings[1]) ? 2 : 1) && !ahead)
+      text = text.replace(swings[0], 'You had a winning advantage ' + swings[1] + ', and then gave it back');
+  }
+  return text;
+}
+
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine }) {
+  text = narrowObservation(text, history, voss, engine);
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.
   const minor = /\bthe extra (knight|bishop)\b/i.exec(text);

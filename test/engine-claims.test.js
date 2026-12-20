@@ -77,3 +77,25 @@ test('a date selects a single fallback board before testing ambiguity', async ()
   assert.deepEqual(check('The best move was 2.e4.'), [true]);
   assert.deepEqual(check('e4 was the top move.'), []);
 });
+
+test('a streamed or saved capture cannot borrow the other player’s rook', async t => {
+  const { reverifyLine } = await import('../server/saved-lines.js');
+  const fens = ['8/K1bPk3/4P2p/8/6pP/6r1/6P1/8 b - - 3 48'];
+  const game = Game.create({ humanColor: 'w', trash: 2 });
+  const ctx = { fens, history: [], voss: 'b' };
+  const text = 'White’s rook on the g-file can take the g2 pawn for free. Black’s rook on the g-file can take the g2 pawn for free.';
+  const events = [];
+  t.mock.method(deps, 'llmStream', async (_, opts, { onText }) => {
+    onText(text.slice(0, 5));
+    onText(text.slice(5));
+    return { text, meta: {} };
+  });
+  await game.speak({ kind: 'reaction', system: '', prompt: '', ply: 0, emit: e => events.push(e), verifyCtx: ctx });
+  const expected = text.slice(text.indexOf('Black'));
+  assert.equal(events.filter(e => e.type === 'speech_part').map(e => e.text).join(' '), expected);
+  for (const line of [events.at(-1), reverifyLine({ text }, ctx)]) {
+    assert.equal(line.text, expected);
+    assert.deepEqual(line.verification.checks.map(c => [c.ok, c.span]), [[false, [43, 56]], [true, [43, 56]]]);
+    assert.match(line.verification.checks[1].via, /Rxg2/);
+  }
+});
