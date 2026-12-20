@@ -20,7 +20,9 @@ function track(moves) {
     at.set(m.to, from);
     if (m.isKingsideCastle() || m.isQueensideCastle()) {
       const rook = (m.isKingsideCastle() ? 'h' : 'a') + m.from[1];
-      at.set((m.isKingsideCastle() ? 'f' : 'd') + m.from[1], at.get(rook) || rook);
+      const to = (m.isKingsideCastle() ? 'f' : 'd') + m.from[1];
+      events.at(-1).castle = { from: at.get(rook) || rook, to };
+      at.set(to, events.at(-1).castle.from);
       at.delete(rook);
     }
   }
@@ -515,7 +517,9 @@ function collectionChecks(text, facts, replay, games) {
         const victim = board.get(sq);
         if (victim?.color !== g.humanColor || type(victim.type) !== x.pieces[i] ||
             !captures.some(m => m.to === sq)) { valid = false; continue; }
-        const id = events.slice(0, x.ply).findLast(e => e.m.to === sq)?.from || sq;
+        // Castling places a second piece without a separate SAN.
+        const arrival = events.slice(0, x.ply).findLast(e => e.m.to === sq || e.castle?.to === sq);
+        const id = arrival?.castle?.to === sq ? arrival.castle.from : arrival?.from || sq;
         const next = events.slice(x.ply).find(e => e.from === id || e.victim === id);
         const capture = next?.victim === id ? next : null;
         const row = offers.get(id) || { piece: type(victim.type), offers: [] };

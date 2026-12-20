@@ -2884,6 +2884,15 @@ for (const format of ['compact', 'full']) {
       offer.replace('without', 'with no')]);
   });
 
+  test(format + ' a castling rook keeps its identity through a later capture', () => {
+    const past = game(1, 'w', 'O-O-O Nf2 Nc5 Nxd1', undefined, '6k1/8/8/8/N7/7n/8/R3K3 w Q - 0 1');
+    past.humanMoves[1].tags = [{ tag: 'hung_piece', detail: '2.Nc5 left the rook on d1 en prise' }];
+    past.humanMoves[1].cpLoss = 350;
+    const pos = ctx(game(2, 'w', 'd4 h6 Bg5 hxg5', 'Bg5'), past);
+    const line = 'Leaving pieces en prise is a pattern in every game, including the rook on d1 last game taken by my knight.';
+    paired(pos, [line], [line.replace('my knight', 'my bishop'), line.replace('taken by my knight', 'that I never took')]);
+  });
+
   test(format + ' the dated example and the universal quantifier are separate claims', () => {
     const past = game(2, 'w', 'e4 d5 Bb5+ c6 Ba6 bxa6', 'Ba6');
     const old = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
