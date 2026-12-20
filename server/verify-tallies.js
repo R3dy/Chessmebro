@@ -754,23 +754,29 @@ function describesMove(event, move, defense) {
 // A reply may give a date, a move, or both on the same event.
 function exampleList(text, defense) {
   let rest = text.trim().replace(/[, .!?]+$/, '');
+  const inOrder = /,? in that order$/i.test(rest);
+  if (inOrder) rest = rest.replace(/,? in that order$/i, '');
   const both = /^both /i.test(rest);
   if (both) rest = rest.slice(5);
   const items = [];
   for (;;) {
     const adverb = /^(also|then|later),? /i.exec(rest);
     if (adverb) rest = rest.slice(adverb[0].length);
-    const ordered = /^(then|later)$/i.test(adverb?.[1]);
+    const ordered = inOrder || /^(then|later)$/i.test(adverb?.[1]);
     const ref = defense && exampleRef.exec(rest);
     if (ref) rest = rest.slice(ref[0].length);
     if (!defense) rest = rest.replace(/^(?:(?:my |the )?threats? of (?:my )?|my |the )/i, '');
-    const turn = defense && exampleTurn.exec(rest);
+    let turn = defense && exampleTurn.exec(rest);
     if (turn) rest = rest.slice(turn[0].length);
     const withMove = defense && /^ ?(?:with|by playing) (?:your )?/i.exec(rest);
     if (withMove) rest = rest.slice(withMove[0].length);
     const move = exampleMove.exec(rest);
     if (!move && (!turn || withMove)) return null;
     if (move) rest = rest.slice(move[0].length);
+    if (defense && !turn && rest.startsWith(' ')) {
+      turn = exampleTurn.exec(rest.slice(1));
+      if (turn) rest = rest.slice(1 + turn[0].length);
+    }
     const ordinal = ref?.[1]?.toLowerCase();
     items.push({ ordered, ordinal, matches: e =>
       (!turn || e.turn === numOf(turn[1])) && (!move || describesMove(e, move, defense)) });
@@ -803,16 +809,38 @@ function stoppedExamples(events, threats, replies) {
   return assign(threats, stops, named => assign(replies, named.length ? named : stops, () => true));
 }
 
+// Peel complete outer qualifiers from the right. In "one on move N"
+// the date belongs to the item and must not filter the denominator.
+const outerQualifier = new RegExp('(?:' + [defenseSeat, boundLimit, ordinalLimit, turnLimit]
+  .map(re => re.source).join('|') + ')$', 'i');
+
+function splitExplanation(after) {
+  const detail = explanation.exec(after);
+  if (!detail) return { outer: after, replies: [] };
+  const start = detail.index + detail[0].length;
+  let rest = after.slice(start).replace(/[ .!?]+$/, '');
+  for (;;) {
+    const suffix = outerQualifier.exec(rest);
+    if (!suffix) break;
+    const lead = rest.slice(0, suffix.index).trimEnd();
+    if (/^on move /i.test(suffix[0]) && !lead.endsWith(',')) break;
+    rest = lead.replace(/,$/, '');
+  }
+  return {
+    outer: after.slice(0, detail.index) + after.slice(start + rest.length),
+    replies: exampleList(rest, true),
+  };
+}
+
 // Filter the verified turns, never the stored grades or a previously
 // computed ratio. A second clause can use a different game or interval.
 function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const boundary = /[;:]|\b(?:and|but|while|then) (?:I|you)\b/i;
   const before = text.slice(0, m.index).split(boundary).at(-1);
   const after = text.slice(m.index + m[0].length).split(boundary)[0];
-  // Split off "one with ... and one with ..." before reading dates.
-  // Its turns are individual witnesses, not bounds on the whole count.
-  const detail = explanation.exec(after);
-  const clause = before + m[0] + (detail ? after.slice(0, detail.index) : after);
+  const { outer, replies } = splitExplanation(after);
+  if (!replies) return null;
+  const clause = before + m[0] + outer;
   if (/\b(?:your(?! opponent's)|our)\b/i.test(m[0])) return null;
   const seats = [...clause.matchAll(defenseSeat)].map(x => x[1][0].toLowerCase());
   const rows = defenseTotals(facts, history, replay, windowFor?.(clause, facts), seats);
@@ -829,10 +857,9 @@ function scopedDefenses(text, m, facts, history, replay, windowFor) {
   if (/^,? (?:and|but) I (?:parried|stopped|defused) (?:all|both)\b/i.test(tail)) return null;
   if (/^,? (?:and|but) never missed (?:one|any)\b/i.test(tail) && !events.every(e => e.stopped)) return null;
   const marker = exampleMarker.exec(scoped);
-  if (!detail && !marker) return events;
+  if (!replies.length && !marker) return events;
   const threats = marker ? exampleList(scoped.slice(marker.index + marker[0].length)
     .replace(defenseSeat, '').replace(/\s+/g, ' '), false) : [];
-  const replies = detail ? exampleList(after.slice(detail.index + detail[0].length), true) : [];
   return stoppedExamples(events, threats, replies) ? events : null;
 }
 

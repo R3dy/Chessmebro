@@ -3119,6 +3119,27 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], yes);
   });
 
+  test(format + ' outer window and seat survive a distributive explanation', () => {
+    const claim = tail => 'Last game, you parried both threats, ' + tail + '.';
+    const replies = 'one with a4 and one with h4';
+    paired(ctx(defenseGame()), [
+      replies + ', after move one', replies + ', as Black, after move one',
+      replies + ', in that order, after move one',
+      'one with a4 on move two and one with h4 on move three, after move one',
+      'first with a4 and then with h4, after move one',
+      'one by playing a4 and the other by playing h4, after move one',
+      'one on move two and another on move three, after move one',
+      'as Black, ' + replies + ', on moves two and three',
+    ].map(claim), [
+      replies + ', after move two', replies + ', as White, after move one',
+      'one with h4 and one with a4, in that order, after move one',
+      'one with a4 on move three and one with h4 on move two, after move one',
+      'first with h4 and then with a4, after move one',
+      'one with a4 and one with Ke6, after move one',
+      replies + ', on moves one and two',
+    ].map(claim));
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
