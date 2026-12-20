@@ -3002,6 +3002,12 @@ test('a denied defense needs the reply on its own cited board', () => {
     checkReview(review, lineContext(g, { kind: 'review', ply: g.moves.length }, { others: [] }));
     return review.summary;
   };
+  // The pawn was on e4 before the exchange. Qxd5 only became
+  // available after exd5, and was then actually played.
+  const allowed = '2.exd5 allowed 2...Qxd5.';
+  assert.equal(summary('e4 d5 exd5 Qxd5', allowed), allowed);
+  assert.equal(summary('e4 d5 exd5 Qxd5', allowed.replace('Qxd5', 'Qxd5+')), '');
+  assert.equal(summary('e4 d5 exd5 Qxd5', allowed.replace('allowed', 'never stopped')), '');
   for (const verb of ['never stopped', 'allowed', 'did not stop']) {
     const claim = '2.a3 ' + verb + ' dxe4.';
     assert.equal(summary('e4 d5 a3 dxe4', claim), claim);

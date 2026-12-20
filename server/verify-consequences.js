@@ -240,9 +240,9 @@ export function threatToken(text, t) {
 // In a move bubble the speaker can narrate the move just made. A future
 // reply (or a reaction to the other side's move) still needs the next turn.
 function replyEvidence(h, t, proposal, voss, anchored = false) {
-  const actor = proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
-  const color = /^the$/i.test(actor) ? null : owner(actor, voss);
-  const actual = !anchored && h.color === voss && PRESENT_REPLY.test(proposal[0]);
+  const actor = !proposal ? null : proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
+  const color = owner(actor, voss);
+  const actual = !!proposal && !anchored && h.color === voss && PRESENT_REPLY.test(proposal[0]);
   const move = moveAt(actual ? h.fenBefore : h.fenAfter, t.token);
   if (!move || (color && color !== move.color)) return result(false, 'unavailable to the stated side');
   if (t.numbered) {
@@ -533,7 +533,11 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       const anchor = resolved.refs.findLast(r => r.t.numbered && r.end <= allowed.index &&
         !lead.slice(r.end, allowed.index).trim());
       if (anchor) {
-        const proof = stopped(anchor.move, t.token, null, 'available');
+        // "Allowed" can introduce a new reply. Only a denial of a
+        // stop requires the same threat to have existed beforehand.
+        const proof = /^allowed/i.test(allowed[0]) && anchor.move
+          ? replyEvidence(anchor.move, t, null, voss)
+          : stopped(anchor.move, t.token, null, 'available');
         add(text.slice(allowed.index, end), anchor.move, { ...proof, span: [allowed.index, end] });
         continue;
       }
