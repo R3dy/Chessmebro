@@ -3017,3 +3017,18 @@ test('a denied defense needs the reply on its own cited board', () => {
     assert.equal(summary('e4 d5 a3 dxe4', claim.replace('dxe4', 'dxe3')), '');
   }
 });
+
+test('compaction cannot shorten a score by dropping a final ungraded turn', () => {
+  const past = game(1, 'w', 'e4 d5 e5 c5 a3');
+  past.humanMoves[1].tags = [{ tag: 'parried_threat', detail: '2.e5 dealt with my threat of dxe4' }];
+  const ctx = prior => lineContext(game(2, 'b', 'e4 e5'), { kind: 'review', ply: 2 }, { others: [prior] });
+  const wire = prior => JSON.parse(JSON.stringify(compact(prior)));
+  const yes = 'Last game, you parried one of one threats.';
+  const no = 'Last game, you never parry my threats.';
+  const missing = wire(past);
+  missing.humanMoves.pop();
+  past.humanMoves.pop();
+  for (const prior of [past, missing, wire(past), wire(missing)]) paired(ctx(prior), [], [yes, no]);
+  past.moves.pop();
+  paired(ctx(wire(past)), [yes], [no]);
+});
