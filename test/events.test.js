@@ -33,3 +33,31 @@ test('a swing needs both adjacent scores, and each cited lead needs its own scor
     }
   }
 });
+
+function at(fen, voss = 'w') {
+  return { voss, history: [{ ply: 1, fenAfter: fen, color: voss }] };
+}
+
+test('king and relative pins are distinct from the availability of a capture', () => {
+  const king = at('4k3/4p3/8/8/8/4R3/8/K7 w - - 0 1');
+  const rook = at('5rk1/4p3/8/8/1B6/4R3/8/K7 w - - 0 1');
+  const empty = at('6k1/4p3/8/8/1B6/4R3/8/K7 w - - 0 1');
+  expect('e7 is pinned to the king.', king, true);
+  expect('e7 is pinned to the king.', rook, false);
+  expect('e7 is pinned to the rook and hanging.', rook, true);
+  expect('e7 is pinned and hanging.', empty, false);
+  expect('e7 is pinned to the rook.', empty, false);
+});
+
+test('castling flags change when the king moves, not on check', () => {
+  const history = play('e4 e5 Ke2');
+  expect('Your king just lost its castling rights.', { history, voss: 'b' }, true);
+  expect('Your king just lost its castling rights.', { history: history.slice(0, 2), voss: 'b' }, false);
+});
+
+test('a passed pawn can be neither doubled nor on the square it guards', () => {
+  const ctx = at('6k1/8/8/3P4/8/8/8/K7 w - - 0 1');
+  expect('My d5 pawn is passed.', ctx, true);
+  expect('My d5 pawn is doubled.', ctx, false);
+  expect('My d5 pawn occupies e6.', ctx, false);
+});

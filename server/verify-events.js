@@ -1,6 +1,7 @@
 // A transition needs evidence at both endpoints. A final evaluation or
 // the legality of a nearby move cannot supply either missing snapshot.
 import { actorColor } from './verify-history.js';
+import { other, pinsAgainst, parseFen, nullMoveFen, see, idx } from './chess/board.js';
 import { numOf } from './numwords.js';
 
 export function evaluationEvents(text, { engine, refs, voss, add }) {
@@ -32,5 +33,101 @@ export function evaluationEvents(text, { engine, refs, voss, add }) {
     const turn = refs.find(r => r.start >= m.index + m[0].length)?.move;
     const cp = score(turn?.ply, m[1]);
     check(m, turn, turn && cp >= 150, m[1] + ' at ' + cp + ' cp');
+  }
+}
+
+const types = { pawn: 'p', bishop: 'b', knight: 'n', rook: 'r', queen: 'q', king: 'k' };
+const fileDistance = (a, b) => Math.abs(a.charCodeAt(0) - b.charCodeAt(0));
+const distance = (a, b) => Math.max(fileDistance(a, b), Math.abs(a[1] - b[1]));
+
+export function positionEvents(text, turn, voss, positions, add) {
+  if (!turn?.fenAfter || !voss) return;
+  const { fenBefore, fenAfter, uci } = turn;
+  const color = word => actorColor(word, voss);
+  const board = () => positions.board(fenAfter);
+  const squares = (side, type) => board().findPiece({ color: side, type });
+  function check(m, ok, detail) {
+    add(m[0], turn, { span: [m.index, m.index + m[0].length], ok: !!ok,
+      ...(ok ? { via: detail } : { why: 'not supported at ' + turn.label + ': ' + detail }) });
+  }
+  for (const m of text.matchAll(/\b([a-h][1-8]) (?:is |was |stays )?(?:still )?(?:absolutely |relatively )?pinned(?: to (?:the |my |your )?(king|rook|queen))?( and hanging)?\b/gi)) {
+    const piece = board().get(m[1]);
+    const pin = piece && pinsAgainst(parseFen(fenAfter).board, piece.color)
+      .find(p => p.pinned === m[1] && (!/absolutely/i.test(m[0]) || p.absolute) &&
+        (!/relatively/i.test(m[0]) || !p.absolute) && (!m[2] || p.toPiece === types[m[2].toLowerCase()]));
+    check({ 0: m[0].replace(/ and hanging$/i, ''), index: m.index }, pin, pin ? pin.pinner + ' through ' + m[1] + ' to ' + pin.to : 'no pin through ' + m[1]);
+    if (m[3]) check({ 0: 'hanging', index: m.index + m[0].length - 7 }, hanging(m[1]), 'legal winning capture on ' + m[1]);
+  }
+  function hanging(sq) {
+    const victim = board().get(sq);
+    if (!victim) return false;
+    const side = other(victim.color);
+    const fen = board().turn() === side ? fenAfter : nullMoveFen(fenAfter);
+    return fen && positions.legal(fen).some(move => move.to === sq && move.captured)
+      && see(parseFen(fen).board, idx(sq), side, { pins: true }) > 0;
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (knight|pawn|rook|bishop|queen) (?:still )?dangles\b/gi)) {
+    check(m, squares(color(m[1]), types[m[3].toLowerCase()]).includes(m[2]) && hanging(m[2]), 'legal winning capture on ' + m[2]);
+  }
+  for (const m of text.matchAll(/\b(my|your) king (?:has )?(?:just )?lost (?:its |all )?castling rights\b/gi)) {
+    const rights = fen => (color(m[1]) === 'w' ? /[KQ]/ : /[kq]/).test(fen.split(' ')[2]);
+    check(m, fenBefore && rights(fenBefore) && !rights(fenAfter), 'castling flags ' + fenBefore?.split(' ')[2] + ' → ' + fenAfter.split(' ')[2]);
+  }
+  for (const m of text.matchAll(/\b(my|your) king(?:'s| is) (?:busy |still )?in the cent(?:er|re)\b/gi)) {
+    const king = squares(color(m[1]), 'k')[0];
+    check(m, /^[c-f][3-6]$/.test(king), 'king on ' + king);
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) pawn (?:is )?(?:still )?(?:wedged |directly )?in front of (my|your) ([a-h][1-8]) pawn\b/gi)) {
+    const side = color(m[3]);
+    check(m, squares(color(m[1]), 'p').includes(m[2]) && squares(side, 'p').includes(m[4]) &&
+      m[2] === m[4][0] + (+m[4][1] + (side === 'w' ? 1 : -1)), 'forward square of ' + m[4]);
+  }
+  for (const m of text.matchAll(/\bcreated an isolated pawn on ([a-h][1-8])\b/gi)) {
+    const isolated = (fen, sq) => !positions.board(fen).findPiece({ type: 'p', color: turn.color }).some(s => fileDistance(s, sq) === 1);
+    check(m, fenBefore && uci?.slice(2, 4) === m[1] && board().get(m[1])?.type === 'p' &&
+      isolated(fenAfter, m[1]) && !isolated(fenBefore, uci.slice(0, 2)), 'new isolation on ' + m[1]);
+  }
+  for (const m of text.matchAll(/\bshuts? (my|your) (?:own )?bishop on ([a-h][1-8]) in\b/gi)) {
+    const routes = fen => positions.board(fen).moves({ square: m[2] });
+    const side = color(m[1]);
+    const after = board().turn() === side ? fenAfter : nullMoveFen(fenAfter);
+    check(m, fenBefore && after && turn.color === side && squares(side, 'b').includes(m[2])
+      && routes(fenBefore).length && !routes(after).length, 'bishop exits lost on ' + m[2]);
+  }
+  for (const m of text.matchAll(/\b(?:it|the rook) walks? away from ([a-h][1-8])\b/gi)) {
+    const guarded = (fen, sq) => positions.board(fen).attackers(m[1], turn.color).includes(sq);
+    check(m, fenBefore && uci && guarded(fenBefore, uci.slice(0, 2)) && !guarded(fenAfter, uci.slice(2, 4)), 'withdrawal of guard from ' + m[1]);
+  }
+  for (const m of text.matchAll(/\b(my|your) bishops on ([a-h][1-8]) and ([a-h][1-8]) (?:plus|and) both rooks are all (?:pointed|aimed) at (?:that|the) king\b/gi)) {
+    const side = color(m[1]), king = squares(other(side), 'k')[0], rooks = squares(side, 'r');
+    const attackers = king ? board().attackers(king, side) : [];
+    check(m, rooks.length === 2 && m[2] !== m[3] && [m[2], m[3]].every(s => squares(side, 'b').includes(s))
+      && [m[2], m[3], ...rooks].every(s => attackers.includes(s)), 'attackers ' + attackers.join(', '));
+  }
+  for (const m of text.matchAll(/\b(my|your) (king|queen|bishop|rook|knight|pawn)(?: on ([a-h][1-8]))? is (?:right )?next to (?:([a-h][1-8])|(my|your) king)\b/gi)) {
+    const target = m[4] ?? squares(color(m[5]), 'k')[0];
+    const sources = squares(color(m[1]), types[m[2].toLowerCase()]);
+    check(m, target && sources.some(s => (!m[3] || s === m[3]) && distance(s, target) === 1), 'adjacency to ' + target);
+  }
+  for (const m of text.matchAll(/\b(?:there are no pawns next to|your last pawn beside) (my|your) king(?: is gone)?\b/gi)) {
+    const side = color(m[1]), king = squares(side, 'k')[0];
+    check(m, king && !squares(side, 'p').some(s => distance(king, s) === 1), 'pawn cover of ' + king);
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) pawn is (passed|doubled)\b/gi)) {
+    const side = color(m[1]), pawns = squares(side, 'p'), sq = m[2];
+    const passed = !squares(other(side), 'p').some(s => fileDistance(s, sq) <= 1 && (side === 'w' ? s[1] > sq[1] : s[1] < sq[1]));
+    check(m, pawns.includes(sq) && (/passed/i.test(m[3]) ? passed : pawns.some(s => s !== sq && s[0] === sq[0])), 'pawn structure at ' + sq);
+  }
+  for (const m of text.matchAll(/\b(my|your) (?:([a-h][1-8]) )?(pawn|queen|rook|bishop|knight|king) (?:now )?(?:occupies|sits on) ([a-h][1-8])\b/gi)) {
+    check(m, (!m[2] || m[2] === m[4]) && squares(color(m[1]), types[m[3].toLowerCase()]).includes(m[4]), 'occupant of ' + m[4]);
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) pawn defended by (my|your) (rook|queen|king|knight|bishop)\b/gi)) {
+    check(m, squares(color(m[1]), 'p').includes(m[2]) && color(m[1]) === color(m[3]) &&
+      board().attackers(m[2], color(m[3])).some(s => board().get(s).type === types[m[4].toLowerCase()]), 'defenders at ' + m[2]);
+  }
+  for (const m of text.matchAll(/\b(my|your) (bishop|rook|queen|knight) (can still|can|cannot) take (my|your) (rook|bishop|queen|knight|pawn)\b/gi)) {
+    const side = color(m[1]);
+    const legal = positions.legal(fenAfter, types[m[2].toLowerCase()]).some(r => r.captured === types[m[5].toLowerCase()]);
+    check(m, board().turn() === side && side !== color(m[4]) && legal !== /^cannot$/i.test(m[3]), 'capture options for ' + m[2]);
   }
 }

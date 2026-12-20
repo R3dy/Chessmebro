@@ -1,4 +1,4 @@
-import { evaluationEvents } from './verify-events.js';
+import { evaluationEvents, positionEvents } from './verify-events.js';
 import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
@@ -620,6 +620,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       if (arrivals.length === 1) anchor = arrivals[0];
     }
   }
+  positionEvents(text, anchor ?? subject, voss, positions, add);
   if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous);
   // A linked or dated board is needed for these present-tense facts.
   // A different position somewhere in the game cannot prove "just".
