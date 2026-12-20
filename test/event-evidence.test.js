@@ -1102,3 +1102,26 @@ for (const voice of ['b', 'w']) {
     }
   });
 }
+
+for (const voice of ['b', 'w']) {
+  test('capture price, rank and owner follow the local subject as ' + voice, () => {
+    for (const [by, fen, start, defended, save, rank, wrong, dest, otherPawn] of [
+      ['b', '8/2bPk3/K3P1r1/8/6pP/6r1/6P1/8 w - - 2 48', 'Ka7',
+        '8/2bPk3/4P2p/8/6pP/6r1/6P1/7K w - - 2 48', 'Kh2', 'third', 'sixth', 'g2', 'e6'],
+      ['w', '8/6p1/6R1/6Pp/8/k3p1R1/2BpK3/8 b - - 2 48', 'Ka2',
+        '7k/6p1/6R1/6Pp/8/4p2P/2BpK3/8 b - - 2 48', 'Kh7', 'sixth', 'third', 'g7', 'e3'],
+    ]) {
+      const live = game(start, voice, fen);
+      const [mine, yours] = voice === by ? ['My', 'your'] : ['Your', 'my'];
+      const actor = mine + ' ' + rank + '-rank rook';
+      const take = ' can take ' + yours + ' ' + dest + ' pawn';
+      const paid = take + ' for free.';
+      paired(live, actor + paid, actor.replace(rank, wrong) + paid);
+      paired(live, actor + paid, actor.replace(mine, yours) + paid);
+      paired(live, actor + paid, actor + paid.replace(dest, otherPawn));
+      const first = actor + ' cannot take ' + yours + ' ' + otherPawn + ' pawn but ';
+      paired(live, first + 'it' + paid, first + mine + ' king' + paid);
+      paired(game(save, voice, defended), actor + take + '.', actor + paid);
+    }
+  });
+}

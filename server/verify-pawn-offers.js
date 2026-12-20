@@ -1,3 +1,4 @@
+import { combineOrigins, location, locationModifiers, matchesOrigin, origin, sourcePrep, unresolved } from './capture-origin.js';
 import { Chess } from 'chess.js';
 import { PAWN_DROP_LOSS, TAG_INFO } from './chess/analysis.js';
 import { idx, parseFen, see } from './chess/board.js';
@@ -19,45 +20,8 @@ function offered(m, target, reply) {
 // can neither supply a missing argument nor override a complete assertion.
 const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', pawn: 'p' };
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
-// Keep locative modifiers inside the source phrase. Stop at its preposition
-// so an intervening capture verb cannot turn the target into an origin.
-const locationModifiers = /(?: (?:still|now|already|just|right|over|[a-z]+ly))*/.source;
-// Keep the entire complement, including references we cannot resolve.
-// The same grammar applies to a source on a piece or after a capture.
-const unresolved = Symbol('unresolved capture reference');
-const location = /(?:the )?(?:(?:square )?[a-h][1-8](?: square)?|[a-h][- ]file|file [a-h]|rank (?:[1-8]|one|two|three|four|five|six|seven|eight)|(?:[a-z0-9]+[- ]){0,2}(?:square|file|rank)|there)\b/.source;
-const sourcePrep = /(?:at|on|from)/.source;
 const subjectLocation = new RegExp('\\b(' + sourcePrep + ') (' + location + ')', 'g');
 const captureLocation = new RegExp('\\bfrom (' + location + ')', 'g');
-function origin(description) {
-  if (!description) return undefined;
-  const name = description.replace(/^the /, '');
-  const square = /^(?:square )?([a-h][1-8])(?: square)?$/.exec(name);
-  if (square) return square[1];
-  if (/^[a-h][- ]file$/.test(name)) return name[0];
-  if (/^file [a-h]$/.test(name)) return name.at(-1);
-  if (!/^(?:rank [a-z1-8]+|[a-z0-9]+[- ]rank)$/.test(name)) return unresolved;
-  const rank = numOf(name.replace(/^rank |[- ]rank$/g, ''));
-  return rank >= 1 && rank <= 8 ? String(rank) : unresolved;
-}
-
-// "The g-file rook on g3" describes one source. Intersect the
-// constraints before looking for a move or passing the subject on.
-function combineOrigins(a, b) {
-  if (a === unresolved || b === unresolved) return unresolved;
-  if (!a || !b || a === b) return a || b;
-  if (a.includes(b)) return a;
-  if (b.includes(a)) return b;
-  if (/^[a-h]$/.test(a) && /^[1-8]$/.test(b)) return a + b;
-  if (/^[1-8]$/.test(a) && /^[a-h]$/.test(b)) return b + a;
-  return unresolved;
-}
-
-// A file or rank constrains the same move as the named capturer and pawn.
-function matchesOrigin(square, from) {
-  return !from || square.includes(from);
-}
-
 const pieceName = new RegExp(
   /\b(?:my|the) (?:([a-h][- ]file|[a-z0-9]+[- ]rank|[a-h][1-8]) )?(king|rook|bishop|queen|knight|pawn)\b/.source +
   '(?:' + locationModifiers + '(?: (?:sitting|standing|waiting)' + locationModifiers + ')?' +

@@ -576,3 +576,31 @@ test('an excluded attacker cannot erase a different legal capture of the same pa
     }
   }
 });
+
+for (const [human, fen, step, rank, wrong, square, target, otherPawn] of [
+  ['w', '8/2bPk3/K3P1r1/8/8/6r1/6P1/8 w - - 0 1', 'Ka7', 'third', 'sixth', 'g3', 'g2', 'e6'],
+  ['b', '8/6p1/6R1/8/8/k3p1R1/2BpK3/8 b - - 0 1', 'Ka2', 'sixth', 'third', 'g6', 'g7', 'e3'],
+]) {
+  test('the same located rook must satisfy the price and the independent ordinal as ' + human, () => {
+    const rec = score(2, human, step, fen);
+    for (const others of [[prior()], [compact(prior())]]) {
+      const ctx = lineContext(rec, { kind: 'reaction', ply: 1 }, { others });
+      for (const [actor, ok] of [
+        [rank + '-rank rook', true], [wrong + '-rank rook', false],
+        ['g-file rook on the ' + rank + ' rank', true],
+        ['rook at ' + square + ' on the ' + wrong + ' rank', false],
+        ['rook on the g-file at ' + square, true],
+      ]) for (const shared of ['', 'cannot take your ' + otherPawn + ' pawn but it ']) {
+        const lead = 'My ' + actor + ' ' + shared + 'can take your ' + target + ' pawn for free';
+        for (const suffix of ['.', ", and that's " + claim]) {
+          const text = lead + suffix, v = scrubText(text, ctx);
+          assert.equal(v.text === text, ok, text);
+          const material = v.checks.find(c => c.kind === 'free material');
+          assert.equal(material?.ok, ok, text);
+          assert.equal(text.slice(...material.span), 'pawn for free');
+          if (suffix !== '.') assert.equal(v.checks.find(c => c.kind === 'count')?.ok, ok, text);
+        }
+      }
+    }
+  });
+}
