@@ -655,7 +655,7 @@ function defenses(moves, grades, human, positions) {
       || h.tags.filter(t => t.tag === 'parried_threat' || t.tag === 'missed_threat').length > 1) return null;
     const grade = threatGrade(h.tags);
     if (!grade) continue;
-    const event = { turn: Number(move.before.split(' ')[5]), defender: move.color };
+    const event = { turn: Number(move.before.split(' ')[5]), defender: move.color, action: move.san };
     events.push(event);
     const detail = /(?:threat of|was threatening) ([^ ;]+)/.exec(grade.detail || '')?.[1];
     const san = h.aiThreatBefore?.san || h.threat || detail;
@@ -702,7 +702,9 @@ export function repeatedDefense(facts, replay = evidence(facts, [])) {
 
 const turnNumber = String.raw`(?:\d+|${NW})\b`;
 const turnList = String.raw`(?:(?:, *(?:and )?| and )(?:on )?(?:(?:move|turn) )?${turnNumber})+`;
-const turnLimit = new RegExp(String.raw`\b(before|after|by|through|from|on|at|until|to|between|in|during) (?:moves?|turns?) (${turnNumber})(?:(?: (?:through|to) | *[-–] *)(?:(?:move|turn) )?(${turnNumber})|(${turnList}))?`, 'gi');
+const rangeEnd = String.raw`(?: (?:through|to) | *[-–] *)(?:(?:move|turn) )?(${turnNumber})`;
+const turnLimit = new RegExp(String.raw`\b(between|in|during|on|at) (?:moves?|turns?) (${turnNumber})(?:${rangeEnd}|(${turnList}))?`, 'gi');
+const boundLimit = new RegExp(String.raw`\b(before|after|by|through|from|until|to) (?:moves?|turns?) (${turnNumber})(?:${rangeEnd})?`, 'gi');
 const ordinalLimit = new RegExp(String.raw`\b(before|after|by|through|on|at|until|in|during) (?:your|the) (${OW}) (?:move|turn)\b`, 'gi');
 
 function selectTurns(events, [, prep, first, end, list]) {
@@ -713,7 +715,6 @@ function selectTurns(events, [, prep, first, end, list]) {
     if (turns.some(t => !t)) return [];
     // "Between 1 and 3" includes 2. "On 1 and 3" does not.
     if (op !== 'between') {
-      if (!/^(on|at|in|during)$/.test(op)) return [];
       const selected = new Set([a, ...turns]);
       return events.filter(e => selected.has(e.turn));
     }
@@ -736,15 +737,22 @@ const exampleMarker = /\b(?:including|such as)\s+/i;
 const exampleJoin = /^(?:,? (?:and|or|plus|as well as),? |, )/i;
 const exampleMove = new RegExp('^' + SAN_RE.source);
 const defenseSeat = /\b(?:as|playing) (white|black)\b/gi;
+const explanation = /,? (?=(?:one|first|the first) (?:with|by playing|on move) )/i;
+const exampleTurn = new RegExp(String.raw`^on move (${turnNumber})`, 'i');
 
-// Strip only qualifiers already applied to this clause. A successful
-// prefix cannot establish the remainder of a coordinated list.
-function stoppedExamples(clause, events) {
-  const marker = exampleMarker.exec(clause);
-  if (!marker) return true;
-  let rest = clause.slice(marker.index + marker[0].length)
-    .replace(turnLimit, '').replace(ordinalLimit, '').replace(defenseSeat, '')
-    .replace(/\s+/g, ' ').replace(/[, .!?]+$/, '').trim();
+function describesMove(event, move, defense) {
+  if (move[1] !== (defense ? event.action : event.san)) return false;
+  const number = /^(\d+)(\.{1,3})/.exec(move[0]);
+  if (!number) return true;
+  const mover = number[2] === '.' ? 'w' : 'b';
+  if (event.turn !== Number(number[1])) return false;
+  return defense ? mover === event.defender : mover !== event.defender;
+}
+
+// A threat names the speaker's intended move. A defense names the
+// player's recorded reply. Consume every item and never reuse a stop.
+function stoppedExamples(text, events, defense) {
+  let rest = text.trim().replace(/[, .!?]+$/, '');
   const both = /^both /i.test(rest);
   if (both) rest = rest.slice(5);
   const used = new Set();
@@ -752,18 +760,21 @@ function stoppedExamples(clause, events) {
   for (;;) {
     const adverb = /^(also|then|later),? /i.exec(rest);
     if (adverb) rest = rest.slice(adverb[0].length);
-    // Only the human has defense grades. The move being threatened
-    // belongs to the speaker, not to the human who stopped it.
-    rest = rest.replace(/^(?:(?:my |the )?threats? of (?:my )?|my |the )/i, '');
-    const move = exampleMove.exec(rest);
-    if (!move) return false;
-    const number = /^(\d+)(\.{1,3})/.exec(move[0]);
-    const event = events.find(e => e.stopped && !used.has(e) && e.san === move[1]
-      && (!number || (e.turn === Number(number[1]) && e.defender === (number[2] === '.' ? 'b' : 'w'))));
+    if (defense) {
+      rest = rest.replace(/^(?:one|another|first|the first|the other) /i, '');
+    } else {
+      rest = rest.replace(/^(?:(?:my |the )?threats? of (?:my )?|my |the )/i, '');
+    }
+    const turn = defense && exampleTurn.exec(rest);
+    if (defense && !turn) rest = rest.replace(/^(?:with|by playing) (?:your )?/i, '');
+    const item = turn || exampleMove.exec(rest);
+    if (!item) return false;
+    const event = events.find(e => e.stopped && !used.has(e)
+      && (turn ? e.turn === numOf(turn[1]) : describesMove(e, item, defense)));
     if (!event || (previous && /^(then|later)$/i.test(adverb?.[1]) && event.turn <= previous.turn)) return false;
     used.add(event);
     previous = event;
-    rest = rest.slice(move[0].length);
+    rest = rest.slice(item[0].length);
     if (!rest) return !both || used.size === 2;
     const join = exampleJoin.exec(rest);
     if (!join) return false;
@@ -777,20 +788,31 @@ function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const boundary = /[;:]|\b(?:and|but|while|then) (?:I|you)\b/i;
   const before = text.slice(0, m.index).split(boundary).at(-1);
   const after = text.slice(m.index + m[0].length).split(boundary)[0];
-  const clause = before + m[0] + after;
+  // Split off "one with ... and one with ..." before reading dates.
+  // Its turns are individual witnesses, not bounds on the whole count.
+  const detail = explanation.exec(after);
+  const clause = before + m[0] + (detail ? after.slice(0, detail.index) : after);
   if (/\b(?:your(?! opponent's)|our)\b/i.test(m[0])) return null;
   const seats = [...clause.matchAll(defenseSeat)].map(x => x[1][0].toLowerCase());
   const rows = defenseTotals(facts, history, replay, windowFor?.(clause, facts), seats);
   if (!rows || rows.some(r => !r)) return null;
   let events = rows.flat();
-  for (const re of [turnLimit, ordinalLimit]) {
-    for (const limit of clause.matchAll(re)) events = selectTurns(events, limit);
+  let scoped = clause;
+  for (const re of [turnLimit, boundLimit, ordinalLimit]) {
+    for (const limit of scoped.matchAll(re)) events = selectTurns(events, limit);
+    scoped = scoped.replace(re, '');
   }
   // A claim about the other side cannot inherit the human's grades.
   const tail = text.slice(m.index + m[0].length);
   if (/^,? (?:and|but) I (?:parried|stopped|defused) (?:all|both)\b/i.test(tail)) return null;
   if (/^,? (?:and|but) never missed (?:one|any)\b/i.test(tail) && !events.every(e => e.stopped)) return null;
-  return stoppedExamples(clause, events) ? events : null;
+  if (detail && !stoppedExamples(after.slice(detail.index + detail[0].length), events, true)) return null;
+  const marker = exampleMarker.exec(scoped);
+  if (marker) {
+    const list = scoped.slice(marker.index + marker[0].length).replace(defenseSeat, '').replace(/\s+/g, ' ');
+    if (!stoppedExamples(list, events, false)) return null;
+  }
+  return events;
 }
 
 function supported(m, events) {

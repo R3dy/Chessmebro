@@ -3071,6 +3071,25 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], cite('my bxa5 and gxh5'));
   });
 
+  test(format + ' distributive explanations name actual defensive moves, not extra turns', () => {
+    const g = defenseGame();
+    const cite = words => 'Last game, you parried both threats after move one, ' + words + '.';
+    const good = [
+      'one with a4 and one with h4', 'first with a4 and then with h4',
+      'one by playing a4 and the other by playing h4', 'one with your h4 and one with your a4',
+      'one on move two and another on move three',
+    ].map(cite);
+    paired(ctx(g), good, [
+      'one with a4 and one with Kg6', 'one by playing Ke6 and the other by playing h4',
+      'one with a4 and another with a4', 'one with bxa5 and one with gxh5',
+      'first with h4 and then with a4', 'one with my a4 and one with my h4',
+      'one on move two and one on move two', 'one on move one and one on move three',
+      'one with a4 and one with that other move',
+    ].map(cite));
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], good);
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
