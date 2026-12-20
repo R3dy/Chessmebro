@@ -15,11 +15,15 @@ const defense = /managed to parry|handled|parried|stopped|defused|dealt with|ans
 const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|(?:a|the) majority|more than half|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
 const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
-const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|defuse|defused|find a sound answer)(?: (it|(?:my |your )?(?:serious )?threats?))?\b/i;
+const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|defuse|defused|find a sound answer)(?: (it|(?:my |your )?(?:(?:serious|direct) )?threats?))?\b/i;
+function* defenseRates(text) {
+  if (!/\bthreats?\b/i.test(text)) return;
+  for (const m of text.matchAll(new RegExp(frequency, 'gi'))) {
+    if (m[3] || /answer$/i.test(m[0])) yield m;
+  }
+}
 export function defenseRate(text) {
-  const m = frequency.exec(text);
-  if (!m || !/\bthreats?\b/i.test(text) || (!m[3] && !/answer$/i.test(m[0]))) return null;
-  return m;
+  return defenseRates(text).next().value;
 }
 export function mentionsTally(text) {
   return !!defenseRate(text) || [castleRun, fraction, together, castles, active, passive, pawnOrdinal].some(re => re.test(text));
@@ -641,7 +645,9 @@ function defenses(moves, grades, human, positions) {
   for (const [i, move] of moves.entries()) {
     if (move.color !== human) continue;
     const h = byPly.get(i + 1);
-    if (!Array.isArray(h?.tags) || h.tags.some(t => typeof t?.tag !== 'string' || !t.tag)
+    // Repairing a hung-piece tag cannot establish that there were
+    // no threats to count on this turn. Only a known [] can do so.
+    if (h?.tagsUnknown || !Array.isArray(h?.tags) || h.tags.some(t => typeof t?.tag !== 'string' || !t.tag)
       || h.tags.filter(t => t.tag === 'parried_threat' || t.tag === 'missed_threat').length > 1) return null;
     const grade = threatGrade(h.tags);
     if (!grade) continue;
@@ -656,7 +662,7 @@ function defenses(moves, grades, human, positions) {
     if (verdict.ok) stopped++;
     else if (verdict.why === 'no such threat before the move') unknown++;
   }
-  return { stopped, total, unknown };
+  return { stopped, total, unknown, human };
 }
 
 function defenseTotals(facts, history, replay, window) {
@@ -714,9 +720,12 @@ export function tallyChecks(text, facts, history, replay = evidence(facts, histo
   }
   // All counts on this pass share the same replay, but each chooses
   // its own game window before summing the verified defenses.
-  const totals = m => defenseTotals(facts, history, replay, windowFor?.(text, m, facts));
-  const rate = defenseRate(text);
-  if (rate) {
+  const totals = m => {
+    const rows = defenseTotals(facts, history, replay, windowFor?.(text, m, facts));
+    const seat = /^ as (white|black)\b/i.exec(text.slice(m.index + m[0].length));
+    return seat ? rows?.filter(row => !row || row.human === seat[1][0].toLowerCase()) : rows;
+  };
+  for (const rate of defenseRates(text)) {
     const quantity = /always/i.test(rate[2]) ? 'all' : /never/i.test(rate[2]) ? 'zero' : 'most';
     const ok = /^you$/i.test(rate[1]) && !/^your /i.test(rate[3]) &&
       supported([rate[0], quantity], totals(rate));

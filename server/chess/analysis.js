@@ -233,7 +233,7 @@ const retagged = new WeakMap();
 function retagMove(hm, list) {
   if (!hm || typeof hm !== 'object' || !hm.fenBefore || !hm.san) return hm;
   const c = retagged.get(hm);
-  if (c && c.list === list && c.tags === hm.tags) return c.out;
+  if (c && c.list === list && c.tags === hm.tags && c.unknown === hm.tagsUnknown) return c.out;
   const tags = hm.tags || [];
   const had = tags.filter((t) => t.tag === 'hung_piece');
   const sqOf = (t) => (/\bleft the \w+ on ([a-h][1-8]) en prise\b/.exec(String(t.detail || '')) || [])[1] || null;
@@ -246,7 +246,7 @@ function retagMove(hm, list) {
     const k = rest.findIndex((t) => (TAG_INFO[t.tag]?.polarity ?? -1) > 0);
     out = { ...hm, tags: k < 0 ? [...rest, ...tag] : [...rest.slice(0, k), ...tag, ...rest.slice(k)] };
   } else if (had.length) out = { ...hm, tags: tags.filter((t) => t.tag !== 'hung_piece') };
-  retagged.set(hm, { list, tags: hm.tags, out });
+  retagged.set(hm, { list, tags: hm.tags, unknown: hm.tagsUnknown, out });
   return out;
 }
 export function retagGame(g) {

@@ -2887,6 +2887,9 @@ for (const format of ['compact', 'full']) {
       'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
     const zero = 'You never parried my serious threats.';
     paired(context(0), [zero], rates);
+    paired(context(3), ['You parried most of my serious threats as White.'],
+      ['You parried most of my serious threats as Black.', 'You never parry my direct threats.',
+        'You usually parry my threats in game 1 but you always parry my threats in game 4.']);
     const linked = "That's a strength you've shown across our games, not a one-off.";
     for (const previous of ['', 'Good game.', 'The clock stopped.']) {
       assert.ok(!verifyText(linked, { ...context(3), previous }).ok);
@@ -2933,3 +2936,23 @@ test('an explicit check defense and the underlying capture have different eviden
   assert.equal(verdict('check').ok, true);
   assert.equal(verdict(null).counterexample, true);
 });
+
+for (const format of ['full', 'compact']) {
+  test(format + ' incomplete defense grades cannot silently reduce the denominator', () => {
+    const past = defenseGame();
+    const ctx = () => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
+      { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(past))) : past] });
+    const row = past.humanMoves[0];
+    const all = 'Last game, you parried 2 of 2 serious threats.';
+    const none = 'Last game, you never parried my direct threats.';
+    for (const tags of [undefined, null, [{}]]) {
+      row.tags = tags;
+      paired(ctx(), [], [all, none]);
+    }
+    row.tags = [];
+    row.tagsUnknown = true;
+    paired(ctx(), [], [all, none]);
+    delete row.tagsUnknown;
+    paired(ctx(), [all], [none]);
+  });
+}
