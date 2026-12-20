@@ -19,7 +19,7 @@ import { repeatedOffer } from './verify-comparisons.js';
 import { verifiedMove } from './verify-record.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
-import { combineOrigins, location, matchesOrigin, origin, sourcePrep, unresolved as ambiguous } from './capture-origin.js';
+import { combineOrigins, location, matchesOrigin, origin, sourcePrep, unresolved as ambiguous } from './verify-capture-origin.js';
 import { NW, numOf } from './numwords.js';
 
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };

@@ -1,4 +1,4 @@
-import { combineOrigins, location, locationModifiers, matchesOrigin, origin, sourcePrep, unresolved } from './capture-origin.js';
+import { combineOrigins, location, locationModifiers, matchesOrigin, origin, sourcePrep, unresolved } from './verify-capture-origin.js';
 import { Chess } from 'chess.js';
 import { PAWN_DROP_LOSS, TAG_INFO } from './chess/analysis.js';
 import { idx, parseFen, see } from './chess/board.js';
