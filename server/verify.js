@@ -1,6 +1,6 @@
 import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank } from './verify-choices.js';
-import { phraseStreak, withResults } from './verify-comparisons.js';
+import { narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
 // every stated material balance must match the board (see verifyMaterial below), and every stated
@@ -636,7 +636,7 @@ export function sentenceVerifier(ctx) {
     } else verify.skip(raw);
     return { ...result, sentence };
   }
-  verify.prepare = raw => nameAfterCut(raw, cut);
+  verify.prepare = raw => narrowTarget(nameAfterCut(raw, cut), previous);
   verify.skip = raw => { previous = ''; cut = raw; };
   return verify;
 }

@@ -102,7 +102,8 @@ function comparison(text, previous, toks, games, liveTurn) {
   // A list after a colon supplies examples, not a new subject. An
   // explicit comparison to exposure alone doesn't imply a later loss.
   const subject = follow ? previous.split(':')[0] : text;
-  const exposureOnly = /^(?:this|that) (?:exposure|hang|offer)\b/i.test(text);
+  const available = /\bcould (?:just )?be taken\b/i.test(subject);
+  const exposureOnly = available || /^(?:this|that) (?:exposure|hang|offer)\b/i.test(text);
   const named = /\b(?:your|my|the|a) (queen|knight|bishop|rook|pawn) (?:went|landed|was|hung|fell|escaped)\b/i.exec(subject);
   const turns = text.matchAll(new RegExp('\\b(?:a |the )?(queen|rook|knight|bishop|pawn) move on move (' + NW + ')', 'gi'));
   const move = Array.from(turns).find(m => !liveTurn(m));
@@ -130,7 +131,7 @@ function comparison(text, previous, toks, games, liveTurn) {
       if (!start || start.m.color !== side || (piece && type(start.m.piece) !== piece.toLowerCase())) return false;
       const square = start.m.to;
       const board = new Chess(start.m.after);
-      if ((exposureOnly || exposure.test(subject)) && (!board.isAttacked(square, board.turn()) || board.isAttacked(square, start.m.color))) return false;
+      if ((exposureOnly || exposure.test(subject)) && (!board.isAttacked(square, board.turn()) || (!available && board.isAttacked(square, start.m.color)) || !board.moves({ verbose: true }).some(m => m.to === square && m.captured))) return false;
       if (exposureOnly) return true;
       const rest = events.slice(i + 1);
       const next = rest.find(e => e.from === start.from || e.victim === start.from);
@@ -159,8 +160,89 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
-export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn) {
-  const out = [...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn)];
+// A repeated capture can have the same geometry but a different pawn.
+// A hop can repeat without the same reply. Keep those tests independent.
+function motifChecks(text, previous, games, facts, replay) {
+  const out = [];
+  const current = facts.current;
+  const compare = (match, predicate) => {
+    if (!match) return;
+    const game = games.length === 1 && games[0];
+    const moves = game && replay.game(game);
+    out.push(receipt(match, moves && current?.humanColor === game.humanColor &&
+      !/\b(?:never|not|didn't)\s+(?:take|lose|play|capture|eat)\b/i.test(text) &&
+      predicate(track(moves).events, track(replay.current).events, game.humanColor)));
+  };
+  const pattern = /\bsame ([a-h]x[a-h][1-8])(?: capture)?\b/i.exec(text);
+  const identity = /\bsame pawn on ([a-h][1-8]) (?:ate|captured|took) (?:a|your|the) (knight|bishop|rook|queen|pawn)\b/i.exec(text);
+  if (games.length) compare(identity || pattern, (past, now, human) => {
+    const captures = e => e.m.color !== human && e.m.piece === 'p' && e.m.captured &&
+      (identity ? e.sq === identity[1] && type(e.m.captured) === identity[2] : norm(e.m.san) === pattern[1]);
+    const anchor = /\b(\d+)\.([KQRBN][a-h][1-8]) lost\b/.exec(text);
+    const projected = /\bmy ([a-h][1-8]) pawn takes it( with check)?\b/i.exec(text);
+    const live = projected && now.length
+      ? new Chess(now.at(-1).m.after).moves({ verbose: true }).filter(m =>
+        m.from === projected[1] && (!projected[2] || /[+#]/.test(m.san))).map(m => ({ m, sq: m.to }))
+      : now;
+    return past.some((e, i) => captures(e) && (!anchor || (i === 2 * Number(anchor[1]) - 1 &&
+      norm(past[i - 1].m.san) === anchor[2] && past[i - 1].m.to === e.sq)) &&
+      live.some(l => captures(l) && l.m.lan === e.m.lan && l.m.captured === e.m.captured && (!identity || l.from === e.from)));
+  });
+  const taker = /\bmy ([a-h])-pawn\b.*?\b(?:ate|took|captured) it with ([a-h]x[a-h][1-8])/i.exec(text);
+  if (games.length && taker) {
+    const at = /\byour (knight|bishop|rook|queen|pawn) (?:landed )?on ([a-h][1-8])/i.exec(text);
+    out.push(receipt(taker, games.length === 1 && track(replay.game(games[0]) || []).events.some(e =>
+      e.m.color !== games[0].humanColor && e.m.piece === 'p' && e.from[0] === taker[1] &&
+      norm(e.m.san) === taker[2] && (!at || (type(e.m.captured) === at[1] && e.sq === at[2])))));
+  }
+  const hop = /\b(?:same|this exact) knight hop(?: to ([a-h][1-8]))?(?: with (\w+) minor pieces still (?:asleep )?at home)?/i.exec(text);
+  const died = /\b(?:a|the) knight of yours (?:also )?(?:died|fell) on ([a-h][1-8])/i.exec(text);
+  const pawn = /\bmy ([a-h])-pawn\b/i.exec(text);
+  if (games.length) compare(hop || died, (past, now, human) => {
+    const sq = (hop || died)[1] || now.at(-1)?.m.to;
+    const legs = events => events.filter((e, i) => {
+      if (e.m.piece !== 'n' || e.m.color !== human || e.m.to !== sq) return false;
+      if (hop?.[2]) {
+        const moved = new Set(events.slice(0, i + 1).map(t => t.from));
+        const home = ['b','c','f','g'].map(f => f + (human === 'w' ? 1 : 8));
+        if (home.filter(s => !moved.has(s)).length !== numOf(hop[2])) return false;
+      }
+      if (!died && !/\bcost you\b/i.test(text)) return true;
+      const reply = events[i + 1];
+      return reply?.victim === e.from && (events !== past || !pawn || (reply.m.piece === 'p' && reply.from[0] === pawn[1]));
+    });
+    return legs(past).some(e => legs(now).some(l => l.from === e.from && l.m.lan === e.m.lan));
+  });
+  const different = /\bdifferent pawn this time, same (?:free )?knight(?: target)?\b/i.exec(text);
+  if (different) {
+    const target = /\bmy ([a-h][1-8]) pawn\b/i.exec(text);
+    const prior = /\b(\d+)(\.{1,3})([a-h]x[a-h][1-8])/i.exec(previous);
+    const last = replay.current.at(-1);
+    const g = games.length === 1 && games[0];
+    const index = prior && Number(prior[1]) * 2 - (prior[2] === '.' ? 2 : 1);
+    const moves = g && replay.game(g);
+    const old = moves && prior && track(moves).events[index];
+    const hop = moves?.[index - 1];
+    const ok = target && last?.piece === 'n' && last.color === current?.humanColor &&
+      last.color === g?.humanColor && hop?.lan === last.lan && hop.piece === 'n' &&
+      old?.m.captured === 'n' && old.sq === last.to && norm(old.m.san) === prior[3] &&
+      new Chess(last.after).moves({ verbose: true }).some(m => m.from === target[1] &&
+        m.piece === 'p' && m.to === last.to && (track(replay.current).at.get(m.from) || m.from) !== old.from);
+    out.push(receipt(different, ok));
+  }
+  const dates = /^game \w+(?: and game \w+)+ called\b/i.exec(text);
+  if (dates) {
+    const last = /^(\d+)(\.{1,3})([a-h][1-8])\b/.exec(previous);
+    const index = last && +last[1] * 2 - (last[2] === '.' ? 2 : 1);
+    const matches = (moves, side) => last && moves?.[index]?.color === side && norm(moves[index].san) === last[3];
+    out.push(receipt(dates, games.length > 1 && matches(replay.current, current?.humanColor)
+      && games.every(g => matches(replay.game(g), g.humanColor))));
+  }
+  return out;
+}
+
+export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
+  const out = [...motifChecks(text, previous, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
@@ -731,6 +813,13 @@ function narrowObservation(text, history, voss, engine) {
       text = text.replace(swings[0], 'You had a winning advantage ' + swings[1] + ', and then gave it back');
   }
   return text;
+}
+
+// Keep the comparison of targets without implying a cost-free gain.
+// The callback gate still requires both the old capture and a legal one now.
+export function narrowTarget(text, previous) {
+  if (!previous || !/\b\d+\.{1,3}[a-h]x[a-h][1-8]\b/.test(previous)) return text;
+  return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine }) {

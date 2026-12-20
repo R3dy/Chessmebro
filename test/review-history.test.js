@@ -2659,3 +2659,52 @@ for (const color of ['w', 'b']) test('immediate result survives a pruned history
     }
   }
 });
+
+for (const format of ['full', 'compact']) {
+  const context = (current, ...prior) => lineContext(current, { kind: 'review', ply: current.moves.length },
+    { others: format === 'compact' ? prior.map(compact) : prior });
+
+  test(format + ' distinguishes pawn identity from capture geometry and checks the victim', () => {
+    const score = 'e4 d5 a3 d4 Nc3 dxc3';
+    const prior = game(1, 'w', score);
+    const same = 'Last game the same pawn on c3 took your knight.';
+    const pattern = 'Last game 3.Nc3 lost a knight to that same dxc3 capture.';
+    paired(context(game(2, 'w', score), prior), [same, pattern], [pattern.replace('knight', 'rook')]);
+    const other = context(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 dxc3'), prior);
+    paired(other, [pattern], [same, pattern.replace('dxc3', 'bxc3')]);
+    const drift = context(game(2, 'w', score), game(1, 'w', 'd4 a6 Bh6 gxh6 Nf3 a5 Ng5 hxg5'));
+    const file = 'Last game your knight landed on g5 in front of my g-pawn and I took it with hxg5.';
+    paired(drift, [file], [file.replace('g-pawn', 'h-pawn')]);
+  });
+
+  test(format + ' dates the two seats separately and requires both named games', async () => {
+    const current = game(3, 'w', 'e4 c5 a4');
+    const old = game(2, 'b', 'e4 c5 a4 a5');
+    const claim = 'a4 on move two, like your 2...a5 last game.';
+    paired(context(current, old), [claim], [claim.replace('two', 'one')]);
+    paired(context(current, game(2, 'w', 'e4 c5 a4 a5')), [], [claim]);
+    const { scrubText } = await import('../server/verify.js');
+    const echo = 'Game 1 and game 2 called.';
+    for (const move of ['a4', 'b4']) {
+      const ctx = context(current, game(1, 'w', 'd4 c5 ' + move), game(2, 'w', 'd4 d5 a4'));
+      assert.equal(scrubText('2.a4 again? ' + echo, ctx).text.includes(echo), move === 'a4');
+      assert.equal(scrubText(echo, ctx).text, '');
+    }
+  });
+
+  test(format + ' attaches two different pawn captures to the repeated knight trip', async () => {
+    const prior = game(1, 'b', 'e4 Nc6 a3 Nb4 axb4');
+    const now = game(2, 'b', 'd4 Nc6 c3 Nb4');
+    const { scrubText } = await import('../server/verify.js');
+    const lead = 'Nb4, the exact square from last game, where I took it with 3.axb4.';
+    const next = 'Different pawn this time, same free knight, because my c3 pawn attacks it.';
+    const ctx = context(now, prior);
+    assert.match(scrubText(lead + ' ' + next, ctx).text, /same knight target/);
+    assert.equal(scrubText(lead + ' ' + next.replace('c3', 'a3'), ctx).text, lead);
+    assert.equal(scrubText(next, ctx).text, '');
+    const hop = 'The same knight hop to b4 cost you a piece last game.';
+    const taken = 'Last game a knight of yours died on b4, with my a-pawn doing the honors.';
+    paired(context(game(2, 'b', 'd4 Nc6 c3 Nb4 cxb4'), prior), [hop, taken],
+      [hop.replace('b4', 'd4'), taken.replace('a-pawn', 'c-pawn')]);
+  });
+}

@@ -238,6 +238,8 @@ function countClaims(text) {
   // "twice now", "four times"
   for (const m of text.matchAll(new RegExp(`\\b(twice|thrice|(${NW})\\s+times)\\b(?!\\s+(?:as|more|less|the|over))`, 'gi'))) {
     if (/\bthink\s+$/i.test(text.slice(0, m.index))) continue;
+    if (/\bbefore (?:a|the|your) (?:piece|knight|bishop|rook|queen|pawn) moves $/i.test(text.slice(0, m.index))
+      && /^, (?:ask|check|look|consider)\b/i.test(text.slice(m.index + m[0].length))) continue;
     // An instruction's condition ("before moving a piece twice, ...")
     // sets a threshold for the advice, not a count of past moves.
     if (/(?:^|[,;:—–]|\bbut)\s*before\s+(?:moving|pushing|playing)\s+(?:it|(?:a|the|your|that)\s+(?:piece|knight|bishop|queen|king|rook|pawn))\s+$/i.test(text.slice(0, m.index))
@@ -789,7 +791,7 @@ function liveTurn(present, match) {
 
 // "your bishop strolled to c7 on move 11" (last game), "hopped to h6 twice, once on move four": a move of the player's
 // with that number in the earlier game, of the piece and to the square named before it in the sentence
-function moveNumberChecks(text, facts, outcomes, present) {
+function moveNumberChecks(text, facts, outcomes, present, history) {
   const out = [];
   if (THIS_GAME.test(text)) return out;
   const refs = [...text.matchAll(REF_RE)].map((m) => ({ m, w: resolveRef(m[0], facts, text) })).filter((r) => r.w && !r.w.current);
@@ -801,6 +803,15 @@ function moveNumberChecks(text, facts, outcomes, present) {
     if (outcomes.some((c) => c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     const n = numOf(m[1]);
     const before = text.slice(0, m.index);
+    const lead = /^([a-h][1-8]) $/.exec(before);
+    if (lead && /^, (?:like|as with) your \d+\./i.test(text.slice(m.index + m[0].length))) {
+      const side = facts.current?.humanColor;
+      const move = history[2 * n - (side === 'w' ? 2 : 1)];
+      const ok = move?.color === side && move?.san === lead[1];
+      out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'move number', ok,
+        via: ok ? 'history' : null });
+      continue;
+    }
     // the piece and the square of this clause or the one before it
     const from = Math.max(0, before.search(/[^,;:]*[,;:][^,;:]*$/));
     const near = before.slice(from);
@@ -818,6 +829,7 @@ function moveNumberChecks(text, facts, outcomes, present) {
 }
 // "Game fifteen, and I'm still black.": the number of this game or of an earlier one
 function gameNumberChecks(text, facts) {
+  if (/^game \w+ and game \w+ called\b/i.test(text)) return [];
   // "Game fifteen, and ...", "Round two:": the opener names this game ("Game three's 6.Ba6" names an earlier one)
   const m = text.match(new RegExp(`^\\s*(?:game|round)\\s+(${NW})(?=\\s*(?:[,:;.!—–]|and\\b))`, 'i'));
   const label = m || new RegExp('(?:^|,\\s*)(?:game|round) (' + NW + ')(?=[.!]?$)', 'i').exec(text);
@@ -880,7 +892,8 @@ export function verifyCallbacks(sentence, { scoped, present, review, readResults
     }
   }
   const games = namedGames(facts, text, text) || [];
-  out.push(...comparisonChecks(text, previous, attribute(text, facts, history), games, facts, history, m => liveTurn(present, m)));
+  const antecedent = /^different pawn this time/i.test(text) ? namedGames(facts, previous, previous) : null;
+  out.push(...comparisonChecks(text, previous, attribute(text, facts, history), antecedent || games, facts, history, m => liveTurn(present, m), replay));
   out.push(...againChecks(text, facts, history));
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // a question asserts nothing else, but what comes before "here's my question:" does (Arbiter 8409103, G6-2:
@@ -1434,7 +1447,8 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
   const owner = active?.[2] || passive?.[1] || object?.[1] || location?.[1];
   // Coordinated objects share the active subject, never the first object's
   // owner or quantity. A passive clause has its own grammatical subject.
-  const subject = active || (inherited && ACTIVE_LOSS.exec(inherited));
+  const moveSubject = active && !active[1] && anchors.some(t => t.end + 1 === active.index && t.game);
+  const subject = moveSubject ? null : active || (inherited && ACTIVE_LOSS.exec(inherited));
   const count = loss ? numOf(owner) : null;
   const actor = subject ? /^you$/i.test(subject[1]) : shared?.captureVictim;
   const namedOwner = /^(my|your)$/i.test(owner) ? /^your$/i.test(owner) : null;
@@ -1656,7 +1670,7 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present, rep
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens, replay), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
       ![...positions, ...offers].some(p => p.kind === 'count' && p.span[0] <= c.span[0] && p.span[1] >= c.span[1])), ...developmentChecks(text, toks),
-    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions], present));
+    ...pawnTakerChecks(text, toks, facts, facts.liveTags || []), ...sameMoveChecks(text, facts), ...sameSquareChecks(text, facts), ...gameNumberChecks(text, facts), ...moveNumberChecks(text, facts, [...outcomes, ...positions], present, history));
   return out;
 }
 
