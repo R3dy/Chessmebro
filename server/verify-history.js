@@ -14,6 +14,15 @@ const evidence = (ok, detail) => ok ? { ok: true, via: detail } : { ok: false, v
 const moved = m => m?.fenBefore && from(m) && new Chess(m.fenBefore).get(from(m))?.type;
 const hypothetical = lead => /\b(?:if|could|would|might|never|not|don't|didn't)\b[^,;.!?]{0,35}$/i.test(lead);
 
+// Include the outer denial in the receipt, even across an introductory
+// date. Callers must establish evidence before testing either polarity.
+export function proposition(text, match, negative = false) {
+  const prefix = /\bit(?: is|['’]s| isn['’]t) (?:false|not true|true) that (?:after \S+,? )?(?:the )?$/i.exec(text.slice(0, match.index));
+  if (!prefix) return { claim: match, denied: negative };
+  const inverted = /false|not true/i.test(prefix[0]) !== /isn['’]t/i.test(prefix[0]);
+  return { claim: { index: prefix.index, 0: prefix[0] + match[0] }, denied: inverted !== negative };
+}
+
 export function actorColor(actor, voss) {
   if (!actor) return null;
   if (/^white/i.test(actor)) return 'w';

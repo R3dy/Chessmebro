@@ -608,7 +608,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
-  evaluationEvents(text, { engine, refs: resolved.refs, voss, add });
+  evaluationEvents(text, { engine, history, refs: resolved.refs, voss, add });
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add,
     recorded: token => resolveMove(token, history)?.move });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);

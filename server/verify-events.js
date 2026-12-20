@@ -1,10 +1,10 @@
 // A transition needs evidence at both endpoints. A final evaluation or
 // the legality of a nearby move cannot supply either missing snapshot.
-import { actorColor } from './verify-history.js';
+import { actorColor, proposition } from './verify-history.js';
 import { VALUES, other, pinsAgainst, parseFen, nullMoveFen, see, idx } from './chess/board.js';
 import { numOf } from './numwords.js';
 
-export function evaluationEvents(text, { engine, refs, voss, add }) {
+export function evaluationEvents(text, { engine, refs, history, voss, add }) {
   if (!/\b(?:eval(?:uation)?|score|winning position)\b/i.test(text)) return;
   const score = (ply, who) => {
     const cp = engine?.evals?.find(x => x.ply === ply)?.cpVoss;
@@ -14,11 +14,15 @@ export function evaluationEvents(text, { engine, refs, voss, add }) {
     add(m[0], turn, { span: [m.index, m.index + m[0].length], ok: !!ok,
       ...(ok ? { via: detail } : { why: 'unsupported evaluation at the cited turn: ' + detail }) });
   }
-  for (const m of text.matchAll(/\b(?:eval(?:uation)?|score) (?:flipped|swung|went) from (me|you|white|black) (?:being )?(better|winning) to (me|you|white|black) (?:being )?(?:completely |clearly )?(better|winning)\b/gi)) {
-    const turn = refs.findLast(r => r.end <= m.index)?.move;
+  for (const m of text.matchAll(/\b(?:eval(?:uation)?|score) (?:(?:never )?(?:flipped|swung|went)|did(?: not|n['’]t) (?:flip|swing|go)) from (me|you|white|black) (?:being )?(better|winning) to (me|you|white|black) (?:being )?(?:completely |clearly )?(better|winning)\b/gi)) {
+    const dated = /\bafter (\d+\.(?:\.\.)?\S+?),? (?:the )?$/i.exec(text.slice(0, m.index));
+    const turn = dated ? history.find(h => h.label === dated[1]) : refs.findLast(r => r.end <= m.index)?.move;
     const before = score(turn?.ply - 1, m[1]), after = score(turn?.ply, m[3]);
     const threshold = word => /^winning$/i.test(word) ? 150 : 40;
-    check(m, turn, turn && before >= threshold(m[2]) && after >= threshold(m[4]),
+    const { claim, denied } = proposition(text, m, /\b(?:never|did|didn['’]t)\b/i.test(m[0]));
+    const known = turn && Number.isFinite(before) && Number.isFinite(after);
+    const flipped = before >= threshold(m[2]) && after >= threshold(m[4]);
+    check(claim, turn, known && flipped !== denied,
       m[1] + ' before ' + before + ' cp, ' + m[3] + ' after ' + after + ' cp');
   }
   for (const m of text.matchAll(/\b(I|you|white|black) (?:was|were) (close to |about )?(\w+) pawns? (up|down) in eval(?:uation)?\b/gi)) {
@@ -231,6 +235,14 @@ export function datedEvents(text, history, refs, voss, positions, add, anchor) {
   function check(m, turn, ok, detail) {
     add(m[0], turn, { span: [m.index, m.index + m[0].length], ok: !!ok,
       ...(ok ? { via: detail } : { why: 'no matching event: ' + detail }) });
+  }
+  // A recovered observation is verified again even after its introductory
+  // list was removed. Matching SAN alone cannot prove the mover or mate.
+  for (const m of text.matchAll(/\b(\d+\.(?:\.\.)?\S+) was (?:played by (white|black|me|you)|checkmate)\b/gi)) {
+    const turn = history.find(h => h.label === m[1]);
+    const ok = m[2] ? turn?.color === actorColor(m[2], voss)
+      : turn?.fenAfter && positions.board(turn.fenAfter).isCheckmate();
+    check(m, turn, turn && ok, 'recorded move and result at ' + m[1]);
   }
   for (const m of text.matchAll(/\b(my|your) (?:([a-h][1-8]) )?(pawn|rook|queen|bishop|knight) (?:started attacking|has attacked) (?:(my|your) (pawn|rook|queen|bishop|knight) on )?([a-h][1-8]) (?:on|since) move (\w+)\b/gi)) {
     const color = actorColor(m[1], voss);

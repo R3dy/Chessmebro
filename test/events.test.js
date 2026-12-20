@@ -134,3 +134,37 @@ test('a dismissed runner has legal clearance only with the supporting king nearb
   expect(s, ctx, false);
   assert.ok(consequenceChecks(s, at('4k3/p7/K7/8/P3P3/8/8/8 b - - 0 1', 'b')).every(c => c.ok));
 });
+
+test('a denial needs both evaluations and a recorded transition', () => {
+  const history = play('e4 e5');
+  for (const voss of ['w', 'b']) for (const cp of [[80, -300], [-80, -300], [null, -300], [80, null]]) {
+    const engine = { evals: cp.map((cpVoss, i) => ({ ply: i + 1, cpVoss })) };
+    const statement = 'after 1...e5 the evaluation flipped from me being better to you being winning.';
+    for (const prefix of ['', 'It is false that ', "It's false that ", 'It’s not true that ']) {
+      const text = prefix + statement;
+      const ctx = { history, voss, engine };
+      expect(text, ctx, cp.every(Number.isFinite) && (cp[0] > 0) !== !!prefix);
+      if (prefix) assert.equal(consequenceChecks(text, ctx)[0].span[0], 0);
+    }
+    expect(statement.replace('flipped', 'didn’t flip'), { history, voss, engine }, cp[0] < 0);
+  }
+});
+
+test('capture lists check sequence, scope and the independently attributed move', () => {
+  const history = play('Rxa2 Kd7 Rxa4 Kc6 Rxh2', '4k3/8/8/8/p6p/8/p6p/R3K2R w - - 0 1');
+  for (const voss of ['w', 'b']) {
+    const ctx = { history, voss };
+    const claim = (voss === 'w' ? 'my' : 'your') + ' rook took a2 and a4';
+    expect(claim + ' in that order.', ctx, true);
+    expect(claim.replace('a2 and a4', 'a4, then a2'), ctx, false);
+    expect(claim + ' in reverse order.', ctx, false);
+    for (const pre of ['It is false that ', "It's false that ", 'It isn’t true that ']) {
+      expect(pre + claim, ctx, false);
+      expect(pre + claim.replace('a4', 'h2'), ctx, true);
+      expect(pre + claim, { history: history.slice(1), voss }, false);
+    }
+    expect('Honestly, 1...Kd7 was played by White.', ctx, false);
+    expect('Honestly, 1...Kd7 was played by Black.', ctx, true);
+    expect('Honestly, 1...Kd7 was checkmate.', ctx, false);
+  }
+});

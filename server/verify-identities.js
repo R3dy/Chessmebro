@@ -2,7 +2,7 @@ import { continuityChecks } from './verify-continuity.js';
 // Preserve identity through captures, castling and promotion. Keep the
 // events even after the promoted piece has left the board.
 import { eventDate, eventTurn, moverType } from './verify-motion.js';
-import { actorColor } from './verify-history.js';
+import { actorColor, proposition } from './verify-history.js';
 import { boardOf } from './verify-board.js';
 import { idx, other, parseFen, see } from './chess/board.js';
 import { NW, numOf } from './numwords.js';
@@ -189,24 +189,37 @@ function exchangeChecks(text, history, current, voss, boardAt, refs, check) {
 
 // Compare event objects, never the last occupant of a destination. A pawn
 // remains the same object after promotion, but each step keeps its old type.
-function captureSequences(text, turn, record, voss, check) {
+function captureSequences(text, turn, record, voss, check, history) {
   const piece = '(pawn|knight|bishop|rook|queen|horse)';
   const kind = w => /^horse$/i.test(w) ? 'n' : type(w);
   const captures = (name, side) => record(turn)?.events.filter(e =>
     e.type === kind(name) && e.piece.color === side && e.victim) ?? [];
   // The same type and colour can describe more than one physical piece.
   // Consume each capture once in the history of one candidate.
-  const list = /\b(my|your|that|the same) (bishop|rook|knight|queen|pawn)(?: of (mine|yours))? (?:ate|took|captured) ([a-h][1-8](?:(?:, |,? and )[a-h][1-8])+)\b/gi;
+  const list = /\b(my|your|that|the same) (bishop|rook|knight|queen|pawn)(?: of (mine|yours))? (?:(?:never )?(?:ate|took|captured)|did(?: not|n['’]t) (?:eat|take|capture)) ([a-h][1-8](?:(?:, |,? and )(?:then )?[a-h][1-8])+)( in (?:that|this|reverse) order)?\b/gi;
   for (const m of text.matchAll(list)) {
-    const squares = m[4].match(/[a-h][1-8]/gi);
+    const { claim, denied } = proposition(text, m, /\b(?:never|did|didn['’]t)\b/i.test(m[0]));
+    const squares = m[4].toLowerCase().match(/[a-h][1-8]/g);
+    if (/reverse/i.test(m[5])) squares.reverse();
+    const ordered = m[5] || /then/i.test(m[4]);
     const side = m[3] || (/my|your/i.test(m[1]) && m[1]);
-    const candidates = record(turn)?.events.filter(e => e.type === kind(m[2]) && e.victim &&
+    const log = record(turn);
+    const candidates = log?.events.filter(e => e.type === kind(m[2]) && e.victim &&
       (!side || e.piece.color === owner(side, voss))) ?? [];
     const found = candidates.find(e => {
       const hits = candidates.filter(x => x.piece === e.piece).map(x => x.to);
-      return squares.every(s => hits.includes(s) && hits.splice(hits.indexOf(s), 1).length);
+      return squares.every(s => {
+        const i = hits.indexOf(s);
+        if (i < 0) return false;
+        hits.splice(ordered ? 0 : i, ordered ? i + 1 : 1);
+        return true;
+      });
     });
-    check(m, turn, found, found ? 'one ' + m[2] + ' from ' + found.piece.origin : 'no single piece made these captures');
+    const complete = log && history[turn.ply - 1]?.ply === turn.ply &&
+      history.slice(0, turn.ply).every((h, i) => h.ply === i + 1 && h.fenAfter &&
+        (!i || h.fenBefore === history[i - 1].fenAfter));
+    check(claim, turn, complete && !!found !== denied,
+      !complete ? 'missing capture history' : found ? 'one ' + m[2] + ' from ' + found.piece.origin : 'no single piece made these captures as stated');
   }
   for (const m of text.matchAll(/\b(the same|two different) (knight|bishop|rook|queen|pawn)s? (?:took|captured) (?:both )?(my|your) (rook|bishop|knight)s\b/gi)) {
     const events = captures(m[2], other(owner(m[3], voss))).filter(e => e.victim.type === type(m[4]));
@@ -363,7 +376,7 @@ export function identityChecks(text, history, h, voss, add, boardAt, refs, curre
       log?.events.some(e => e.victim?.origin === from && e.to === m[4]);
     check(m, turn, ok, 'pawn path from ' + from);
   }
-  captureSequences(text, turn, record, voss, check);
+  captureSequences(text, turn, record, voss, check, history);
   continuityChecks(text, history, current ?? h ?? history.at(-1), voss, boardAt, record, add);
   if (!/\b(?:back to|returned to|home on|pawn|queened|promoted|queen on|did the same)\b/i.test(text)) return;
   for (const m of text.matchAll(/\b(my|your) (king|queen|knight|rook|bishop)(?:'s| is| went| came| has)? (?:\w+ )?(?:back to|returned to|home on) ([a-h][1-8])\b/gi)) {
