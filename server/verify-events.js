@@ -45,8 +45,28 @@ const types = { pawn: 'p', bishop: 'b', knight: 'n', rook: 'r', queen: 'q', king
 const fileDistance = (a, b) => Math.abs(a.charCodeAt(0) - b.charCodeAt(0));
 const distance = (a, b) => Math.max(fileDistance(a, b), Math.abs(a[1] - b[1]));
 
-export function positionEvents(text, turn, voss, positions, add, proposals) {
-  if (!turn?.fenAfter || !voss) return;
+// A pin can persist only across the stated transition. If a save omitted
+// the input position, the preceding record must join this move exactly.
+function priorBoard(turn, history, positions) {
+  const previous = history.filter(h => h.ply === turn.ply - 1);
+  if (previous.length > 1 || history.filter(h => h.ply === turn.ply).length > 1) return;
+  const prior = previous[0]?.fenAfter;
+  const before = turn.fenBefore || prior;
+  if (!before || prior && prior !== before || !turn.uci || !turn.san) return;
+  try {
+    const played = positions.legal(before).find(m => m.lan === turn.uci);
+    if (played && played.after === turn.fenAfter && played.color === turn.color &&
+        played.san.replace(/[+#]$/, '') === turn.san.replace(/[+#]$/, '')) return before;
+  } catch {
+    // An unreadable position supplies no evidence for either polarity.
+  }
+}
+
+export function positionEvents(text, turn, voss, positions, add, proposals, history = []) {
+  if (!turn?.fenAfter || !voss) {
+    if (turn && /\bpinned\b/i.test(text)) add(text.trim(), turn, { ok: false, why: 'missing board for pin' });
+    return;
+  }
   const { fenBefore, fenAfter, uci } = turn;
   const color = word => actorColor(word, voss);
   const board = () => positions.board(fenAfter);
@@ -67,13 +87,17 @@ export function positionEvents(text, turn, voss, positions, add, proposals) {
       .find(p => p.pinned === sq && (!mode || p.absolute === /^absolute/i.test(mode)) &&
         (!target || p.toPiece === types[target.toLowerCase()]) && (!destination || p.to === destination) &&
         (!targetOwner || /^the$/i.test(targetOwner) || board().get(p.to)?.color === color(targetOwner)));
-    const persists = !/still|stays/i.test(m[0]) || (pin && fenBefore && pinsAgainst(parseFen(fenBefore).board, piece.color)
-      .some(p => p.pinned === sq && p.pinnerPiece === pin.pinnerPiece && p.to === pin.to));
-    const valid = piece && (!whose || piece.color === color(whose)) &&
+    const continued = /still|stays/i.test(m[0]);
+    const before = continued && priorBoard(turn, history, positions);
+    const persists = !continued || (pin && before && pinsAgainst(parseFen(before).board, piece.color)
+      .some(p => p.pinned === sq && p.pinnedPiece === pin.pinnedPiece &&
+        p.pinnerPiece === pin.pinnerPiece && p.to === pin.to && p.toPiece === pin.toPiece));
+    const valid = (!continued || before) && piece && (!whose || piece.color === color(whose)) &&
       (!type || piece.type === types[type.toLowerCase()]) && (!suffix || piece.type === types[suffix.toLowerCase()]);
     const { claim, denied } = proposition(text, m);
     const pinned = !!(pin && persists) !== !!not;
-    const detail = pin ? pin.pinner + ' through ' + sq + ' to ' + pin.to : 'no matching pin through ' + sq;
+    const detail = continued && !before ? 'unverified previous board' :
+      pin && !persists ? 'pin did not persist' : pin ? pin.pinner + ' through ' + sq + ' to ' + pin.to : 'no matching pin through ' + sq;
     if (denied) {
       check(claim, valid && !(pinned && (!loose || hanging(sq))), detail);
     } else {

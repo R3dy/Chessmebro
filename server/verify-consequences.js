@@ -637,13 +637,16 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const dates = dated ? [...text.matchAll(/\b(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi)] : [];
   const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
   if (!dates.length) {
-    positionEvents(text, fallback, voss, positions, add, proposals);
+    if (!fallback && /\b(?:still|stays) (?:not )?(?:(?:absolutely|relatively) )?pinned\b/i.test(text)) {
+      add(text, null, { ok: false, why: 'no transition for persistent pin' });
+    }
+    positionEvents(text, fallback, voss, positions, add, proposals, history);
   } else {
     // A denial immediately introducing the date belongs to that clause.
     // Preserve its source offset without importing a previous predicate.
     const starts = dates.map(date => proposition(text, date).claim.index);
     const prefix = text.slice(0, starts[0]);
-    if (prefix.trim()) positionEvents(prefix, fallback, voss, positions, add, proposals);
+    if (prefix.trim()) positionEvents(prefix, fallback, voss, positions, add, proposals, history);
     for (const [i, date] of dates.entries()) {
       const [, san, unit, number] = date;
       const candidates = history.filter(t => san ? (t.label === san || norm(t.label) === san)
@@ -651,7 +654,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       const turn = candidates.length === 1 ? candidates[0] : candidates.find(t => t === fallback);
       const clause = ' '.repeat(starts[i]) + text.slice(starts[i], starts[i + 1]);
       if (turn?.fenAfter) {
-        positionEvents(clause, turn, voss, positions, add);
+        positionEvents(clause, turn, voss, positions, add, undefined, history);
         continue;
       }
       // An unqualified move number covers both halves. Unless a link
@@ -659,7 +662,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       if (candidates.length === 2 && candidates.every(h => h.fenAfter) && /^move$/i.test(unit)) {
         const views = candidates.map(t => {
           const results = [];
-          positionEvents(clause, t, voss, positions, (token, _, proof) => results.push({ token, proof }));
+          positionEvents(clause, t, voss, positions, (token, _, proof) => results.push({ token, proof }), undefined, history);
           return results;
         });
         if (views[0].length && views.every(view => view.every(c => c.proof.ok))) {

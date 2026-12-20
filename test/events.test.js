@@ -236,3 +236,32 @@ test('a denial on either side of a date covers only its own pin predicate', () =
     expect('After 2...Ra6, Black’s e7 pawn is pinned.', ctx, true);
   }
 });
+
+test('a persistent pin requires a verified transition even under denial', () => {
+  const moves = play('Kc2 Ra5 Bb4 Ra6', 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1');
+  for (const voss of ['w', 'b']) {
+    for (const [change, supported] of [
+      [() => {}, true],
+      [h => delete h[3].fenBefore, true],
+      [h => delete h[3].fenAfter, false],
+      [h => { delete h[3].fenBefore; h.splice(2, 1); }, false],
+      [h => { h[2].fenAfter = h[1].fenAfter; }, false],
+      [h => { h[3].uci = 'a5a7'; }, false],
+      [h => { h[3].san = 'Ra7'; }, false],
+      [h => h.unshift(h[2]), false],
+    ]) {
+      const history = structuredClone(moves);
+      change(history);
+      const ctx = { history, voss, linked: history.at(-1) };
+      for (const date of ['', 'after 2...Ra6, ']) {
+        expect(date + 'e7 is still pinned.', ctx, supported);
+        expect("It's false that " + date + 'e7 is still pinned.', ctx, false);
+      }
+      if (ctx.linked.fenAfter) {
+        const checks = consequenceChecks('e7 is still pinned and hanging.', ctx);
+        assert.ok(checks.some(c => c.token === 'hanging' && c.ok));
+      }
+    }
+    expect('It is false that after 2.Bb4, e7 is still pinned.', { history: moves, voss }, true);
+  }
+});
