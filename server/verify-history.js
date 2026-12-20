@@ -516,12 +516,15 @@ const bound = /\b(?:exactly|precisely|at\s+(?:least|most)|(?:no\s+)?(?:more|less
 const measure = new RegExp(String.raw`^(?:(${bound.source})\s+)?(${NW}|zero)(?:\s+and\s+(${NW}))?\s+(?:(full|whole)\s+)?(moves?|turns?|ply|plies)$`, 'i');
 
 const trailingCount = new RegExp(String.raw`\b(?:${NW}|zero|\d+\.\d+)\s+(?:[a-z]+\s+)?(?:moves?|turns?|ply|plies)$`, 'i');
+const boundedCount = new RegExp(String.raw`(?:${bound.source})\s+(?:(?:${NW})\s+and\s+)?${trailingCount.source}`, 'i');
 
 function defenseInterval(prior, phrase, end) {
   const start = durationStart(phrase);
-  const explicit = bound.exec(phrase);
   const count = trailingCount.exec(phrase);
-  // "rank four 7 moves" has two numbers but only the latter is a date.
+  // A bound must govern the trailing time unit. The opening can have
+  // its own modifier or destination ("advanced only two squares",
+  // "moved up to rank four"), even without a separating comma.
+  const explicit = boundedCount.exec(phrase);
   const at = explicit?.index ?? (boardQuantity(phrase.slice(0, start)) && count
     ? count.index : Math.min(start, count?.index ?? phrase.length));
   const prefix = phrase.slice(0, at);
@@ -529,7 +532,7 @@ function defenseInterval(prior, phrase, end) {
   const m = measure.exec(raw);
   const approximate = /\b(?:maybe|perhaps|possibly|even)\s*$/i.test(prefix) ||
     /^(?:about|around|roughly|approximately|nearly|almost|somewhere|close to)\b/.test(raw);
-  if (approximate || (!explicit && !m && !count)) return;
+  if (approximate || (!bound.test(raw) && !m && !count)) return;
   const negative = /\bnot(?:\s+\w+)?\s*$/i.exec(prefix);
   const interval = { prior, span: [prior.end + (negative?.index ?? at), end], negated: !!negative };
   // Leave an unsupported explicit measure unresolved, including a fraction
@@ -563,7 +566,7 @@ function defenseClause(text, refs, offset, end, voss) {
     // In "moves before X and Y both parried", X and Y are the subjects
     // of the following predicate, not introductory time references.
     const beforePair = temporal && i > 0 && i + 2 === refs.length &&
-      /\b(?:moves?|turns?|ply|plies)\s+before\s+$/i.test(intro) &&
+      /\bbefore\s+$/i.test(intro) &&
       /^\s*,?\s+and(?:,?\s+(?:then|later),?)?\s+$/i.test(text.slice(ref.end, refs[i + 1].start).replace(endpointActor, '')) &&
       !text.slice(refs[i + 1].end, end).trim();
     if (beforePair) {
@@ -606,8 +609,15 @@ function defenseClause(text, refs, offset, end, voss) {
     }
     clause = i;
   }
-  // Removing a failed interval cannot validate the wrong player's opening.
-  if (interval && !matchesActor(interval.prior, interval.prior.move, voss)) cut = offset || null;
+  // Attribution belongs to each recorded move, including introductions
+  // and estimates. Never keep a misattributed opening as a written cut.
+  const owners = [];
+  for (const ref of refs) {
+    const actor = endpointActor.exec(ref.lead);
+    if (!actor) continue;
+    owners.push({ ref, span: [actor.index, ref.end] });
+    if (cut != null && ref.end <= cut && !matchesActor(ref, ref.move, voss)) cut = offset || null;
+  }
   const group = candidates.slice(pairStart ?? start), from = cut ?? offset;
   let lead = text.slice(from, group[0]?.start ?? end);
   // Hide only the introductory time adjunct for scope recognition. Leave
@@ -615,7 +625,7 @@ function defenseClause(text, refs, offset, end, voss) {
   for (const [a, b] of introductions) if (a >= from && b <= from + lead.length) {
     lead = lead.slice(0, a - from) + ' '.repeat(b - a) + lead.slice(b - from);
   }
-  return { group, lead, cut, interval };
+  return { group, lead, cut, interval, owners, beforePair: pairStart != null };
 }
 
 export function parrySubjects(text, refs, voss) {
@@ -624,8 +634,8 @@ export function parrySubjects(text, refs, voss) {
   for (const predicate of text.matchAll(parry)) {
     if (!predicate[1] && !/\bbefore\b/i.test(text)) continue;
     const candidates = refs.filter(r => r.start >= offset && r.end <= predicate.index);
-    const { group, lead, cut, interval } = defenseClause(text, candidates, offset, predicate.index, voss);
-    if (!predicate[1] && !interval) continue;
+    const { group, lead, cut, interval, owners, beforePair } = defenseClause(text, candidates, offset, predicate.index, voss);
+    if (!predicate[1] && !beforePair) continue;
     let quantifier = predicate[1]?.toLowerCase() ?? 'both';
     const subjectLead = lead.replace(ownership, '');
     const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(subjectLead);
@@ -643,10 +653,10 @@ export function parrySubjects(text, refs, voss) {
       // explicit denial, a contrast or a new clause has its own scope.
       if (prior?.denied && prior.span[1] === offset && cut === offset &&
           /^\s*,?\s*and\s*$/i.test(lead)) {
-        prior.parts.push({ quantifier, group, interval });
+        prior.parts.push({ quantifier, group, interval, owners });
         prior.span[1] = end;
       } else {
-        groups.push({ parts: [{ quantifier, group, interval }], cut, denied: !!denied, span: [index, end] });
+        groups.push({ parts: [{ quantifier, group, interval, owners }], cut, denied: !!denied, span: [index, end] });
       }
     }
     offset = predicate.index + predicate[0].length;
@@ -661,8 +671,21 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
     groups = [{ parts: [{ group: refs.filter(r => r.cited && r.t.numbered), single: true }],
       span: [single.index, single.index + single[0].length] }];
   }
-  const resolve = r => r.invalid ? null : r.move ?? recorded(r.t);
-  function evaluate({ quantifier, group, single, interval }) {
+  function resolve(r) {
+    if (!r.invalid) return r.move ?? recorded(r.t);
+    // A wrong speaker can invalidate “Black played 22.Bd2” even when
+    // the numbered SAN is real. Keep that move for its separate parry.
+    if (r.t.numbered && r.ply == null && r.position && !matchesActor(r, r.position, voss) &&
+        !/[+#]$/.test(r.t.token)) return recorded(r.t);
+    return null;
+  }
+  function evaluate({ quantifier, group, single, interval, owners = [] }) {
+    for (const { ref, span } of owners) {
+      const move = resolve(ref);
+      const ok = matchesActor(ref, move, voss);
+      add(text.slice(...span), move, { ...evidence(ok, ok ? 'recorded ' + move.label
+        : 'the stated player does not match the recorded move'), span });
+    }
     const moves = single && !group.length
       ? links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h]
       : group.map(resolve);

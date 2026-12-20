@@ -576,6 +576,42 @@ for (const voice of ['w', 'b']) {
         assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]], s);
         fields(s, valid ? s : '');
       }
+      for (const [actor, white] of [["White's ", true], ['Black’s ', false], ['My ', voice === 'w'], ['Your ', voice === 'b']]) {
+        for (const estimate of ['about ', 'maybe ', 'roughly ', 'exactly ', '']) {
+          const when = estimate ? estimate + gap + ' moves ' : '';
+          for (const ref of [opening, first.label, last.label]) {
+            const s = (opening + ' occurred ' + when + 'before ' + pair).replace(ref, actor + ref);
+            const v = scrubText(s, ctx);
+            assert.equal(v.text, white ? s : '', s);
+            assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]], s);
+            fields(s, white ? s : '');
+          }
+        }
+        fields(actor + first.label + ' and ' + last.label + ' both' + end, white ? actor + pair : '');
+        const intro = actor + opening + ' opened the game';
+        fields(intro + ', roughly ' + gap + ' moves before ' + pair, white ? intro + ', roughly ' + gap + ' moves before ' + pair : '');
+      }
+      for (const actor of ['Black played ', 'White played ']) {
+        const s = opening + ' occurred about ' + gap + ' moves before ' + actor + pair;
+        assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[first.ply, true], [last.ply, true]], s);
+        fields(s, actor.startsWith('White') ? s : '');
+      }
+      for (const action of ['moved the pawn up to rank four', 'moved the pawn up to rank 4',
+        'advanced exactly two squares', 'advanced only two squares', 'advanced just two squares']) {
+        for (const comma of ['', ',']) {
+          const intro = opening + ' ' + action;
+          for (const [bound, valid] of [['exactly ' + gap, true], ['exactly 2', false],
+            ['up to ' + gap, true], ['at least ' + (gap + 1), false]]) {
+            const measure = bound + ' moves before';
+            const s = intro + comma + ' ' + measure + ' ' + pair;
+            const v = scrubText(s, ctx);
+            assert.equal(v.text, valid ? s : '', s);
+            assert.deepEqual(v.checks.filter(c => c.token === measure).map(c => [c.ok, s.slice(...c.span)]),
+              [[valid, measure]], s);
+            fields(s, valid ? s : comma ? intro + '.' : '');
+          }
+        }
+      }
       const timed = opening + ' occurred at least 2 moves before ' + pair;
       for (const drop of [1, first.ply, last.ply]) {
         assert.equal(scrubText(timed, { ...ctx, history: ctx.history.filter(m => m.ply !== drop) }).text, '');
