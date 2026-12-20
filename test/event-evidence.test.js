@@ -944,6 +944,17 @@ for (const voice of ['b', 'w']) {
         paired(live, take(actor, k, 'cannot'), take(actor, r, 'cannot'));
         paired(live, take(actor, k, 'can’t'), take(actor, r, 'can’t'));
       }
+      const [side, other] = by === 'b' ? ['Black', 'White'] : ['White', 'Black'];
+      for (const mark of ["'", '’']) {
+        for (const description of ['rook', 'rook on ' + rook, 'g-file rook', 'rook on the g-file']) {
+          const own = side + mark + 's ' + description;
+          const wrong = other + mark + 's ' + description;
+          paired(live, take(own, r), take(wrong, r));
+          paired(live, take(own, k, 'cannot'), take(wrong, k, 'cannot'));
+          const withRook = who => side + ' can take the ' + r + ' pawn with ' + who + ' for free.';
+          paired(live, withRook(own), withRook(wrong));
+        }
+      }
       for (const description of ['g-file rook', 'rook on the g-file', 'rook on the g file', 'rook sitting on the g-file']) {
         const actor = mine + ' ' + description;
         const wrong = actor.replace(/\bg\b/, 'h');

@@ -637,8 +637,11 @@ const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([
 // Parse each explicit live predicate before scanning for generic material.
 // "not A but B" selects B. Denying the proposition reverses the verdict
 // only after we have a real board and a resolved attacker and target.
-function namedCaptures(text, ctx) {
-  if (!CAN_CAPTURE.test(text)) return [];
+function namedCaptures(source, ctx) {
+  if (!CAN_CAPTURE.test(source)) return [];
+  // A possessive must match before the piece matcher can restart at the
+  // noun. Fold it equally for subjects, targets and "with" instruments.
+  const text = source.replace(/’/g, "'");
   const checks = [];
   let position;
   for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
@@ -715,7 +718,7 @@ function namedCaptures(text, ctx) {
     const from = start + (legalOnly ? object : Math.min(noun, free?.index ?? noun));
     const targetEnd = (exclusion?.[0].length ?? 0) + target.index + target[0].length;
     const end = start + (free ? Math.max(free.index + free[0].length, targetEnd) : targetEnd);
-    checks.push({ token: text.slice(from, end), span: [from, end], kind: legalOnly ? 'legal capture' : 'free material', ok,
+    checks.push({ token: source.slice(from, end), span: [from, end], kind: legalOnly ? 'legal capture' : 'free material', ok,
       ...(ok ? { via: why } : { via: null, why }) });
   }
   return checks;
