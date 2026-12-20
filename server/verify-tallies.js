@@ -655,7 +655,7 @@ function defenses(moves, grades, human, positions) {
       || h.tags.filter(t => t.tag === 'parried_threat' || t.tag === 'missed_threat').length > 1) return null;
     const grade = threatGrade(h.tags);
     if (!grade) continue;
-    const event = { turn: Number(move.before.split(' ')[5]) };
+    const event = { turn: Number(move.before.split(' ')[5]), defender: move.color };
     events.push(event);
     const detail = /(?:threat of|was threatening) ([^ ;]+)/.exec(grade.detail || '')?.[1];
     const san = h.aiThreatBefore?.san || h.threat || detail;
@@ -745,21 +745,26 @@ function stoppedExamples(clause, events) {
   let rest = clause.slice(marker.index + marker[0].length)
     .replace(turnLimit, '').replace(ordinalLimit, '').replace(defenseSeat, '')
     .replace(/\s+/g, ' ').replace(/[, .!?]+$/, '').trim();
+  const both = /^both /i.test(rest);
+  if (both) rest = rest.slice(5);
   const used = new Set();
   let previous;
   for (;;) {
     const adverb = /^(also|then|later),? /i.exec(rest);
     if (adverb) rest = rest.slice(adverb[0].length);
+    // Only the human has defense grades. The move being threatened
+    // belongs to the speaker, not to the human who stopped it.
+    rest = rest.replace(/^(?:(?:my |the )?threats? of (?:my )?|my |the )/i, '');
     const move = exampleMove.exec(rest);
     if (!move) return false;
-    const turn = parseInt(move[0], 10);
+    const number = /^(\d+)(\.{1,3})/.exec(move[0]);
     const event = events.find(e => e.stopped && !used.has(e) && e.san === move[1]
-      && (Number.isNaN(turn) || e.turn === turn));
+      && (!number || (e.turn === Number(number[1]) && e.defender === (number[2] === '.' ? 'b' : 'w'))));
     if (!event || (previous && /^(then|later)$/i.test(adverb?.[1]) && event.turn <= previous.turn)) return false;
     used.add(event);
     previous = event;
     rest = rest.slice(move[0].length);
-    if (!rest) return true;
+    if (!rest) return !both || used.size === 2;
     const join = exampleJoin.exec(rest);
     if (!join) return false;
     rest = rest.slice(join[0].length).replace(/^(?:including|such as) /i, '');

@@ -3054,6 +3054,23 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [separate('bxa5', 'gxh5')], [separate('gxh5', 'bxa5'), separate('bxa5', 'Qh4#')]);
   });
 
+  test(format + ' a cited threat belongs to the attacker and the cited turn', () => {
+    const g = defenseGame();
+    const rate = 'Last game, you parried both threats';
+    const cite = words => [rate + ' after move one, including ' + words + '.',
+      rate + ', including ' + words + ', after move one.'];
+    paired(ctx(g), [
+      ...cite('my bxa5 and gxh5'), ...cite('both bxa5 and gxh5'), ...cite('the threat of bxa5'),
+      ...cite('bxa5 and the threat of gxh5'), ...cite('gxh5 and also my bxa5'),
+    ], [
+      ...cite('your bxa5 and gxh5'), ...cite('my bxa5 and your gxh5'), ...cite('both bxa5'),
+      ...cite('my bxa5 and Qh4#'), ...cite('bxa5 and the threat of exd6+'),
+      ...cite('my 3.bxa5 and 2.gxh5'), ...cite('my 2...bxa5 and 3...gxh5'),
+    ]);
+    g.humanMoves[1].tagsUnknown = true;
+    paired(ctx(g), [], cite('my bxa5 and gxh5'));
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
