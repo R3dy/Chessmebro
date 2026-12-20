@@ -16,7 +16,7 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
 import { extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
-import { proposition } from './verify-history.js';
+import { positionDate } from './verify-history.js';
 import { verifiedMove } from './verify-record.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
@@ -665,6 +665,26 @@ function capturingPiece(phrase) {
 const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
 const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([a-h][1-8])\s+)?(pawn|bishop|knight|rook|queen|piece|one)\b(?:\s+(?:on|at)\s+([a-h][1-8]))?/i;
 
+// Walk back from the recapturer through adjacent time and truth modifiers.
+// Each truth statement scopes over the rest of this clause. The negative
+// in "can't take back without" belongs to the consequence itself.
+const exposureModifier = new RegExp(
+  String.raw`(?:\bit(?:\s+is|['’]s|\s+isn['’]t)\s+(?:not\s+)?(true|false|untrue|incorrect|the case)\s+that` +
+  String.raw`|\b(?:(?:right\s+)?now|currently|at (?:the moment|present))|${positionDate.source}),?\s+$`, 'i');
+
+function exposureScope(lead) {
+  const noun = [...lead.matchAll(capturer)].at(-1);
+  let index = noun?.index ?? 0, denied = false, modifier;
+  while ((modifier = exposureModifier.exec(lead.slice(0, index)))) {
+    index = modifier.index;
+    if (!modifier[1]) continue;
+    const negative = /\bnot\b/i.test(modifier[0]) !== /isn['’]t/i.test(modifier[0]);
+    const falsehood = /^(?:false|untrue|incorrect)$/i.test(modifier[1]);
+    if (negative !== falsehood) denied = !denied;
+  }
+  return { index, denied };
+}
+
 // "Can't take back without leaving X exposed" describes a consequence
 // of the recapture. X belongs to the recapturing side, not its opponent.
 function recaptureExposure(board, ctx, actor, target, square) {
@@ -750,15 +770,11 @@ function namedCaptures(source, ctx) {
       const square = (target?.[2] || target?.[4])?.toLowerCase();
       if (square && !target.index && /^\s+exposed\b/i.test(body.slice(consequence[0].length + target[0].length))) {
         const result = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square);
-        // The inner negative belongs to the necessity construction. Only
-        // the outer proposition can invert that result.
-        const noun = [...lead.matchAll(capturer)].at(-1);
-        const prefix = lead.slice(0, noun?.index ?? 0).replace(/(?:now|currently)\s+$/i, '');
-        const index = verb.index - lead.length + prefix.length;
+        const { index, denied } = exposureScope(lead);
+        const from = verb.index - lead.length + index;
         const end = start + body.search(/\bexposed\b/i) + 'exposed'.length;
-        const { claim, denied } = proposition(text, { index, 0: text.slice(index, end) });
         const ok = !!result && result.exposed !== denied;
-        checks.push({ token: source.slice(claim.index, end), span: [claim.index, end], kind: 'legal capture', ok,
+        checks.push({ token: source.slice(from, end), span: [from, end], kind: 'legal capture', ok,
           ...(ok ? { via: result.via } : { via: null, why: result?.via || 'no verified exposure after taking back' }) });
         continue;
       }

@@ -1371,6 +1371,42 @@ test('a forced exposure needs a legal recapture and an unprotected victim on the
   }
 });
 
+test('truth and temporal modifiers scope over the whole recapture warning', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const warning = `${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed`;
+    for (const [lead, denied] of [
+      ['Right now', false], ["It isn't true that right now", true],
+      ['It isn’t true that at the moment', true], ['It is not true that after 3...hxg5, right now', true],
+      ["It's false that, right after 3...hxg5,", true], ["It's not the case that", true],
+      ["It's false that it's true that", true], ["It's false that it's false that", false],
+      ["It isn't false that currently", false], ["Right now, it's incorrect that", true],
+    ]) {
+      for (const sq of ['h1', 'a1']) {
+        const claim = lead + ' ' + warning.replace('h1', sq);
+        const expected = (sq === 'h1') !== denied;
+        const v = verifyText(claim + '.', ctx);
+        assert.equal(v.ok, expected, claim);
+        const check = v.checked.find(c => c.kind === 'legal capture');
+        assert.deepEqual(check.span, [0, claim.length], claim);
+        assert.equal(check.token, claim);
+        if (expected) assert.equal(check.via, sq === 'h1' ? 'hxg5 allows Rxh1' : 'hxg5 keeps a1 safe');
+      }
+    }
+    const independent = 'right now ' + warning;
+    const text = "It's false that I was worried, but " + independent;
+    const proof = verifyText(text + '.', ctx).checked.find(c => c.kind === 'legal capture');
+    assert.ok(proof.ok);
+    assert.equal(proof.token, independent);
+    for (const lead of ["It's false that right now", "It isn't true that it's false that now"]) {
+      for (const stale of [{ history: [] }, { fens: ctx.fens.slice().reverse() }]) {
+        assert.equal(verifyText(lead + ' ' + warning + '.', { ...ctx, ...stale }).ok, false);
+      }
+    }
+  }
+});
+
 test('a named taker and victim must match on the same cited position', () => {
   for (const voice of ['w', 'b']) {
     const ctx = game('Re3 O-O Bxb4 Ra6', voice, '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
