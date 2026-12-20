@@ -193,7 +193,8 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   const reply = positions.legal(h.fenAfter, piece).find(m =>
     !!m.captured === !!before.captured && m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
     (m.from === before.from || norm(m.san) === norm(san)));
-  if (!reply) return result(true, 'reply no longer legal');
+  if (!reply) return result(effect !== 'available', 'reply no longer legal');
+  if (effect === 'available') return result(works(reply), reply.san + ' after the cited move');
   if (effect === 'illegal') return result(false, reply.san + ' remains legal');
   if (!effect && (norm(h.bestReply) === norm(reply.san) || playedReply?.uci === reply.lan &&
       playedReply.fenBefore === h.fenAfter && playedReply.fenAfter === reply.after))
@@ -523,6 +524,19 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       const ok = norm(pick) === norm(t.token) && turn?.san !== norm(t.token) && turn?.playedCpHuman != null && turn.bestCpHuman != null &&
         turn.bestCpHuman - turn.playedCpHuman >= 100 && !(turn.playedCpHuman >= 300 || turn.bestCpHuman <= -300);
       add(t.raw, turn, result(ok, ok ? 'clear recorded improvement' : 'no reliable strength separation'));
+    }
+    // A negative worked example is an assertion too. Require a
+    // surviving reply at its own numbered turn, never just a failed
+    // positive check (which could mean missing evidence).
+    const allowed = /\b(?:never stopped|did not stop|didn't stop|allowed) $/i.exec(lead);
+    if (allowed && !proposal) {
+      const anchor = resolved.refs.findLast(r => r.t.numbered && r.end <= allowed.index &&
+        !lead.slice(r.end, allowed.index).trim());
+      if (anchor) {
+        const proof = stopped(anchor.move, t.token, null, 'available');
+        add(text.slice(allowed.index, end), anchor.move, { ...proof, span: [allowed.index, end] });
+        continue;
+      }
     }
     const illegal = /^ (?:illegal|impossible)\b/i.test(tail) && MADE_ILLEGAL.exec(lead);
     const stop = proposal ? null : illegal || STOP.exec(lead);

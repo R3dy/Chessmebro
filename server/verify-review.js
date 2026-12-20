@@ -89,7 +89,8 @@ export function checkReview(review, ctx) {
       const rate = defenseRate(text);
       const examples = rate && text.indexOf(':', rate.index + rate[0].length);
       const datedExamples = examples > 0 && resolved.refs.some(r => r.t.numbered);
-      if (datedExamples && (!verifyText(sentence.slice(0, examples), ctx).ok ||
+      if (datedExamples && (mentionsHistory(text.slice(examples + 1), past) ||
+          !verifyText(sentence.slice(0, examples), ctx).ok ||
           resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
       if (!datedExamples && mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.

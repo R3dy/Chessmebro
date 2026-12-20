@@ -2985,3 +2985,18 @@ for (const format of ['full', 'compact']) {
     paired(ctx(), [all], [none]);
   });
 }
+
+test('a denied defense needs the reply on its own cited board', () => {
+  const summary = (moves, claim) => {
+    const g = game(1, 'w', moves);
+    const review = { summary: claim };
+    checkReview(review, lineContext(g, { kind: 'review', ply: g.moves.length }, { others: [] }));
+    return review.summary;
+  };
+  for (const verb of ['never stopped', 'allowed', 'did not stop']) {
+    const claim = '2.a3 ' + verb + ' dxe4.';
+    assert.equal(summary('e4 d5 a3 dxe4', claim), claim);
+    assert.equal(summary('e4 d5 e5', claim.replace('a3', 'e5')), '');
+    assert.equal(summary('e4 d5 a3 dxe4', claim.replace('dxe4', 'dxe3')), '');
+  }
+});
