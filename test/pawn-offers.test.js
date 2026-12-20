@@ -250,6 +250,36 @@ for (const side of ['w', 'b']) {
     }
   });
 
+  test('file, rank and square must identify the same capturing rook as ' + side, () => {
+    const [source, blocked, rank] = side === 'w' ? ['g3', 'g6', 'third'] : ['g6', 'g3', 'sixth'];
+    const two = side === 'w' ? fen.replace('K3P3', 'K3P1r1') : fen.replace('k3p3', 'k3p1R1');
+    for (const position of [fen, two]) {
+      const g = score(2, side, step, position);
+      const board = new Chess(g.moves[0].fenAfter);
+      assert.deepEqual(board.moves({ verbose: true }).filter(m => m.to === rook && m.captured === 'p').map(m => m.from), [source]);
+      if (position === two) assert.equal(board.get(blocked).type, 'r');
+      const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [prior()] });
+      for (const sq of [blocked, source]) {
+        for (const lead of [
+          `g-file rook at ${sq}`, `rook on the g-file at ${sq}`, `rook at ${sq} on the g-file`,
+          `g-file rook on ${sq}`, `rook on the ${rank} rank from ${sq}`, `${rank}-rank rook at ${sq}`,
+          `rook at ${sq} from rank ${source[1]}`, `rook on the g-file currently at ${sq}`,
+        ]) {
+          for (const verb of ['can', `cannot take your ${king} pawn but it can`]) {
+            for (const free of ['', ' for free']) for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+              const text = `My ${lead} ${verb} take your ${rook} pawn${free}, and ${sign}`;
+              const token = text.match(/the (second|third) pawn/)[0], start = text.indexOf(token);
+              const v = scrubText(text, ctx);
+              assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
+                [[token, [start, start + token.length], sq === source]], text);
+              assert.equal(v.text === text, sq === source && (!free || !v.checks.some(c => !c.ok)), text);
+            }
+          }
+        }
+      }
+    }
+  });
+
   test('location modifiers preserve the source of a pawn offer as ' + side, () => {
     const [from, empty] = side === 'w' ? ['g3', 'h3'] : ['g6', 'h6'];
     const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';

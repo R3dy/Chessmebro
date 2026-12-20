@@ -26,7 +26,8 @@ const locationModifiers = /(?: (?:still|now|already|just|right|over|[a-z]+ly))*/
 // The same grammar applies to a source on a piece or after a capture.
 const unresolved = Symbol('unresolved capture reference');
 const location = /(?:the )?(?:(?:square )?[a-h][1-8](?: square)?|[a-h][- ]file|file [a-h]|rank (?:[1-8]|one|two|three|four|five|six|seven|eight)|(?:[a-z0-9]+[- ]){0,2}(?:square|file|rank)|there)\b/.source;
-const subjectLocation = new RegExp('\\b(on|from) ' + location, 'g');
+const sourcePrep = /(?:at|on|from)/.source;
+const subjectLocation = new RegExp('\\b(' + sourcePrep + ') (' + location + ')', 'g');
 const captureLocation = new RegExp('\\bfrom (' + location + ')', 'g');
 function origin(description) {
   if (!description) return undefined;
@@ -58,9 +59,9 @@ function matchesOrigin(square, from) {
 }
 
 const pieceName = new RegExp(
-  /\b(?:my|the) (?:([a-h][- ]file|[a-h][1-8]) )?(king|rook|bishop|queen|knight|pawn)\b/.source +
+  /\b(?:my|the) (?:([a-h][- ]file|[a-z0-9]+[- ]rank|[a-h][1-8]) )?(king|rook|bishop|queen|knight|pawn)\b/.source +
   '(?:' + locationModifiers + '(?: (?:sitting|standing|waiting)' + locationModifiers + ')?' +
-  '(?: there)? (?:on|from) (' + location + '))?', 'g');
+  '(?: there)? ' + sourcePrep + ' (' + location + '))?', 'g');
 // Parse the same object whether it is asserted, excluded or supplied
 // after "but". An unlabelled square needs a governing capture verb.
 const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:(?:the|that|this) )?one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
@@ -172,14 +173,15 @@ function offerReference(prefix) {
     if (actor && action && actor.index < action.index) {
       if (/\bor\b/.test(predicate)) return null;
       const rest = predicate.slice(actor.index + actor[0].length);
-      // A square after a bound source can describe an attack. Only a
-      // locative complement competes with the source ("on hand" doesn't).
-      if (!from && /\b[a-h][1-8]\b/.test(rest)) return null;
-      for (const location of rest.matchAll(subjectLocation)) {
-        const before = rest.slice(0, location.index);
-        const directional = location[1] === 'on' && /\b(?:sights|bearing down|closing in|zeroing in|pressure) $/.test(before);
-        if (!directional) return null;
+      // A second location can refine the first ("on the g-file at g3").
+      // A direction of attack describes the target, not a rook location.
+      for (const match of rest.matchAll(subjectLocation)) {
+        const before = rest.slice(0, match.index);
+        if (match[1] === 'on' && /\b(?:sights|bearing down|closing in|zeroing in|pressure) $/.test(before)) continue;
+        if (match[1] === 'at' && /\b(?:aimed|aiming|looking|pointing) $/.test(before)) continue;
+        from = combineOrigins(from, origin(match[2]));
       }
+      if (!from && /\b[a-h][1-8]\b/.test(rest)) return null;
     }
     if (action && (!actor || actor.index < action.index)) {
       // "Take the pawn on g2" names the target. "From g3" names the source.
