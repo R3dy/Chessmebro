@@ -3090,6 +3090,35 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], good);
   });
 
+  test(format + ' ordinal replies and dates identify the same stops as their named threats', () => {
+    const g = defenseGame();
+    const claim = tail => 'Last game, you parried both threats after move one, ' + tail + '.';
+    const named = 'including my bxa5 and gxh5, ';
+    const reversed = 'including gxh5 and bxa5, ';
+    const yes = [
+      named + 'the first with a4 and the other with h4',
+      reversed + 'the first with h4 and the second with a4',
+      reversed + 'the second with a4',
+      named + 'one with h4 and the other with a4',
+      named + 'the first on move two and the second on move three',
+      'including bxa5 and then gxh5, the first with 2...a4 and the other with 3...h4',
+      'the first with a4 and the second with h4', 'one with h4 and the first with a4',
+      'one on move two with a4 and another on move three with h4',
+    ].map(claim);
+    paired(ctx(g), yes, [
+      named + 'the first with h4 and the other with a4',
+      named + 'the first with h4', reversed + 'the first with a4',
+      named + 'the first on move three and the other on move two',
+      'including bxa5 and then gxh5, the first with h4 and the other with a4',
+      named + 'the first with 2.a4', named + 'the first with 3...a4',
+      named + 'the first with a4 and the first with h4',
+      'the first with h4', 'one with a4 and the first with h4',
+      'one on move two with h4 and another on move three with a4',
+    ].map(claim));
+    g.humanMoves[1].tagsUnknown = true;
+    paired(ctx(g), [], yes);
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);

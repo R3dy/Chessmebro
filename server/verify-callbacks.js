@@ -825,7 +825,11 @@ function moveNumberChecks(text, facts, outcomes, present, history) {
     }
     // the piece and the square of this clause or the one before it
     const from = Math.max(0, before.search(/[^,;:]*[,;:][^,;:]*$/));
-    const near = before.slice(from);
+    // In a list of defenses, "one on move N" starts a new example.
+    // The previous reply's square belongs to the preceding turn.
+    const near = /\bthreats?\b/i.test(before)
+      ? before.slice(from).split(/\b(?:and|then) (?=(?:one|another|the (?:other|first|second)) $)/i).at(-1)
+      : before.slice(from);
     const piece = [...near.matchAll(/\b(king|queen|rook|bishop|knight|pawn)s?\b/gi)].at(-1)?.[1]?.toLowerCase() || null;
     const sq = [...near.matchAll(/\b([a-h][1-8])\b/g)].at(-1)?.[1] || null;
     if (!piece && !sq) continue;

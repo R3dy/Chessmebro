@@ -737,7 +737,8 @@ const exampleMarker = /\b(?:including|such as)\s+/i;
 const exampleJoin = /^(?:,? (?:and|or|plus|as well as),? |, )/i;
 const exampleMove = new RegExp('^' + SAN_RE.source);
 const defenseSeat = /\b(?:as|playing) (white|black)\b/gi;
-const explanation = /,? (?=(?:one|first|the first) (?:with|by playing|on move) )/i;
+const exampleRef = /^(?:one|another|(?:the )?(first|second|other)) /i;
+const explanation = new RegExp(',? (?=' + exampleRef.source.slice(1) + '(?:with|by playing|on move) )', 'i');
 const exampleTurn = new RegExp(String.raw`^on move (${turnNumber})`, 'i');
 
 function describesMove(event, move, defense) {
@@ -749,37 +750,57 @@ function describesMove(event, move, defense) {
   return defense ? mover === event.defender : mover !== event.defender;
 }
 
-// A threat names the speaker's intended move. A defense names the
-// player's recorded reply. Consume every item and never reuse a stop.
-function stoppedExamples(text, events, defense) {
+// Keep the reference until the cited threats have been assigned to stops.
+// A reply may give a date, a move, or both on the same event.
+function exampleList(text, defense) {
   let rest = text.trim().replace(/[, .!?]+$/, '');
   const both = /^both /i.test(rest);
   if (both) rest = rest.slice(5);
-  const used = new Set();
-  let previous;
+  const items = [];
   for (;;) {
     const adverb = /^(also|then|later),? /i.exec(rest);
     if (adverb) rest = rest.slice(adverb[0].length);
-    if (defense) {
-      rest = rest.replace(/^(?:one|another|first|the first|the other) /i, '');
-    } else {
-      rest = rest.replace(/^(?:(?:my |the )?threats? of (?:my )?|my |the )/i, '');
-    }
+    const ordered = /^(then|later)$/i.test(adverb?.[1]);
+    const ref = defense && exampleRef.exec(rest);
+    if (ref) rest = rest.slice(ref[0].length);
+    if (!defense) rest = rest.replace(/^(?:(?:my |the )?threats? of (?:my )?|my |the )/i, '');
     const turn = defense && exampleTurn.exec(rest);
-    if (defense && !turn) rest = rest.replace(/^(?:with|by playing) (?:your )?/i, '');
-    const item = turn || exampleMove.exec(rest);
-    if (!item) return false;
-    const event = events.find(e => e.stopped && !used.has(e)
-      && (turn ? e.turn === numOf(turn[1]) : describesMove(e, item, defense)));
-    if (!event || (previous && /^(then|later)$/i.test(adverb?.[1]) && event.turn <= previous.turn)) return false;
-    used.add(event);
-    previous = event;
-    rest = rest.slice(item[0].length);
-    if (!rest) return !both || used.size === 2;
+    if (turn) rest = rest.slice(turn[0].length);
+    const withMove = defense && /^ ?(?:with|by playing) (?:your )?/i.exec(rest);
+    if (withMove) rest = rest.slice(withMove[0].length);
+    const move = exampleMove.exec(rest);
+    if (!move && (!turn || withMove)) return null;
+    if (move) rest = rest.slice(move[0].length);
+    const ordinal = ref?.[1]?.toLowerCase();
+    items.push({ ordered, ordinal, matches: e =>
+      (!turn || e.turn === numOf(turn[1])) && (!move || describesMove(e, move, defense)) });
+    if (!rest) return both && items.length !== 2 ? null : items;
     const join = exampleJoin.exec(rest);
-    if (!join) return false;
+    if (!join) return null;
     rest = rest.slice(join[0].length).replace(/^(?:including|such as) /i, '');
   }
+}
+
+// An ordinal refers to the named list in its stated order. Without a
+// list it refers to the stopped events in chronological order. Try a
+// different witness if a repeated SAN cannot support the later details.
+function stoppedExamples(events, threats, replies) {
+  if (!threats || !replies) return false;
+  const stops = events.filter(e => e.stopped);
+  function assign(items, pool, accept, chosen = []) {
+    if (chosen.length === items.length) return accept(chosen);
+    const { ordered, ordinal, matches } = items[chosen.length];
+    const index = ordinal === 'first' ? 0 : ordinal === 'second' ? 1 : null;
+    if (ordinal === 'other' && (pool.length !== 2 || chosen.length !== 1)) return false;
+    for (const event of pool) {
+      if (index != null && event !== pool[index]) continue;
+      if (ordered && chosen.length && stops.indexOf(event) <= stops.indexOf(chosen.at(-1))) continue;
+      if (chosen.includes(event) || !matches(event)) continue;
+      if (assign(items, pool, accept, [...chosen, event])) return true;
+    }
+    return false;
+  }
+  return assign(threats, stops, named => assign(replies, named.length ? named : stops, () => true));
 }
 
 // Filter the verified turns, never the stored grades or a previously
@@ -796,7 +817,8 @@ function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const seats = [...clause.matchAll(defenseSeat)].map(x => x[1][0].toLowerCase());
   const rows = defenseTotals(facts, history, replay, windowFor?.(clause, facts), seats);
   if (!rows || rows.some(r => !r)) return null;
-  let events = rows.flat();
+  // History is newest first, but each score runs forward.
+  let events = rows.reverse().flat();
   let scoped = clause;
   for (const re of [turnLimit, boundLimit, ordinalLimit]) {
     for (const limit of scoped.matchAll(re)) events = selectTurns(events, limit);
@@ -806,13 +828,12 @@ function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const tail = text.slice(m.index + m[0].length);
   if (/^,? (?:and|but) I (?:parried|stopped|defused) (?:all|both)\b/i.test(tail)) return null;
   if (/^,? (?:and|but) never missed (?:one|any)\b/i.test(tail) && !events.every(e => e.stopped)) return null;
-  if (detail && !stoppedExamples(after.slice(detail.index + detail[0].length), events, true)) return null;
   const marker = exampleMarker.exec(scoped);
-  if (marker) {
-    const list = scoped.slice(marker.index + marker[0].length).replace(defenseSeat, '').replace(/\s+/g, ' ');
-    if (!stoppedExamples(list, events, false)) return null;
-  }
-  return events;
+  if (!detail && !marker) return events;
+  const threats = marker ? exampleList(scoped.slice(marker.index + marker[0].length)
+    .replace(defenseSeat, '').replace(/\s+/g, ' '), false) : [];
+  const replies = detail ? exampleList(after.slice(detail.index + detail[0].length), true) : [];
+  return stoppedExamples(events, threats, replies) ? events : null;
 }
 
 function supported(m, events) {
