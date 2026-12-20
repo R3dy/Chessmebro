@@ -135,7 +135,15 @@ function offerReference(prefix) {
     // source. Check only the subject, before it can pass to a shared verb.
     if (actor && action && actor.index < action.index) {
       const rest = predicate.slice(actor.index + actor[0].length);
-      if (/\b(?:on|from|[a-h][1-8])\b/.test(rest)) return null;
+      // A square after a bound source can describe an attack. Only a
+      // locative complement competes with the source ("on hand" doesn't).
+      if (/\b(?:on|from) (?:there|(?:that|this|another|the same) (?:square|file|rank))\b/.test(rest)) return null;
+      if (!actor[2] && /\b[a-h][1-8]\b/.test(rest)) return null;
+      for (const location of rest.matchAll(/\b(on|from) [a-h][1-8]\b/g)) {
+        const before = rest.slice(0, location.index);
+        const directional = location[1] === 'on' && /\b(?:sights|bearing down|closing in|zeroing in|pressure) $/.test(before);
+        if (!directional) return null;
+      }
     }
     if (!shared) {
       subject = action && pieces.length === 1 && actor.index < action.index

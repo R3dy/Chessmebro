@@ -276,7 +276,26 @@ for (const side of ['w', 'b']) {
             }
           }
         }
-        for (const location of ['on that square', `on ${from} or ${empty}`, `on ${from} from ${empty}`]) {
+        const other = side === 'w' ? 'd4' : 'd5';
+        for (const sq of [from, empty]) {
+          for (const wording of ['can', 'is ready to', 'is on hand to', `threatening ${rook} can`,
+            `with its sights on ${rook} can`, `bearing down on ${rook} can`,
+            `threatening ${rook} cannot take your ${king} pawn but it can`]) {
+            for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+              const text = `My rook on ${sq} ${wording} take your ${rook} pawn, and ${sign}`;
+              const v = scrubText(text, ctx);
+              const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
+              assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
+                [[token, [at, at + token.length], sq === from]], text);
+              assert.equal(v.text === text, sq === from, text);
+            }
+          }
+          for (const target of [rook, other]) {
+            check(g, 1, [p], `My rook on ${sq} is on hand to take not ${king} but ${target}, and that's ${claim}`,
+              sq === from && target === rook);
+          }
+        }
+        for (const location of ['on that square', `on ${from} on that square`, `on ${from} on ${empty}`, `on ${from} or ${empty}`, `on ${from} from ${empty}`]) {
           for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
             check(g, 1, [p], `My rook ${location} can take your ${rook} pawn, and ${sign}`, false);
           }
