@@ -706,7 +706,9 @@ export function choiceChecks(text, context) {
       const holds = ref?.t.numbered && grade?.only && grade.top?.length === 1 && norm(grade.top[0]) === turn.san &&
         norm(grade.played) === turn.san && moves.some(s => norm(s) === turn.san) &&
         turn.onlyMoveGap >= 0.15 && turn.bestCpHuman === turn.playedCpHuman &&
-        Number.isFinite(turn.playedCpHuman) && turn.playedCpHuman >= -80 &&
+        // A relative lead among sampled replies does not certify that
+        // any of them holds. Require a recorded non-losing score.
+        Number.isFinite(turn.playedCpHuman) && turn.playedCpHuman >= 0 &&
         // The runner-up must actually lose the balance. Account for
         // rounding in the saved three-decimal win-chance gap.
         winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150) &&
