@@ -258,8 +258,11 @@ function hopClaim(claim, event, reply, human) {
   }
   const as = /\bas (white|black)\b/i.exec(claim);
   if (as && namedSide(as[1], human) !== event.m.color) return false;
-  const turn = /\bon move (\w+)/i.exec(claim);
-  if (turn && numOf(turn[1]) !== Number(event.m.before.split(' ')[5])) return false;
+  const dates = /\bon (?:(?:(my|your|the) )?(\w+(?:-\w+)?) move|move (\w+))\b/gi;
+  for (const [, owner, ordinal, cardinal] of claim.matchAll(dates)) {
+    if (numOf(ordinal || cardinal) !== Number(event.m.before.split(' ')[5])) return false;
+    if (owner && !/^the$/i.test(owner) && namedSide(owner, human) !== event.m.color) return false;
+  }
   if (/\b(?:neither|won|lost|we|they|he|she)\b/i.test(claim)) return false;
   const loss = /\bcost (you|me) (a|the|your|my) (\w+)/i.exec(claim);
   if (/\bcost\b/i.test(claim)) {
@@ -487,11 +490,17 @@ function captureQuantity(phrase, size, rows) {
 function exampleMatches(text, victim, game, rows) {
   if (!victim || !rows || /\bfor free\b/i.test(text)) return false;
   const turn = /\bon move (\w+)/i.exec(text);
-  const by = /\btaken by ((?:my |your |the )?\w+)/i.exec(text);
+  const agents = [...text.matchAll(/\b(?:(?:taken|captured) by|(?:took|take|captured|capture) with) ((?:(?:my|your|the) )?(?:[a-h]-)?\w+(?: from [a-h][1-8])?)/gi)];
+  const subject = /\b((?:my|your|the) (?:[a-h]-)?\w+) (?:took|captured)\b/i.exec(text);
+  const passiveDenial = /\b(?:never|not) (?:captured|taken)\b/i.test(text);
   const action = /\b(I|you) (never |didn't |did not )?(took|take|captured|capture|saved)\b/i.exec(text);
   return rows.some(row => row.piece === victim[1] && row.offers.some(({ sq, number, capture }) => {
     if (sq !== victim[2] || (turn && numOf(turn[1]) !== number)) return false;
-    if (by && !captureAgent(by[1], capture, game.humanColor)) return false;
+    if (subject && !captureAgent(subject[1], capture, game.humanColor)) return false;
+    if (passiveDenial && !agents.length && capture) return false;
+    for (const agent of agents) {
+      if (captureAgent(agent[1], capture, game.humanColor) === passiveDenial) return false;
+    }
     if (action) {
       if (action[3] === 'saved') return false;
       const taken = capture?.m.color === namedSide(action[1], game.humanColor);

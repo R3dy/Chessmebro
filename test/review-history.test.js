@@ -2859,6 +2859,8 @@ for (const format of ['compact', 'full']) {
       line.replace('you played', 'I played'), line.replace('played', 'never played'),
       line.replace('three', 'two'), line.replace('to g5', 'to h4')]);
     const actor = name => line.replace('you played', name);
+    paired(pos, ['on your third move you played', 'on your 3rd move you played'].map(actor),
+      ['on your fifth move you played', 'on my third move you played'].map(actor));
     paired(pos, ['White also played', 'Black never played', 'you played as White', 'on move three you played'].map(actor),
       ['Black also played', 'your opponent played', 'you played as Black', 'on move four you played', 'White never played'].map(actor));
     assert.ok(verifyText(line, pos).checked.some(c => c.token.includes('you played') && c.token.includes('at home')));
@@ -2908,6 +2910,10 @@ for (const format of ['compact', 'full']) {
     past.humanMoves[1].cpLoss = 350;
     const pos = ctx(game(2, 'w', 'd4 h6 Bg5 hxg5', 'Bg5'), past);
     const line = 'Leaving pieces en prise is a pattern in every game, including the rook on d1 last game taken by my knight.';
+    const by = phrase => line.replace('taken by my knight', phrase);
+    paired(pos, ['captured by my knight', 'that I took with my knight', 'which my knight took'].map(by),
+      ['captured by my bishop', 'that I took with my bishop', 'which my bishop took',
+        'that my bishop captured', 'which was never captured'].map(by));
     paired(pos, [line], [line.replace('my knight', 'my bishop'), line.replace('taken by my knight', 'that I never took')]);
   });
 
@@ -3028,7 +3034,13 @@ test('a denied defense needs the reply on its own cited board', () => {
   assert.equal(summary('e4 d5 exd5 Qxd5', allowed), allowed);
   assert.equal(summary('e4 d5 exd5 Qxd5', allowed.replace('Qxd5', 'Qxd5+')), '');
   assert.equal(summary('e4 d5 exd5 Qxd5', allowed.replace('allowed', 'never stopped')), '');
-  for (const verb of ['never stopped', 'allowed', 'did not stop']) {
+  assert.equal(summary('e4 d5 exd5 Qxd5', '2.exd5 allowed Qxd5 by White.'), '');
+  assert.equal(summary('e4 d5 exd5 Qxd5', '2.exd5 allowed Qxd5, taking your rook.'), '');
+  for (const suffix of [' by Black', ', taking your pawn']) {
+    const line = '2.exd5 allowed Qxd5' + suffix + '.';
+    assert.equal(summary('e4 d5 exd5 Qxd5', line), line);
+  }
+  for (const verb of ['never stopped', 'allowed', 'did not stop', 'failed to stop']) {
     const claim = '2.a3 ' + verb + ' dxe4.';
     assert.equal(summary('e4 d5 a3 dxe4', claim), claim);
     assert.equal(summary('e4 d5 e5', claim.replace('a3', 'e5')), '');

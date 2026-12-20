@@ -239,12 +239,20 @@ export function threatToken(text, t) {
 
 // In a move bubble the speaker can narrate the move just made. A future
 // reply (or a reaction to the other side's move) still needs the next turn.
-function replyEvidence(h, t, proposal, voss, anchored = false) {
+function replyEvidence(h, t, proposal, voss, anchored = false, detail) {
   const actor = !proposal ? null : proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
   const color = owner(actor, voss);
   const actual = !!proposal && !anchored && h.color === voss && PRESENT_REPLY.test(proposal[0]);
   const move = moveAt(actual ? h.fenBefore : h.fenAfter, t.token);
   if (!move || (color && color !== move.color)) return result(false, 'unavailable to the stated side');
+  if (detail) {
+    const [, side, possessive, piece] = detail;
+    const victim = owner(possessive, voss);
+    if (side ? move.color !== side[0].toLowerCase()
+      : move.captured !== types[piece.toLowerCase()] || (possessive !== 'the' && victim !== other(move.color))) {
+      return result(false, 'wrong reply side or victim');
+    }
+  }
   if (t.numbered) {
     const date = /^(\d+)\.(\.\.)?/.exec(t.raw);
     if (!date || Number(date[1]) !== Number(move.before.split(' ')[5]) || (date[2] ? 'b' : 'w') !== move.color) {
@@ -529,17 +537,20 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     // A negative worked example is an assertion too. Require a
     // surviving reply at its own numbered turn, never just a failed
     // positive check (which could mean missing evidence).
-    const allowed = /\b(?:never stopped|did not stop|didn't stop|allowed) $/i.exec(lead);
+    const allowed = /\b(?:never stopped|did not stop|didn't stop|failed to stop|allowed) $/i.exec(lead);
     if (allowed && !proposal) {
       const anchor = resolved.refs.findLast(r => r.t.numbered && r.end <= allowed.index &&
         !lead.slice(r.end, allowed.index).trim());
       if (anchor) {
         // "Allowed" can introduce a new reply. Only a denial of a
         // stop requires the same threat to have existed beforehand.
-        const proof = /^allowed/i.test(allowed[0]) && anchor.move
-          ? replyEvidence(anchor.move, t, null, voss)
+        const introduced = /^allowed/i.test(allowed[0]);
+        const detail = introduced && /^,? (?:by (White|Black)|taking (my|your|the) (pawn|knight|bishop|rook|queen))\b/i.exec(tail);
+        const proof = introduced && anchor.move
+          ? replyEvidence(anchor.move, t, null, voss, false, detail)
           : stopped(anchor.move, t.token, null, 'available');
-        add(text.slice(allowed.index, end), anchor.move, { ...proof, span: [allowed.index, end] });
+        const finish = end + (detail ? detail[0].length : 0);
+        add(text.slice(allowed.index, finish), anchor.move, { ...proof, span: [allowed.index, finish] });
         continue;
       }
     }
