@@ -295,9 +295,26 @@ for (const side of ['w', 'b']) {
               sq === from && target === rook);
           }
         }
-        for (const location of ['on that square', `on ${from} on that square`, `on ${from} on ${empty}`, `on ${from} or ${empty}`, `on ${from} from ${empty}`]) {
+        const [rank, wrong] = side === 'w' ? ['third', 'sixth'] : ['sixth', 'third'];
+        for (const [source, ok] of [
+          ['on the h-file', false], ['on the g-file', true], ['from the h file', false], ['from the g file', true],
+          [`on the ${rank} rank`, true], [`on the ${wrong} rank`, false],
+          [`on rank ${from[1]}`, true], [`on the ${side === 'w' ? '6th' : '3rd'} rank`, false],
+          ['on that square', false], ['on the other square', false], ['from either square', false],
+          [`on ${from} on that square`, false], [`on ${from} on ${empty}`, false],
+          [`on ${from} or ${empty}`, false], [`on ${from} from ${empty}`, false],
+          [`on ${from} with its sights on ${rook} from the other square`, false],
+          [`on the g-file with its sights on ${rook}`, true], ['on the h-file bearing down on ' + rook, false],
+        ]) {
+          for (const verb of ['can', `cannot take your ${king} pawn but can`]) {
+            for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+              check(g, 1, [p], `My rook ${source} ${verb} take your ${rook} pawn, and ${sign}`, ok);
+            }
+          }
+        }
+        for (const [source, ok] of [['the other square', false], ['the h-file', false], [from, true], [empty, false]]) {
           for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
-            check(g, 1, [p], `My rook ${location} can take your ${rook} pawn, and ${sign}`, false);
+            check(g, 1, [p], `My rook can take your ${rook} pawn from ${source}, and ${sign}`, ok);
           }
         }
       }

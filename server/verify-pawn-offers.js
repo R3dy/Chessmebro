@@ -22,10 +22,33 @@ const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|
 // Keep locative modifiers inside the source phrase. Stop at its preposition
 // so an intervening capture verb cannot turn the target into an origin.
 const locationModifiers = /(?: (?:still|now|already|just|right|over|[a-z]+ly))*/.source;
+// Keep the entire complement, including references we cannot resolve.
+// The same grammar applies to a source on a piece or after a capture.
+const unresolved = Symbol('unresolved capture reference');
+const location = /(?:the )?(?:(?:square )?[a-h][1-8](?: square)?|[a-h][- ]file|file [a-h]|rank (?:[1-8]|one|two|three|four|five|six|seven|eight)|(?:[a-z0-9]+[- ]){0,2}(?:square|file|rank)|there)\b/.source;
+const subjectLocation = new RegExp('\\b(on|from) ' + location, 'g');
+const captureLocation = new RegExp('\\bfrom (' + location + ')', 'g');
+function origin(description) {
+  if (!description) return undefined;
+  const name = description.replace(/^the /, '');
+  const square = /^(?:square )?([a-h][1-8])(?: square)?$/.exec(name);
+  if (square) return square[1];
+  if (/^[a-h][- ]file$/.test(name)) return name[0];
+  if (/^file [a-h]$/.test(name)) return name.at(-1);
+  if (!/^(?:rank [a-z1-8]+|[a-z0-9]+[- ]rank)$/.test(name)) return unresolved;
+  const rank = numOf(name.replace(/^rank |[- ]rank$/g, ''));
+  return rank >= 1 && rank <= 8 ? String(rank) : unresolved;
+}
+
+// A file or rank constrains the same move as the named capturer and pawn.
+function matchesOrigin(square, from) {
+  return !from || square.includes(from);
+}
+
 const pieceName = new RegExp(
   /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/.source +
   '(?:' + locationModifiers + '(?: (?:sitting|standing|waiting)' + locationModifiers + ')?' +
-  /(?: there)? (?:on|from) ([a-h][1-8])\b/.source + ')?', 'g');
+  '(?: there)? (?:on|from) (' + location + '))?', 'g');
 // Parse the same object whether it is asserted, excluded or supplied
 // after "but". An unlabelled square needs a governing capture verb.
 const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:(?:the|that|this) )?one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
@@ -45,7 +68,6 @@ const excludedArgument = new RegExp(
   '(?:' + pawnObject.source + '|(?:by |with )?' + pieceName.source + ')', 'g');
 // A separate action with no capture argument cannot change the witness.
 // Keep deictic alternatives ("that one") unresolved on their own offer.
-const unresolved = Symbol('unresolved capture exception');
 const otherAction = /\b(?:instead of|rather than) (?!king\b|tak(?:e|ing)\b|captur(?:e|ing)\b)(?:[a-z]+ing|retreat|wait|castle|move|resign)(?: [a-z]+ly)*$/;
 const parenthetical = new RegExp(', (' + excludedArgument.source + '),', 'g');
 const sharedVerb = /^(?:it )?(?:(?:can|could|may|will|would|still|also|even|now|only|[a-z]+ly|cannot|can't|not) )*$/;
@@ -93,7 +115,8 @@ function offerReference(prefix) {
     let excludedObject = false;
     const clause = main.trim().replace(otherAction, '').replace(excludedArgument, (_, square, name, from, index, source) => {
       if (square && captureVerb.test(source.slice(0, index))) excludedObject = true;
-      exclusions.push(square || { piece: attackers[name], from });
+      const excludedFrom = origin(from);
+      exclusions.push(excludedFrom === unresolved ? unresolved : square || { piece: attackers[name], from: excludedFrom });
       return '';
     }).trim().replace(/ +/g, ' ');
     if (/\b(?:instead of|rather than|not (?:it|that one|that pawn|this one|the one))\b/.test(clause)) {
@@ -131,23 +154,33 @@ function offerReference(prefix) {
     // Even a denied predicate has a subject. Keep just that subject for
     // "but [it] can take ..." and never carry along its object or sign.
     const actor = pieces[0];
+    let from = shared ? subject?.from : origin(actor?.[2]);
     // A partial subject match must not discard an unresolved or second
-    // source. Check only the subject, before it can pass to a shared verb.
+    // source. Even a denied capture can supply a shared subject.
     if (actor && action && actor.index < action.index) {
+      if (/\bor\b/.test(predicate)) return null;
       const rest = predicate.slice(actor.index + actor[0].length);
       // A square after a bound source can describe an attack. Only a
       // locative complement competes with the source ("on hand" doesn't).
-      if (/\b(?:on|from) (?:there|(?:that|this|another|the same) (?:square|file|rank))\b/.test(rest)) return null;
       if (!actor[2] && /\b[a-h][1-8]\b/.test(rest)) return null;
-      for (const location of rest.matchAll(/\b(on|from) [a-h][1-8]\b/g)) {
+      for (const location of rest.matchAll(subjectLocation)) {
         const before = rest.slice(0, location.index);
         const directional = location[1] === 'on' && /\b(?:sights|bearing down|closing in|zeroing in|pressure) $/.test(before);
         if (!directional) return null;
       }
     }
+    if (action && (!actor || actor.index < action.index)) {
+      // "Take the pawn on g2" names the target. "From g3" names the source.
+      for (const match of clause.slice(action.index).matchAll(captureLocation)) {
+        const extra = origin(match[1]);
+        if ((from && from !== extra) || /\bor\b/.test(clause)) return null;
+        from = extra;
+      }
+    }
+    if (from === unresolved) return null;
     if (!shared) {
       subject = action && pieces.length === 1 && actor.index < action.index
-        && !dismissed.test(clause.slice(0, actor.index)) ? actor : undefined;
+        && !dismissed.test(clause.slice(0, actor.index)) ? { piece: attackers[actor[1]], from } : undefined;
     }
     if (!targets.length && !pieces.length && !action) continue;
     const excluded = pending.concat(exclusions);
@@ -173,8 +206,7 @@ function offerReference(prefix) {
     if (action && !actor && !shared && !/^(?:taken|captured)$/.test(action[0])
       && !/^i\b/.test(predicate)) return null;
     if (actor && (!action || (actor.index > action.index && !/\bby $/.test(clause.slice(0, actor.index))))) return null;
-    const attacker = shared ? subject : actor;
-    const piece = attacker && attackers[attacker[1]], from = attacker?.[2], target = targets[0];
+    const piece = shared ? subject.piece : actor && attackers[actor[1]], target = targets[0];
     // A pronoun with competing antecedents is not a fresh target.
     // Two coordinated offers cannot be resolved by trying both captures.
     if (previous && !target && !(excluded.length && /\b(?:another|the other) pawn\b/.test(clause))) return null;
@@ -193,10 +225,10 @@ function liveTargets(m, prefix, grade) {
   const board = new Chess(m.after);
   const targets = new Set();
   for (const x of board.moves({ verbose: true })) {
-    if (x.captured !== 'p' || (piece && piece !== x.piece) || (from && x.from !== from) || (target && x.to !== target)) continue;
+    if (x.captured !== 'p' || (piece && piece !== x.piece) || !matchesOrigin(x.from, from) || (target && x.to !== target)) continue;
     // Filter moves before collecting squares. Two attackers can take
     // the same pawn and only one of them may have been ruled out.
-    if (excluded.some(e => e === x.to || (e.piece === x.piece && (!e.from || e.from === x.from)))) continue;
+    if (excluded.some(e => e === x.to || (e.piece === x.piece && matchesOrigin(x.from, e.from)))) continue;
     // Without a named witness, don't promote a standing opportunity
     // on an unrelated turn to a fresh gift. Use the drop threshold
     // from analysis, or the pawn actually moved on this turn.
