@@ -72,3 +72,10 @@ test('two rooks cannot pool their captures under a singular subject', () => {
   expect('My rook took your bishop on h2.', ctx, false);
   expect('My rook took your pawn on h2.', ctx, true);
 });
+
+test('a recapturing pawn does not survive a further queen capture', () => {
+  const ctx = at('r2qk2r/7p/8/p7/1b6/2Q5/8/1R2K3 w - - 0 1', 'b');
+  const claim = 'Trade on b4 if you like; I am left a full exchange up with a fresh a-pawn.';
+  expect(claim, ctx, false);
+  expect(claim.replace('a-pawn', 'h-pawn'), ctx, true);
+});

@@ -1,7 +1,7 @@
 // A transition needs evidence at both endpoints. A final evaluation or
 // the legality of a nearby move cannot supply either missing snapshot.
 import { actorColor } from './verify-history.js';
-import { other, pinsAgainst, parseFen, nullMoveFen, see, idx } from './chess/board.js';
+import { VALUES, other, pinsAgainst, parseFen, nullMoveFen, see, idx } from './chess/board.js';
 import { numOf } from './numwords.js';
 
 export function evaluationEvents(text, { engine, refs, voss, add }) {
@@ -129,5 +129,48 @@ export function positionEvents(text, turn, voss, positions, add) {
     const side = color(m[1]);
     const legal = positions.legal(fenAfter, types[m[2].toLowerCase()]).some(r => r.captured === types[m[5].toLowerCase()]);
     check(m, board().turn() === side && side !== color(m[4]) && legal !== /^cannot$/i.test(m[3]), 'capture options for ' + m[2]);
+  }
+}
+
+// Follow the exchange to a quiet square. Every branch removes one piece.
+// Stop with no verdict if the local tree exceeds the verification budget.
+function exchangeEnds(fen, square, positions) {
+  const ends = [];
+  let budget = 48;
+  function visit(position, depth) {
+    if (--budget < 0) return false;
+    const takes = positions.legal(position).filter(m => m.captured && m.to === square);
+    if (takes.length) return takes.every(m => visit(m.after, depth + 1));
+    if (depth < 2) return false;
+    ends.push(positions.board(position));
+    return true;
+  }
+  return visit(fen, 0) ? ends : [];
+}
+
+export function tradeEvents(text, turn, history, refs, voss, positions, add) {
+  if (!voss) return;
+  for (const m of text.matchAll(/\b(?:trade|exchange|swap) on ([a-h][1-8])[^.!?]*?\b(I(?:'m| am)|you(?:'re| are)) (?:left |still )?(?:a |the )?(?:full )?exchange up(?: with (?:a |my |your )?(?:fresh )?([a-h])-pawn)?\b/gi)) {
+    const ends = turn?.fenAfter && exchangeEnds(turn.fenAfter, m[1], positions);
+    const side = actorColor(m[2], voss);
+    const ok = ends?.length > 0 && ends.every(board => {
+      const count = (color, type) => board.findPiece({ color, type }).length;
+      const extra = type => count(side, type) - count(other(side), type);
+      return extra('r') > 0 && 5 * extra('r') + 3 * (extra('n') + extra('b')) + 9 * extra('q') >= 2 &&
+        (!m[3] || board.findPiece({ color: side, type: 'p' }).some(s => s[0] === m[3]));
+    });
+    add(m[0], turn, { ok, span: [m.index, m.index + m[0].length],
+      ...(ok ? { via: 'material after recaptures on ' + m[1] } : { why: 'no such surviving balance after the full trade' }) });
+  }
+  for (const m of text.matchAll(/\bdropped (my|your) (queen|rook|bishop|knight)\b/gi)) {
+    const move = refs.findLast(r => r.t.numbered && r.end <= m.index)?.move;
+    if (!move) continue;
+    const reply = history.find(h => h.ply === move.ply + 1);
+    const recovery = history.find(h => h.ply === move.ply + 2);
+    const victim = types[m[2].toLowerCase()];
+    const ok = move.color === actorColor(m[1], voss) && reply?.captured === victim && !!recovery &&
+      (!recovery.captured || VALUES[recovery.captured] < VALUES[victim]);
+    add(m[0], move, { ok, span: [m.index, m.index + m[0].length],
+      ...(ok ? { via: reply.label + ' without equal recovery' } : { why: 'no verified net loss after the reply' }) });
   }
 }
