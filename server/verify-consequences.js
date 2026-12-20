@@ -195,10 +195,15 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
     (m.from === before.from || norm(m.san) === norm(san)));
   if (!reply) return result(true, 'reply no longer legal');
   if (effect === 'illegal') return result(false, reply.san + ' remains legal');
-  if (!works(reply)) return result(true, mate ? 'reply no longer mates' : 'reply no longer checks');
   if (!effect && (norm(h.bestReply) === norm(reply.san) || playedReply?.uci === reply.lan &&
       playedReply.fenBefore === h.fenAfter && playedReply.fenAfter === reply.after))
     return { ...result(false, reply.san + ' remains the recorded continuation'), counterexample: true };
+  // Removing check is enough for an explicit check claim. A generic
+  // defense must still answer the capture of the same victim. In
+  // particular its recorded continuation takes priority over a suffix.
+  const sameVictim = before.captured && reply.captured === before.captured && h.uci?.slice(0, 2) !== before.to;
+  if (!works(reply) && (effect || mate || !sameVictim))
+    return result(true, mate ? 'reply no longer mates' : 'reply no longer checks');
   if (!effect && !mate && losesMaterial(reply) && !losesMaterial(before)) return result(true, 'legal reply now loses material on its destination');
   if (!effect && h.realThreat !== false && allowsFork(h, reply)) return result(true, 'legal reply allows a checking fork by the defender');
   const resource = !effect && !check && counterplay(h, before, reply, lines);

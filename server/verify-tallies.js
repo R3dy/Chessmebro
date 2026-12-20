@@ -650,7 +650,9 @@ function defenses(moves, grades, human, positions) {
     const san = h.aiThreatBefore?.san || h.threat || detail;
     if (!san || (detail && detail !== san)) { unknown++; continue; }
     const turn = { fenBefore: move.before, fenAfter: move.after, uci: move.lan };
-    const verdict = threatOutcome(positions, turn, san, human === 'w' ? 'b' : 'w', null, []);
+    const next = moves[i + 1];
+    const reply = next && { uci: next.lan, fenBefore: next.before, fenAfter: next.after };
+    const verdict = threatOutcome(positions, turn, san, human === 'w' ? 'b' : 'w', null, [], reply);
     if (verdict.ok) stopped++;
     else if (verdict.why === 'no such threat before the move') unknown++;
   }

@@ -15,8 +15,8 @@ const { compact } = await import('../public/js/store.js');
 const { verifyText } = await import('../server/verify.js');
 const { assignChecks, locate } = await import('../public/js/receipt-checks.js');
 
-function game(num, humanColor, moves, exposed) {
-  const c = new Chess();
+function game(num, humanColor, moves, exposed, startFen) {
+  const c = new Chess(startFen);
   const g = { id: 'game' + num, num, createdAt: new Date(num * 1000).toISOString(), startFen: c.fen(),
     humanColor, aiColor: humanColor === 'b' ? 'w' : 'b', status: 'over', termination: 'resignation', result: '0-1',
     moves: [], humanMoves: [], decisions: [], transcript: [], evals: [], gameTags: [], trash: 2 };
@@ -2906,3 +2906,30 @@ for (const format of ['compact', 'full']) {
     paired(intro(), [], [goal]);
   });
 }
+
+function defenseGame() {
+  // Moving the king ends check, but does not save the queen. Each
+  // subsequent pawn move really does remove the indicated capture.
+  const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 h4', undefined, '8/4k3/3q4/p6p/1P2P1P1/8/P7/4K3 w - - 0 1');
+  for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+    g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+  }
+  return g;
+}
+
+for (const format of ['full', 'compact']) {
+  const ctx = g => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
+    { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+  const claim = n => 'Last game, you parried ' + n + ' serious threats.';
+  test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
+    paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
+  });
+}
+
+test('an explicit check defense and the underlying capture have different evidence', async () => {
+  const { boardEvidence, threatOutcome } = await import('../server/verify-consequences.js');
+  const [, turn, reply] = defenseGame().moves;
+  const verdict = effect => threatOutcome(boardEvidence(), turn, 'exd6+', 'w', effect, [], reply);
+  assert.equal(verdict('check').ok, true);
+  assert.equal(verdict(null).counterexample, true);
+});
