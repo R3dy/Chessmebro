@@ -126,16 +126,22 @@ export function positionEvents(text, turn, voss, positions, add) {
     check(m, pawns.includes(sq) && (/passed/i.test(m[3]) ? passed : pawns.some(s => s !== sq && s[0] === sq[0])), 'pawn structure at ' + sq);
   }
   for (const m of text.matchAll(/\b(my|your) (?:([a-h][1-8]) )?(pawn|queen|rook|bishop|knight|king) (?:now )?(?:occupies|sits on) ([a-h][1-8])\b/gi)) {
+    if (!m[2] && !/ now /i.test(m[0])) continue; // positionFacts handles simple occupancy
     check(m, (!m[2] || m[2] === m[4]) && squares(color(m[1]), types[m[3].toLowerCase()]).includes(m[4]), 'occupant of ' + m[4]);
   }
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) pawn defended by (my|your) (rook|queen|king|knight|bishop)\b/gi)) {
-    check(m, squares(color(m[1]), 'p').includes(m[2]) && color(m[1]) === color(m[3]) &&
+    const move = /([KQRBN][a-h]?[1-8]?x?[a-h][1-8]) left $/.exec(text.slice(0, m.index));
+    check(m, (!move || turn.san === move[1]) && squares(color(m[1]), 'p').includes(m[2]) && color(m[1]) === color(m[3]) &&
       board().attackers(m[2], color(m[3])).some(s => board().get(s).type === types[m[4].toLowerCase()]), 'defenders at ' + m[2]);
   }
   for (const m of text.matchAll(/\b(my|your) (bishop|rook|queen|knight) (can still|can|cannot) take (my|your) (rook|bishop|queen|knight|pawn)\b/gi)) {
     const side = color(m[1]);
-    const legal = positions.legal(fenAfter, types[m[2].toLowerCase()]).some(r => r.captured === types[m[5].toLowerCase()]);
-    check(m, board().turn() === side && side !== color(m[4]) && legal !== /^cannot$/i.test(m[3]), 'capture options for ' + m[2]);
+    const guard = /\b(my|your) (queen|rook|knight|bishop) (?:covers|guards) ([a-h][1-8]) (?:so|but) $/i.exec(text.slice(0, m.index));
+    const target = guard?.[3];
+    const defended = !guard || color(guard[1]) === color(m[4]) && board().get(target)?.type === types[m[5]] &&
+      board().get(target).color === color(m[4]) && board().attackers(target, color(m[4])).some(s => board().get(s).type === types[guard[2]]);
+    const legal = positions.legal(fenAfter, types[m[2].toLowerCase()]).some(r => r.captured === types[m[5].toLowerCase()] && (!guard || r.to === target));
+    check(m, defended && board().turn() === side && side !== color(m[4]) && legal !== /^cannot$/i.test(m[3]), 'capture options for ' + m[2]);
   }
   for (const m of text.matchAll(/\b(my|your) only escapes are (Kx?[a-h][1-8]) and (Kx?[a-h][1-8])\b/gi)) {
     const legal = positions.legal(fenAfter).map(x => x.san.replace(/[+#]/g, ''));

@@ -1,5 +1,6 @@
 // Engine rank belongs to one position. A score gap between sampled moves
 // is never a certificate about all legal alternatives.
+import { winChances } from './engine.js';
 import { NW, numOf } from './numwords.js';
 import { other } from './chess/board.js';
 
@@ -702,10 +703,13 @@ export function choiceChecks(text, context) {
       // A unique graded defence and a sole legal reply are different claims.
       // Use the same separation as the grade, tied to the played first choice.
       const grade = matches && context.engine?.positions?.find(p => p.fen === turn.fenBefore);
-      const holds = grade?.only && grade.top?.length === 1 && norm(grade.top[0]) === turn.san &&
+      const holds = ref?.t.numbered && grade?.only && grade.top?.length === 1 && norm(grade.top[0]) === turn.san &&
         norm(grade.played) === turn.san && moves.some(s => norm(s) === turn.san) &&
         turn.onlyMoveGap >= 0.15 && turn.bestCpHuman === turn.playedCpHuman &&
         Number.isFinite(turn.playedCpHuman) && turn.playedCpHuman >= -80 &&
+        // The runner-up must actually lose the balance. Account for
+        // rounding in the saved three-decimal win-chance gap.
+        winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150) &&
         !/legal|possible|winning/i.test(m[0]) &&
         !/^ (?:that|which|to) (?:kept|keeps?|wins?|won|save[ds]?|held (?:my|your|the) (?:advantage|edge))/i.test(text.slice(m.index + m[0].length));
       const ok = holds || sole && (!evaluation || /#$/.test(moves[0]));

@@ -87,6 +87,9 @@ test('a unique graded defence differs from the only legal move', () => {
   const ctx = { history, engine, voss: 'w' };
   expect('You found the only good move with 1...e5.', ctx, true);
   expect('1...e5 was the only legal move.', ctx, false);
+  expect('Only good move you had.', ctx, false);
+  h.bestCpHuman = h.playedCpHuman = 450;
+  expect('You found the only good move with 1...e5.', ctx, false);
   h.onlyMoveGap = 0;
   expect('You found the only good move with 1...e5.', ctx, false);
 });
