@@ -1320,7 +1320,41 @@ test('a forced exposure needs a legal recapture and an unprotected victim on the
   for (const voice of ['w', 'b']) {
     const side = voice === 'w' ? 'my' : 'your';
     const line = `Now ${side} h4 pawn can’t take back without leaving ${side} rook on h1 exposed.`;
-    const ctx = game('hxg5', voice, fen);
+    function capture(before) {
+      const ctx = game('hxg5', voice, before);
+      ctx.history[0].ply = 6; // the fixture starts on Black's third move
+      return ctx;
+    }
+    const ctx = capture(fen);
+    const denied = "It's false that " + line.toLowerCase();
+    const blocked = capture(fen.replace('ppppppp1', 'pppppppp'));
+    const defended = capture(fen.replace('KB1R', 'KBRR'));
+    const choice = capture(fen.replace('7P', '5P1P').replace('PPPPPPP1', 'PPPPP1P1'));
+    for (const lead of ["It's false", "It isn't true", "It isn’t true", "It is not true", "It is false"]) {
+      const text = lead + ' that ' + line.toLowerCase().replace('’', "'");
+      for (const [c, ok] of [[ctx, false], [choice, false], [blocked, true], [defended, true]]) {
+        const v = verifyText(text, c);
+        assert.equal(v.ok, ok, text);
+        assert.deepEqual(v.checked[0].span, [0, text.length - 1]);
+        if (ok) assert.match(v.checked[0].via, /hxg5 keeps h1 safe/);
+      }
+    }
+    const generic = denied.replace('h4 ', '');
+    assert.match(verifyText(generic, choice).checked[0].via, /fxg5 keeps h1 safe/);
+    assert.equal(verifyText(line.replace('h4 ', ''), choice).ok, false);
+    assert.equal(scrubText('Nice try. ' + denied + ' ' + line, ctx).text, 'Nice try. ' + line);
+    const [last] = ctx.history;
+    for (const suspect of [
+      { history: [] }, { history: [last, last] }, { history: [{ ...last, ply: 2 }] },
+      { history: [{ ...last, uci: 'a1a2' }] }, { history: [{ ...last, color: 'w' }] },
+      { fens: [last.fenAfter, last.fenAfter] }, { fens: [last.fenBefore] },
+    ]) {
+      for (const text of [line, denied]) assert.equal(verifyText(text, { ...ctx, ...suspect }).ok, false);
+    }
+    for (const text of [denied.replace('h4', 'a2'), denied.replace('rook', 'bishop'),
+      denied.replace(side + ' rook', (side === 'my' ? 'your' : 'my') + ' rook')]) {
+      assert.equal(verifyText(text, ctx).ok, false);
+    }
     const result = verifyText(line, ctx);
     assert.equal(result.ok, true);
     assert.equal(result.checked[0].via, 'hxg5 allows Rxh1');
@@ -1330,8 +1364,8 @@ test('a forced exposure needs a legal recapture and an unprotected victim on the
       [ctx, line.replace('rook', 'bishop')],
       [ctx, line.replace('h1', 'a1')],
       [ctx, 'Black’s rook on h8 can take the rook on h1 for free.'],
-      [game('hxg5', voice, fen.replace('ppppppp1', 'pppppppp')), line],
-      [game('hxg5', voice, fen.replace('KB1R', 'KBRR')), line],
+      [blocked, line],
+      [defended, line],
       [{ ...ctx, history: [] }, line],
     ]) assert.equal(verifyText(text, c).ok, false, text);
   }

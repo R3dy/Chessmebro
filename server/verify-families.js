@@ -16,6 +16,7 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
 import { extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
+import { proposition } from './verify-history.js';
 import { verifiedMove } from './verify-record.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
@@ -667,8 +668,15 @@ const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([
 // "Can't take back without leaving X exposed" describes a consequence
 // of the recapture. X belongs to the recapturing side, not its opponent.
 function recaptureExposure(board, ctx, actor, target, square) {
-  const last = ctx.history?.findLast(h => h.fenAfter === board?.fen());
-  if (!board || !last?.fenBefore || !actor || actor.from === ambiguous) return;
+  if (!board || !actor || actor.from === ambiguous) return;
+  const { history = [], links, fens = [] } = ctx;
+  const last = links?.length ? history.find(h => h.ply === links[0].ply) : history.at(-1);
+  if (!last?.fenBefore || last.fenAfter !== board.fen() || history.filter(h => h.ply === last.ply).length !== 1) return;
+  // A linked review has the final game FEN in context, not the trigger.
+  // For live speech require the supplied snapshots to agree with the move.
+  if (!links?.length && (fens.at(-1) !== last.fenAfter || fens.length > 1 && fens.at(-2) !== last.fenBefore)) return;
+  const prior = history.find(h => h.ply === last.ply - 1);
+  if (prior?.fenAfter && prior.fenAfter !== last.fenBefore) return;
   const side = board.turn();
   if ([actor.side, target[1]].some(w => w && !/^the$/i.test(w) && owner(w, ctx.voss) !== side)) return;
   const victim = board.get(square);
@@ -676,18 +684,25 @@ function recaptureExposure(board, ctx, actor, target, square) {
   if (victim?.color !== side || victim.type !== PIECE[type] ||
       target[2] && target[4] && target[4].toLowerCase() !== square) return;
   let taken;
-  try { taken = new Chess(last.fenBefore).move(last.san); } catch { return; }
-  if (!taken.captured || taken.after !== board.fen() || last.uci && taken.lan !== last.uci) return;
+  try {
+    const before = new Chess(last.fenBefore);
+    if (last.ply !== 2 * before.moveNumber() - (before.turn() === 'w' ? 1 : 0)) return;
+    taken = before.move(last.san);
+  } catch { return; }
+  if (!taken.captured || taken.after !== board.fen() || taken.lan !== last.uci || taken.color !== last.color ||
+      norm(taken.san) !== norm(last.san) || last.recordedSan && last.recordedSan !== taken.san) return;
   const replies = board.moves({ verbose: true }).filter(m => m.to === taken.to && m.captured &&
     m.piece === actor.type && matchesOrigin(m.from, actor.from));
   const lines = [];
   for (const reply of replies) {
     const threat = new Chess(reply.after).moves({ verbose: true }).find(m => m.to === square &&
       m.captured === victim.type && captureGain({ move: m, board: new Chess(m.after) }, type).ok);
-    if (!threat) return;
+    // One legal safe alternative refutes necessity. No recapture or
+    // unresolved participants cannot establish either polarity.
+    if (!threat) return { exposed: false, via: reply.san + ' keeps ' + square + ' safe' };
     lines.push(reply.san + ' allows ' + threat.san);
   }
-  return lines.join(', ');
+  if (lines.length) return { exposed: true, via: lines.join(', ') };
 }
 
 // Parse each explicit live predicate before scanning for generic material.
@@ -734,11 +749,17 @@ function namedCaptures(source, ctx) {
       const target = CAPTURE_TARGET.exec(body.slice(consequence[0].length));
       const square = (target?.[2] || target?.[4])?.toLowerCase();
       if (square && !target.index && /^\s+exposed\b/i.test(body.slice(consequence[0].length + target[0].length))) {
-        const via = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square);
-        const from = verb.index - lead.trimStart().length;
+        const result = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square);
+        // The inner negative belongs to the necessity construction. Only
+        // the outer proposition can invert that result.
+        const noun = [...lead.matchAll(capturer)].at(-1);
+        const prefix = lead.slice(0, noun?.index ?? 0).replace(/(?:now|currently)\s+$/i, '');
+        const index = verb.index - lead.length + prefix.length;
         const end = start + body.search(/\bexposed\b/i) + 'exposed'.length;
-        checks.push({ token: source.slice(from, end), span: [from, end], kind: 'legal capture', ok: !!via,
-          ...(via ? { via } : { via: null, why: 'no verified exposure after taking back' }) });
+        const { claim, denied } = proposition(text, { index, 0: text.slice(index, end) });
+        const ok = !!result && result.exposed !== denied;
+        checks.push({ token: source.slice(claim.index, end), span: [claim.index, end], kind: 'legal capture', ok,
+          ...(ok ? { via: result.via } : { via: null, why: result?.via || 'no verified exposure after taking back' }) });
         continue;
       }
     }
