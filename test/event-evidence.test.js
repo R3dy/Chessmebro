@@ -1215,3 +1215,35 @@ test('modifiers belong to the date inside a denial, including a colored pin rela
     paired(ctx, two + 'the white rook on e3.', two + 'the white bishop on b4.');
   }
 });
+
+test('a coordinated hanging predicate has its own subject, sign and board evidence', () => {
+  // Before castling the king can take back on e7. After Bxb4 the
+  // relative pin to f8 also leaves the pawn available for free.
+  const fen = '4k2r/4p3/8/r7/1p2R3/8/3B4/6K1 w k - 0 21';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, fen);
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    for (const [date, source, wins] of [['21.Re3', 'rook on e3', false], ['22...Ra6', 'bishop on b4', true]]) {
+      const lead = 'After ' + date + ', ' + black + ' e7 pawn is pinned by ' + white + ' ' + source;
+      for (const [positive, negative] of [
+        [' and hanging', ', but not hanging'], [' and is hanging', ' but isn’t hanging'],
+        [' and also hanging', ' and is not hanging'], [', and e7 is hanging', ", and e7 isn't hanging"],
+        [' and the pawn on e7 is hanging', ' and the black pawn on e7 is not hanging'],
+        [' and the pawn is hanging', ' but ' + black + ' pawn is not hanging'],
+      ]) {
+        const yes = lead + (wins ? positive : negative) + '.', no = lead + (wins ? negative : positive) + '.';
+        paired(ctx, yes, no);
+        paired(ctx, "It's false that " + no, "It's false that " + yes);
+        for (const s of [yes, no]) {
+          const checks = verifyText(s, ctx).checked.filter(c => /pinned|hanging/.test(c.token));
+          assert.deepEqual(checks.map(c => c.ok), [true, s === yes]);
+          for (const c of checks) assert.equal(s.slice(...c.span), c.token);
+        }
+      }
+    }
+    const line = 'After 22...Ra6, e7 is pinned by the white bishop on b4';
+    paired(ctx, line + ' but the rook on a6 is not hanging.', line + ' and the rook on a6 is hanging.');
+    paired(ctx, line + ' and the pawn is hanging.', line + ' and the queen is not hanging.');
+    paired(ctx, line + ' and not by the rook on e3.', line + ' and not by the bishop on b4.');
+  }
+});

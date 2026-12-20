@@ -634,13 +634,16 @@ function earlierPositions(past, clause, sentence) {
 // the piece can be taken there: the other side is to move
 const toMove = (fen) => String(fen).split(' ')[1];
 const EARLIER_GAME = /\b(?:games?\s+ago|(?:last|previous|prior|other)\s+(?:game|round|match)|(?:in\s+)?game\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|(?:the\s+)?game\s+before)\b/i;
-function hangingChecks(text, voss, pos, fens, history, past) {
+function hangingChecks(text, voss, pos, fens, history, past, consequences) {
   const out = [];
   const nps = nounPhrases(text, voss);
   const RE = /\b(?:(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)|(?:(?:still|now|just|simply|already)\s+)*(hangs|hang)(?!\s+(?:on|in|around|out|back|together|tough|over|onto|by)\b))\b/gi;
   const claims = [];
   for (const m of text.matchAll(RE)) {
     if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
+    // A dated predicate has already been tested on its own board.
+    if (consequences.some(c => c.span && c.span[0] <= m.index &&
+      c.span[1] >= m.index + m[0].length && /\bhanging\b/i.test(c.token))) continue;
     claims.push({ at: m.index, end: m.index + m[0].length, np: subjectBefore(text, nps, m.index), past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
   }
   // "you left your bishop hanging (on h6)": the piece is the object of "left"
@@ -1129,7 +1132,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
     ...doubledChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
-    ...hangingChecks(text, voss, pos, fens, history, past),
+    ...hangingChecks(text, voss, pos, fens, history, past, consequences),
     // Keep the record check when occupancy independently confirms the
     // same occurrence on the same board. Never hide conflicting checks.
     ...consequences.filter(c => !(c.ok && c.via?.startsWith('occupant of ') &&
