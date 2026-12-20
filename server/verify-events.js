@@ -194,32 +194,45 @@ export function positionEvents(text, turn, voss, positions, add, proposals) {
 
 // Follow the exchange to a quiet square. Every branch removes one piece.
 // Stop with no verdict if the local tree exceeds the verification budget.
-function exchangeEnds(fen, square, positions) {
+function exchangeEnds(fen, square, positions, line, pawns) {
   const ends = [];
   let budget = 48;
-  function visit(position, depth) {
+  function visit(position, depth, remaining) {
     if (--budget < 0) return false;
     const takes = positions.legal(position).filter(m => m.captured && m.to === square);
-    if (takes.length) return takes.every(m => visit(m.after, depth + 1));
+    const named = line[depth];
+    const branches = named ? takes.filter(m => m.san === named || m.san.replace(/[+#]$/, '') === named) : takes;
+    if (named && !branches.length) return false;
+    if (branches.length) return branches.every(m => visit(m.after, depth + 1,
+      remaining.filter(s => s !== m.to).map(s => s === m.from ? m.to : s)));
     if (depth < 2) return false;
-    ends.push(positions.board(position));
+    ends.push({ board: positions.board(position), remaining });
     return true;
   }
-  return visit(fen, 0) ? ends : [];
+  return visit(fen, 0, pawns) ? ends : [];
 }
 
 export function tradeEvents(text, turn, history, refs, voss, positions, add) {
   if (!voss) return;
-  for (const m of text.matchAll(/\b(?:trade|exchange|swap) on ([a-h][1-8])[^.!?]*?\b(I(?:'m| am)|you(?:'re| are)) (?:left |still )?(?:a |the )?(?:full )?exchange up(?: with (?:a |my |your )?(?:fresh )?([a-h])-pawn)?\b/gi)) {
-    const ends = turn?.fenAfter && exchangeEnds(turn.fenAfter, m[1], positions);
+  for (const m of text.matchAll(/\b(?:trade|exchange|swap) on ([a-h][1-8])[^.!?]*?\b(I(?:'m| am)|you(?:'re| are)) (?:left |still )?(?:a |the )?(?:full )?exchange up(?: with (?:an? |my |your )?(?:fresh )?([a-h])-pawn)?\b/gi)) {
     const side = actorColor(m[2], voss);
-    const ok = ends?.length > 0 && ends.every(board => {
+    const lead = /\bif (I|you|white|black) (?:play |start with )?([^;.!?]+?) (?:and |then )(?:we )?$/i.exec(text.slice(0, m.index));
+    const line = ((lead?.[2] ?? '') + ' ' + m[0]).match(/\b(?:[KQRBN][a-h1-8]?|[a-h])x[a-h][1-8][+#]?/g) ?? [];
+    const fen = turn?.fenAfter;
+    const board = fen && positions.board(fen);
+    // Track the original pawn through the line. A different pawn which
+    // later arrives on its file cannot replace it as the witness.
+    const pawns = board && m[3] ? board.findPiece({ color: side, type: 'p' }).filter(s => s[0] === m[3]) : [];
+    const ends = board && (!lead || line.length && board.turn() === actorColor(lead[1], voss))
+      && exchangeEnds(fen, m[1], positions, line, pawns);
+    const ok = ends?.length > 0 && ends.every(({ board, remaining }) => {
       const count = (color, type) => board.findPiece({ color, type }).length;
       const extra = type => count(side, type) - count(other(side), type);
       return extra('r') > 0 && 5 * extra('r') + 3 * (extra('n') + extra('b')) + 9 * extra('q') >= 2 &&
-        (!m[3] || board.findPiece({ color: side, type: 'p' }).some(s => s[0] === m[3]));
+        (!m[3] || remaining.length > 0);
     });
-    add(m[0], turn, { ok, span: [m.index, m.index + m[0].length],
+    const start = lead?.index ?? m.index, end = m.index + m[0].length;
+    add(text.slice(start, end), turn, { ok, span: [start, end],
       ...(ok ? { via: 'material after recaptures on ' + m[1] } : { why: 'no such surviving balance after the full trade' }) });
   }
   for (const m of text.matchAll(/\bdropped (my|your) (queen|rook|bishop|knight)\b/gi)) {

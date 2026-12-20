@@ -201,3 +201,13 @@ test('a dated source or legal reply overrides the enclosing board', () => {
   assert.equal(consequenceChecks('My bishop attacks b5 from f1 and my bishop attacks a4 from b5.', unlinked).some(c => !c.ok), true);
   assert.equal(consequenceChecks('I can play Bb5+ right now.', unlinked).some(c => !c.ok), true);
 });
+
+test('a proposed trade must start with the named legal capture and actor', () => {
+  const ctx = at('r2qk2r/7p/8/p7/1b6/2Q5/8/1R2K3 w - - 0 1', 'b');
+  for (const move of ['Rxb4', 'Qxb4', 'Bxb4']) {
+    const line = "If you play " + move + " and we trade on b4, I'm left a full exchange up with an h-pawn.";
+    expect(line, ctx, move !== 'Bxb4');
+    expect(line.replace('you play', 'I play'), ctx, false);
+    expect(line.replace('an h-pawn', 'a fresh a-pawn'), ctx, false);
+  }
+});
