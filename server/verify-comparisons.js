@@ -34,7 +34,7 @@ export function tripNumber(moves, ply) {
   return events.filter(e => e.from === events.at(-1).from).length;
 }
 
-function currentMoves(history, startFen) {
+export function currentMoves(history, startFen) {
   const moves = [];
   try {
     const board = new Chess(startFen);
@@ -154,7 +154,7 @@ function comparison(text, previous, toks, games, liveTurn) {
 // A browser can retain game numbers after older records have fallen out
 // of storage. Never turn the remaining subset into a lifetime total.
 export function completeHistory(facts) {
-  return facts?.current?.num === facts?.games?.length + 1 && facts.games.every((g, i) =>
+  return !facts?.current?.ambiguousPrior && facts?.current?.num === facts?.games?.length + 1 && facts.games.every((g, i) =>
     g.num === facts.current.num - i - 1 && g.rec.status === 'over' && ['w', 'b'].includes(g.humanColor)
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
@@ -370,14 +370,16 @@ const predicateEnd = String.raw`(?=(?: ${manner.source})*(?:${clauseEnd.source}|
 // A possessive outcome introduces its own result, even inside an
 // explanation of another game. Its date and method belong to that owner.
 const ownedOutcome = String.raw`(?:my|your) (?:victory|(?=\b${resultNoun.source})(?:win|loss|draw))\b`;
-const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?:(?<subject>I|you) (?<predicate>${beatOpponent.source}|(?:${resultVerb.source})${predicateEnd})|(?<leadingOutcome>${ownedOutcome})${predicateEnd})`;
+const dateFirst = String.raw`(?<leadingDate>${resultDate.source}),? (?:(?<subject>I|you) ${purposeModifiers.source}(?<predicate>${beatOpponent.source}|(?:${resultVerb.source})${predicateEnd})|(?<leadingOutcome>${ownedOutcome})${predicateEnd})`;
 // The date can also follow a modifier. Use it to select the game without
 // stretching the receipt across words we did not verify.
 const modifier = String.raw`(?:${manner.source}|${adjunct.source}(?: (?!and\b|but\b|I\b|you\b|${ownedOutcome}|(?:${resultDate.source})\b)[\w'-]+)*?)`;
 const trailingDate = String.raw`(?:,? (?<date>${resultDate.source})|(?=,? ${modifier}(?:,? ${resultMethod.source})?,? (?<lateDate>${resultDate.source})\b))`;
-const subjectFirst = String.raw`(?:(?<!\b${materialObject.source} )(?<actor>I|you) (?<verb>${resultVerb.source}|${beatOpponent.source})|(?<outcome>${ownedOutcome}))(?:,? (?<earlyMethod>${resultMethod.source}))?${trailingDate}`;
+const subjectFirst = String.raw`(?:(?<!\b${materialObject.source} )(?<actor>I|you) ${purposeModifiers.source}(?<verb>${resultVerb.source}|${beatOpponent.source})|(?<outcome>${ownedOutcome}))(?:,? (?<earlyMethod>${resultMethod.source}))?${trailingDate}`;
 const separatedMethod = new RegExp(String.raw`^,? ${modifier}(?:,? ${resultDate.source})?,? (${resultMethod.source})\b`, 'i');
 const drawnGame = String.raw`(?<drawDate>${resultDate.source}) was a ${drawNoun.source}`;
+export const gameCount = new RegExp(String.raw`\b(I|you|we)(?:['’]ve| have| had)? ${purposeModifiers.source}(won|lost|drew) (no|zero|both|all(?: ${NW})?|${NW}) (?:(straight|consecutive) )?games?\b`, 'i');
+const methodPart = new RegExp(String.raw`^(?:,? (?:and )?|[—:] *)(?:(both|all|one|${NW}) )?(${resultMethod.source})\b`, 'i');
 const gameResult = new RegExp(String.raw`\b(?:${subjectFirst}|${dateFirst}|${drawnGame})(?:,? (?<method>${resultMethod.source}))?\b`, 'i');
 
 // Present-tense conditions need a destination or reward. Match the
@@ -399,7 +401,7 @@ function prospective(text, match) {
   if (/^ (?:would|will|could|might|should|away|to go)\b/i.test(after)) return true;
   if (match[1] || !/\bmore wins?\b/i.test(match[0]) || /in a row/i.test(match[0])
     || !/(?:^|[,;]\s*|\b(?:and|but)\s+)(?:just\s+)?$/i.test(before)) return false;
-  if (!match[4] && numOf(match[2]) === 1 && /^[.!?…]*$/.test(after)) return true;
+  if (!match[4] && numOf(match[2]) === 1 && /^(?:[.!?…]*$|,? but\b)/i.test(after)) return true;
   const consequence = /^,?\s+and\s+(?:I|you|we)\b(.+)/i.exec(after)?.[1];
   if (!consequence) return false;
   if (/^(?:['’]ll|['’]d| (?:will|would|could|might|can))\b/i.test(consequence)) return true;
@@ -407,7 +409,7 @@ function prospective(text, match) {
 }
 
 export function mentionsResults(text) {
-  return perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text)
+  return perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
     || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
 }
@@ -447,7 +449,7 @@ function recordedResult(moves, humanColor, ago, record, startFen) {
 
 // A standalone result for this game depends on its score alone. Prior
 // games are needed only for a running total, streak or dated comparison.
-function results(facts, history, review) {
+function results(facts, history, review, replay = evidence(facts, history)) {
   const unknown = { current: null, list: [] };
   if (!facts?.current) return unknown;
   const { humanColor, aiColor, startFen, finished } = facts.current;
@@ -455,28 +457,74 @@ function results(facts, history, review) {
   const atEnd = review || finished?.atEnd;
   let current = null;
   if (history.length || (atEnd && finished?.ply === 0)) {
-    const moves = currentMoves(history, startFen);
+    const moves = replay.current;
     if (moves.length !== history.length) return unknown;
     const record = finished?.ply === history.length && (atEnd || moves.at(-1)?.san.endsWith('#')) ? finished : null;
     if (record && !aiColor) return unknown;
     current = recordedResult(moves, humanColor, 0, record, startFen);
     if (record && !current) return unknown;
   }
+  // A rewritten aggregate and a last-game clause can refer to the same
+  // record. Share its verdict, including unknown, only within this pass.
+  const prior = new Map();
+  function readPrior(g) {
+    if (!prior.has(g)) prior.set(g, priorResult(g, replay));
+    return prior.get(g);
+  }
   let list;
-  return { current, get list() { return list ??= Object.freeze(allResults(facts, current)); } };
+  return {
+    current,
+    get last() { return lastResult(facts, readPrior); },
+    get list() { return list ??= Object.freeze(allResults(facts, current, readPrior)); },
+  };
 }
 
-function allResults(facts, current) {
+function priorResult(g, replay) {
+  if (!g.rec.aiColor || g.humanColor !== g.rec.humanColor) return null;
+  const moves = replay.game(g);
+  return moves?.length ? recordedResult(moves, g.humanColor, g.ago, g.rec) : null;
+}
+
+// The most recent surviving game need not be the immediate predecessor.
+// Require its own number, including the original number before collision
+// repair. Only a contiguous history can establish adjacency without it.
+function lastResult(facts, readPrior) {
+  const [g] = facts.games;
+  const target = facts.current.num - 1;
+  if (!g || facts.current.ambiguousPrior || g.ago !== 1 || g.num !== target || target < 1) return null;
+  if (g.rec.num == null ? !completeHistory(facts) : g.rec.num !== target) return null;
+  if (facts.games.some(other => other !== g && (other.id === g.id || other.num === target || other.rec.num === target))) return null;
+  return readPrior(g);
+}
+
+function allResults(facts, current, readPrior) {
   if (!completeHistory(facts)) return [];
   const list = current ? [current] : [];
   for (const g of facts.games) {
-    const moves = verifiedGame(g);
-    if (!moves?.length || !g.rec.aiColor) return [];
-    const result = recordedResult(moves, g.humanColor, g.ago, g.rec);
+    const result = readPrior(g);
     if (!result) return [];
     list.push(result);
   }
   return list;
+}
+
+// Exact tallies and results share only complete, verified scores. Keep
+// negative results too. A new pass starts with empty maps even if its
+// inputs are the same objects as a previous request.
+export function evidence(facts, history) {
+  const games = new Map(), defenses = new Map();
+  let current;
+  return Object.freeze({
+    get current() { return current ??= Object.freeze(currentMoves(history, facts?.current?.startFen)); },
+    game(g) {
+      if (!games.has(g)) games.set(g, Object.freeze(verifiedGame(g)));
+      return games.get(g);
+    },
+    defense(g, read) {
+      if (!defenses.has(g)) defenses.set(g, Object.freeze(read()));
+      return defenses.get(g);
+    },
+  });
 }
 
 // Each pass owns a lazy result list. No state is written to the source
@@ -484,8 +532,9 @@ function allResults(facts, current) {
 export function withResults(ctx) {
   if (ctx.readResults) return ctx;
   const { past, history = [], review } = ctx;
+  const replay = evidence(past?.callbacks, history);
   let snapshot;
-  return Object.freeze({ ...ctx, readResults: () => snapshot ??= Object.freeze(results(past?.callbacks, history, review)) });
+  return Object.freeze({ ...ctx, replay, readResults: () => snapshot ??= Object.freeze(results(past?.callbacks, history, review, replay)) });
 }
 
 const occurrences = (text, re) => text.matchAll(new RegExp(re.source, 'gi'));
@@ -503,6 +552,39 @@ function comparisonUnit(before) {
 function outcome(noun, human) {
   if (/^draw/i.test(noun)) return null;
   return /^loss/i.test(noun) ? !human : human;
+}
+
+function methodOf(game) {
+  return game.draw ? game.draw.replace('threefold ', '') : game.mate ? 'mate' : 'resignation';
+}
+
+function methodName(phrase) {
+  return phrase.toLowerCase().replace(/^(?:by|because of|due to) (?:the |threefold )?/, '').replace(/^checkmate$/, 'mate');
+}
+
+// An unqualified method narrows the set being counted. After a comma,
+// "both" and the individual parts describe the already counted games.
+function countedResult(text, match, list, winner, straight) {
+  const start = match.index + match[0].length;
+  let tail = text.slice(start);
+  const stop = list.findIndex(g => g.human !== winner);
+  const games = straight ? list.slice(0, stop < 0 ? list.length : stop) : list.filter(g => g.human === winner);
+  let count = games.length, ok = true;
+  const seen = new Set();
+  for (let part; (part = methodPart.exec(tail));) {
+    const name = methodName(part[2]);
+    const actual = games.filter(g => methodOf(g) === name).length;
+    if (!part[1] && /^ [a-z]/i.test(part[0]) && !seen.size && !straight) count = actual;
+    else {
+      const expected = /^both$/i.test(part[1]) ? 2 : numOf(part[1]) ?? count;
+      if (expected !== actual || (numOf(part[1]) > COUNT_CAP) || (/^both$/i.test(part[1]) && count !== 2)) ok = false;
+    }
+    if (seen.has(name)) ok = false;
+    seen.add(name);
+    tail = tail.slice(part[0].length);
+  }
+  const end = text.length - tail.length;
+  return { count, ok, match: end === start ? match : { 0: text.slice(match.index, end), index: match.index } };
 }
 
 function resultClaims(text, snapshot) {
@@ -524,15 +606,13 @@ function resultClaims(text, snapshot) {
     const human = actor ? /^you/i.test(actor) : joined ? previous.human : false;
     const winner = outcome(noun, human);
     const { list } = snapshot;
-    const count = list.filter(x => x.human === winner).length;
     const straight = /straight|consecutive|in a row/i.test(m[0]);
-    const stop = list.findIndex(x => x.human !== winner);
-    const run = stop === -1 ? list.length : stop;
-    const ok = list.length > 0 && (straight ? run : count) === n
+    const checked = countedResult(text, m, list, winner, straight);
+    const ok = list.length > 0 && checked.ok && checked.count === n
       && (total == null || total === list.length) && (stated == null || stated === total)
       && (!m.groups?.owner || /^you$/i.test(m.groups.owner) === human)
       && (!prefix || /^you/i.test(prefix[1]) === human);
-    claims.push({ match: m, n, total, human, noun, straight, ok });
+    claims.push({ match: checked.match, n, total, human, noun, straight, ok });
   }
   return claims.sort((a, b) => a.match.index - b.match.index);
 }
@@ -542,6 +622,16 @@ export function resultChecks(text, facts, history, review, readResults) {
   const snapshot = readResults ? readResults() : results(facts, history, review), out = [];
   for (const { match, ok, n, total } of resultClaims(text, snapshot)) {
     out.push(receipt(match, ok && n <= COUNT_CAP && (total == null || total <= COUNT_CAP), 'count'));
+  }
+  for (const m of occurrences(text, gameCount)) {
+    const { list } = snapshot;
+    const human = /^you$/i.test(m[1]);
+    const winner = /^drew$/i.test(m[2]) ? null : /^won$/i.test(m[2]) ? human : !human;
+    const both = /^both$/i.test(m[3]), all = /^all$/i.test(m[3]);
+    const n = both ? 2 : all ? list.length : numOf(m[3].replace(/^all /i, '')) ?? 0;
+    const checked = countedResult(text, m, list, winner, !!m[4]);
+    out.push(receipt(checked.match, list.length && checked.ok && n === checked.count
+      && (!(both || /^all /i.test(m[3])) || list.length === n) && (all || n <= COUNT_CAP) && (winner === null || !/^we$/i.test(m[1])), 'count'));
   }
   // Losing every game also rules out draws. Having no wins does not.
   if (namedOutcome.test(text) || perfect.test(text) || streak.test(text)) {
@@ -568,7 +658,7 @@ export function resultChecks(text, facts, history, review, readResults) {
   }
   // Board-only contexts have no historical referent. They cannot
   // generate a replacement and still check the current clause separately.
-  if (!facts?.games) return out;
+  if (!facts || !('games' in facts)) return out;
   for (const m of occurrences(text, gameResult)) {
     const claim = m.groups;
     const date = claim.date || claim.lateDate || claim.leadingDate || claim.drawDate;
@@ -578,7 +668,7 @@ export function resultChecks(text, facts, history, review, readResults) {
     const result = (owned || claim.verb || claim.predicate || 'drew').toLowerCase();
     const winner = /(?:draw|drew)$/.test(result) ? null : /(?:loss|lost)$/.test(result) ? !human : human;
     const valid = !result.startsWith('beat ') || result === (human ? 'beat me' : 'beat you');
-    const game = ago ? snapshot.list.find(x => x.ago === ago) : snapshot.current;
+    const game = ago === 0 ? snapshot.current : ago === 1 ? snapshot.last : snapshot.list.find(x => x.ago === ago);
     // A modifier may separate the predicate from a stated method.
     // Check that method without giving the intervening words credit.
     const after = text.slice(m.index + m[0].length);

@@ -1,3 +1,4 @@
+import { castleDate, castleRun } from './verify-tallies.js';
 // More claim forms for the speech verifier (issue #25 regression set). Each finds one kind of statement in a
 // sentence and checks it against the board, the game record or the earlier-game evidence:
 //  - pins: "the b3-pawn pins your a3-pawn to the a1 rook", "your knight is pinned to the queen"
@@ -336,13 +337,16 @@ function castleChecks(text, voss, history) {
   const RE = /\b(?:forg[eo]t(?:s|ten)?\s+to\s+castle|never\s+castled|(?:has|have|had|did|does)\s*(?:n't|\s+not)\s+castled?|yet\s+to\s+castle|without\s+castling|uncastled)\b/gi;
   for (const m of text.matchAll(RE)) {
     const lead = text.slice(0, m.index);
+    // A dated running count belongs to the move-ten replay.
+    const run = [...text.matchAll(new RegExp(castleRun, 'gi'))].find(r => r.index + r[0].length === m.index + m[0].length);
+    if (run && castleDate(text, run) === 10) continue;
     const OWNER = /\b(my|i|i'm|our|your|you|you're|white|black)\b/gi;
     // the owner named in the same clause; a clause with none that counts games ("but tenth game uncastled") is about
     // the player (#78: it was read about "my a6 knight" in the clause before), else the nearest owner before it
     const clause = lead.slice(Math.max(0, ...[...lead.matchAll(/[,;:—–]|\bbut\b/gi)].map((x) => x.index + x[0].length)));
     const inClause = [...clause.matchAll(OWNER)].at(-1)?.[1]?.toLowerCase();
     const gamesCount = !inClause && /\bgames?\b/i.test(clause + text.slice(m.index, m.index + m[0].length + 30).split(/[,;:.!?]/)[0]);
-    const w = inClause || (gamesCount ? 'your' : [...lead.matchAll(OWNER)].at(-1)?.[1]?.toLowerCase());
+    const w = inClause || (gamesCount || run ? 'your' : [...lead.matchAll(OWNER)].at(-1)?.[1]?.toLowerCase());
     if (!w) continue;
     const color = ['my', 'i', "i'm", 'our'].includes(w) ? voss : ['your', 'you', "you're"].includes(w) ? other(voss) : w === 'white' ? 'w' : 'b';
     const ok = !history.some((h) => h.color === color && /^O-O/.test(h.san));

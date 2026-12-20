@@ -4,6 +4,7 @@ import { winChances, scoreCp, MATE_CP } from '../engine.js';
 import * as B from './board.js';
 import { leftEnPrise } from './motifs.js';
 
+export const PAWN_DROP_LOSS = 90;
 export const TAG_INFO = {
   hung_piece: { category: 'tactical_oversights', polarity: -1, label: 'Left a piece en prise' },
   dropped_pawn: { category: 'tactical_oversights', polarity: -1, label: 'Dropped a pawn' },
@@ -165,7 +166,7 @@ export function tagHumanMove(ctx) {
   } else if (cpLoss >= 150 && replyMotifs.length) {
     // the real damage is the tactic, even if its first move happens to take a pawn
     addTag(negative, 'walked_into_tactic', `${label} allowed ${aiReply.san} (${replyMotifs.join(', ')})`);
-  } else if (cpLoss >= 90 && aiReply?.capturedValue === 1 && aiReply.capturedWasHanging) {
+  } else if (cpLoss >= PAWN_DROP_LOSS && aiReply?.capturedValue === 1 && aiReply.capturedWasHanging) {
     addTag(negative, 'dropped_pawn', `${label} dropped the pawn on ${aiReply.captureSquare} to ${aiReply.san}`);
   } else if (cpLoss >= 150 && aiReply?.capturedValue >= 3 && aiReply.materialSwing > 0) {
     // the capture is a fair trade; the material is lost later in the line
@@ -250,8 +251,14 @@ function retagMove(hm, list) {
 }
 export function retagGame(g) {
   if (!g || typeof g !== 'object' || !Array.isArray(g.humanMoves)) return g;
-  const byPly = hungByPly(g);
-  const humanMoves = g.humanMoves.map((hm) => retagMove(hm, byPly.get(hm?.ply) || []));
+  // A repaired hung-piece tag cannot reconstruct a missing grade.
+  const rows = g.humanMoves.map(h => h?.tags !== undefined && (!Array.isArray(h.tags)
+    || h.tags.some(t => !t?.tag || typeof t.tag !== 'string')) ? { ...h, tags: undefined, tagsUnknown: true } : h);
+  const byPly = hungByPly({ ...g, humanMoves: rows });
+  const humanMoves = rows.map(h => {
+    const repaired = retagMove(h, byPly.get(h?.ply) || []);
+    return repaired !== h && !h.tags ? { ...repaired, tagsUnknown: true } : repaired;
+  });
   return humanMoves.some((hm, i) => hm !== g.humanMoves[i]) ? { ...g, humanMoves } : g;
 }
 
