@@ -104,7 +104,7 @@ function pinHolds(board, x, y, z) {
   const p1 = walk([x0, x1], y.sq), p2 = walk([y0, y1], z.sq);
   return !!p1 && !!p2 && p1.every((s) => !board[s]) && p2.every((s) => !board[s]);
 }
-function pinChecks(text, voss, boards, before) {
+function pinChecks(text, voss, boards, before, consequences) {
   const out = [];
   const nps = nounPhrases(text, voss);
   // active: "X pins Y to Z"
@@ -126,7 +126,11 @@ function pinChecks(text, voss, boards, before) {
     if (toM) { z = npAt(nps, pos + toM[0].length); pos = z ? z.end : pos; }
     const byM = /^\s+by\s+/i.exec(text.slice(pos));
     if (byM) x = npAt(nps, pos + byM[0].length);
-    out.push({ phrase: text.slice(y.at, (x || z || y).end + (x || z ? 0 : 0)), x, y, z });
+    // A scoped pin verdict already covers this occurrence, including its
+    // polarity and date. Keep independent pinners and longer complements.
+    if (!x && consequences.some(c => c.span && c.span[0] <= y.at &&
+      c.span[1] >= pos && /\bpinned\b/i.test(c.token))) continue;
+    out.push({ phrase: text.slice(y.at, (x || z || y).end), x, y, z });
   }
   return out.map((c) => {
     const ok = (c.past && before ? [boardOf(before)] : boards).some((b) => {
@@ -1118,7 +1122,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   }
   const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past));
   const results = [
-    ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
+    ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0], consequences),
     ...historyChecks(text, voss, history, pos.after),
     ...turns,
     ...castleChecks(text, voss, history),

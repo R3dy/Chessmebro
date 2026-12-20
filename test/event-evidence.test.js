@@ -1143,3 +1143,24 @@ for (const voice of ['b', 'w']) {
     }
   });
 }
+
+test('a named pin uses the dated verdict once and keeps a separate pinner check', () => {
+  const fen = 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1';
+  for (const voice of ['w', 'b']) {
+    const owner = voice === 'w' ? 'your' : 'my';
+    for (const subject of [owner + ' pawn on e7', owner + ' e7 pawn']) {
+      for (const [line, date, pinned] of [['Kc2 Ra5', '1...Ra5', false], ['Kc2 Ra5 Bb4 Ra6', '2...Ra6', true]]) {
+        const ctx = game(line, voice, fen);
+        const fact = 'after ' + date + ', ' + subject + ' is pinned and hanging.';
+        const denial = "It's false that " + fact;
+        paired(ctx, pinned ? fact : denial, pinned ? denial : fact);
+        const checks = verifyText(pinned ? fact : denial, ctx).checked;
+        assert.equal(checks.filter(c => /pawn/.test(c.token)).length, 1);
+        if (pinned) {
+          assert.ok(checks.some(c => c.token === 'hanging' && c.ok));
+          assert.equal(verifyText(subject + ' is pinned by the queen.', ctx).ok, false);
+        }
+      }
+    }
+  }
+});
