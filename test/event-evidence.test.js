@@ -1194,3 +1194,24 @@ test('a dated passive pin binds the source and target before negation', () => {
     paired(ctx, pin + 'by ' + bishop + ' and e7 is hanging.', pin + 'by ' + rook + ' and e7 is hanging.');
   }
 });
+
+test('modifiers belong to the date inside a denial, including a colored pin relation', () => {
+  const fen = 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Kc2 Ra5 Bb4 Ra6', voice, fen);
+    for (const lead of ["It isn't true that right after 2...Ra6, ", 'It’s false that immediately after 2...Ra6, ',
+      "It's false that even at ply 4, ", "Right after 2...Ra6, it isn’t true that "]) {
+      const claim = lead + 'the black pawn on e7 is ';
+      const yes = claim + 'pinned by the white rook on e3.';
+      paired(ctx, yes, claim + 'pinned by the white bishop on b4.');
+      paired(ctx, claim + 'no longer pinned.', claim + 'still pinned.');
+      const pins = verifyText(yes, ctx).checked.filter(c => /pinned/.test(c.token));
+      assert.equal(pins.length, 1);
+      assert.deepEqual(pins[0].span, [lead.toLowerCase().indexOf('it'), yes.length - 1]);
+    }
+    const after = "It's false that right after 2...Ra6, Black's pawn on e7 isn't pinned by ";
+    paired(ctx, after + 'the white bishop on b4.', after + 'the black bishop on b4.');
+    const two = 'After 1...Ra5, e7 is not pinned, but it’s false that even after 2...Ra6, e7 is pinned by ';
+    paired(ctx, two + 'the white rook on e3.', two + 'the white bishop on b4.');
+  }
+});

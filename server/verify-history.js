@@ -14,10 +14,17 @@ const evidence = (ok, detail) => ok ? { ok: true, via: detail } : { ok: false, v
 const moved = m => m?.fenBefore && from(m) && new Chess(m.fenBefore).get(from(m))?.type;
 const hypothetical = lead => /\b(?:if|could|would|might|never|not|don't|didn't)\b[^,;.!?]{0,35}$/i.test(lead);
 
+// Keep the same introductory date (including its modifiers) when splitting
+// boards and when attaching a governing denial to the following predicate.
+export const positionDate = /\b(?:(?:right|immediately|even|just|directly)\s+)*(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi;
+const denialPrefix = new RegExp(
+  String.raw`\bit(?: is|['’]s| isn['’]t) (?:false|not true|true) that\s+` +
+  String.raw`(?:${positionDate.source}(?: in (?:our game|this position|the game)|, however)?,?\s+)?(?:the )?$`, 'i');
+
 // Include the outer denial in the receipt, even across an introductory
 // date. Callers must establish evidence before testing either polarity.
 export function proposition(text, match, negative = false) {
-  const prefix = /\bit(?: is|['’]s| isn['’]t) (?:false|not true|true) that (?:(?:after \S+|(?:at|on) (?:ply|move) \d+),? )?(?:the )?$/i.exec(text.slice(0, match.index));
+  const prefix = denialPrefix.exec(text.slice(0, match.index));
   if (!prefix) return { claim: match, denied: negative };
   const inverted = /false|not true/i.test(prefix[0]) !== /isn['’]t/i.test(prefix[0]);
   return { claim: { index: prefix.index, 0: prefix[0] + match[0] }, denied: inverted !== negative };

@@ -2,7 +2,7 @@ import { evaluationEvents, positionEvents, tradeEvents, datedEvents } from './ve
 import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
-import { actorColor, historyChecks, boardClaims, proposition } from './verify-history.js';
+import { actorColor, historyChecks, boardClaims, positionDate, proposition } from './verify-history.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { movementChecks } from './verify-motion.js';
 import { identityChecks } from './verify-identities.js';
@@ -634,7 +634,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // Past-tense hanging claims have a separate history check. Only date
   // the present-tense square predicate handled by positionEvents here.
   const dated = /\b(?:pinned|[a-h][1-8] (?:is |isn['’]t )(?:still )?(?:not )?hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
-  const dates = dated ? [...text.matchAll(/\b(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi)] : [];
+  const dates = dated ? [...text.matchAll(positionDate)] : [];
   const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
   if (!dates.length) {
     if (!fallback && /\b(?:still|stays|remains|no longer) (?:not )?(?:(?:absolutely|relatively) )?pinned\b/i.test(text)) {
