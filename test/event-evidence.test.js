@@ -1247,3 +1247,28 @@ test('a coordinated hanging predicate has its own subject, sign and board eviden
     paired(ctx, line + ' and not by the rook on e3.', line + ' and not by the bishop on b4.');
   }
 });
+
+test('a dated hanging receipt establishes the whole victim before either sign', () => {
+  const fen = '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, fen);
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    const lead = 'After 22...Ra6, ';
+    for (const noun of [black + ' pawn on e7', 'the black pawn on e7', 'Black’s e7 pawn']) {
+      const fact = noun + ' is hanging';
+      paired(ctx, lead + fact + '.', lead + noun + " isn't hanging.");
+      const checks = verifyText(lead + fact + '.', ctx).checked.filter(c => /hanging/.test(c.token));
+      assert.equal(checks.length, 1);
+      assert.equal(checks[0].token, fact);
+      assert.deepEqual(checks[0].span, [lead.length, lead.length + fact.length]);
+    }
+    for (const noun of [white + ' pawn on e7', black + ' bishop on e7', 'the white pawn on e7',
+      'your knight on e7', 'the black pawn on d7']) {
+      for (const sign of [' is hanging.', ' isn’t hanging.']) {
+        paired(ctx, lead + 'e7 is hanging.', lead + noun + sign);
+      }
+    }
+    paired(ctx, 'After 21.Re3, the black pawn on e7 is not hanging.',
+      'After 21.Re3, the black pawn on e7 is hanging.');
+  }
+});

@@ -641,10 +641,12 @@ function hangingChecks(text, voss, pos, fens, history, past, consequences) {
   const claims = [];
   for (const m of text.matchAll(RE)) {
     if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
-    // A dated predicate has already been tested on its own board.
-    if (consequences.some(c => c.span && c.span[0] <= m.index &&
-      c.span[1] >= m.index + m[0].length && /\bhanging\b/i.test(c.token))) continue;
-    claims.push({ at: m.index, end: m.index + m[0].length, np: subjectBefore(text, nps, m.index), past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
+    // A square-only result cannot settle the owner's or piece's identity.
+    const np = subjectBefore(text, nps, m.index);
+    const end = m.index + m[0].length;
+    if (np && !/^\s+to\s+/i.test(text.slice(end)) && consequences.some(c => c.span &&
+      c.span[0] <= np.at && c.span[1] >= end && /\bhanging\b/i.test(c.token))) continue;
+    claims.push({ at: m.index, end, np, past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
   }
   // "you left your bishop hanging (on h6)": the piece is the object of "left"
   for (const m of text.matchAll(/\bleft\s+((?:(?!\b(?:hanging|en\s+prise)\b)[^,;:.!?])+?)\s+(hanging|en\s+prise)\b/gi)) {

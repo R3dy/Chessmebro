@@ -633,7 +633,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // its own scope, including in speech and when multiple dates are cited.
   // Past-tense hanging claims have a separate history check. Only date
   // the present-tense square predicate handled by positionEvents here.
-  const dated = /\b(?:pinned|[a-h][1-8] (?:is |isn['’]t )(?:still )?(?:not )?hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
+  const dated = /\b(?:pinned|is(?:n['’]t)? (?:(?:now|also|still|not) )*hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
   const dates = dated ? [...text.matchAll(positionDate)] : [];
   const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
   if (!dates.length) {
