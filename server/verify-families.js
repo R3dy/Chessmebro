@@ -618,10 +618,17 @@ function capturePosition(context, { links, history = [], fens = [], voss }) {
 }
 
 function capturingPiece(phrase) {
-  const m = /\b(?:(my|your|white's|black's|the)\s+)?(?:([a-h][1-8])\s+)?(king|queen|rook|bishop|knight|pawn)(?:\s+(?:still\s+)?(?:(?:sitting|waiting|standing|parked)\s+)?(?:(?:right\s+)?there\s+)?(?:on|at|from)\s+([a-h][1-8]))?\s*$/i.exec(phrase);
+  const m = /\b(?:(my|your|white's|black's|the)\s+)?((?:(?:[a-h][1-8]|[a-h][- ]file)\s+)*)(king|queen|rook|bishop|knight|pawn)(?:\s+(?:still\s+)?(?:(?:sitting|waiting|standing|parked)\s+)?(?:(?:right\s+)?there\s+)?(?:on|at|from)\s+(?:the\s+)?([a-h][1-8]?)(?:[- ]file)?(?:\s+(?:right there|waiting))?)?\s*$/i.exec(phrase);
   if (!m) return;
   const [, side, before, piece, after] = m.map(w => w?.toLowerCase());
-  return { side, type: PIECE[piece], origin: before || after, conflict: before && after && before !== after };
+  // All source descriptions must identify the same piece. A file
+  // narrows the legal captures even if no exact square was supplied.
+  const sources = before.match(/[a-h](?:[1-8]|(?=[- ]file))/g) || [];
+  if (after) sources.push(after);
+  const origin = sources.find(s => s.length === 2);
+  const file = sources[0]?.[0];
+  return { side, type: PIECE[piece], origin, file,
+    conflict: sources.some(s => s[0] !== file || (s.length === 2 && s !== origin)) };
 }
 
 const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
@@ -674,6 +681,7 @@ function namedCaptures(text, ctx) {
       : null;
     const attacker = actor?.type || withPiece?.type;
     const origin = actor?.origin || withPiece?.origin;
+    const file = actor?.file || withPiece?.file;
     const denied = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\b/i.test(lead) !==
       /^(?:cannot|can['’]t|can not)\b/i.test(verb[0]);
     const withoutCheck = /\b(?:not with|without(?: giving)?|with no) check\b/i.test(body);
@@ -683,6 +691,8 @@ function namedCaptures(text, ctx) {
     const fromPiece = origin && board?.get(origin);
     const unresolved = !board || (withCheck && withoutCheck) || (!subject && !actor) || (instruments.length && !withPiece) ||
       (origin && (fromPiece?.color !== by || fromPiece?.type !== attacker)) ||
+      (actor?.file && withPiece?.file && actor.file !== withPiece.file) ||
+      (file && !origin && !board.findPiece({ color: by, type: attacker }).some(square => square[0] === file)) ||
       actor?.conflict || withPiece?.conflict || (actor && withPiece && actor.type !== withPiece.type) ||
       (actor?.origin && withPiece?.origin && actor.origin !== withPiece.origin) ||
       (target[2] && target[4] && target[2].toLowerCase() !== target[4].toLowerCase()) ||
@@ -693,7 +703,7 @@ function namedCaptures(text, ctx) {
     const victim = type === 'one' ? null : type;
     const matches = !unresolved && board.moves({ verbose: true }).filter(move =>
       move.to === square && typeOk(victim, move.captured, move.piece) && (!attacker || move.piece === attacker) &&
-      (!origin || move.from === origin) &&
+      (!origin || move.from === origin) && (!file || move.from[0] === file) &&
       (!withCheck || /[+#]$/.test(move.san)) && (!withoutCheck || !/[+#]$/.test(move.san)));
     const proof = matches && (legalOnly ? matches[0]?.san :
       matches.map(move => captureGain({ move, board: new Chess(move.after) }, victim)).find(result => result.ok)?.via);
