@@ -51,12 +51,18 @@ export function positionEvents(text, turn, voss, positions, add) {
     add(m[0], turn, { span: [m.index, m.index + m[0].length], ok: !!ok,
       ...(ok ? { via: detail } : { why: 'not supported at ' + turn.label + ': ' + detail }) });
   }
+  if (/there first|(?:danger|threat).*?-pawn/i.test(text)) {
+    const failed = raceChecks(text, board(), voss);
+    if (failed) check(failed, false, 'unsupported race on this board');
+  }
   for (const m of text.matchAll(/\b([a-h][1-8]) (?:is |was |stays )?(?:still )?(?:absolutely |relatively )?pinned(?: to (?:the |my |your )?(king|rook|queen))?( and hanging)?\b/gi)) {
     const piece = board().get(m[1]);
     const pin = piece && pinsAgainst(parseFen(fenAfter).board, piece.color)
       .find(p => p.pinned === m[1] && (!/absolutely/i.test(m[0]) || p.absolute) &&
         (!/relatively/i.test(m[0]) || !p.absolute) && (!m[2] || p.toPiece === types[m[2].toLowerCase()]));
-    check({ 0: m[0].replace(/ and hanging$/i, ''), index: m.index }, pin, pin ? pin.pinner + ' through ' + m[1] + ' to ' + pin.to : 'no pin through ' + m[1]);
+    const persists = !/still|stays/i.test(m[0]) || (pin && fenBefore && pinsAgainst(parseFen(fenBefore).board, piece?.color)
+      .some(p => p.pinned === m[1] && p.pinnerPiece === pin.pinnerPiece && p.to === pin.to));
+    check({ 0: m[0].replace(/ and hanging$/i, ''), index: m.index }, pin && persists, pin ? pin.pinner + ' through ' + m[1] + ' to ' + pin.to : 'no pin through ' + m[1]);
     if (m[3]) check({ 0: 'hanging', index: m.index + m[0].length - 7 }, hanging(m[1]), 'legal winning capture on ' + m[1]);
   }
   function hanging(sq) {
@@ -229,11 +235,16 @@ export function datedEvents(text, history, refs, voss, positions, add, anchor) {
     check(m, turn, ok, 'attack history at move ' + m[7]);
   }
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (pawn|rook|bishop|knight|queen) had (no|one|two|\d+) defenders? before\b/gi)) {
-    const turn = recorded(refs.find(r => r.start >= m.index + m[0].length));
-    const board = turn?.fenBefore && positions.board(turn.fenBefore);
+    const ref = refs.find(r => r.start >= m.index + m[0].length);
+    const turn = recorded(ref);
+    const possible = turn ? [turn] : ref && !ref.invalid && !ref.t.numbered ? history.filter(h => h.san === ref.t.token) : [];
     const side = actorColor(m[1], voss);
-    check(m, turn, board && board.get(m[2])?.color === side && board.get(m[2]).type === types[m[3]] &&
-      board.attackers(m[2], side).length === (/no/i.test(m[4]) ? 0 : numOf(m[4])), 'defenders before ' + turn?.label);
+    const ok = possible.length && possible.every(h => {
+      const board = h.fenBefore && positions.board(h.fenBefore);
+      return board && board.get(m[2])?.color === side && board.get(m[2]).type === types[m[3]] &&
+        board.attackers(m[2], side).length === (/no/i.test(m[4]) ? 0 : numOf(m[4]));
+    });
+    check(m, turn, ok, 'defenders before ' + possible.map(h => h.label).join(', '));
   }
   for (const m of text.matchAll(/\bafter ([^ ,;]+) (I|you|white|black) (can still|can no longer|cannot) play ([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)\b/gi)) {
     const turn = recorded(refs.find(r => r.start === m.index + 6));
@@ -247,4 +258,37 @@ export function datedEvents(text, history, refs, voss, positions, add, anchor) {
     const turn = recorded(ref);
     check(m, turn, turn?.captured === types[m[1]] && turn.san === ref.t.token.replace(/[+#]/g, ''), 'victim at ' + turn?.label);
   }
+}
+
+// Refute a promised first arrival when the opponent can get there on
+// this very turn. No preference or search score establishes move order.
+function bishopRace(board, side) {
+  const diagonal = sq => Math.abs(sq.charCodeAt(0) - 100.5) === Math.abs(+sq[1] - 4.5);
+  const there = color => board.findPiece({ color, type: 'b' }).some(diagonal);
+  if (there(side)) return !there(other(side));
+  return board.turn() === side && !there(other(side)) &&
+    board.moves({ piece: 'b', verbose: true }).some(m => diagonal(m.to));
+}
+
+// A king-and-pawn race can have a clear runner even when an enemy
+// pawn blocks its file now. Test the legal clearance, not a guessed PV.
+function outsideRunner(board, side, file) {
+  if (board.board().flat().some(p => p && !'kp'.includes(p.type))) return false;
+  const goal = side === 'w' ? 8 : 1;
+  const king = board.findPiece({ color: other(side), type: 'k' })[0];
+  return board.findPiece({ color: side, type: 'p' }).some(sq => {
+    if (!king || sq[0] !== file) return false;
+    const ahead = board.board().flat().filter(p => p?.square[0] === file && p.type === 'p' &&
+      Math.abs(goal - p.square[1]) < Math.abs(goal - sq[1]));
+    if (!ahead.length) return distance(king, file + goal) > Math.abs(goal - sq[1]);
+    return ahead.length === 1 && board.turn() === side && board.moves({ piece: 'k', verbose: true })
+      .some(m => m.to === ahead[0].square && m.captured === 'p' && distance(m.to, file + goal) === 1 && distance(king, file + goal) > 2);
+  });
+}
+
+export function raceChecks(text, board, voss) {
+  const race = /\b(my|your) bishop [^.;!?]*?long diagonal[^.;!?]*?(?:getting|gets|arrives?) there first\b/i.exec(text);
+  if (race && !bishopRace(board, actorColor(race[1], voss))) return race;
+  const dismissed = /\b(my|your) [^.;!?,]*?pawns? (?:are|is) (?:the )?(?:real )?(?:danger|threat)[^.;!?]*?\bnot (?:that |the )?([a-h])-pawn\b/i.exec(text);
+  if (dismissed && outsideRunner(board, actorColor(dismissed[1], voss), dismissed[2])) return dismissed;
 }

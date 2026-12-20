@@ -113,3 +113,17 @@ test('explicit movement and board damage are distinct', () => {
   expect('My bishop attacks d6 from a3.', ctx, false);
   expect('My bishop can still take your rook.', ctx, false);
 });
+
+test('opposing bishop can take the long diagonal before the proposed arrival', () => {
+  const s = "My bishop wants the long diagonal, and it's getting there first.";
+  const fen = '4kb2/8/8/8/8/8/8/4KB2 b - - 0 1';
+  expect(s, at(fen, 'w'), false);
+  assert.ok(consequenceChecks(s, at(fen, 'b')).every(c => c.ok));
+});
+
+test('a dismissed runner has legal clearance only with the supporting king nearby', () => {
+  const s = 'Your central pawns are the danger here, not the a-pawn.';
+  const ctx = at('4k3/p7/K7/8/P3P3/8/8/8 w - - 0 1', 'b');
+  expect(s, ctx, false);
+  assert.ok(consequenceChecks(s, at('4k3/p7/K7/8/P3P3/8/8/8 b - - 0 1', 'b')).every(c => c.ok));
+});

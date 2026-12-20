@@ -1,5 +1,6 @@
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
+import { raceChecks } from './verify-events.js';
 import { narrowChoice } from './verify-choices.js';
 import { other } from './chess/board.js';
 import { Chess } from 'chess.js';
@@ -600,6 +601,12 @@ export function resultChecks(text, facts, history, review, readResults) {
 function narrowObservation(text, history, voss, engine) {
   const move = history.at(-1);
   if (!move?.fenAfter || !voss) return text;
+  // A plan can stand alone when a concrete claim about the race
+  // cannot. Reverify the retained words as usual, with fresh offsets.
+  if (/there first|(?:danger|threat).*?-pawn/i.test(text) && raceChecks(text, new Chess(move.fenAfter), voss)) {
+    const intent = /^(.+?\b(?:wants|heads for) [^,;]+), (?:and|because) /i.exec(text);
+    if (intent) return intent[1] + '.';
+  }
   // A played continuation or a recorded first reply refutes prevention.
   const stopped = /\b([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?) (?:snuffed out|stopped|killed|shut down) (my|your) ([KQRBN][a-h1-8]?x?[a-h][1-8][+#]?) (?:idea|plan) and now (my|your) (\w+)'s poking at ([a-h][1-8])/i.exec(text);
   if (stopped && norm(stopped[1]) === move.san && move.bestReply && norm(move.bestReply) === norm(stopped[3])) {
