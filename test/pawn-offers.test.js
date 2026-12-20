@@ -253,6 +253,27 @@ for (const side of ['w', 'b']) {
   test('location modifiers preserve the source of a pawn offer as ' + side, () => {
     const [from, empty] = side === 'w' ? ['g3', 'h3'] : ['g6', 'h6'];
     const later = side === 'w' ? ' Bxd8 Ka7 Kxe6' : ' Bxd1 Ka2 Kxe3';
+    // An h-file rook can be present without being able to take the pawn.
+    for (const position of [fen, fen.replace(/6([rR])1/, '6$1$1')]) {
+      const g = score(2, side, step, position);
+      for (const p of [prior(), compact(prior())]) {
+        const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [p] });
+        for (const file of ['g', 'h']) for (const subject of [
+          `${file}-file rook`, `${file} file rook`, `rook on the ${file}-file`,
+          `${file}-file rook on ${from}`, `${from} rook on the ${file}-file`,
+          `${file}-file rook cannot take your ${king} pawn but it`,
+        ]) {
+          for (const free of ['', ' for free']) for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+            const text = `My ${subject} can take your ${rook} pawn${free}, and ${sign}`;
+            const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
+            const v = scrubText(text, ctx);
+            assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
+              [[token, [at, at + token.length], file === 'g']], text);
+            if (!free) assert.equal(v.text === text, file === 'g', text);
+          }
+        }
+      }
+    }
     for (const line of [step, promote, promote + later]) {
       const g = score(2, side, line, fen);
       for (const p of [prior(), compact(prior())]) {
