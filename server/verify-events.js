@@ -31,7 +31,8 @@ export function evaluationEvents(text, { engine, refs, voss, add }) {
   }
   for (const m of text.matchAll(/\b(I|you|white|black) had a winning position after\b/gi)) {
     const turn = refs.find(r => r.start >= m.index + m[0].length)?.move;
-    const cp = score(turn?.ply, m[1]);
+    const cp = score(turn?.ply, m[1]) ?? (Number.isFinite(turn?.playedCpHuman) ?
+      turn.playedCpHuman * (actorColor(m[1], voss) === voss ? -1 : 1) : undefined);
     check(m, turn, turn && cp >= 150, m[1] + ' at ' + cp + ' cp');
   }
 }

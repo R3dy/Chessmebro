@@ -156,7 +156,7 @@ function rankParts(m, source, refs) {
   if (before && after && exclusion.test(gap)) {
     ref = before;
     contrast = after;
-  } else if (after && !/\b(?:which|who|played|playing|with|missed|after|before|because|if)\b/i.test(gap)) {
+  } else if (after && !/\b(?:which|who|played|playing|with|missed|after|before|because|if|parrying|stopping|answering)\b/i.test(gap)) {
     ref = after;
     if (following[1] && exclusion.test(between(after, following[1]))) contrast = following[1];
     const relation = before && syntax(before.end, m.index).replace(/the $/i, '');
@@ -684,7 +684,7 @@ export function choiceChecks(text, context) {
       }
       if (/\b(?:not|never|isn't|wasn't) (?:the |your |my )?$/i.test(lead)) continue;
       const before = refs.findLast(r => r.end <= m.index && !/[,;]|\b(?:but|then)\b/i.test(lead.slice(r.end)));
-      const after = refs.find(r => r.start >= m.index && /^\s*(?:(?:is|was)\s+|[:—-]\s*)$/i.test(text.slice(m.index + m[0].length, r.start)));
+      const after = refs.find(r => r.start >= m.index && /^\s*(?:(?:is|was|with|at)\s+|[:—-]\s*)?$/i.test(text.slice(m.index + m[0].length, r.start)));
       const ref = after ?? before;
       const turn = ref?.move ?? subject;
       const clause = lead.split(/[,;]|\b(?:but|then)\b/i).at(-1) + text.slice(m.index).split(/[,;]|\b(?:but|then)\b/i)[0];
@@ -698,8 +698,17 @@ export function choiceChecks(text, context) {
       const sole = moves?.length === 1 && norm(moves[0]) === norm(turn.san);
       const evaluation = /\b(?:good|winning|safe|saving|viable|decent|reasonable|playable|strong|sensible|way to)\b/i.test(m[0]) ||
         /^ (?:that|which|to) (?:kept|keeps?|held|holds?|save[ds]?|wins?|won)\b/i.test(text.slice(m.index + m[0].length));
-      const ok = sole && (!evaluation || /#$/.test(moves[0]));
-      put(m, turn, ok, ok ? 'sole legal move' : 'alternatives or outcome not ruled out at this turn');
+      // A unique graded defence and a sole legal reply are different claims.
+      // Use the same separation as the grade, tied to the played first choice.
+      const grade = matches && context.engine?.positions?.find(p => p.fen === turn.fenBefore);
+      const holds = grade?.only && grade.top?.length === 1 && norm(grade.top[0]) === turn.san &&
+        norm(grade.played) === turn.san && moves.some(s => norm(s) === turn.san) &&
+        turn.onlyMoveGap >= 0.15 && turn.bestCpHuman === turn.playedCpHuman &&
+        Number.isFinite(turn.playedCpHuman) && turn.playedCpHuman >= -80 &&
+        !/legal|possible|winning/i.test(m[0]) &&
+        !/^ (?:that|which|to) (?:kept|keeps?|wins?|won|save[ds]?|held (?:my|your|the) (?:advantage|edge))/i.test(text.slice(m.index + m[0].length));
+      const ok = holds || sole && (!evaluation || /#$/.test(moves[0]));
+      put(m, turn, ok, holds ? 'only good move in the recorded grade' : ok ? 'sole legal move' : 'alternatives or outcome not ruled out at this turn');
     }
   }
 

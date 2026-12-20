@@ -79,3 +79,14 @@ test('a recapturing pawn does not survive a further queen capture', () => {
   expect(claim, ctx, false);
   expect(claim.replace('a-pawn', 'h-pawn'), ctx, true);
 });
+
+test('a unique graded defence differs from the only legal move', () => {
+  const history = play('e4 e5'), h = history[1];
+  const engine = { positions: [{ fen: h.fenBefore, top: ['e5'], played: 'e5', only: true }] };
+  Object.assign(h, { bestCpHuman: 5, playedCpHuman: 5, onlyMoveGap: 0.4 });
+  const ctx = { history, engine, voss: 'w' };
+  expect('You found the only good move with 1...e5.', ctx, true);
+  expect('1...e5 was the only legal move.', ctx, false);
+  h.onlyMoveGap = 0;
+  expect('You found the only good move with 1...e5.', ctx, false);
+});
