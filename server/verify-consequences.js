@@ -1,3 +1,4 @@
+import { evaluationEvents } from './verify-events.js';
 import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
@@ -600,6 +601,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
+  evaluationEvents(text, { engine, refs: resolved.refs, voss, add });
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add,
     recorded: token => resolveMove(token, history)?.move });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
