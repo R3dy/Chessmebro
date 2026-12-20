@@ -664,6 +664,32 @@ function capturingPiece(phrase) {
 const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
 const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([a-h][1-8])\s+)?(pawn|bishop|knight|rook|queen|piece|one)\b(?:\s+(?:on|at)\s+([a-h][1-8]))?/i;
 
+// "Can't take back without leaving X exposed" describes a consequence
+// of the recapture. X belongs to the recapturing side, not its opponent.
+function recaptureExposure(board, ctx, actor, target, square) {
+  const last = ctx.history?.findLast(h => h.fenAfter === board?.fen());
+  if (!board || !last?.fenBefore || !actor || actor.from === ambiguous) return;
+  const side = board.turn();
+  if ([actor.side, target[1]].some(w => w && !/^the$/i.test(w) && owner(w, ctx.voss) !== side)) return;
+  const victim = board.get(square);
+  const type = target[3].toLowerCase();
+  if (victim?.color !== side || victim.type !== PIECE[type] ||
+      target[2] && target[4] && target[4].toLowerCase() !== square) return;
+  let taken;
+  try { taken = new Chess(last.fenBefore).move(last.san); } catch { return; }
+  if (!taken.captured || taken.after !== board.fen() || last.uci && taken.lan !== last.uci) return;
+  const replies = board.moves({ verbose: true }).filter(m => m.to === taken.to && m.captured &&
+    m.piece === actor.type && matchesOrigin(m.from, actor.from));
+  const lines = [];
+  for (const reply of replies) {
+    const threat = new Chess(reply.after).moves({ verbose: true }).find(m => m.to === square &&
+      m.captured === victim.type && captureGain({ move: m, board: new Chess(m.after) }, type).ok);
+    if (!threat) return;
+    lines.push(reply.san + ' allows ' + threat.san);
+  }
+  return lines.join(', ');
+}
+
 // Parse each explicit live predicate before scanning for generic material.
 // "not A but B" selects B. Denying the proposition reverses the verdict
 // only after we have a real board and a resolved attacker and target.
@@ -703,6 +729,19 @@ function namedCaptures(source, ctx) {
       position = { lead, tail: body };
     }
     prior = { actor, end: start + body.length };
+    const consequence = /^\s+back\s+without\s+leaving\s+/i.exec(body);
+    if (consequence && /^(?:cannot|can not|can't)\b/i.test(verb[0])) {
+      const target = CAPTURE_TARGET.exec(body.slice(consequence[0].length));
+      const square = (target?.[2] || target?.[4])?.toLowerCase();
+      if (square && !target.index && /^\s+exposed\b/i.test(body.slice(consequence[0].length + target[0].length))) {
+        const via = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square);
+        const from = verb.index - lead.trimStart().length;
+        const end = start + body.search(/\bexposed\b/i) + 'exposed'.length;
+        checks.push({ token: source.slice(from, end), span: [from, end], kind: 'legal capture', ok: !!via,
+          ...(via ? { via } : { via: null, why: 'no verified exposure after taking back' }) });
+        continue;
+      }
+    }
     if (!free && !shared && !legalOnly) continue;
     const exclusion = /^\s*(?:just )?not\b(.*?)\bbut\s+/i.exec(body);
     const selected = body.slice(exclusion?.[0].length ?? 0).split(/\b(?:instead of|rather than|not)\b/i)[0];

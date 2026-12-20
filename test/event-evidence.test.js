@@ -1314,3 +1314,25 @@ test('a matching named taker subsumes only the same successful hanging occurrenc
   assert.equal(wrong.ok, false);
   assert.ok(wrong.checked.some(c => c.ok && c.token === victim));
 });
+
+test('a forced exposure needs a legal recapture and an unprotected victim on the resulting board', () => {
+  const fen = 'r1bqkbnr/ppppppp1/2n4p/6N1/7P/8/PPPPPPP1/RNBQKB1R b KQkq - 1 3';
+  for (const voice of ['w', 'b']) {
+    const side = voice === 'w' ? 'my' : 'your';
+    const line = `Now ${side} h4 pawn can’t take back without leaving ${side} rook on h1 exposed.`;
+    const ctx = game('hxg5', voice, fen);
+    const result = verifyText(line, ctx);
+    assert.equal(result.ok, true);
+    assert.equal(result.checked[0].via, 'hxg5 allows Rxh1');
+    assert.deepEqual(result.checked[0].span, [0, line.length - 1]);
+    for (const [c, text] of [
+      [ctx, line.replace('h4', 'a2')],
+      [ctx, line.replace('rook', 'bishop')],
+      [ctx, line.replace('h1', 'a1')],
+      [ctx, 'Black’s rook on h8 can take the rook on h1 for free.'],
+      [game('hxg5', voice, fen.replace('ppppppp1', 'pppppppp')), line],
+      [game('hxg5', voice, fen.replace('KB1R', 'KBRR')), line],
+      [{ ...ctx, history: [] }, line],
+    ]) assert.equal(verifyText(text, c).ok, false, text);
+  }
+});
