@@ -2769,10 +2769,27 @@ for (const format of ['compact', 'full']) {
     const ctx = ply => lineContext(win(6), { kind: ply === 4 ? 'review' : 'reaction', ply },
       { others: earlier(...[1, 2, 3, 4, 5].map(win)) });
     const claim = "That's three straight games ending in checkmate you let in.";
-    assert.equal(scrubText(claim, ctx(3)).text, 'The last 2 games ended in checkmate.');
+    assert.equal(scrubText(claim, ctx(3)).text, 'The last two games ended in checkmate.');
     assert.equal(scrubText(claim, ctx(4)).text, claim);
     assert.equal(scrubText('Six straight.', ctx(3)).text, '');
     assert.equal(scrubText('Six straight.', ctx(4)).text, 'My winning streak continues.');
     assert.equal(scrubText('Seven straight.', ctx(4)).text, '');
   });
 }
+
+test('the final date qualifies the historical example, not the two current victims', () => {
+  const past = game(1, 'w', 'e4 d5 Bb5+ c6 Ba6 bxa6', 'Ba6');
+  const now = game(2, 'w', 'e4 h6 Nf3 d5 Ng5 hxg5 Qh5 Rxh5');
+  const move = now.humanMoves[2];
+  move.tags = [{ tag: 'hung_piece', detail: '3.Ng5 left the knight on g5 en prise' }];
+  move.cpLoss = 350;
+  const claim = "Your knight on g5 and your queen on h5 were both captured, and leaving pieces en prise is a pattern in every game we've played, including the bishop on a6 last game.";
+  for (const record of [past, compact(past)]) {
+    const ctx = lineContext(now, { kind: 'review', ply: 8 }, { others: [record] });
+    paired(ctx, [claim], [claim.replace('h5', 'h4'), claim.replace('a6', 'b5')]);
+    const stale = structuredClone(record);
+    stale.humanMoves.at(-1).uci = 'f1a6';
+    paired(lineContext(now, { kind: 'review', ply: 8 }, { others: [stale] }), [], [claim]);
+    assert.equal(verifyText(claim, ctx).ok, true);
+  }
+});
