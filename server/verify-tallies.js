@@ -732,24 +732,38 @@ function selectTurns(events, [, prep, first, end, list]) {
   }
 }
 
-// Examples can precede or follow the interval. Only consume coordinated
-// moves here, leaving later clauses and other move claims independent.
+const exampleMarker = /\b(?:including|such as)\s+/i;
+const exampleJoin = /^(?:,? (?:and|or|plus|as well as),? |, )/i;
+const exampleMove = new RegExp('^' + SAN_RE.source);
+const defenseSeat = /\b(?:as|playing) (white|black)\b/gi;
+
+// Strip only qualifiers already applied to this clause. A successful
+// prefix cannot establish the remainder of a coordinated list.
 function stoppedExamples(clause, events) {
-  for (const marker of clause.matchAll(/\b(?:including|such as)\s+/gi)) {
-    const move = new RegExp(SAN_RE.source, 'y');
-    const join = /(?:, *(?:and |or )?| (?:and|or) )/y;
-    move.lastIndex = marker.index + marker[0].length;
-    let m = move.exec(clause);
-    if (!m) return false;
-    do {
-      const turn = parseInt(m[0], 10);
-      if (!events.some(e => e.stopped && e.san === m[1] && (Number.isNaN(turn) || e.turn === turn))) return false;
-      join.lastIndex = move.lastIndex;
-      if (!join.test(clause)) break;
-      move.lastIndex = join.lastIndex;
-    } while ((m = move.exec(clause)));
+  const marker = exampleMarker.exec(clause);
+  if (!marker) return true;
+  let rest = clause.slice(marker.index + marker[0].length)
+    .replace(turnLimit, '').replace(ordinalLimit, '').replace(defenseSeat, '')
+    .replace(/\s+/g, ' ').replace(/[, .!?]+$/, '').trim();
+  const used = new Set();
+  let previous;
+  for (;;) {
+    const adverb = /^(also|then|later),? /i.exec(rest);
+    if (adverb) rest = rest.slice(adverb[0].length);
+    const move = exampleMove.exec(rest);
+    if (!move) return false;
+    const turn = parseInt(move[0], 10);
+    const event = events.find(e => e.stopped && !used.has(e) && e.san === move[1]
+      && (Number.isNaN(turn) || e.turn === turn));
+    if (!event || (previous && /^(then|later)$/i.test(adverb?.[1]) && event.turn <= previous.turn)) return false;
+    used.add(event);
+    previous = event;
+    rest = rest.slice(move[0].length);
+    if (!rest) return true;
+    const join = exampleJoin.exec(rest);
+    if (!join) return false;
+    rest = rest.slice(join[0].length).replace(/^(?:including|such as) /i, '');
   }
-  return true;
 }
 
 // Filter the verified turns, never the stored grades or a previously
@@ -760,7 +774,7 @@ function scopedDefenses(text, m, facts, history, replay, windowFor) {
   const after = text.slice(m.index + m[0].length).split(boundary)[0];
   const clause = before + m[0] + after;
   if (/\b(?:your(?! opponent's)|our)\b/i.test(m[0])) return null;
-  const seats = [...clause.matchAll(/\b(?:as|playing) (white|black)\b/gi)].map(x => x[1][0].toLowerCase());
+  const seats = [...clause.matchAll(defenseSeat)].map(x => x[1][0].toLowerCase());
   const rows = defenseTotals(facts, history, replay, windowFor?.(clause, facts), seats);
   if (!rows || rows.some(r => !r)) return null;
   let events = rows.flat();

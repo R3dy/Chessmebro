@@ -3039,6 +3039,21 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], cite('bxa5 and gxh5'));
   });
 
+  test(format + ' coordinated threat examples require a complete list of distinct stops', () => {
+    const g = defenseGame();
+    const lead = 'Last game, you parried both threats after move one, including ';
+    const line = tail => lead + tail + '.';
+    const joins = [' and also ', ' and then ', ' as well as ', ', plus ', ' and, later, '];
+    paired(ctx(g), joins.map(join => line('bxa5' + join + 'gxh5')), [
+      ...joins.map(join => line('bxa5' + join + 'Qh4#')),
+      line('bxa5 and the other one'), line('bxa5 and also exd6+'), line('bxa5 and bxa5'),
+      line('bxa5 and'), line('gxh5 and then bxa5'),
+    ]);
+    const separate = (a, b) => 'Last game, you parried one threat on move two, including ' + a +
+      ', and you parried one threat on move three, including ' + b + '.';
+    paired(ctx(g), [separate('bxa5', 'gxh5')], [separate('gxh5', 'bxa5'), separate('bxa5', 'Qh4#')]);
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
