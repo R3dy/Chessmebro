@@ -257,13 +257,28 @@ for (const side of ['w', 'b']) {
       const g = score(2, side, line, fen);
       for (const p of [prior(), compact(prior())]) {
         const ctx = lineContext(g, { kind: 'reaction', ply: 1 }, { others: [p] });
-        for (const location of ['over there', 'right there', 'still sitting', 'now standing']) {
-          for (const sq of [empty, from]) for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
-            const text = `My rook ${location} on ${sq} can take your ${rook} pawn, and ${sign}`;
-            const v = scrubText(text, ctx);
-            const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
-            assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
-              [[token, [at, at + token.length], sq === from]], text);
+        const longer = ['sitting right there', 'standing over there', 'quietly waiting', 'waiting there'];
+        for (const location of ['over there', 'right there', 'still sitting', 'now standing', ...longer]) {
+          const observations = longer.includes(location)
+            ? ['', 'just hangs', 'already hangs', 'just hangs on by a thread'] : [''];
+          for (const sq of [empty, from]) for (const observation of observations) {
+            const extra = observation ? ` instead of your ${king} pawn, but your ${king} pawn ${observation}` : '';
+            for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+              const text = `My rook ${location} on ${sq} can take your ${rook} pawn${extra}, and ${sign}`;
+              const v = scrubText(text, ctx);
+              const token = text.match(/the (second|third) pawn/)[0], at = text.indexOf(token);
+              assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
+                [[token, [at, at + token.length], sq === from]], text);
+              const literal = observation.endsWith('hangs');
+              assert.deepEqual(v.checks.filter(c => c.token.includes(king)).map(c => c.ok),
+                literal ? [line === step] : [], text);
+              assert.equal(v.text === text, sq === from && (!literal || line === step), text);
+            }
+          }
+        }
+        for (const location of ['on that square', `on ${from} or ${empty}`, `on ${from} from ${empty}`]) {
+          for (const sign of ["that's " + claim, "that isn't " + claim.replace('second', 'third')]) {
+            check(g, 1, [p], `My rook ${location} can take your ${rook} pawn, and ${sign}`, false);
           }
         }
       }

@@ -21,7 +21,11 @@ const attackers = { king: 'k', rook: 'r', bishop: 'b', queen: 'q', knight: 'n', 
 const capture = /\b(?:take|takes|taken|capture|captures|captured|next to|beside|adjacent to)\b/;
 // Keep locative modifiers inside the source phrase. Stop at its preposition
 // so an intervening capture verb cannot turn the target into an origin.
-const pieceName = /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b(?:(?: (?:still|now|already|just|right|over|[a-z]+ly))*(?: (?:sitting|standing))?(?: there)? (?:on|from) ([a-h][1-8])\b)?/g;
+const locationModifiers = /(?: (?:still|now|already|just|right|over|[a-z]+ly))*/.source;
+const pieceName = new RegExp(
+  /\b(?:my|the) (king|rook|bishop|queen|knight|pawn)\b/.source +
+  '(?:' + locationModifiers + '(?: (?:sitting|standing|waiting)' + locationModifiers + ')?' +
+  /(?: there)? (?:on|from) ([a-h][1-8])\b/.source + ')?', 'g');
 // Parse the same object whether it is asserted, excluded or supplied
 // after "but". An unlabelled square needs a governing capture verb.
 const pawnObject = /(?:(?:(?:your |the |that |this )?pawn|(?:(?:the|that|this) )?one) on |(?:your |the |on )?)([a-h][1-8])(?:[- ]pawn)?\b/;
@@ -127,6 +131,12 @@ function offerReference(prefix) {
     // Even a denied predicate has a subject. Keep just that subject for
     // "but [it] can take ..." and never carry along its object or sign.
     const actor = pieces[0];
+    // A partial subject match must not discard an unresolved or second
+    // source. Check only the subject, before it can pass to a shared verb.
+    if (actor && action && actor.index < action.index) {
+      const rest = predicate.slice(actor.index + actor[0].length);
+      if (/\b(?:on|from|[a-h][1-8])\b/.test(rest)) return null;
+    }
     if (!shared) {
       subject = action && pieces.length === 1 && actor.index < action.index
         && !dismissed.test(clause.slice(0, actor.index)) ? actor : undefined;
