@@ -537,6 +537,26 @@ for (const voice of ['w', 'b']) {
         fields(yes, yes);
         fields(no, failedPrefix + '.');
       }
+      // The conjunction belongs to the defense pair even when the opening
+      // and its measured relation cannot stand alone after a written cut.
+      for (const [a, b, action] of [[first, last, 'occurred'], [miss, other, 'happened']]) {
+        for (const comma of ['', ',']) {
+          for (const moves of [2, (a.ply - 1) / 2]) {
+            const gap = 'exactly ' + moves + ' moves before';
+            const s = opening + ' ' + action + comma + ' ' + gap + ' ' + a.label + ' and ' + b.label + ' both' + end;
+            const v = scrubText(s, ctx);
+            assert.equal(v.text, moves !== 2 && a === first ? s : '', s);
+            fields(s, v.text);
+            assert.deepEqual(proof(s).map(c => [c.ply, c.ok]), [[a.ply, a === first], [b.ply, b === last]], s);
+            assert.deepEqual(v.checks.filter(c => c.token === gap).map(c => [c.ply, c.ok]), [[a.ply, moves !== 2]], s);
+          }
+        }
+      }
+      const pair = first.label + ' and ' + last.label + ' both' + end;
+      fields(opening + ' advanced two exactly two moves before ' + pair, '');
+      fields(opening + ' moved the pawn to rank four 2 moves before ' + pair, '');
+      fields(opening + ' opened the game, exactly two moves before ' + pair, opening + ' opened the game.');
+      checkOpening(opening + ' opened the game', ', exactly ' + (first.ply - 1) / 2 + ' moves before ');
       for (const action of ['moved a pawn', 'moved the pawn', 'opened a diagonal', 'opened the diagonal']) {
         for (const measure of ['moves', 'moments', 'two moves', 'two moments', 'many moves', 'half a dozen moves']) {
           for (const comma of ['', ',']) {

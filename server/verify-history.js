@@ -509,8 +509,12 @@ function completedPlay(ref, prose, separator) {
     !/^(?:perhaps|plus|as|moments|seconds|minutes|hours|turns|plies|days|years)$/.test(verb);
 }
 
+// Only an unqualified count or an explicit exact count asserts a fixed gap.
+// Approximate dates can introduce a pair without claiming this equality.
+const fixedGap = new RegExp(`\\b(?:(exactly|precisely) )?(${NW}) (moves?|turns?|ply|plies)$`, 'i');
+
 function defenseClause(text, refs, offset, end) {
-  let start = 0, clause = 0, cut = offset || null;
+  let start = 0, clause = 0, cut = offset || null, pairStart, interval;
   const introductions = [], candidates = [];
   for (let i = 0; i < refs.length; i++) {
     const ref = refs[i];
@@ -518,9 +522,25 @@ function defenseClause(text, refs, offset, end) {
     // In "moves before X and Y both parried", X and Y are the subjects
     // of the following predicate, not introductory time references.
     const beforePair = temporal && i > 0 && i + 2 === refs.length &&
-      /\b(?:moves?|turns?|plies)\s+before\s+$/i.test(ref.lead) &&
-      /^\s+and\s+$/i.test(text.slice(ref.end, refs[i + 1].start)) &&
+      /\b(?:moves?|turns?|ply|plies)\s+before\s+$/i.test(ref.lead) &&
+      /^\s*,?\s+and\s+$/i.test(text.slice(ref.end, refs[i + 1].start)) &&
       !text.slice(refs[i + 1].end, end).trim();
+    if (beforePair) {
+      pairStart = candidates.length;
+      const prior = refs[i - 1];
+      const phrase = text.slice(prior.end, temporal.index).trimEnd();
+      const count = fixedGap.exec(phrase);
+      if (count) {
+        // A bare count can follow a board number ("rank four 7 moves").
+        // Do not read just the final number of an estimate or range.
+        const at = durationStart(phrase);
+        const fixed = count[1] || count.index === at || boardQuantity(phrase.slice(0, at));
+        if (fixed && !/\b(?:maybe|possibly|perhaps|even)\s*$/i.test(phrase.slice(0, count.index))) {
+          const plies = numOf(count[2]) * (/^pl/i.test(count[3]) ? 1 : 2);
+          interval = { prior, plies, span: [prior.end + count.index, temporal.index + temporal[0].trimEnd().length] };
+        }
+      }
+    }
     if (!temporal || beforePair) {
       candidates.push(ref);
       continue;
@@ -537,7 +557,9 @@ function defenseClause(text, refs, offset, end) {
     const extent = boundary ? boundary.index + boundary[0].length : between.length;
     introductions.push([temporal.index, last.end + extent]);
   }
-  for (let i = 1; i < candidates.length; i++) {
+  // Look for an independent prefix only up to the first subject. The
+  // conjunction inside the pair can never be a written recovery point.
+  for (let i = 1; i < candidates.length && (pairStart == null || i <= pairStart); i++) {
     const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
     if (threatObject.test(gap)) continue;
     const masked = maskDurations(gap);
@@ -553,14 +575,14 @@ function defenseClause(text, refs, offset, end) {
     }
     clause = i;
   }
-  const group = candidates.slice(start), from = cut ?? offset;
+  const group = candidates.slice(pairStart ?? start), from = cut ?? offset;
   let lead = text.slice(from, group[0]?.start ?? end);
   // Hide only the introductory time adjunct for scope recognition. Leave
   // its history check intact and keep every receipt in source coordinates.
   for (const [a, b] of introductions) if (a >= from && b <= from + lead.length) {
     lead = lead.slice(0, a - from) + ' '.repeat(b - a) + lead.slice(b - from);
   }
-  return { group, lead, cut };
+  return { group, lead, cut, interval };
 }
 
 export function parrySubjects(text, refs) {
@@ -568,7 +590,7 @@ export function parrySubjects(text, refs) {
   let offset = 0;
   for (const predicate of text.matchAll(parry)) {
     const candidates = refs.filter(r => r.start >= offset && r.end <= predicate.index);
-    const { group, lead, cut } = defenseClause(text, candidates, offset, predicate.index);
+    const { group, lead, cut, interval } = defenseClause(text, candidates, offset, predicate.index);
     let quantifier = predicate[1].toLowerCase();
     const subjectLead = lead.replace(ownership, '');
     const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(subjectLead);
@@ -586,10 +608,10 @@ export function parrySubjects(text, refs) {
       // explicit denial, a contrast or a new clause has its own scope.
       if (prior?.denied && prior.span[1] === offset && cut === offset &&
           /^\s*,?\s*and\s*$/i.test(lead)) {
-        prior.parts.push({ quantifier, group });
+        prior.parts.push({ quantifier, group, interval });
         prior.span[1] = end;
       } else {
-        groups.push({ parts: [{ quantifier, group }], cut, denied: !!denied, span: [index, end] });
+        groups.push({ parts: [{ quantifier, group, interval }], cut, denied: !!denied, span: [index, end] });
       }
     }
     offset = predicate.index + predicate[0].length;
@@ -604,10 +626,19 @@ function defenseChecks(text, groups, { history, refs, links, h, stopped, add, re
     groups = [{ parts: [{ group: refs.filter(r => r.cited && r.t.numbered), single: true }],
       span: [single.index, single.index + single[0].length] }];
   }
-  function evaluate({ quantifier, group, single }) {
+  const resolve = r => r.invalid ? null : r.move ?? recorded(r.t);
+  function evaluate({ quantifier, group, single, interval }) {
     const moves = single && !group.length
       ? links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h]
-      : group.map(r => r.invalid ? null : r.move ?? recorded(r.t));
+      : group.map(resolve);
+    if (interval) {
+      const { prior, plies, span } = interval;
+      const opening = resolve(prior), first = moves[0];
+      const ok = first?.ply - opening?.ply === plies && plies > 0;
+      add(text.slice(...span), first, { ...evidence(ok, ok
+        ? opening.label + ' to ' + first.label + ' is ' + plies + ' plies'
+        : 'the recorded turns do not establish this interval'), span });
+    }
     const distinct = [...new Set(moves.filter(Boolean))];
     const none = quantifier === 'never' || quantifier === 'neither';
     if (!single && (moves.some((m, i) => !m || (group[i].ply != null && group[i].ply !== m.ply)) ||

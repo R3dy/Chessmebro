@@ -65,7 +65,8 @@ export function checkReview(review, ctx) {
         if (groups.some(g => g.cut != null)) {
           const checks = consequenceChecks(clause, { history, voss, subject, linked, engine: ctx.engine,
             links, written: true, positions, resolved: refs });
-          const failed = groups.find(g => checks.some(c => !c.ok && c.span?.[0] === g.span[0]));
+          const failed = groups.find(g => checks.some(c => !c.ok && c.span &&
+            (c.span[0] === g.span[0] || g.parts.some(p => p.interval?.span[0] === c.span[0]))));
           if (failed?.cut != null) sentence = sentence.slice(0, failed.cut).trimEnd() + '.';
         }
       }
