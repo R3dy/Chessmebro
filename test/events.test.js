@@ -212,3 +212,27 @@ test('a proposed trade must start with the named legal capture and actor', () =>
     expect(line.replace('an h-pawn', 'a fresh a-pawn'), ctx, false);
   }
 });
+
+test('a denial on either side of a date covers only its own pin predicate', () => {
+  const history = play('Kc2 Ra5 Bb4 Ra6', 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1');
+  for (const voss of ['w', 'b']) {
+    const ctx = { history, voss, linked: history[3] };
+    for (const [date, pinned] of [['after 1...Ra5', false], ['after 2...Ra6', true], ['at ply 2', false]]) {
+      for (const denial of ["It's false that", 'It is not true that', 'It isn’t true that']) {
+        for (const lead of [denial + ' ' + date + ',', date + ', ' + denial]) {
+          const text = lead + ' e7 is pinned and hanging.';
+          expect(text, ctx, !pinned);
+          const receipt = consequenceChecks(text, ctx).find(c => c.token.includes('pinned'));
+          assert.deepEqual(receipt.span, [text.indexOf(denial), text.length - 1]);
+        }
+      }
+      for (const verb of ["isn't", 'isn’t', 'is not']) expect(date + ', e7 ' + verb + ' pinned.', ctx, !pinned);
+      expect(date + ', e7 is hanging.', ctx, true);
+      expect("It's false that " + date + ', e7 is hanging.', ctx, false);
+    }
+    expect("It's false that after 1...Ra5, e7 is pinned, but after 2...Ra6, e7 is pinned and hanging.", ctx, true);
+    expect("After 1...Ra5, e7 is hanging, but it's false that after 2...Ra6, e7 is pinned.", ctx, false);
+    expect("After 2...Ra6, White's pawn on e7 is pinned.", ctx, false);
+    expect('After 2...Ra6, Black’s e7 pawn is pinned.', ctx, true);
+  }
+});

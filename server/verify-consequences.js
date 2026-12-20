@@ -2,7 +2,7 @@ import { evaluationEvents, positionEvents, tradeEvents, datedEvents } from './ve
 import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
-import { actorColor, historyChecks, boardClaims } from './verify-history.js';
+import { actorColor, historyChecks, boardClaims, proposition } from './verify-history.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { movementChecks } from './verify-motion.js';
 import { identityChecks } from './verify-identities.js';
@@ -633,20 +633,23 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // its own scope, including in speech and when multiple dates are cited.
   // Past-tense hanging claims have a separate history check. Only date
   // the present-tense square predicate handled by positionEvents here.
-  const dated = /\b(?:pinned|[a-h][1-8] is (?:still )?hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
+  const dated = /\b(?:pinned|[a-h][1-8] (?:is |isn['’]t )(?:still )?(?:not )?hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
   const dates = dated ? [...text.matchAll(/\b(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi)] : [];
   const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
   if (!dates.length) {
     positionEvents(text, fallback, voss, positions, add, proposals);
   } else {
-    const prefix = text.slice(0, dates[0].index);
+    // A denial immediately introducing the date belongs to that clause.
+    // Preserve its source offset without importing a previous predicate.
+    const starts = dates.map(date => proposition(text, date).claim.index);
+    const prefix = text.slice(0, starts[0]);
     if (prefix.trim()) positionEvents(prefix, fallback, voss, positions, add, proposals);
     for (const [i, date] of dates.entries()) {
       const [, san, unit, number] = date;
       const candidates = history.filter(t => san ? (t.label === san || norm(t.label) === san)
         : /^ply$/i.test(unit) ? t.ply === +number : t.num === +number);
       const turn = candidates.length === 1 ? candidates[0] : candidates.find(t => t === fallback);
-      const clause = ' '.repeat(date.index) + text.slice(date.index, dates[i + 1]?.index);
+      const clause = ' '.repeat(starts[i]) + text.slice(starts[i], starts[i + 1]);
       if (turn?.fenAfter) {
         positionEvents(clause, turn, voss, positions, add);
         continue;
