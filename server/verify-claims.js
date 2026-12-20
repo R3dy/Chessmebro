@@ -644,8 +644,11 @@ function hangingChecks(text, voss, pos, fens, history, past, consequences) {
     // A square-only result cannot settle the owner's or piece's identity.
     const np = subjectBefore(text, nps, m.index);
     const end = m.index + m[0].length;
-    if (np && !/^\s+to\s+/i.test(text.slice(end)) && consequences.some(c => c.span &&
-      c.span[0] <= np.at && c.span[1] >= end && /\bhanging\b/i.test(c.token))) continue;
+    // A named taker resolved on the explicitly cited board must not be
+    // rechecked against the live turn. A shorter victim check cannot cover it.
+    const named = /^\s+to\s+/i.test(text.slice(end));
+    if (np && consequences.some(c => c.span && c.span[0] <= np.at &&
+      (named ? c.span[1] > end : c.span[1] >= end) && /\bhanging\b/i.test(c.token))) continue;
     claims.push({ at: m.index, end, np, past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
   }
   // "you left your bishop hanging (on h6)": the piece is the object of "left"

@@ -1370,3 +1370,38 @@ test('a forced exposure needs a legal recapture and an unprotected victim on the
     ]) assert.equal(verifyText(text, c).ok, false, text);
   }
 });
+
+test('a named taker and victim must match on the same cited position', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+    const white = voice === 'w' ? 'my' : 'your', black = voice === 'w' ? 'your' : 'my';
+    for (const [date, bishop, rook] of [
+      ['21.Re3', false, false], ['21...O-O', false, true], ['22.Bxb4', true, true], ['22...Ra6', true, true],
+    ]) {
+      for (const [actor, ok] of [
+        [white + ' b4 bishop', bishop], [white + ' bishop on b4', bishop],
+        [white + ' rook on e3', rook], [white + ' e3 rook', rook],
+        [black + ' b4 bishop', false], [white + ' d2 bishop', false], [white + ' b4 rook', false],
+      ]) {
+        const text = `After ${date}, ${black} pawn on e7 is hanging to ${actor}.`;
+        const verdict = verifyText(text, ctx);
+        assert.equal(verdict.ok, ok, text);
+        const claim = verdict.checked.find(c => c.token.endsWith(actor));
+        assert.equal(claim?.ok, ok, text);
+        assert.equal(text.slice(...claim.span), claim.token);
+        const review = { summary: text, headline: text, keyMoments: [{ ply: 4, comment: text }],
+          strengths: [{ refs: [{ ply: 4 }], text }] };
+        checkReview(review, ctx);
+        for (const value of [review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text]) {
+          assert.equal(value, ok ? text : '', text);
+        }
+      }
+    }
+  }
+});
+
+test('a profitable pawn capture cannot cover a losing queen capture of the same rook', () => {
+  const ctx = game('Kh8', 'w', '6k1/5p2/4r3/3P4/8/4Q3/8/7K b - - 0 1');
+  const claim = 'After 1...Kh8, your e6 rook is hanging to my ';
+  paired(ctx, claim + 'd5 pawn.', claim + 'e3 queen.');
+});

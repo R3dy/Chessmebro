@@ -79,10 +79,11 @@ const locatedSubject = /\b(?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s
 const pins = new RegExp(locatedSubject.source + String.raw`((?:(?:is|was|stays|remains) )?(?:no longer |still (?:not )?|not (?:still )?)?|(?:is|was)n['’]t (?:still )?)(absolutely |relatively )?pinned\b`, 'gi');
 const namedSubject = /\b(?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s)?) )?(pawn|knight|bishop|rook|queen) /;
 const victimSubject = `(?:${locatedSubject.source}(?:on ([a-h][1-8]) )?|${namedSubject.source})`;
+const takerSubject = /(?: to (?:the )?(?:(my|your|white(?:['’]s)?|black(?:['’]s)?) )?(?:([a-h][1-8]) )?(pawn|knight|bishop|rook|queen|king)\b(?: (?:on|at|from) ([a-h][1-8])\b)?)?/;
 const hangingPredicate = /(?:(?:now|also|still|not) )*(?:left )?hanging\b(?: on ([a-h][1-8])\b)?/;
-const directHanging = new RegExp(victimSubject + String.raw`is(?:n['’]t)? ` + hangingPredicate.source, 'gi');
+const directHanging = new RegExp(victimSubject + String.raw`is(?:n['’]t)? ` + hangingPredicate.source + takerSubject.source, 'gi');
 const coordinatedHanging = new RegExp(
-  String.raw`^,?\s+(?:and|but|yet)\s+((?:${victimSubject}|it )?(?:also )?(?:(?:is|was)(?:n['’]t)? |remains )?${hangingPredicate.source})`, 'i');
+  String.raw`^,?\s+(?:and|but|yet)\s+((?:${victimSubject}|it )?(?:also )?(?:(?:is|was)(?:n['’]t)? |remains )?${hangingPredicate.source}${takerSubject.source})`, 'i');
 
 export function positionEvents(text, turn, voss, positions, add, proposals, history = [], dated = false) {
   if (!turn?.fenAfter || !voss) {
@@ -169,7 +170,7 @@ export function positionEvents(text, turn, voss, positions, add, proposals, hist
     return fen && positions.legal(fen).some(move => move.to === sq && move.captured)
       && see(parseFen(fen).board, idx(sq), side, { pins: true }) > 0;
   }
-  function victimEvidence([owner, noun, location, kind, second, namedOwner, name, post], previous) {
+  function victimEvidence([owner, noun, location, kind, second, namedOwner, name, post, by, origin, taker, from], previous) {
     const side = color(owner || namedOwner);
     const matches = sq => {
       const piece = board().get(sq);
@@ -185,7 +186,25 @@ export function positionEvents(text, turn, voss, positions, add, proposals, hist
       if (candidates.length === 1) square = candidates[0];
     }
     const consistent = square && (!second || second === square) && (!post || post === square);
-    const wins = consistent && matches(square) ? hanging(square) : null;
+    const valid = consistent && matches(square);
+    if (valid && taker) {
+      // Price the named capture itself. A different profitable attacker
+      // (or the same piece on a later board) cannot establish this claim.
+      const victim = board().get(square);
+      const side = other(victim.color);
+      const source = origin || from;
+      const type = types[taker.toLowerCase()];
+      const fen = board().turn() === side ? fenAfter : nullMoveFen(fenAfter);
+      if (!fen || by && side !== color(by) || origin && from && origin !== from ||
+          source && !squares(side, type).includes(source)) {
+        return { square, wins: null, evidence: 'unverified capturer' };
+      }
+      const win = positions.legal(fen, type).find(move => (!source || move.from === source) &&
+        move.to === square && move.captured && VALUES[victim.type] >
+          see(parseFen(move.after).board, idx(square), victim.color, { pins: true }));
+      return { square, wins: !!win, evidence: win ? win.san + ' from ' + win.from : 'no matching winning capture on ' + square };
+    }
+    const wins = valid ? hanging(square) : null;
     const evidence = wins == null ? 'unverified victim or capture' :
       (wins ? 'legal winning capture on ' : 'no winning capture on ') + square;
     return { square, wins, evidence };
@@ -195,8 +214,14 @@ export function positionEvents(text, turn, voss, positions, add, proposals, hist
     // Undated general piece claims may concern a proposal or an earlier game.
     if (!m[3] && !m[8] && !dated) continue;
     const { claim, denied } = proposition(text, m, /\bnot\b|n['’]t\b/i.test(m[0]));
-    const { wins, evidence } = victimEvidence(m.slice(1));
-    check(claim, wins != null && wins !== denied, evidence);
+    const { square, wins, evidence } = victimEvidence(m.slice(1));
+    const ok = wins != null && wins !== denied;
+    // A bad attribution should not erase the separately verified loss.
+    const [, , taker] = m.slice(9);
+    if (!ok && !denied && taker && square && victimEvidence(m.slice(1, 9)).wins) {
+      check({ 0: m[0].split(/ to /i)[0], index: m.index }, true, 'legal winning capture on ' + square);
+    }
+    check(claim, ok, evidence);
   }
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (knight|pawn|rook|bishop|queen) (?:still )?dangles\b/gi)) {
     check(m, squares(color(m[1]), types[m[3].toLowerCase()]).includes(m[2]) && hanging(m[2]), 'legal winning capture on ' + m[2]);
