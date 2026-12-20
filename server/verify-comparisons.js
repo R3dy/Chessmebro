@@ -387,6 +387,20 @@ function motifChecks(text, previous, toks, games, facts, replay) {
 // an actual capture. Repeated offers of one piece are one souvenir.
 const victimNumber = new RegExp('\\b(knight|bishop|rook|queen) number (' + NW + ') (?:handed|given) over in (' + NW + ') games', 'i');
 const victimTypes = new RegExp('\\b(a|an|' + NW + ') (knight|rook|bishop|queen)s?\\b', 'gi');
+// Consume the entire quantity. A number after "all" names the size
+// of the group, while an exception reduces the number actually taken.
+function captureQuantity(phrase, size) {
+  const count = /^(all|every (?:single )?one|none|(?:only |exactly |just )?\w+)(?: (\w+))?(?: of them)?(?: (?:except|but) (\w+))?$/i;
+  const m = count.exec(phrase.toLowerCase());
+  if (!m) return null;
+  const whole = /^(all|every )/.test(m[1]);
+  if (m[2] && (!whole || numOf(m[2]) !== size)) return null;
+  const n = whole || (m[1] === 'both' && size === 2) ? size : m[1] === 'none' ? 0 : numOf(m[1].split(' ').at(-1));
+  if (!m[3]) return n;
+  const except = numOf(m[3]);
+  return whole && except != null && except <= size ? size - except : null;
+}
+
 function collectionChecks(text, facts, replay, games) {
   const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\b(every|no) game\b/i.exec(text);
   if (!all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
@@ -444,21 +458,21 @@ function collectionChecks(text, facts, replay, games) {
     const expected = list.flatMap(m => Array(Math.min(COUNT_CAP + 1, numOf(m[1]) ?? 1)).fill(m[2].toLowerCase()));
     const victims = rows.flat();
     const total = new RegExp('\\b(?:first |our )(' + NW + ') (souvenirs|games)', 'i').exec(text);
-    const took = /\b(?:I (?:took|captured) every (?:single )?one|souvenirs from you)\b/i.test(text);
+    const souvenirs = /\bsouvenirs from you\b/i.test(text);
     const ok = valid && expected.length <= COUNT_CAP && total &&
       numOf(total[1]) === (total[2] === 'games' ? group.length : expected.length) &&
       rows.every(r => r.length) && victims.length === expected.length &&
       !/\b(?:I(?:'ve)? left|you (?:took|captured)|never|not|didn't)\b/i.test(text) &&
-      (!took || victims.every(v => v.taken)) &&
+      (!souvenirs || victims.every(v => v.taken)) &&
       victims.map(v => v.piece).sort().join() === expected.sort().join();
     const start = list[0].index;
     out.push(receipt({ index: start, 0: text.slice(start, list.at(-1).index + list.at(-1)[0].length) }, ok, 'count'));
-    const collected = /\b(I|you) (?:took|captured) (every (?:single )?one|none(?: of them)?|(?:only )?\w+(?: of them)?)/i.exec(text);
+    const collected = /\b(I|you) (?:(?:only|just) )?(took|captured|lost) ([^.;!?]+)/i.exec(text);
     if (collected) {
-      const amount = collected[2].toLowerCase();
-      const n = amount.startsWith('every') ? victims.length : amount.startsWith('none') ? 0 :
-        numOf(amount.replace(/^only /, '').split(' ')[0]);
-      out.push(receipt(collected, ok && /^I$/i.test(collected[1]) && n === victims.filter(v => v.taken).length, 'count'));
+      const lost = /^lost$/i.test(collected[2]);
+      const n = captureQuantity(collected[3], victims.length);
+      out.push(receipt(collected, ok && lost === /^you$/i.test(collected[1]) &&
+        n === victims.filter(v => v.taken).length, 'count'));
     }
   }
   if (numbered) {

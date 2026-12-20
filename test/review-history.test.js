@@ -2722,7 +2722,19 @@ for (const format of ['compact', 'full']) {
       claim.replace('I took', 'you took'), claim.replace('every single one', 'none of them'),
       claim.replace('every single one', 'only one')]);
     const escaped = game(1, 'w', 'd4 h6 Bg5 a6 Bf4', 'Bg5');
-    paired(intro(escaped, knight), [claim.replace('every single one', 'only one')], [claim]);
+    const quantity = words => claim.replace('I took every single one', words);
+    const both = ['I took all two', 'I captured both of them', 'I took exactly two', 'I only took two',
+      'I took only two', 'I took two of them', 'I took all of them'];
+    const single = ['I only took one', 'I took only one', 'I took every one but one', 'I took every one except one',
+      'I took all but one', 'I captured exactly one'];
+    paired(intro(bishop, knight), both.map(quantity), single.map(quantity));
+    paired(intro(escaped, knight), single.map(quantity), [claim, ...both.map(quantity)]);
+    const four = 'In every one of our four games you left a piece hanging, two knights and two bishops, and I took all four.';
+    const fourGames = lineContext(game(5, 'w', 'e4'), { kind: 'intro', ply: 0 }, { others: records(bishop, knight,
+      { ...bishop, num: 3, id: 'game3', createdAt: new Date(3000).toISOString() },
+      { ...knight, num: 4, id: 'game4', createdAt: new Date(4000).toISOString() }) });
+    paired(fourGames, [four, four.replace('took all four', 'captured all four of them'), four.replace('all', 'exactly')],
+      [four.replace('all four', 'all three'), four.replace('took all four', 'only took one')]);
     paired(intro(knight), [], [claim]);
   });
   test(format + ' distinguishes moving into capture from ignoring an existing attack', () => {
