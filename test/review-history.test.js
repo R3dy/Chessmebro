@@ -2740,3 +2740,39 @@ for (const format of ['compact', 'full']) {
       [[s, s], [s.replace('knight', 'bishop'), '']]);
   });
 }
+
+for (const format of ['compact', 'full']) {
+  const earlier = (...gs) => format === 'compact' ? gs.map(compact) : gs;
+  test(format + ' checks color and turn on both sides of a castling comparison', () => {
+    const current = game(2, 'w', 'd4 d5 Kd2');
+    const old = game(1, 'b', 'd4 d5 e4 Kd7');
+    const ctx = lineContext(current, { kind: 'reaction', ply: 3 }, { others: earlier(old) });
+    const claim = 'Last game 2...Kd7 gave up castling too, same move number, opposite color.';
+    paired(ctx, [claim], [claim.replace('opposite', 'same')]);
+    const later = lineContext(game(2, 'w', 'd4 d5 e4 e5 Kd2'), { kind: 'reaction', ply: 5 }, { others: earlier(old) });
+    paired(later, [], [claim]);
+  });
+
+  test(format + ' distinguishes a last capture from a dated pawn departure', () => {
+    const ctx = lineContext(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 dxc3'), { kind: 'move', ply: 6 },
+      { others: earlier(game(1, 'w', 'e4 e5')) });
+    const s = 'That pawn left c7 on move one, and it just took a knight on c3.';
+    assert.equal(verifyText(s, ctx).ok, true);
+    for (const bad of [s.replace('c7', 'd7'), s.replace('one', 'two'), s.replace('knight', 'rook')]) {
+      assert.equal(verifyText(bad, ctx).ok, false);
+    }
+  });
+
+  test(format + ' elided streaks need a result and cannot count a future reply', async () => {
+    const { scrubText } = await import('../server/verify.js');
+    const win = n => ({ ...game(n, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate' });
+    const ctx = ply => lineContext(win(6), { kind: ply === 4 ? 'review' : 'reaction', ply },
+      { others: earlier(...[1, 2, 3, 4, 5].map(win)) });
+    const claim = "That's three straight games ending in checkmate you let in.";
+    assert.equal(scrubText(claim, ctx(3)).text, 'The last 2 games ended in checkmate.');
+    assert.equal(scrubText(claim, ctx(4)).text, claim);
+    assert.equal(scrubText('Six straight.', ctx(3)).text, '');
+    assert.equal(scrubText('Six straight.', ctx(4)).text, 'My winning streak continues.');
+    assert.equal(scrubText('Seven straight.', ctx(4)).text, '');
+  });
+}

@@ -162,7 +162,7 @@ export function completeHistory(facts) {
 
 // A repeated capture can have the same geometry but a different pawn.
 // A hop can repeat without the same reply. Keep those tests independent.
-function motifChecks(text, previous, games, facts, replay) {
+function motifChecks(text, previous, toks, games, facts, replay) {
   const out = [];
   const current = facts.current;
   const compare = (match, predicate) => {
@@ -173,18 +173,54 @@ function motifChecks(text, previous, games, facts, replay) {
       !/\b(?:never|not|didn't)\s+(?:take|lose|play|capture|eat)\b/i.test(text) &&
       predicate(track(moves).events, track(replay.current).events, game.humanColor)));
   };
-  const pattern = /\bsame ([a-h]x[a-h][1-8])(?: capture)?\b/i.exec(text);
+  // The colour of a numbered move belongs to that score. Compare
+  // player seats, not just SAN, even when both sides made a king move.
+  const color = /\b(?:same move number,? )?(same|opposite|different) colou?r\b/i.exec(text);
+  if (color && games.length) {
+    const game = games.length === 1 && games[0];
+    const reference = toks.length === 1 && toks[0];
+    const live = replay.current.findLast(m => m.color === current?.humanColor);
+    const old = game && reference && replay.game(game)?.[reference.num * 2 - (reference.color === 'w' ? 2 : 1)];
+    const gaveUp = move => move.piece === 'k' && !move.san.startsWith('O') &&
+      (move.color === 'w' ? /[KQ]/ : /[kq]/).test(move.before.split(' ')[2]);
+    out.push(receipt(color, old && live && old.color === game.humanColor && norm(old.san) === reference.san &&
+      (live.color === old.color) === /^same$/i.test(color[1]) &&
+      (!/move number/i.test(color[0]) || old.before.split(' ')[5] === live.before.split(' ')[5]) &&
+      (!/\bcastling\b/i.test(text) || gaveUp(old) && gaveUp(live))));
+  }
+  const departure = new RegExp('\\bthat pawn left ([a-h][1-8]) on move (' + NW + ')\\b', 'i').exec(text);
+  if (departure) {
+    const events = track(replay.current).events;
+    const last = events.at(-1);
+    const victim = /\b(?:ate|captured|took) (?:a |the |your )?(horse|knight|rook|queen|pawn|bishop) on ([a-h][1-8])/i.exec(text);
+    const first = events.find(e => e.from === last.from);
+    out.push(receipt(departure, last?.m.piece === 'p' && last.from === departure[1] &&
+      Number(first.m.before.split(' ')[5]) === numOf(departure[2]) && (!victim ||
+        last.sq === victim[2] && type(last.m.captured) === victim[1].replace('horse', 'knight')), 'position'));
+  }
+  const loss = /\byour (queen|bishop|knight|rook) on ([a-h][1-8]) (?:dropped|dropping|fell) to (?:a|my) (pawn|knight|rook|bishop|queen)\b/i.exec(text);
+  if (loss && games.length) out.push(receipt(loss, games.every(g => replay.game(g)?.some(m =>
+    m.color !== g.humanColor && type(m.piece) === loss[3] && type(m.captured) === loss[1] && m.to === loss[2]))));
+  const cost = /\bsame move, same square\b.*?\bcost you (?:the|your) (knight|bishop|rook|queen) on ([a-h][1-8])/i.exec(text);
+  compare(cost, (past, now, human) => {
+    const last = now.at(-1)?.m;
+    return last?.color === human && past.some((e, i) => e.m.lan === last.lan && e.m.color === human &&
+      past[i + 1]?.sq === cost[2] && type(past[i + 1]?.m.captured) === cost[1]);
+  });
+  const pattern = /\bsame ([a-h]x[a-h][1-8])(?: capture)?\b/i.exec(text)
+    || /^([a-h]x[a-h][1-8])\b.*?\bsame pawn capture\b/i.exec(text);
   const identity = /\bsame pawn on ([a-h][1-8]) (?:ate|captured|took) (?:a|your|the) (knight|bishop|rook|queen|pawn)\b/i.exec(text);
   if (games.length) compare(identity || pattern, (past, now, human) => {
     const captures = e => e.m.color !== human && e.m.piece === 'p' && e.m.captured &&
       (identity ? e.sq === identity[1] && type(e.m.captured) === identity[2] : norm(e.m.san) === pattern[1]);
+    const namedVictim = /\b(?:ate|took|captured|lost) (?:a|the|your) (queen|bishop|rook|knight|pawn)\b/i.exec(text);
     const anchor = /\b(\d+)\.([KQRBN][a-h][1-8]) lost\b/.exec(text);
     const projected = /\bmy ([a-h][1-8]) pawn takes it( with check)?\b/i.exec(text);
     const live = projected && now.length
       ? new Chess(now.at(-1).m.after).moves({ verbose: true }).filter(m =>
         m.from === projected[1] && (!projected[2] || /[+#]/.test(m.san))).map(m => ({ m, sq: m.to }))
       : now;
-    return past.some((e, i) => captures(e) && (!anchor || (i === 2 * Number(anchor[1]) - 1 &&
+    return past.some((e, i) => captures(e) && (!namedVictim || type(e.m.captured) === namedVictim[1]) && (!anchor || (i === 2 * Number(anchor[1]) - 1 &&
       norm(past[i - 1].m.san) === anchor[2] && past[i - 1].m.to === e.sq)) &&
       live.some(l => captures(l) && l.m.lan === e.m.lan && l.m.captured === e.m.captured && (!identity || l.from === e.from)));
   });
@@ -195,7 +231,7 @@ function motifChecks(text, previous, games, facts, replay) {
       e.m.color !== games[0].humanColor && e.m.piece === 'p' && e.from[0] === taker[1] &&
       norm(e.m.san) === taker[2] && (!at || (type(e.m.captured) === at[1] && e.sq === at[2])))));
   }
-  const hop = /\b(?:same|this exact) knight hop(?: to ([a-h][1-8]))?(?: with (\w+) minor pieces still (?:asleep )?at home)?/i.exec(text);
+  const hop = /\b(?:same|this exact) knight hop\b(?: to ([a-h][1-8]))?(?: with (\w+) minor pieces still (?:asleep )?at home)?/i.exec(text);
   const died = /\b(?:a|the) knight of yours (?:also )?(?:died|fell) on ([a-h][1-8])/i.exec(text);
   const pawn = /\bmy ([a-h])-pawn\b/i.exec(text);
   if (games.length) compare(hop || died, (past, now, human) => {
@@ -262,6 +298,7 @@ function motifChecks(text, previous, games, facts, replay) {
 // an actual capture. Repeated offers of one piece are one souvenir.
 function collectionChecks(text, facts, replay) {
   const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\bevery game\b/i.exec(text);
+  if (!all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
   const list = [...text.split(/, (?:so|but) /i)[0].matchAll(new RegExp('\\b(a|an|' + NW + ') (knight|rook|bishop|queen)s?\\b', 'gi'))];
   const split = /\b(?:souvenirs|left a piece hanging)\b/i.test(text) && list.length >= 2;
   const numbered = new RegExp('\\b(knight|bishop|rook|queen) number (' + NW + ') (?:handed|given) over in (' + NW + ') games', 'i').exec(text);
@@ -333,7 +370,7 @@ function collectionChecks(text, facts, replay) {
 }
 
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
-  const out = [...collectionChecks(text, facts, replay), ...motifChecks(text, previous, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
+  const out = [...collectionChecks(text, facts, replay), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
@@ -512,6 +549,10 @@ const namedOutcome = new RegExp(String.raw`\b${resultNoun.source}`, 'i');
 const scoreDenominator = new RegExp(String.raw`(?: (?:in|across) (?<games>${NW}) games?| out of (?<outOf>${NW})(?: games?)?)`, 'i');
 const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|${NW}) (?:(?:straight|consecutive|more) )?(${resultNoun.source})(?: in a row)?(?: for (me|you))?(?:${scoreDenominator.source}(?: for (?<owner>me|you))?)?\b`, 'i');
 const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\b', 'i');
+// A bare run following mate omits the word "wins". Only an actual
+// terminal result can supply its owner. A future mate is never a win.
+const bareRun = new RegExp("^(?:that['’]s (?:check)?mate,? and )?(?:that['’]s )?(" + NW + ") (?:straight|in a row)(?=[,.!]|$)", 'i');
+const mateRun = new RegExp("\\b(" + NW + ") (?:straight|consecutive) games ending (?:with|in) (?:a )?(?:check)?mate you let in\\b", 'i');
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
 const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
 const resultDate = /this game|(?:the )?game before last|(?:(?:our|the) )?(?:last|previous) (?:game|time)/;
@@ -582,7 +623,7 @@ function prospective(text, match) {
 }
 
 export function mentionsResults(text) {
-  return perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
+  return bareRun.test(text) || mateRun.test(text) || perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
     || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
 }
@@ -823,6 +864,13 @@ export function resultChecks(text, facts, history, review, readResults) {
     const { list } = snapshot;
     out.push(receipt(m, list.length >= 2 && list.slice(0, 2).every(x => x.human === /^your/i.test(m[0])), 'count'));
   }
+  for (const re of [bareRun, mateRun]) {
+    const m = re.exec(text);
+    if (!m) continue;
+    const n = numOf(m[1]);
+    out.push(receipt(m, n > 0 && n <= COUNT_CAP && snapshot.current?.mate &&
+      snapshot.list.length >= n && snapshot.list.slice(0, n).every(x => x.human === false && (re === bareRun || x.mate)), 'count'));
+  }
   for (const m of occurrences(text, mates)) {
     const { list } = snapshot;
     const n = /^time$/i.test(m[1]) ? 1 : numOf(m[1]);
@@ -928,6 +976,26 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
         !diff('r') && !diff('q') && diff('p') >= -1) text = text.replace(minor[0], 'the extra piece');
   }
   text = narrowChoice(text);
+  const bare = bareRun.exec(text.replace(/’/g, "'"));
+  const run = mateRun.exec(text);
+  if (bare || run) {
+    const n = numOf((bare || run)[1]);
+    const snapshot = readResults ? readResults() : results(past?.callbacks, history, review);
+    if (bare && n > COUNT_CAP && snapshot.current?.mate && snapshot.list.length === n &&
+        snapshot.list.every(x => x.human === false)) {
+      return text.replace(bare[0], /mate/i.test(bare[0]) ? "That's mate, and my winning streak continues" : 'My winning streak continues');
+    }
+    // Reactions can precede the actual reply. Only describe the
+    // completed games when a legal mate in one would extend the run.
+    if (run && n > 1 && n <= COUNT_CAP && !snapshot.current && fen &&
+        /^that['’]s $/i.test(text.slice(0, run.index)) && /^[.!]?$/.test(text.slice(run.index + run[0].length)) &&
+        snapshot.list.length >= n - 1 && snapshot.list.slice(0, n - 1).every(x => x.mate && !x.human)) {
+      const board = new Chess(fen);
+      if (board.turn() === voss && board.moves().some(s => s.endsWith('#'))) {
+        return n === 2 ? 'Last time I finished you off with checkmate.' : 'The last ' + (n - 1) + ' games ended in checkmate.';
+      }
+    }
+  }
   const lead = perfect.exec(text) || score.exec(text);
   if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;
   const [claim] = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));
