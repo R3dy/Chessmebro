@@ -2808,6 +2808,7 @@ for (const format of ['compact', 'full']) {
     const development = line => verifyText(line, ctx(now, game(1, 'w', 'e4 e5 d4 d5'))).checked.find(c => c.kind === 'development');
     assert.ok(development(state).ok);
     assert.ok(!development(state.replace('Your', 'My')).ok);
+    assert.ok(!development(state.replace('you reached', 'I reached')).ok);
     assert.ok(!development(state.replace('uncastled', 'castled')).ok);
     assert.ok(verifyText(check, ctx(now, old)).ok);
     assert.ok(!verifyText(check.replace('b8', 'g8'), ctx(now, old)).ok);
@@ -2832,7 +2833,8 @@ for (const format of ['compact', 'full']) {
   test(format + ' a dated knight comparison checks the mover, polarity and home count', () => {
     const pos = ctx(game(2, 'w', 'd4 d5 Nf3 e6 Ng5'), game(1, 'w', 'e4 e5 Nf3 d6 Ng5'));
     const line = 'Last game you played this exact knight hop to g5 with three minor pieces still at home.';
-    paired(pos, [line], [line.replace('you played', 'I played'), line.replace('played', 'never played'),
+    paired(pos, [line, line.replace('you played', 'White played')], [line.replace('you played', 'Black played'),
+      line.replace('you played', 'I played'), line.replace('played', 'never played'),
       line.replace('three', 'two'), line.replace('to g5', 'to h4')]);
     assert.ok(verifyText(line, pos).checked.some(c => c.token.includes('you played') && c.token.includes('at home')));
   });
@@ -2841,7 +2843,8 @@ for (const format of ['compact', 'full']) {
     const pos = ctx(game(2, 'b', 'd4 Nc6 c3 Nb4 cxb4'), game(1, 'b', 'e4 Nc6 a3 Nb4 axb4'));
     const loss = 'The same knight hop to b4 cost you a piece last game.';
     const taken = 'Last game a knight of yours died on b4, with my a-pawn doing the honors.';
-    paired(pos, [loss, taken], [loss.replace('you', 'me'), loss.replace('cost', 'never cost'),
+    paired(pos, [loss, taken, loss.replace('a piece', 'your knight')], [loss.replace('a piece', 'my knight'),
+      loss.replace('you', 'me'), loss.replace('cost', 'never cost'),
       taken.replace('yours', 'mine'), taken.replace('my a-', 'your a-'), taken.replace('a-pawn', 'c-pawn')]);
   });
 
@@ -2851,7 +2854,8 @@ for (const format of ['compact', 'full']) {
     const pos = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3'), prior);
     paired(pos, [offer], [offer.replace('without', 'with'), offer.replace('same', 'not the same')]);
     const check = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 a6 Kd2'), prior);
-    paired(check, [offer.replace('without', 'with')], [offer]);
+    paired(check, [offer.replace('without', 'with')], [offer, offer.replace('without', 'without giving'),
+      offer.replace('without', 'with no')]);
   });
 
   test(format + ' the dated example and the universal quantifier are separate claims', () => {

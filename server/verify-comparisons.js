@@ -201,7 +201,8 @@ function openingChecks(text, facts, replay) {
     return asleep.length > 0 && (!number || numOf(number[1]) === asleep.length) &&
       named.every(([, piece, sq]) => asleep.includes(sq) && type(board.get(sq).type) === piece.toLowerCase());
   }
-  const ok = !/\b(?:never|not|my habit of|I (?:keep|kept)) moving\b|\bmy (?:knight|bishop)\b/i.test(text) &&
+  const ok = !(deadline && /\b(?:I|we|they|he|she) reached move\b/i.test(text)) &&
+    !/\b(?:never|not|my habit of|I (?:keep|kept)) moving\b|\bmy (?:knight|bishop)\b/i.test(text) &&
     witness(replay.current, facts.current?.humanColor, true) &&
     facts.games.some(g => witness(replay.game(g), g.humanColor, false));
   return [receipt(trips || castle || dormant, ok, 'development')];
@@ -270,7 +271,8 @@ function motifChecks(text, previous, toks, games, facts, replay) {
     const namedVictim = /\b(?:ate|took|captured|lost) (?:a|the|your) (queen|bishop|rook|knight|pawn)\b/i.exec(text);
     const anchor = toks.find(t => /^ lost\b/i.test(text.slice(t.end)));
     const projected = /\b(my|your|the) ([a-h][1-8]) pawn takes it\b/i.exec(text);
-    const check = /\b(without|with) check\b/i.exec(text);
+    const check = /\b(without|with no|with) (?:giving )?check\b/i.exec(text);
+    if (projected && /\bcheck\b/i.test(text) && !check) return false;
     if (projected && /^your$/i.test(projected[1])) return false;
     const live = projected && now.length
       ? new Chess(now.at(-1).m.after).moves({ verbose: true }).filter(m =>
@@ -290,12 +292,14 @@ function motifChecks(text, previous, toks, games, facts, replay) {
   const hop = /\b(?:same|this exact) knight hop\b(?: to ([a-h][1-8]))?(?: with (\w+) minor pieces still (?:asleep )?at home)?/i.exec(text);
   const died = /\b(?:a|the) knight of (yours|mine) (?:also )?(?:never )?(?:died|fell) on ([a-h][1-8])/i.exec(text);
   if (games.length) compare(hop || died, (past, now, human, claim) => {
-    const loss = /\bcost (you|me) (?:a|the|your|my) (\w+)/i.exec(claim);
+    const loss = /\bcost (you|me) (a|the|your|my) (\w+)/i.exec(claim);
     const pawn = /\b(my|your|the) ([a-h])[- ]pawn\b/i.exec(claim);
     if (/\b[a-h][- ]pawn\b/i.test(claim) && !pawn) return false;
     if (died && died[1] !== 'yours' || pawn && /^your$/i.test(pawn[1])) return false;
-    if (/\bcost\b/i.test(claim) && (!loss || loss[1] !== 'you' || !/^(piece|knight)$/i.test(loss[2]))) return false;
+    if (/\bcost\b/i.test(claim) && (!loss || !/^you$/i.test(loss[1]) || /^my$/i.test(loss[2]) || !/^(piece|knight)$/i.test(loss[3]))) return false;
     if (/\b(?:I|we|they|he|she|my|our)\b.*\b(?:played|made|hop)\b/i.test(claim)) return false;
+    const seat = /\b(White|Black) (?:played|made)\b/i.exec(claim);
+    if (seat && seat[1][0].toLowerCase() !== human) return false;
     if (/\bminor pieces\b/i.test(claim) && !hop?.[2]) return false;
     const sq = died?.[2] || hop[1] || now.at(-1)?.m.to;
     const spoken = /\bN([a-h][1-8])\b/.exec(text);
