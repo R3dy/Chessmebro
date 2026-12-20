@@ -107,8 +107,10 @@ function captures(history) {
 }
 // A relative claim can name a quiet move. Its gain cannot be inferred
 // from an unrelated capture that happens to be available on the board.
+const CAN_CAPTURE = /\b(?:can(?:not| not)?|can['’]t)\s+(?:(?:now|still|just)\s+)?(?:take|grab|capture)\b/i;
 export function mentionsGainMove(text) {
-  return /x[a-h][1-8]|\bwhich\s+won\b/i.test(text);
+  if (CAN_CAPTURE.test(text) && /\b(?:free|nothing|gratis|on the house)\b/i.test(text)) return true;
+  return /x[a-h][1-8]|\b(?:won|wins?|gained|gains?)\b[^;!?]*\bfree\b|\bwhich\s+won\b/i.test(text);
 }
 
 // "Play A instead of B for a free pawn" credits A. A direct reference
@@ -361,7 +363,7 @@ function gainPredicate(text, end, claim) {
   const before = text.slice(end, claim.index)
     .replace(/^\s*for (?:white|black|me|you)\s*(?=,|and\b)/i, '');
   const qualifiers = [...before.matchAll(gainQualifier)];
-  const gap = before.replace(gainQualifier, ' ').replace(/[,\s]+/g, ' ').trim().replace(/^(?:and|which) /i, '');
+  const gap = before.replace(gainQualifier, ' ').replace(/[,\s]+/g, ' ').trim().replace(/^(?:and |which )?(?:it |that move )?/i, '');
   const match = gainVerb.exec(gap);
   if (!match) return;
   const tail = text.slice(claim.index + claim[0].length);
@@ -573,6 +575,155 @@ function evaluateGain(gain, nomination, claim, type, voss, history, offers) {
   return result;
 }
 
+// A dated action supplies its recorded result. A conditional action instead
+// starts on the active (or linked) position. Never reuse the result of a
+// sibling proposal or fall back to the live board after a failed citation.
+function capturePosition(context, { links, history = [], fens = [], voss }) {
+  const { lead, tail } = context;
+  const when = /\b(after|following|if)\s+(?:(i|you|white|black)\s+(?:play(?:s|ed)?|move(?:s|d)?)\s+)?([^,;!?]+)/i;
+  const prefix = when.exec(lead), suffix = when.exec(tail);
+  if (prefix && suffix) return;
+  const date = prefix || suffix;
+  const token = date && extractSanTokens(date[3])[0];
+  if (date && (!token || !date[3].startsWith(token.raw))) return;
+  const actor = owner(date?.[2], voss);
+  const recorded = token?.numbered && !/^if$/i.test(date[1]);
+  const turns = recorded ? history.filter(h => norm(h.label) === norm(token.raw.replace(/\s/g, '')))
+    : links?.length ? history.filter(h => links.some(l => l.ply === h.ply)) : [history.at(-1)];
+  if (turns.length !== 1 || (!recorded && links?.length > 1)) return;
+  const turn = turns[0];
+  const next = turn && history[history.indexOf(turn) + 1];
+  const adjacent = next && next.ply === turn.ply + 1 ? next.fenBefore : null;
+  const fen = turn?.fenAfter ?? adjacent ?? (turn === history.at(-1) ? fens.at(-1) : null);
+  if (!fen) return;
+  try {
+    const board = new Chess(fen);
+    if ((turn && board.turn() === turn.color) || (adjacent && new Chess(adjacent).fen() !== board.fen())) return;
+    if (recorded) {
+      if (actor && actor !== turn.color) return;
+      if (turn.fenBefore) {
+        const move = new Chess(turn.fenBefore).move(token.token);
+        if (move.after !== board.fen() || turn.uci && turn.uci !== move.lan ||
+            /[+#]$/.test(token.token) && !move.san.endsWith(token.token.at(-1))) return;
+      }
+    } else if (token) {
+      if (actor && actor !== board.turn()) return;
+      const label = board.moveNumber() + (board.turn() === 'w' ? '.' : '...');
+      const move = board.move(token.token);
+      if (norm(move.san) !== norm(token.token) || /[+#]$/.test(token.token) && !move.san.endsWith(token.token.at(-1)) ||
+          token.numbered && token.raw.replace(/\s/g, '') !== label + token.token) return;
+    }
+    return board;
+  } catch { return; }
+}
+
+function capturingPiece(phrase) {
+  const m = /\b(?:(my|your|white's|black's|the)\s+)?((?:(?:[a-h][1-8]|[a-h][- ]file)\s+)*)(king|queen|rook|bishop|knight|pawn)(?:\s+(?:still\s+)?(?:(?:sitting|waiting|standing|parked)\s+)?(?:(?:right\s+)?there\s+)?(?:on|at|from)\s+(?:the\s+)?([a-h][1-8]?)(?:[- ]file)?(?:\s+(?:right there|waiting))?)?\s*$/i.exec(phrase);
+  if (!m) return;
+  const [, side, before, piece, after] = m.map(w => w?.toLowerCase());
+  // All source descriptions must identify the same piece. A file
+  // narrows the legal captures even if no exact square was supplied.
+  const sources = before.match(/[a-h](?:[1-8]|(?=[- ]file))/g) || [];
+  if (after) sources.push(after);
+  const origin = sources.find(s => s.length === 2);
+  const file = sources[0]?.[0];
+  return { side, type: PIECE[piece], origin, file,
+    conflict: sources.some(s => s[0] !== file || (s.length === 2 && s !== origin)) };
+}
+
+const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
+const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([a-h][1-8])\s+)?(pawn|bishop|knight|rook|queen|piece|one)\b(?:\s+(?:on|at)\s+([a-h][1-8]))?/i;
+
+// Parse each explicit live predicate before scanning for generic material.
+// "not A but B" selects B. Denying the proposition reverses the verdict
+// only after we have a real board and a resolved attacker and target.
+function namedCaptures(source, ctx) {
+  if (!CAN_CAPTURE.test(source)) return [];
+  // A possessive must match before the piece matcher can restart at the
+  // noun. Fold it equally for subjects, targets and "with" instruments.
+  const text = source.replace(/’/g, "'");
+  const checks = [];
+  let position;
+  for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
+    const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:and|whereas|while|but)\b/i).at(-1);
+    const start = verb.index + verb[0].length;
+    // Resolve object contrasts inside each clause. Only a "but" whose
+    // own following phrase contains a capture verb begins a new predicate.
+    const [clause, sibling] = text.slice(start).split(/[;!?]|\b(?:and|whereas|while)\b/i, 2);
+    const parts = clause.split(/\bbut\b/i);
+    const next = parts.findIndex((part, i) => i > 0 && CAN_CAPTURE.test(part));
+    const body = next < 0 ? clause : clause.slice(0, parts.slice(0, next).join('but').length);
+    const free = /\b(?:for (?:free|nothing)|gratis|on the house|free)\b/i.exec(body);
+    // "And" can share the terminal price. Across a contrast it
+    // qualifies only the second capture, but the first must be legal.
+    const terminal = !free && sibling && CAN_CAPTURE.test(sibling) && /\bfor free\b/i.test(sibling);
+    const connector = text.slice(start + body.length);
+    const shared = terminal && /^and\b/i.test(connector);
+    const legalOnly = terminal && /^(?:while|whereas)\b/i.test(connector);
+    // Repeating the price of a capture does not reset its date. A new
+    // condition (before or after the verb) or an explicit return to the
+    // present starts another position, never a continuation of the line.
+    const local = lead + verb[0] + body;
+    if (!position || /\b(?:after|following|if)\b/i.test(local) || CURRENT_POSITION.test(local)) {
+      position = { lead, tail: body };
+    }
+    if (!free && !shared && !legalOnly) continue;
+    const exclusion = /^\s*(?:just )?not\b(.*?)\bbut\s+/i.exec(body);
+    const selected = body.slice(exclusion?.[0].length ?? 0).split(/\b(?:instead of|rather than|not)\b/i)[0];
+    const target = CAPTURE_TARGET.exec(selected);
+    const square = (target?.[2] || target?.[4])?.toLowerCase();
+    if (!square) continue;
+    const actor = capturingPiece(lead);
+    const subject = actor?.side || /\b(i|you|white|black)\s*$/i.exec(lead)?.[1];
+    // Inspect the noun in the whole "with" phrase. Its first word may
+    // be a determiner or adverb, and manner adjuncts can precede it.
+    const instruments = [...selected.matchAll(/\bwith\s+(.+?)(?=\s+(?:for free|with|without|after|following|if)\b|[,.;!?]|$)/gi)]
+      .filter(([, phrase]) => /\b(?:king|queen|rook|bishop|knight|pawn|piece|one|[a-h][1-8])\b/i.test(phrase));
+    const withPiece = instruments.length === 1
+      ? capturingPiece(instruments[0][1].replace(/\b(?:only|just)\s+/gi, '').replace(/\s+(?:now|currently)$/i, ''))
+      : null;
+    const attacker = actor?.type || withPiece?.type;
+    const origin = actor?.origin || withPiece?.origin;
+    const file = actor?.file || withPiece?.file;
+    const denied = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\b/i.test(lead) !==
+      /^(?:cannot|can['’]t|can not)\b/i.test(verb[0]);
+    const withoutCheck = /\b(?:not with|without(?: giving)?|with no) check\b/i.test(body);
+    const withCheck = /(?<!\bnot )\bwith check\b/i.test(body);
+    const board = capturePosition(position, ctx);
+    const by = board?.turn();
+    const fromPiece = origin && board?.get(origin);
+    const unresolved = !board || (withCheck && withoutCheck) || (!subject && !actor) || (instruments.length && !withPiece) ||
+      (origin && (fromPiece?.color !== by || fromPiece?.type !== attacker)) ||
+      (actor?.file && withPiece?.file && actor.file !== withPiece.file) ||
+      (file && !origin && !board.findPiece({ color: by, type: attacker }).some(square => square[0] === file)) ||
+      actor?.conflict || withPiece?.conflict || (actor && withPiece && actor.type !== withPiece.type) ||
+      (actor?.origin && withPiece?.origin && actor.origin !== withPiece.origin) ||
+      (target[2] && target[4] && target[2].toLowerCase() !== target[4].toLowerCase()) ||
+      exclusion?.[1].toLowerCase().match(/\b[a-h][1-8]\b/g)?.includes(square) ||
+      [owner(subject, ctx.voss), owner(withPiece?.side, ctx.voss)].some(c => c && c !== by) ||
+      owner(target[1], ctx.voss) === by;
+    const type = target[3].toLowerCase();
+    const victim = type === 'one' ? null : type;
+    const matches = !unresolved && board.moves({ verbose: true }).filter(move =>
+      move.to === square && typeOk(victim, move.captured, move.piece) && (!attacker || move.piece === attacker) &&
+      (!origin || move.from === origin) && (!file || move.from[0] === file) &&
+      (!withCheck || /[+#]$/.test(move.san)) && (!withoutCheck || !/[+#]$/.test(move.san)));
+    const proof = matches && (legalOnly ? matches[0]?.san :
+      matches.map(move => captureGain({ move, board: new Chess(move.after) }, victim)).find(result => result.ok)?.via);
+    const ok = !unresolved && (!!proof !== denied);
+    const label = legalOnly ? 'capture' : 'free capture';
+    const why = unresolved ? 'unresolved ' + label + ' on ' + square : proof || 'no matching legal ' + label + ' on ' + square;
+    const object = (exclusion?.[0].length ?? 0) + target.index;
+    const noun = object + target[0].toLowerCase().indexOf(type);
+    const from = start + (legalOnly ? object : Math.min(noun, free?.index ?? noun));
+    const targetEnd = (exclusion?.[0].length ?? 0) + target.index + target[0].length;
+    const end = start + (free ? Math.max(free.index + free[0].length, targetEnd) : targetEnd);
+    checks.push({ token: source.slice(from, end), span: [from, end], kind: legalOnly ? 'legal capture' : 'free material', ok,
+      ...(ok ? { via: why } : { via: null, why }) });
+  }
+  return checks;
+}
+
 export function freeChecks(text, ctx) {
   const { voss, history = [], past, fens = [], current = text, offers = new Map(), proposalsOnly = false } = ctx;
   const out = [];
@@ -606,11 +757,29 @@ export function freeChecks(text, ctx) {
     return offer;
   }
   const human = other(voss);
+  const named = namedCaptures(current, ctx);
+  out.push(...named);
   for (const re of FREE_RES) for (const m of text.matchAll(re)) {
+    if (named.some(({ span }) => m.index < span[1] && m.index + m[0].length > span[0])) continue;
     const type = (m[1] || '').toLowerCase() || null;
     // A separate earlier-game count has its own callback evidence.
     if (past?.callbacks?.games && ctx.nominations?.length && current[m.index] === ' ') continue;
-    const gain = nominatedGain(current, m, ctx.nominations, type, voss, history, offers);
+    // Resolve a dependent gain before the generic capture scan. If the
+    // previous sentence was dropped, a remote capture is not evidence.
+    const prefix = current.slice(0, m.index);
+    const dependent = /^(?:it|that move|this move) (?:\w+ly )?(?:won|wins?|gained|gains?)\b/i.test(prefix);
+    let nominations = ctx.nominations;
+    if (dependent || !nominations?.length && /\b(?:won|wins?|gained|gains?)\b/i.test(prefix)) {
+      const refs = extractSanTokens(dependent ? ctx.previous || '' : prefix).filter(t => t.numbered);
+      if (refs.length === 1) {
+        const t = refs[0], date = /^(\d+)\.(\.\.)?/.exec(t.raw);
+        const turn = date && history.find(h => h.num === +date[1] && h.color === (date[2] ? 'b' : 'w'));
+        if (turn && (!ctx.links?.length || ctx.links.some(l => l.ply === turn.ply)))
+          nominations = [{ turn, token: t.token, end: dependent ? 0 : t.index + t.token.length }];
+      }
+    }
+    const gain = nominatedGain(current, m, nominations, type, voss, history, offers) ||
+      (dependent && { ok: false, why: 'no single retained move for this gain' });
     if (gain) {
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });
       continue;

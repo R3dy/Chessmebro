@@ -30,11 +30,11 @@ function prior() {
 }
 
 const claim = "the second pawn you've handed me across two games.";
-function check(g, ply, others, text, ok) {
+function check(g, ply, others, text, ok, shown = ok) {
   const ctx = lineContext(g, { kind: 'reaction', ply }, { others });
   const v = scrubText(text, ctx);
   const token = text.includes('sixth pawn') ? 'sixth pawn' : text.match(/the \w+ pawn/g).at(-1), start = text.lastIndexOf(token);
-  assert.equal(v.text === text, ok, text);
+  assert.equal(v.text, shown ? text : "", text);
   assert.deepEqual(v.checks.filter(c => c.kind === 'count').map(c => [c.token, c.span, c.ok]),
     [[token, [start, start + token.length], ok]], text);
 }
@@ -67,7 +67,9 @@ test('the named king must be able to take now, even if a rook can take another p
   const text = "My king is standing right next to it, and that's " + claim;
   for (const line of ['Ka7', 'Ka7 Bd8 Ka8 Rb3', 'd8=N', 'd8=N Bxd8 Ka7 Kxe6']) {
     const g = score(2, 'w', line, fen);
-    check(g, 1, [prior()], text, line.startsWith('Ka7'));
+    // The tally has its own witness, but the king is next to both d7 and e6.
+    check(g, 1, [prior()], text, line.startsWith('Ka7'), false);
+    check(g, 1, [prior()], text.replace('next to it', 'next to your e6 pawn'), line.startsWith('Ka7'));
   }
 });
 

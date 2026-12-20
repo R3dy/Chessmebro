@@ -117,6 +117,7 @@ function ordinalCaptures(text, history, h, voss, add, refs) {
     // In "I then took", then modifies the verb, not the clause boundary.
     const join = [...gap.matchAll(/[;—]|\b(?:and|but|while|whereas|(?<!\b(?:I|you|white|black) )then)\b/gi)].at(-1);
     const clause = end + (join ? join.index + join[0].length : 0);
+    if (threatObject.test(gap)) continue;
     const temporal = lossTime(text, clause, m.index, refs);
     const predicate = lossPredicate(text, m.index + m[0].length, refs, temporal);
     const citations = refs.filter(r => r.cited && r.start >= clause && r.end <= m.index &&
@@ -373,8 +374,464 @@ function pickClaim(text, first, last) {
   return { start, best, actor, named };
 }
 
-export function historyChecks(text, { history, h, voss, engine, previous, links, refs, stopped, add }) {
-  if (!history.length || !voss) return;
+// A previous defense closes its own subject list. Inside the remaining
+// clause, identify independent assertions by the prose between a citation
+// and a clause separator. Do not treat list punctuation or an adverb
+// introducing the next member as a completed predicate.
+const parry = /\b(?:(each|both|all|never|neither|ever)(?:,? in fact,?)?\s+)?(?:correctly |successfully |actually |really )*(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |real |genuine |specific |my |the |direct |immediate )*threats?\b/gi;
+const denial = /\b(?:it (?:is|was)|it's|that's) (?:false|untrue|not true|incorrect) that\s+$/i;
+const ownership = /\b(?:my|your|white['’]s|black['’]s)\s+$/i;
+const threatObject = /\b(?:stopped|parried|answered|prevented|neutralized|defused)\s+(?:(?:my|your) )?$/i;
+
+function boardQuantity(prefix) {
+  // A coordinate or distance can complete the play before the comma.
+  // Its number doesn't share the unit of the following time estimate.
+  return /\b(?:rank|file|row|column|square|move|ply|step|level|number|(?:advance[ds]|move[ds]|push(?:es|ed)|step(?:s|ped)|travel(?:s|led|ed))(?:\s+(?:to|by|ahead|forward|back))?)$/i.test(prefix.trimEnd());
+}
+
+// Read a trailing measure from its unit back to its own quantifier.
+// "two steps some time" has two quantities. Only the second belongs to
+// the time adjunct. In "a number of quiet moves" the whole phrase does.
+function durationStart(phrase) {
+  const tokens = [...phrase.matchAll(/\S+/g)];
+  const words = tokens.map(t => t[0].toLowerCase());
+  const unit = words.pop();
+  if (!/^(?:time|while|bit|little|moments?|seconds?|minutes?|hours?|days?|years?|turns?|moves?|ply|plies|rounds?)$/.test(unit)) return phrase.length;
+  const number = /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fifteen|eighteen|(?:four|six|seven|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)$/;
+  const quantity = word => /^(?:a|an|some|few|several|many|half|dozen|couple)$/.test(word) ||
+    word.split('-').every(part => number.test(part));
+  // An article can start a measure but cannot stand alone as a bound.
+  const amount = word => word !== 'a' && word !== 'an' && quantity(word);
+  let start = words.length;
+  for (let i = start - 1; i >= 0; i--) {
+    if (quantity(words[i])) {
+      start = i;
+      break;
+    }
+    // Until a quantity is found, a connector starts the time clause.
+    // In "moved a pawn and moves later" the article belongs to the pawn.
+    // A trailing bound ("eight or even more") modifies the quantity
+    // immediately before "or". Never search through an unrelated object.
+    if (/^(?:more|fewer|less|so)$/.test(words[i])) {
+      let connector = i - 1;
+      while (connector >= 0 && /^(?:even|possibly|perhaps|maybe|slightly|considerably|far|rather|a|few|couple)$/.test(words[connector])) connector--;
+      if (connector > 0 && words[connector] === 'or' && amount(words[connector - 1])) {
+        start = connector - 1;
+        break;
+      }
+    }
+    if (/[,;—–]|^(?:and|or|but|while|whereas|then|to)$/.test(words[i]) || words[i].endsWith('s')) break;
+  }
+  // A bare unit supplies no right-hand quantity for a range or fraction.
+  const measured = start < words.length;
+  // Consume the entire estimate, including multiword bounds. Leaving
+  // "about" or "at least" behind would turn "made" into a predicate.
+  const modifier = /^(?:about|around|roughly|approximately|nearly|almost|only|just|quite|barely|over|under|full|mere|exactly|precisely)$/;
+  while (start) {
+    const prev = words[start - 1];
+    if (quantity(prev) || modifier.test(prev) || /^(?:somewhere|well|between)$/.test(prev)) start--;
+    // A conjunction needs a left quantity inside the measure. In
+    // "moved the king and half a dozen moves later" it starts a clause.
+    else if (measured && /^(?:and|or|to)$/.test(prev) && start >= 2 && amount(words[start - 2]) &&
+             !boardQuantity(phrase.slice(0, tokens[start - 2].index))) start--;
+    // Join "eight, maybe nine" only if the left quantity is still
+    // available. Keep the separator in "rank four, maybe nine moves".
+    else if (measured && /^(?:maybe|perhaps|possibly|even)$/.test(prev)) {
+      let left = start - 1;
+      while (left >= 0 && /^(?:maybe|perhaps|possibly|even)$/.test(words[left])) left--;
+      if (left < 0 || !words[left].endsWith(',') || !amount(words[left].slice(0, -1)) ||
+          boardQuantity(phrase.slice(0, tokens[left].index))) break;
+      start = left;
+    }
+    else if (start >= 2 && /^(?:at (?:least|most)|(?:more|less|fewer) than|a (?:little|bit|good)|close to|up to)$/.test(words.slice(start - 2, start).join(' '))) start -= 2;
+    else break;
+  }
+  return tokens[start].index;
+}
+
+const timeMarker = /\b(?:earlier|later|ago|back|before|after|previously|then|here|there|above|below)\b/i;
+
+// Mask measures once, keeping offsets into the original text for the
+// written cut. Neither a time adjunct nor its connectors supply a predicate.
+function maskDurations(gap) {
+  const times = new RegExp(timeMarker, 'gi');
+  let from = 0;
+  for (const time of gap.matchAll(times)) {
+    const start = from + durationStart(gap.slice(from, time.index));
+    gap = gap.slice(0, start) + ' '.repeat(time.index - start) + gap.slice(time.index);
+    from = time.index + time[0].length;
+  }
+  return gap;
+}
+
+// Only a complete assertion can supply a recoverable prefix. In particular
+// a reduced relative ("played earlier", "followed by ...") describes the
+// move. It does not say that the move itself performed an action.
+function completedPlay(ref, prose, separator) {
+  if (/^[,;—–]$/.test(separator) && /\b(?:I|you|white|black) (?:played|chose|made|found|tried)\s*$/i.test(ref.lead)) return true;
+  const action = prose.replace(/^(?:(?:actually|also|then|already|originally|really|earlier|previously)\s+)+/i, '');
+  // A participle with a time or prepositional adjunct describes the
+  // citation. An article can also introduce a duration ("a few moves
+  // earlier"), so look through the whole phrase before accepting an object.
+  const [verb, ...rest] = action.toLowerCase().split(/\s+/);
+  // Keep an object or distance before a time adjunct, but don't count
+  // the duration in "made several moves earlier" as a direct object.
+  const tail = rest.join(' ');
+  if (/^(?:is|was|has|had|did)$/.test(verb)) return !!tail;
+  if (/^(?:came|went|began|won|lost)$/.test(verb)) return true;
+  const timed = timeMarker.exec(tail);
+  let complement = tail;
+  if (timed) {
+    complement = tail.slice(0, timed.index).trimEnd();
+    if (!complement || complement.split(' ').every(word => /^(?:just|much|very|quite|long|well|aside|\w+ly)$/.test(word))) return false;
+  }
+  if (!complement) return /^(?:open|start|help|work|fail|succeed|matter|follow)(?:s|ed)$/.test(verb);
+  // A motion verb takes paths, origins and distances as complements.
+  // A preposition on a citation ("highlighted by ...") is different.
+  if (/^(?:advance[ds]|move[ds]|push(?:es|ed)|start(?:s|ed)|step(?:s|ped)|travel(?:s|led|ed))$/.test(verb) &&
+      /^(?:(?:from|on|to) [a-h][1-8]\b|by (?:\d+|one|two|three|four|five|six|seven) squares?\b)/.test(complement)) return true;
+  if (/^(?:open|start)(?:s|ed)$/.test(verb) && /^with\b/.test(complement)) return true;
+  if (verb === 'left' && /^(?:on|in|at|by)\b/.test(complement)) return false;
+  if (/^(?:led|gave|left|kept|took|put|set|broke|looks?|happened)$/.test(verb)) return true;
+  // Reduced descriptions may have an entire adjunct after the time
+  // reference or a subject complement ("considered a mistake"). Neither
+  // supplies a finite verb for the written prefix, even with an article.
+  if (/^(?:played|dated|listed|mentioned|recorded|shown|chosen|seen|suggested|included|added)$/.test(verb)) return false;
+  if (/^(?:on|at|in|from|by|with|before|after|during|as|for|to|between|against)\b/.test(complement)) return false;
+  if (/^(?:considered|judged|marked|rated|deemed|called|described|regarded|labelled|labeled|classified|evaluated|assessed|highlighted)$/.test(verb)) return false;
+  if (verb === 'followed' && /\bby\b/.test(complement)) return false;
+  if (/^(?:first|last)$/.test(complement)) return false;
+  if (verb === 'made') return true;
+  // Productive present and past forms can take any ordinary object or
+  // distance. Exclude plural time nouns and list connectors, which can
+  // share their suffix with a third-person singular verb.
+  return /^[a-z]{2,}(?:ed|s)$/.test(verb) &&
+    !/^(?:perhaps|plus|as|moments|seconds|minutes|hours|turns|plies|days|years)$/.test(verb);
+}
+
+// Keep source offsets even when the measure contains non-breaking spaces.
+// A bound and its quantity are one constraint, never just the trailing count.
+const endpointActor = /\b(?:(my|your|white['’]s|black['’]s)|(white|black|I|you)\s+played)\s+$/i;
+const bound = /\b(?:exactly|precisely|at\s+(?:least|most)|(?:no\s+)?(?:more|less|fewer)\s+than|up\s+to|over|under|only|just|a\s+mere|between)\b/i;
+const measure = new RegExp(String.raw`^(?:(${bound.source})\s+)?(${NW}|zero)(?:\s+and\s+(${NW}))?\s+(?:(full|whole)\s+)?(moves?|turns?|ply|plies)$`, 'i');
+
+const trailingCount = new RegExp(String.raw`\b(?:${NW}|zero|\d+\.\d+)\s+(?:[a-z]+\s+)?(?:moves?|turns?|ply|plies)$`, 'i');
+const boundedCount = new RegExp(String.raw`(?:${bound.source})\s+(?:(?:${NW})\s+and\s+)?${trailingCount.source}`, 'i');
+
+function defenseInterval(prior, phrase, end) {
+  const start = durationStart(phrase);
+  const count = trailingCount.exec(phrase);
+  // A bound must govern the trailing time unit. The opening can have
+  // its own modifier or destination ("advanced only two squares",
+  // "moved up to rank four"), even without a separating comma.
+  const explicit = boundedCount.exec(phrase);
+  const at = explicit?.index ?? (boardQuantity(phrase.slice(0, start)) && count
+    ? count.index : Math.min(start, count?.index ?? phrase.length));
+  const prefix = phrase.slice(0, at);
+  const raw = phrase.slice(at).replace(/\s+/g, ' ').toLowerCase();
+  const m = measure.exec(raw);
+  const approximate = /\b(?:maybe|perhaps|possibly|even)\s*$/i.test(prefix) ||
+    /^(?:about|around|roughly|approximately|nearly|almost|somewhere|close to)\b/.test(raw);
+  // An estimate or bare “before” still asserts order. Cite only the
+  // relation, without certifying an unmeasured distance.
+  if (approximate || (!bound.test(raw) && !m && !count)) {
+    return { prior, span: [end - 'before'.length, end], orderOnly: true };
+  }
+  const negative = /\bnot(?:\s+\w+)?\s*$/i.exec(prefix);
+  const interval = { prior, span: [prior.end + (negative?.index ?? at), end], negated: !!negative };
+  // Leave an unsupported explicit measure unresolved, including a fraction
+  // misread as its last digit or a full-move adjective on a ply count.
+  if (!m || /\d\.$/.test(prefix) || !!m[3] !== (m[1] === 'between') || (m[4] && /^pl/.test(m[5]))) return interval;
+  const unit = /^pl/.test(m[5]) ? 1 : 2;
+  const n = numOf(m[2]) * unit;
+  switch (m[1]) {
+    case 'between': interval.range = [n, numOf(m[3]) * unit]; break;
+    case 'under': case 'less than': case 'fewer than': interval.range = [0, n - 1]; break;
+    case 'over': case 'more than': interval.range = [n + 1, Infinity]; break;
+    case 'up to': case 'at most': case 'no more than': interval.range = [0, n]; break;
+    case 'at least': case 'no less than': case 'no fewer than': interval.range = [n, Infinity]; break;
+    default: interval.range = [n, n];
+  }
+  return interval;
+}
+
+function matchesActor(ref, move, voss) {
+  const actor = endpointActor.exec(ref.lead);
+  return !actor || (!!move && actorColor(actor[1] || actor[2], voss) === move.color);
+}
+
+// A second time phrase can share the event of the first. In “X was
+// played after A but before B and C”, A is a constraint on X, not the
+// event to compare with B and C. Keep the two proofs separate.
+function defenseOrder(text, refs, i, temporal) {
+  const previous = refs[i - 1], subject = refs[i - 2];
+  const end = temporal.index + temporal[0].trimEnd().length;
+  const gap = text.slice(previous.end, temporal.index);
+  const modifier = subject && /\b(after|before|unlike)\s+$/i.exec(previous.lead.replace(endpointActor, ''));
+  const interval = defenseInterval(previous, gap.trimEnd(), end);
+  // Distance qualifiers, including “not very long”, still assert
+  // positive order. Keep them out of both the connector and the event.
+  const distance = /\bnot\s+(?:(?:too|very|so|all|that|quite|much|particularly|terribly)\s+)*(?:long|far|much)(?:\s+at all)?\s*$/i.exec(gap);
+  const event = gap.slice(0, distance?.index ?? durationStart(gap));
+  const connector = event.slice(0, interval.span[0] - previous.end);
+  const shared = modifier && /^\s*,?\s*(?:(?:but|and)\s+)?(?:(?:well|shortly|long|right|immediately|just|directly|only)\s+)*$/i.test(connector);
+  const prior = shared ? subject : previous;
+  if (shared) {
+    interval.prior = prior;
+    interval.anchor = { ref: previous, relation: modifier[1].toLowerCase(), span: [modifier.index, previous.end] };
+  }
+  if (interval.orderOnly) {
+    const outer = /\bit (?:is (?:false|not true)|isn['’]t true) that\s+$/i.exec(prior.lead);
+    const negative = /\b(?:(?:was|had|did) (?:not|never)|(?:was|had|did)n['’]t|never|not)\b/i.exec(event);
+    if (distance) interval.proximity = true;
+    if (outer || negative) {
+      interval.negated = !!outer !== !!negative;
+      interval.span[0] = outer ? outer.index : previous.end + negative.index;
+    }
+  }
+  return interval;
+}
+
+function defenseClause(text, refs, offset, end, voss) {
+  let start = 0, clause = 0, cut = offset || null, pairStart, interval;
+  const introductions = [], candidates = [];
+  for (let i = 0; i < refs.length; i++) {
+    const ref = refs[i];
+    const intro = ref.lead.replace(endpointActor, '').replace(/\bboth\s+$/i, '');
+    const temporal = /\b(?:after|before|following|since)\s+$/i.exec(intro);
+    // In "moves before X and Y both parried", X and Y are the subjects
+    // of the following predicate, not introductory time references.
+    const beforePair = temporal && i > 0 && i + 2 === refs.length &&
+      /\bbefore\s+$/i.test(intro) &&
+      /^\s*,?\s+and(?:,?\s+(?:then|later),?)?\s+$/i.test(text.slice(ref.end, refs[i + 1].start).replace(endpointActor, '')) &&
+      !text.slice(refs[i + 1].end, end).trim();
+    if (beforePair) {
+      interval = defenseOrder(text, refs, i, temporal);
+      if (interval.anchor && candidates.at(-1) === interval.anchor.ref) candidates.pop();
+      pairStart = candidates.length;
+    }
+    if (!temporal || beforePair) {
+      candidates.push(ref);
+      continue;
+    }
+    // A coordinated time phrase ("after A and B, ...") ends before
+    // the subjects. Stop at the first independent citation or predicate.
+    let last = ref;
+    if (i + 2 < refs.length && /^\s+and\s+$/i.test(text.slice(last.end, refs[i + 1].start)) &&
+           /^\s*(?:(?:were|had (?:both )?been) (?:both )?played\s*)?,/i.test(refs[i + 1].tail)) last = refs[++i];
+    const between = text.slice(last.end, refs[i + 1]?.start ?? end);
+    // With no comma the subject can begin with a quantifier or a new
+    // denial. Never mask that scope marker as part of the date.
+    const boundary = /,\s*|(?=[;—–]|\b(?:neither|it|that's|if|unless|suppose|imagine)\b)/i.exec(between);
+    const extent = boundary ? boundary.index + boundary[0].length : between.length;
+    introductions.push([temporal.index, last.end + extent]);
+  }
+  // Look for an independent prefix only up to the first subject. The
+  // conjunction inside the pair can never be a written recovery point.
+  for (let i = 1; i < candidates.length && (pairStart == null || i <= pairStart); i++) {
+    const ref = candidates[i - 1], gap = text.slice(ref.end, candidates[i].start);
+    // Never cut between constraints or detach a denial from its event.
+    if (ref === interval?.prior && (interval.anchor || (interval.orderOnly && interval.negated))) continue;
+    if (threatObject.test(gap)) continue;
+    const masked = maskDurations(gap);
+    const separator = /[,;—–]|\b(?:and|but|(?<!\ba )while(?!\s+(?:earlier|later|ago|before|after)\b)|whereas|then)\b/i.exec(masked);
+    if (!separator) continue;
+    // A square or reply inside the predicate ("attacks d5", "stopped
+    // Qh1#") is an object. Read from the clause head through that object.
+    const head = candidates[clause], boundary = ref.end + separator.index;
+    const prose = (text.slice(head.end, ref.end) + masked.slice(0, separator.index)).replace(/\(pl(?:y|ies) [\d, and]+\)/gi, '').trim();
+    if (completedPlay(head, prose, separator[0])) {
+      start = i;
+      cut = boundary;
+    }
+    clause = i;
+  }
+  // Attribution belongs to each recorded move, including introductions
+  // and estimates. Never keep a misattributed opening as a written cut.
+  const owners = [];
+  for (const ref of refs) {
+    const actor = endpointActor.exec(ref.lead);
+    if (!actor) continue;
+    owners.push({ ref, span: [actor.index, ref.end] });
+    if (cut != null && ref.end <= cut && !matchesActor(ref, ref.move, voss)) cut = offset || null;
+  }
+  const group = candidates.slice(pairStart ?? start), from = cut ?? offset;
+  let lead = text.slice(from, group[0]?.start ?? end);
+  // Hide only the introductory time adjunct for scope recognition. Leave
+  // its history check intact and keep every receipt in source coordinates.
+  for (const [a, b] of introductions) if (a >= from && b <= from + lead.length) {
+    lead = lead.slice(0, a - from) + ' '.repeat(b - a) + lead.slice(b - from);
+  }
+  return { group, lead, cut, interval, owners };
+}
+
+export function parrySubjects(text, refs, voss) {
+  const groups = [];
+  let offset = 0;
+  for (const predicate of text.matchAll(parry)) {
+    if (!predicate[1] && !/\bbefore\b/i.test(text)) continue;
+    const candidates = refs.filter(r => r.start >= offset && r.end <= predicate.index);
+    const { group, lead, cut, interval, owners } = defenseClause(text, candidates, offset, predicate.index, voss);
+    if (!predicate[1] && !interval) continue;
+    let quantifier = predicate[1]?.toLowerCase() ?? 'both';
+    const subjectLead = lead.replace(ownership, '');
+    const neither = quantifier === 'ever' && /\bneither\s+$/i.exec(subjectLead);
+    if (quantifier === 'ever') {
+      if (!neither || !/\bnor\b/i.test(text.slice(group[0]?.end ?? predicate.index, predicate.index))) continue;
+      quantifier = 'neither';
+    }
+    const denied = denial.exec(neither ? subjectLead.slice(0, neither.index).replace(ownership, '') : subjectLead);
+    const premise = interval?.orderOnly && (interval.negated != null || interval.proximity)
+      ? lead.replace(/\b(?:not|never|didn't)\b/gi, '')
+      : interval?.negated ? lead.replace(/\bnot\b/i, '') : lead;
+    if (denied || !hypothetical(premise)) {
+      const scope = denied || neither;
+      const index = scope ? (cut ?? offset) + scope.index : predicate.index;
+      const end = predicate.index + predicate[0].length;
+      const prior = groups.at(-1);
+      // "It is false that X and Y" denies the conjunction. A second
+      // explicit denial, a contrast or a new clause has its own scope.
+      if (prior?.denied && prior.span[1] === offset && cut === offset &&
+          /^\s*,?\s*and\s*$/i.test(lead)) {
+        prior.parts.push({ quantifier, group, interval, owners });
+        prior.span[1] = end;
+      } else {
+        groups.push({ parts: [{ quantifier, group, interval, owners }], cut, denied: !!denied, span: [index, end] });
+      }
+    }
+    offset = predicate.index + predicate[0].length;
+  }
+  return groups;
+}
+
+function defenseChecks(text, groups, { history, refs, links, h, stopped, add, recorded, voss }) {
+  if (!groups.length) {
+    const single = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text);
+    if (!single || !/\bthreats?\b/i.test(text) || hypothetical(text.slice(0, single.index))) return;
+    groups = [{ parts: [{ group: refs.filter(r => r.cited && r.t.numbered), single: true }],
+      span: [single.index, single.index + single[0].length] }];
+  }
+  function resolve(r) {
+    if (!r.invalid) return r.move ?? recorded(r.t);
+    // A wrong speaker can invalidate “Black played 22.Bd2” even when
+    // the numbered SAN is real. Keep that move for its separate parry.
+    if (r.t.numbered && r.ply == null && r.position && !matchesActor(r, r.position, voss) &&
+        !/[+#]$/.test(r.t.token)) return recorded(r.t);
+    return null;
+  }
+  function evaluate({ quantifier, group, single, interval, owners = [] }) {
+    for (const { ref, span } of owners) {
+      const move = resolve(ref);
+      const ok = matchesActor(ref, move, voss);
+      add(text.slice(...span), move, { ...evidence(ok, ok ? 'recorded ' + move.label
+        : 'the stated player does not match the recorded move'), span });
+    }
+    const moves = single && !group.length
+      ? links?.length ? links.map(l => history.find(x => x.ply === l.ply)) : [h]
+      : group.map(resolve);
+    if (interval) {
+      const { prior, range, span, negated, orderOnly } = interval;
+      const opening = resolve(prior), first = moves[0];
+      const plies = first?.ply - opening?.ply;
+      const attributed = matchesActor(prior, opening, voss) && group.every((r, i) => matchesActor(r, moves[i], voss));
+      // The measure ends at the first named move. Chronology applies to
+      // every subject, including an earlier defense listed second.
+      if (interval.anchor) {
+        const { ref, relation, span: anchorSpan } = interval.anchor;
+        const anchor = resolve(ref);
+        const valid = !!opening && !!anchor && (relation === 'unlike'
+          ? moves.every(move => move?.ply < anchor.ply)
+          : relation === 'after' ? opening.ply > anchor.ply : opening.ply < anchor.ply);
+        add(text.slice(...anchorSpan), anchor, { ...evidence(valid, valid
+          ? opening.label + ' ' + relation + ' ' + anchor.label
+          : 'the recorded turns do not establish this comparison'), span: anchorSpan });
+      }
+      const reversed = orderOnly && negated;
+      const ordered = !!opening && moves.every(move => reversed ? move?.ply < opening.ply : move?.ply > opening.ply);
+      const ok = ordered && (orderOnly || (!!range && range[0] <= range[1] && attributed &&
+        ((plies >= range[0] && plies <= range[1]) !== negated)));
+      let reason = 'the recorded turns do not establish this interval';
+      if (ok) reason = orderOnly
+        ? opening.label + (reversed ? ' follows ' : ' precedes ') + moves.map(move => move.label).join(' and ')
+        : opening.label + ' to ' + first.label + ' is ' + plies + ' plies';
+      add(text.slice(...span), first, { ...evidence(ok, reason), span });
+    }
+    const distinct = [...new Set(moves.filter(Boolean))];
+    const none = quantifier === 'never' || quantifier === 'neither';
+    if (!single && (moves.some((m, i) => !m || (group[i].ply != null && group[i].ply !== m.ply)) ||
+        distinct.length < (quantifier === 'never' ? 1 : 2) ||
+        (['both', 'neither'].includes(quantifier) && distinct.length !== 2))) return null;
+
+    const verdicts = distinct.map(move => move.realThreat === false
+      ? evidence(false, 'the recorded idea was not a real threat')
+      : stopped(move, move.threat, other(move.color)));
+    // A missing proof is not a counterexample. For "never", a single
+    // verified parry refutes the claim, even if another grade is absent.
+    const parries = distinct.filter((m, i) => verdicts[i].ok);
+    const failures = distinct.filter((m, i) => m.realThreat === false || verdicts[i].counterexample);
+    return { distinct, verdicts, none, parries, failures };
+  }
+  for (const { parts, span, denied } of groups) {
+    const report = (move, verdict) => add(text.slice(...span), move, { ...verdict, span });
+    const results = parts.map(evaluate);
+    if (results.includes(null)) {
+      report(null, evidence(false, 'no distinct set of recorded defenses'));
+      continue;
+    }
+    if (denied) {
+      const refuted = results.find(r => (r.none ? r.parries : r.failures).length);
+      const witness = refuted?.none ? refuted.parries[0] : refuted?.failures[0];
+      report(witness, witness ? evidence(true, witness.label + (refuted.none ? ' parried the threat' : ' did not parry the threat'))
+        : evidence(false, 'no counterexample to the denied defense claim'));
+      continue;
+    }
+    const { distinct, verdicts, none, failures } = results[0];
+    if (none) {
+      report(failures[0], failures.length === distinct.length
+        ? evidence(true, 'not parries: ' + failures.map(m => m.label).join(', '))
+        : evidence(false, 'not every defense was disproved'));
+    } else distinct.forEach((move, i) => report(move, verdicts[i]));
+  }
+}
+
+export function historyChecks(text, ctx) {
+  const { history, h, voss, engine, previous, refs, add } = ctx;
+  const groups = parrySubjects(text, refs, voss);
+  if (!history.length || !voss) {
+    for (const { span } of groups) add(text.slice(...span), null, { ...evidence(false, 'missing defense history'), span });
+    return;
+  }
+  // Attack durations count completed plies, not the number of boards
+  // on which the relation was visible. Stop at a move of either piece.
+  for (const m of text.matchAll(/\b(?:(my|your) ([a-h][1-8]) (pawn|rook|queen|bishop|knight) has been (?:poking|attacking|eyeing) (my|your) (bishop|rook|knight|pawn|queen) on ([a-h][1-8])|that (pawn|bishop|knight|rook|queen)'s been on (my|your) menu) for (a full|one|two|three|four|\d+) moves?\b/gi)) {
+    if (!h?.uci) continue;
+    const side = actorColor(m[1] || m[8], voss);
+    const from = m[2] || h.uci.slice(0, 2), to = m[6] || h.uci.slice(2, 4);
+    const through = h.ply - Number(!!m[7]);
+    let start = through + 1;
+    for (let i = history.length - 1; i >= 0; i--) {
+      const move = history[i];
+      if (move.ply > through) continue;
+      if (move.ply !== start - 1 || !move.fenAfter) break;
+      const b = new Chess(move.fenAfter);
+      if (b.get(from)?.color !== side || m[3] && b.get(from).type !== type(m[3]) ||
+          b.get(to)?.type !== type(m[5] || m[7]) || b.get(to).color !== other(side) ||
+          !b.attackers(to, side).includes(from)) break;
+      start = move.ply;
+      if ([from, to].includes(move.uci?.slice(2, 4))) break;
+    }
+    const plies = h.ply - start;
+    add(m[0], h, evidence((!m[4] || actorColor(m[4], voss) === other(side)) &&
+      (m[9] === 'a full' ? plies >= 2 : plies === 2 * numOf(m[9])), 'continuous attack for ' + plies + ' plies'));
+  }
+  for (const m of text.matchAll(/\b(?:it was |there was )?(?:just|only) (my|your) (rook|queen|knight|bishop) and (?:a |my |your )?(rook|queen|knight|bishop) against (one|two|three|\d+) (?:\w+ )?pawns?\b/gi)) {
+    if (!h?.fenAfter) continue;
+    const pieces = new Chess(h.fenAfter).board().flat().filter(p => p && p.type !== 'k');
+    const side = actorColor(m[1], voss);
+    const army = color => pieces.filter(p => p.color === color).map(p => p.type).sort().join('');
+    add(m[0], h, evidence(army(side) === [type(m[2]), type(m[3])].sort().join('') &&
+      army(other(side)) === 'p'.repeat(Math.min(9, numOf(m[4]))), 'remaining material after ' + h.label));
+  }
   const checkedCaptures = ordinalCaptures(text, history, h, voss, add, refs);
   captures(text, history, h, voss, add);
   development(text, previous, history, h, voss, add);
@@ -422,15 +879,7 @@ export function historyChecks(text, { history, h, voss, engine, previous, links,
     }
   }
 
-  const defence = /\b(?:precise|exact|correct|perfect|right) (?:defen[cs]e|answer|response|antidote)\b/i.exec(text)
-    || /\b(?:each|both|all) (?:correctly |successfully )?(?:answered|parried|neutralized|stopped|dealt with|defused) (?:a |specific |my |the |direct |immediate )*threats?\b/i.exec(text);
-  if (defence && /\bthreats?\b/i.test(text) && !hypothetical(text.slice(0, defence.index))) {
-    const moves = numbered.length ? numbered.map(r => r.move) : links?.length
-      ? links.map(l => history.find(x => x.ply === l.ply)) : [h];
-    for (const move of moves) {
-      if (move || numbered.length || links?.length) add(defence[0], move, stopped(move, move?.threat, voss));
-    }
-  }
+  defenseChecks(text, groups, ctx);
 }
 
 export function boardClaims(text, h, voss, add, boardAt) {
@@ -453,7 +902,7 @@ export function boardClaims(text, h, voss, add, boardAt) {
   }
   for (const m of text.matchAll(/\b(?:(my|your|the) )?(queen|rook|bishop|knight|pawn|king) (?:is |was |now |just |moved |stepped |got |came )*off ([a-h][1-8])\b(?!'s)/gi)) {
     if (!h.fenBefore || hypothetical(text.slice(0, m.index))) continue;
-    if (/\b(?:keep|kept|keeping|keeps|hold|held|holding|holds|(?:I|you) chased) $/i.test(text.slice(0, m.index))) continue;
+    if (/\b(?:drag|pull|lure|keep|kept|keeping|keeps|hold|held|holding|holds|(?:I|you) chased) $/i.test(text.slice(0, m.index))) continue;
     const owner = side(m[1], voss);
     const ok = (!owner || owner === h.color) && from(h) === m[3] && moved(h) === type(m[2]);
     add(m[0], h, evidence(ok, 'departure recorded as ' + h.label));

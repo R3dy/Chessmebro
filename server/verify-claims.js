@@ -547,7 +547,7 @@ function passedChecks(text, voss, pos) {
     const onM = PASSER_ON.exec(text.slice(m.index + m[0].length));
     const onSq = onM?.[1]?.toLowerCase();
     // an earlier square that some piece stands on ("your king is on d4, but I have a passed pawn") names no pawn
-    const pawnMove = onSq ? null : extractSanTokens(text.slice(0, m.index)).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)
+    const pawnMove = onSq ? null : extractSanTokens(text.slice(0, m.index).replace(/\bif [^,]+,/gi, s => " ".repeat(s.length))).filter((t) => /^[a-h](?:x[a-h])?[1-8]/.test(t.token)
       && !PIECE_ON_BEFORE.test(text.slice(Math.max(0, t.index - 30), t.index))).at(-1);
     const sqHint = onSq || (pawnMove ? /([a-h][1-8])/.exec(pawnMove.token.replace(/^[a-h]x/, ''))?.[1] : null);
     // "that cheeky passed pawn is gone": the pawn may have been taken by the move, so the position before counts too
@@ -1111,18 +1111,24 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
     const original = sentence.slice(...c.span);
     if (original.replace(/’/g, "'") === c.token) c.token = original;
   }
+  const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past));
   const results = [
     ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...historyChecks(text, voss, history, pos.after),
-    ...turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past)),
+    ...turns,
     ...castleChecks(text, voss, history),
     ...doubledChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
     ...hangingChecks(text, voss, pos, fens, history, past),
+    // Keep the record check when occupancy independently confirms the
+    // same occurrence on the same board. Never hide conflicting checks.
+    ...consequences.filter(c => !(c.ok && c.via?.startsWith('occupant of ') &&
+      history.find(h => h.ply === c.ply)?.fenAfter === fens.at(-1) &&
+      turns.some(t => t.ok && t.token === c.token && t.span[0] === c.span[0] && t.span[1] === c.span[1])))
     // A reply in an explicit variation is checked on the proposed
     // board. Keep separate claims about its effects.
-    ...consequences.filter(c => {
+    .filter(c => {
       const move = c.span && present?.get(c.span[0]);
       return move?.replyTo == null || c.token !== move.t.raw || c.span[1] !== move.end ||
         (c.why !== 'unavailable to the stated side' && c.via !== 'legal reply on this turn');
