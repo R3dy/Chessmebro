@@ -47,6 +47,8 @@ test('king and relative pins are distinct from the availability of a capture', (
   expect('e7 is pinned to the rook and hanging.', rook, true);
   expect('e7 is pinned and hanging.', empty, false);
   expect('e7 is pinned to the rook.', empty, false);
+  expect('e7 is hanging.', empty, true);
+  expect('e7 is hanging.', at('6k1/4p3/8/8/8/8/8/K7 w - - 0 1'), false);
 });
 
 test('castling flags change when the king moves, not on check', () => {

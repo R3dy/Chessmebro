@@ -5,7 +5,7 @@ import { VALUES, other, pinsAgainst, parseFen, nullMoveFen, see, idx } from './c
 import { numOf } from './numwords.js';
 
 export function evaluationEvents(text, { engine, refs, voss, add }) {
-  if (!/\b(?:eval(?:uation)?|winning position)\b/i.test(text)) return;
+  if (!/\b(?:eval(?:uation)?|score|winning position)\b/i.test(text)) return;
   const score = (ply, who) => {
     const cp = engine?.evals?.find(x => x.ply === ply)?.cpVoss;
     if (Number.isFinite(cp) && voss) return actorColor(who, voss) === voss ? cp : -cp;
@@ -22,7 +22,7 @@ export function evaluationEvents(text, { engine, refs, voss, add }) {
       m[1] + ' before ' + before + ' cp, ' + m[3] + ' after ' + after + ' cp');
   }
   for (const m of text.matchAll(/\b(I|you|white|black) (?:was|were) (close to |about )?(\w+) pawns? (up|down) in eval(?:uation)?\b/gi)) {
-    const turns = refs.filter(r => r.end <= m.index && r.t.numbered);
+    const turns = refs.filter(r => r.end <= m.index && r.t.numbered && !/[;!?]/.test(text.slice(r.end, m.index)));
     for (const { move } of turns) {
       const cp = score(move?.ply, m[1]);
       const target = numOf(m[3]) * (/up/i.test(m[4]) ? 100 : -100);
@@ -72,6 +72,9 @@ export function positionEvents(text, turn, voss, positions, add) {
     const fen = board().turn() === side ? fenAfter : nullMoveFen(fenAfter);
     return fen && positions.legal(fen).some(move => move.to === sq && move.captured)
       && see(parseFen(fen).board, idx(sq), side, { pins: true }) > 0;
+  }
+  for (const m of text.matchAll(/\b([a-h][1-8]) is (?:still )?hanging\b/gi)) {
+    check(m, hanging(m[1]), 'legal winning capture on ' + m[1]);
   }
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (knight|pawn|rook|bishop|queen) (?:still )?dangles\b/gi)) {
     check(m, squares(color(m[1]), types[m[3].toLowerCase()]).includes(m[2]) && hanging(m[2]), 'legal winning capture on ' + m[2]);
@@ -243,26 +246,29 @@ export function datedEvents(text, history, refs, voss, positions, add, anchor) {
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (pawn|rook|bishop|knight|queen) had (no|one|two|\d+) defenders? before\b/gi)) {
     const ref = refs.find(r => r.start >= m.index + m[0].length);
     const turn = recorded(ref);
-    const possible = turn ? [turn] : ref && !ref.invalid && !ref.t.numbered ? history.filter(h => h.san === ref.t.token) : [];
+    // A repeated bare move can be disambiguated by the named
+    // occupant. Never choose a turn by the requested defender count.
     const side = actorColor(m[1], voss);
-    const ok = possible.length && possible.every(h => {
-      const board = h.fenBefore && positions.board(h.fenBefore);
-      return board && board.get(m[2])?.color === side && board.get(m[2]).type === types[m[3]] &&
-        board.attackers(m[2], side).length === (/no/i.test(m[4]) ? 0 : numOf(m[4]));
+    const candidates = turn ? [turn] : ref && !ref.invalid && !ref.t.numbered ? history.filter(h => h.san === ref.t.token) : [];
+    const possible = candidates.filter(h => {
+      const piece = h.fenBefore && positions.board(h.fenBefore).get(m[2]);
+      return piece?.color === side && piece.type === types[m[3].toLowerCase()];
     });
-    check(m, turn, ok, 'defenders before ' + possible.map(h => h.label).join(', '));
+    const ok = possible.length && possible.every(h =>
+      positions.board(h.fenBefore).attackers(m[2], side).length === (/no/i.test(m[4]) ? 0 : numOf(m[4])));
+    check(m, possible.length === 1 ? possible[0] : turn, ok, 'defenders before ' + possible.map(h => h.label).join(', '));
   }
-  for (const m of text.matchAll(/\bafter ([^ ,;]+) (I|you|white|black) (can still|can no longer|cannot) play ([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)\b/gi)) {
+  for (const m of text.matchAll(/\bafter ([^ ,;]+) (I|you|white|black) (can still|can no longer|cannot) play ([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?![\w+#])/gi)) {
     const turn = recorded(refs.find(r => r.start === m.index + 6));
     const b = turn?.fenAfter && positions.board(turn.fenAfter);
-    const allowed = b && b.moves().some(san => san.replace(/[+#]/g, '') === m[4]);
+    const allowed = b && b.moves().some(san => san === m[4] || san.replace(/[+#]/g, '') === m[4]);
     check(m, turn, b && b.turn() === actorColor(m[2], voss) && allowed === /still/i.test(m[3]), 'legal replies after ' + m[1]);
   }
   for (const m of text.matchAll(/\bimmediately (?:won|gained) (?:a |the )?(queen|rook|bishop|knight|pawn)\b/gi)) {
     const ref = refs.findLast(r => r.end <= m.index && r.t.numbered);
     if (!ref) continue;
     const turn = recorded(ref);
-    check(m, turn, turn?.captured === types[m[1]] && turn.san === ref.t.token.replace(/[+#]/g, ''), 'victim at ' + turn?.label);
+    check(m, turn, turn && turn.captured === types[m[1].toLowerCase()] && turn.san === ref.t.token.replace(/[+#]/g, ''), 'victim at ' + turn?.label);
   }
 }
 
