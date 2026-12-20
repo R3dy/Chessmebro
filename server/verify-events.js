@@ -90,20 +90,35 @@ export function positionEvents(text, turn, voss, positions, add, proposals, hist
     const failed = raceChecks(text, board(), voss);
     if (failed) check(failed, false, 'unsupported race on this board');
   }
-  const pins = /\b(?:(my|your|white['’]s|black['’]s) (?:(pawn|knight|bishop|rook|queen) on )?)?([a-h][1-8]) (?:(pawn|knight|bishop|rook|queen) )?((?:(?:is|was|stays|remains) )?(?:no longer |still (?:not )?|not (?:still )?)?|(?:is|was)n['’]t (?:still )?)(absolutely |relatively )?pinned(?: to (?:(the|my|your|white['’]s|black['’]s) )?(king|rook|queen|bishop|knight|pawn)(?: on ([a-h][1-8]))?)?( and hanging)?\b/gi;
+  // A named source and target must belong to the same line. Consume both
+  // complements before applying persistence, local negation or outer denial.
+  const endpoint = /^\s+(by|to|against)\s+(?:(the|my|your|white['’]s|black['’]s|white|black)\s+)?(?:([a-h][1-8])(?:\s+(king|rook|queen|bishop|knight|pawn))?|(king|rook|queen|bishop|knight|pawn)(?:\s+(?:on|at|from)\s+([a-h][1-8]))?)\b/i;
+  const pins = /\b(?:(the|my|your|white['’]s|black['’]s) )?(?:(pawn|knight|bishop|rook|queen) on )?([a-h][1-8]) (?:(pawn|knight|bishop|rook|queen) )?((?:(?:is|was|stays|remains) )?(?:no longer |still (?:not )?|not (?:still )?)?|(?:is|was)n['’]t (?:still )?)(absolutely |relatively )?pinned\b/gi;
   for (const m of text.matchAll(pins)) {
-    const [, whose, type, sq, suffix, qualifier, mode, targetOwner, target, destination, loose] = m;
+    const [, whose, type, sq, suffix, qualifier, mode] = m;
+    const endpoints = [];
+    let end;
+    while ((end = endpoint.exec(text.slice(m.index + m[0].length)))) {
+      const [phrase, prep, owner, origin, post, name, location] = end;
+      endpoints.push({ source: /^by$/i.test(prep), owner, type: post || name, square: origin || location });
+      m[0] += phrase;
+    }
+    const loose = /^ and hanging\b/i.exec(text.slice(m.index + m[0].length));
+    if (loose) m[0] += loose[0];
     const piece = board().get(sq);
+    const owned = (owner, side) => !owner || /^the$/i.test(owner) || side === color(owner);
     function relation(fen) {
       return pinsAgainst(parseFen(fen).board, piece.color)
         .find(p => p.pinned === sq && (!mode || p.absolute === /^absolute/i.test(mode)) &&
-          (!target || p.toPiece === types[target.toLowerCase()]) && (!destination || p.to === destination) &&
-          (!targetOwner || /^the$/i.test(targetOwner) || positions.board(fen).get(p.to)?.color === color(targetOwner)));
+          endpoints.every(({ source, owner, type, square }) =>
+            (!square || square === (source ? p.pinner : p.to)) &&
+            (!type || types[type.toLowerCase()] === (source ? p.pinnerPiece : p.toPiece)) &&
+            owned(owner, source ? other(piece.color) : piece.color)));
     }
     const temporal = /still|stays|remains|no longer/i.test(qualifier);
     const before = temporal && priorBoard(turn, history, positions);
     const earlier = before && positions.board(before).get(sq);
-    const valid = piece && (!whose || piece.color === color(whose)) &&
+    const valid = piece && owned(whose, piece.color) &&
       (!type || piece.type === types[type.toLowerCase()]) && (!suffix || piece.type === types[suffix.toLowerCase()]) &&
       (!temporal || earlier?.color === piece.color && earlier.type === piece.type);
     const pin = valid && relation(fenAfter);

@@ -1164,3 +1164,33 @@ test('a named pin uses the dated verdict once and keeps a separate pinner check'
     }
   }
 });
+
+test('a dated passive pin binds the source and target before negation', () => {
+  const fen = 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Kc2 Ra5 Bb4 Ra6', voice, fen);
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    const bishop = white + ' bishop on b4', rook = white + ' rook on e3';
+    for (const subject of ['e7', black + ' e7 pawn', 'the pawn on e7']) {
+      const date = 'After 2...Ra6, ';
+      const fact = subject + ' is pinned by ';
+      paired(ctx, date + fact + bishop + '.', date + fact + rook + '.');
+      for (const lead of ["It isn't true that after 2...Ra6, ", date + 'it’s false that ']) {
+        const yes = lead + fact + rook + '.';
+        paired(ctx, yes, lead + fact + bishop + '.');
+        const pins = verifyText(yes, ctx).checked.filter(c => /pinned/.test(c.token));
+        assert.equal(pins.length, 1);
+        assert.deepEqual(pins[0].span, [lead.startsWith(date) ? date.length : 0, yes.length - 1]);
+      }
+      paired(ctx, date + subject + ' wasn’t pinned by ' + rook + '.',
+        date + subject + " wasn't pinned by " + bishop + '.');
+    }
+    const pin = 'After 2...Ra6, e7 is pinned ';
+    const to = 'to ' + black + ' rook on f8';
+    for (const other of [black + ' bishop on b4', white + ' bishop on c3', white + ' rook on b4']) {
+      paired(ctx, pin + to + ' by ' + bishop + '.', pin + to + ' by ' + other + '.');
+    }
+    paired(ctx, pin + 'by ' + bishop + ' ' + to + '.', pin + 'by ' + bishop + ' to the king.');
+    paired(ctx, pin + 'by ' + bishop + ' and e7 is hanging.', pin + 'by ' + rook + ' and e7 is hanging.');
+  }
+});

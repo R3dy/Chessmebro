@@ -127,9 +127,9 @@ function pinChecks(text, voss, boards, before, consequences) {
     const byM = /^\s+by\s+/i.exec(text.slice(pos));
     if (byM) x = npAt(nps, pos + byM[0].length);
     // A scoped pin verdict already covers this occurrence, including its
-    // polarity and date. Keep independent pinners and longer complements.
-    if (!x && consequences.some(c => c.span && c.span[0] <= y.at &&
-      c.span[1] >= pos && /\bpinned\b/i.test(c.token))) continue;
+    // polarity and date. Keep any complements outside that span.
+    if (consequences.some(c => c.span && c.span[0] <= y.at &&
+      c.span[1] >= (x?.end ?? pos) && /\bpinned\b/i.test(c.token))) continue;
     out.push({ phrase: text.slice(y.at, (x || z || y).end), x, y, z });
   }
   return out.map((c) => {
