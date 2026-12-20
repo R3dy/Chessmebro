@@ -2741,8 +2741,9 @@ for (const format of ['compact', 'full']) {
       { ...bishop, num: 3, id: 'game3', createdAt: new Date(3000).toISOString() },
       { ...knight, num: 4, id: 'game4', createdAt: new Date(4000).toISOString() }) });
     const took = words => four.replace('all four', words);
-    paired(fourGames, ['four out of four', 'four in total', 'four, one per game', 'every single one, too'].map(took),
-      ['three out of four', 'four out of five', 'four, two per game', 'every one but one'].map(took));
+    paired(fourGames, ['four out of four', 'four in total', 'four, one per game', 'every single one, too',
+      'every single one in those four games'].map(took),
+      ['three out of four', 'four out of five', 'four, two per game', 'every one but one', 'every single one in those three games'].map(took));
     paired(fourGames, [four, four.replace('took all four', 'captured all four of them'), four.replace('all', 'exactly')],
       [four.replace('all four', 'all three'), four.replace('took all four', 'only took one')]);
     paired(intro(knight), [], [claim]);
