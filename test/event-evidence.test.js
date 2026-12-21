@@ -1619,3 +1619,52 @@ test('a denial needs a recorded reply that contradicts the capture', () => {
     paired(ctx, 'It is true that after 3.Ng5, ' + action + 'knight.', 'It is true that after 3.Ng5, ' + action + 'bishop.');
   }
 });
+
+test('the victim, instrument and dates describe one reply before a new warning', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const take = voice === 'w' ? 'you took my' : 'I took your';
+    const action = 'After 3.Ng5, ' + take + ' ';
+    const warn = ` and now ${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed.`;
+    for (const [yes, no] of [
+      ['knight on g5', 'knight on f3'], ['g5 knight', 'g5 bishop'], ['g5 knight', 'f3 knight'],
+      ['knight with the h-pawn', 'knight with the g-pawn'], ['knight with a pawn', 'knight with a bishop'],
+      ['knight with the pawn from h6', 'knight with the pawn from h4'],
+      ['knight on move three with a pawn', 'knight on move three with a rook'],
+      ['knight on move three on g5', 'knight on move three on f3'],
+    ]) {
+      for (const suffix of ['.', ' on move three' + warn]) {
+        paired(ctx, action + yes + suffix, action + no + suffix);
+      }
+      paired(ctx, 'It is false that ' + action + no + '.', 'It is false that ' + action + yes + '.');
+    }
+    for (const [yes, no] of [['At ply 6', 'At ply 5'], ['On move three', 'On move two'],
+      ['On Black’s third move', 'On White’s third move']]) {
+      for (const date of [' at ply 6', ' on move three', ' here']) {
+        const suffix = ', ' + take + ' knight' + date + warn;
+        paired(ctx, yes + suffix, no + suffix);
+      }
+    }
+    for (const join of [' while now ', ' so now ', ' and now ']) {
+      const text = action + 'knight at ply 6 and on move 3' + warn.replace(' and now ', join);
+      paired(ctx, text, text.replace('move 3', 'move 2'));
+      assert.ok(verifyText(text, ctx).checked.find(c => c.kind === 'legal capture').token.startsWith('now '));
+    }
+    paired(ctx, action + 'knight' + warn, action + 'knight for free' + warn);
+  }
+});
+
+test('successive captures on one square keep their own legal replies', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('e4 e5 Nf3 Nc6 Nxe5 Nxe5', voice);
+    const white = voice === 'w' ? 'I took your' : 'you took my';
+    const black = voice === 'b' ? 'I took your' : 'you took my';
+    const first = 'after 2...Nc6, ' + white + ' pawn on e5';
+    const next = 'after 3.Nxe5, ' + black + ' knight on e5';
+    for (const [yes, no] of [[first, first.replace('pawn', 'knight')], [next, next.replace('knight', 'pawn')]]) {
+      paired(ctx, yes + '.', no + '.');
+      paired(ctx, 'It is false that ' + no + '.', 'It is false that ' + yes + '.');
+    }
+  }
+});

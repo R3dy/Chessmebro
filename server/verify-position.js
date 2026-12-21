@@ -32,7 +32,7 @@ export function nameAfterCut(text, cut) {
   return text.replace(/(\bking (?:is |was )?(?:standing )?(?:right )?next to )it\b/i, '$1' + names[0][0].toLowerCase());
 }
 
-export function positionFacts(text, h, voss, positions, add, refs = [], previous) {
+export function positionFacts(text, h, voss, positions, add, refs = [], previous, checks = []) {
   if (!h?.fenAfter || !voss) return;
   const color = w => /^you/i.test(w) ? other(voss) : voss;
   const board = () => positions.board(h.fenAfter);
@@ -220,6 +220,8 @@ export function positionFacts(text, h, voss, positions, add, refs = [], previous
     check(m, has(to, m[1], h.color) && to === m[3] && is(before().get(to), 'pawn', color(m[2])), 'occupied destination ' + to);
   }
   for (const m of text.matchAll(/\b(?:I|you) (?:just )?(?:took|captured) (my|your) (queen|rook|knight|pawn|bishop) on ([a-h][1-8])\b/gi)) {
+    // A dated reply already tested this exact noun, square and polarity.
+    if (checks.some(c => c.captureSpan?.[0] === m.index && c.captureSpan[1] >= m.index + m[0].length)) continue;
     if (to !== m[3] && !/\bjust\b/i.test(m[0])) continue;
     check(m, to === m[3] && h.color === color(m[0]) && color(m[1]) !== h.color &&
       is(before().get(to), m[2], color(m[1])), 'victim before ' + h.label);

@@ -678,13 +678,14 @@ function modifiersOnly(text) {
 function captureLead(prefix) {
   const clause = prefix.split(/[;!?]|\b(?:whereas|while|but)\b/i).at(-1);
   let start = 0;
-  for (const join of clause.matchAll(/\band\b|(?:,|—)(?:\s+so)?(?=\s+(?:(?:just |right |as of )?now|currently)\b)/gi)) {
+  for (const join of clause.matchAll(/\band\b|(?:,|—|\bso\b)(?:\s+so)?(?=\s+(?:(?:just |right |as of )?now|currently)\b)/gi)) {
     const left = clause.slice(start, join.index);
     const right = clause.slice(join.index + join[0].length);
-    // A comma alone can also be part of an incomplete date.
-    if (join[0] === ',' && !/\b(?:I|you) (?:took|captured)\b/i.test(left)) continue;
-    // A date at the end of a completed action belongs to that action.
-    if (coordinatedTime.test(right) && modifiersOnly(left + ' ')) continue;
+    // An action can itself end with several coordinated dates. The
+    // next present-tense predicate still starts after the last join.
+    const completed = /\b(?:I|you) (?:just |then )?(?:took|captured)\b/i.test(clause.slice(0, join.index));
+    if (join[0] === ',' && !completed) continue;
+    if (!completed && coordinatedTime.test(right) && modifiersOnly(left + ' ')) continue;
     const here = /\b(?:right )?here\s+$/i.exec(left);
     if (here && /^\s+now\b/i.test(right)) {
       const before = left.slice(0, here.index);
@@ -693,20 +694,6 @@ function captureLead(prefix) {
     start = join.index + join[0].length;
   }
   return clause.slice(start);
-}
-
-function completedCaptureDate(prefix, ctx) {
-  const action = /\b((?:I|you) (?:took|captured) (?:my|your) (?:knight|bishop|rook|queen|pawn))\b([^;!?]*?)(?:,?\s+(?:and|but)|,(?:\s+so)?|[;!?—])$/i.exec(prefix);
-  if (!action) return;
-  const tail = action[2] + ' ';
-  const { index, dates } = exposureScope(tail, tail.length);
-  if (dates?.length === 0) return;
-  const start = action.index + action[1].length + index;
-  const token = tail.slice(index).trimEnd();
-  const { history = [], links } = ctx;
-  const turn = links?.length ? history.find(h => h.ply === links[0].ply) : history.at(-1);
-  const ok = matchesTrigger(turn, dates, ctx);
-  return { token, span: [start, start + token.length], kind: 'capture date', ok, via: ok ? turn.label : null };
 }
 
 // "Can't take back without leaving X exposed" describes a consequence
@@ -800,8 +787,6 @@ function namedCaptures(source, ctx) {
       const target = CAPTURE_TARGET.exec(body.slice(consequence[0].length));
       const square = (target?.[2] || target?.[4])?.toLowerCase();
       if (square && !target.index && /^\s+exposed\b/i.test(body.slice(consequence[0].length + target[0].length))) {
-        const date = completedCaptureDate(source.slice(0, verb.index - lead.length), ctx);
-        if (date) checks.push(date);
         const { index, denied, dates } = exposureScope(lead, [...lead.matchAll(capturer)].at(-1)?.index ?? 0);
         const result = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square, dates);
         const from = verb.index - lead.length + index;

@@ -13,7 +13,7 @@ export const exposureModifier = new RegExp(
   String.raw`|(?:\b(?:(?:(?:right|just|as of|(?:right )?here and)\s+)?now|currently|as things stand|(?:right )?at (?:(?:the|this) moment|present))` +
   String.raw`|${positionDate.source}|\b(?:at|on)\s+(?:(?<side>my|your|white's|black's)\s+)?` +
   String.raw`(?:(?<unit>move|ply)\s+(?:(?<count>${NW})|(?<unknown>[\w-]+(?:\s*(?:[-–—/]|to|through|or|and)\s*${NW})?))|(?<ordinal>${OW})\s+move))` +
-  String.raw`(?: by (?<by>white|black|me|you))?${dateQualifier.source}),?\s+(?:and\s+)?$`, 'i');
+  String.raw`(?: (?:by|as) (?<by>white|black|me|you))?${dateQualifier.source}),?\s+(?:and\s+)?$`, 'i');
 
 export function exposureScope(lead, index) {
   const dates = [];
@@ -75,7 +75,7 @@ function unique(history, ply) {
   return turns.length === 1 ? turns[0] : undefined;
 }
 
-function reply(history, dates, trigger, links) {
+function reply({ history, voss, links, fens }, dates, trigger, actor) {
   if (!dates || trigger && links?.length > 1) return;
   let ply = trigger ? (links?.length ? links[0].ply : history.at(-1)?.ply) : undefined;
   for (const { label } of dates) {
@@ -86,28 +86,91 @@ function reply(history, dates, trigger, links) {
     if (ply != null && ply !== next) return;
     ply = next;
   }
+  const constraints = dates.filter(d => !d.label);
+  if (ply == null) {
+    const matches = history.filter(h => h.color === actor && matchesTrigger(h, constraints, { voss }));
+    if (matches.length !== 1) return;
+    ply = matches[0].ply;
+  }
   const turn = unique(history, ply);
+  if (!matchesTrigger(turn, constraints, { voss })) return;
+  if (turn === history.at(-1) && fens.length && (turn.fenAfter !== fens.at(-1) ||
+      (fens.length > 1 && turn.fenBefore !== fens.at(-2)))) return;
   const prior = unique(history, ply - 1);
-  if (!turn || (ply > 1 && (!played(prior) || prior.fenAfter !== turn.fenBefore))) return;
+  if (ply > 1 && (!played(prior) || prior.fenAfter !== turn.fenBefore)) return;
   const move = played(turn);
   if (move) return { turn, move };
 }
 
-export function recordedCaptures(text, history, voss, links, add) {
-  for (const m of text.matchAll(/\b(I|you) (?:took|captured) (my|your) (knight|bishop|rook|queen|pawn|piece)\b/gi)) {
-    const end = m.index + m[0].length;
-    const scope = exposureScope(text, m.index);
+const capture = /\b(I|you) (?:just |then )?(?:took|captured) (my|your) (?:(last|other) )?(?:([a-h][1-8])[- ])?(knight|bishop|rook|queen|pawn|piece)\b(?: (?:right )?(?:on|at) ([a-h][1-8])\b)?/gi;
+const instrument = /^ with (?:(my|your|the|an?|white's|black's) )?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b(?: (?:on|from|at) ([a-h][1-8])\b)?/i;
+
+// End the action at the next predicate. Coordinated dates inside the
+// action constrain the same reply, including dates after an instrument.
+function actionTail(text) {
+  const clause = text.split(/[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after)\b)|,\s*(?:(?:right|just|as of) )?now\b)/i, 1)[0];
+  const tail = clause.replace(/(?:\s+(?:(?:right )?here|just now))?[, .]*$/i, '') + ' ';
+  return { tail, ...exposureScope(tail, tail.length) };
+}
+
+function describesCapture(record, m, tool, voss, free) {
+  const { turn, move } = record;
+  const [, who, whose, qualifier, first, name, last] = m;
+  if (first && last && first !== last) return;
+  if (tool && tool[2] && tool[4] && !tool[4].startsWith(tool[2])) return;
+  if (!move.captured || actorColor(who, voss) !== move.color || actorColor(whose, voss) === move.color) return false;
+  const victim = name.toLowerCase();
+  if (victim === 'piece' ? move.captured === 'p' : move.captured !== pieces[victim]) return false;
+  if (qualifier) {
+    if (/other/i.test(qualifier) || victim === 'piece') return;
+    if (new Chess(turn.fenBefore).findPiece({ type: move.captured, color: actorColor(whose, voss) }).length !== 1) return false;
+  }
+  const square = move.isEnPassant() ? move.to[0] + move.from[1] : move.to;
+  if ((first || last) && (first || last) !== square) return false;
+  if (free && new Chess(move.after).moves({ verbose: true }).some(r => r.to === move.to && r.captured)) return false;
+  if (!tool) return true;
+  const [, owner, origin, piece, from] = tool;
+  return (!owner || /^(?:the|an?)$/i.test(owner) || actorColor(owner, voss) === move.color) &&
+    move.piece === pieces[piece.toLowerCase()] && (!origin || move.from.startsWith(origin)) && (!from || move.from === from);
+}
+
+export function recordedCaptures(text, ctx, add) {
+  const { voss } = ctx;
+  for (const m of text.matchAll(capture)) {
+    const start = m.index;
+    const nounEnd = start + m[0].length;
+    // A date can intervene before the named instrument or victim square.
+    const rest = text.slice(nounEnd);
+    const at = rest.search(/ with | (?:on|at) [a-h][1-8]\b/i);
+    const intervening = at > 0 ? rest.slice(0, at) + ' ' : '';
+    const prefix = intervening && exposureScope(intervening, intervening.length);
+    const dated = prefix && prefix.dates?.length && !intervening.slice(0, prefix.index).trim();
+    const offset = dated ? at : 0;
+    const tool = instrument.exec(rest.slice(offset));
+    const square = dated && !tool && /^ (?:on|at) ([a-h][1-8])\b/i.exec(rest.slice(offset));
+    if (square && !m[6]) m[6] = square[1];
+    const toolEnd = nounEnd + (tool || square ? offset + (tool || square)[0].length : 0);
+    const free = /^ for (?:free|nothing)\b/i.exec(text.slice(toolEnd));
+    const end = toolEnd + (free?.[0].length ?? 0);
+    const lead = text.slice(0, start).split(/[;!?]|\b(?:while|whereas|but)\b/i).at(-1);
+    const scope = exposureScope(lead, lead.length);
+    const suffix = actionTail(text.slice(end));
     const recapture = /^[^;!?]*\btake back without leaving\b/i.test(text.slice(end));
-    if (!recapture && !scope.dates?.some(d => d.label)) continue;
-    const record = reply(history, scope.dates, recapture, links);
-    const move = record?.move;
-    const type = m[3].toLowerCase();
-    const match = !!move?.captured && actorColor(m[1], voss) === move.color &&
-      actorColor(m[2], voss) !== move.color &&
-      (type === 'piece' ? move.captured !== 'p' : move.captured === pieces[type]);
-    const ok = !!move && !!voss && match !== scope.denied;
-    const start = scope.denied ? scope.index : m.index;
-    add(text.slice(start, end), record?.turn, { ok, span: [start, end], captureSpan: [m.index, end],
-      ...(ok ? { via: 'game record' } : { why: move ? 'capture contradicted by record' : 'unverified reply' }) });
+    const inner = dated && (tool || square) ? prefix.dates : [];
+    const dates = scope.dates && suffix.dates && (!square || square[1] === m[6]) &&
+      [...scope.dates, ...inner, ...suffix.dates];
+    if (!recapture && dates?.length === 0) continue;
+    const record = reply(ctx, dates, recapture, actorColor(m[1], voss));
+    const match = record && voss && describesCapture(record, m, tool, voss, free);
+    const ok = typeof match === 'boolean' && match !== scope.denied;
+    const from = scope.denied || scope.dates?.some(d => !d.label) ? start - lead.length + scope.index : start;
+    const dateEnd = suffix.dates?.length === 0 ? end : end + suffix.tail.trimEnd().length;
+    const span = [from, scope.denied ? dateEnd : end];
+    add(text.slice(...span), record?.turn, { ok, span, captureSpan: [start, end],
+      ...(ok ? { via: 'game record' } : { why: record ? 'capture does not match reply' : 'unverified reply' }) });
+    if (!scope.denied && dateEnd > end) {
+      const span = [end + suffix.index, dateEnd];
+      add(text.slice(...span), record?.turn, { kind: 'capture date', span, ok: !!record, via: record?.turn.label ?? null });
+    }
   }
 }

@@ -425,7 +425,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   resolved ??= moveReferences(text, history, voss);
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
-  recordedCaptures(text, history, voss, links, add);
+  recordedCaptures(text, { history, voss, links, fens }, add);
   const at = ply => history.find(h => h.ply === ply);
   const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect, move === history.at(-1) ? lines : [], move && at(move.ply + 1));
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
@@ -675,7 +675,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       add(date[0], null, { ok: false, span: [date.index, date.index + date[0].length], why: 'missing or ambiguous board' });
     }
   }
-  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous);
+  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous, checks);
   // A linked or dated board is needed for these present-tense facts.
   // A different position somewhere in the game cannot prove "just".
   const lost = /\bjust lost its (?:last|only) (?:friend|defender|guard|protector)\b/i.exec(text);
