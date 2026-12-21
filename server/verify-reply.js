@@ -8,12 +8,43 @@ const pieces = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', kin
 // Walk back from the recapturer through adjacent time and truth modifiers.
 // Each truth statement scopes over the rest of this clause. The negative
 // in "can't take back without" belongs to the consequence itself.
-export const exposureModifier = new RegExp(
+const exposureModifier = new RegExp(
   String.raw`(?:\bit(?:\s+is|['’]s|\s+isn['’]t)\s+(?:not\s+)?(?<truth>true|false|untrue|incorrect|the case)\s+that` +
   String.raw`|(?:\b(?:(?:(?:right|just|as of|(?:right )?here and)\s+)?now|currently|as things stand|(?:right )?at (?:(?:the|this) moment|present))` +
   String.raw`|${positionDate.source}|\b(?:at|on)\s+(?:(?<side>my|your|white's|black's)\s+)?` +
   String.raw`(?:(?<unit>move|ply)\s+(?:(?<count>${NW})|(?<unknown>[\w-]+(?:\s*(?:[-–—/]|to|through|or|and)\s*${NW})?))|(?<ordinal>${OW})\s+move))` +
   String.raw`(?: (?:by|as) (?<by>white|black|me|you))?${dateQualifier.source}),?\s+(?:and\s+)?$`, 'i');
+
+const coordinatedTime = new RegExp(String.raw`^\s+(?:at|on|after|now|currently|right|here|just now|as of now|as things stand|${NW})\b`, 'i');
+
+// "Here" can finish the preceding action. Keep "here and now" together
+// only when it introduces a clause or continues a time or truth modifier.
+function modifiersOnly(text) {
+  let match;
+  while ((match = exposureModifier.exec(text))) text = text.slice(0, match.index);
+  return !text.trim();
+}
+
+export function captureLead(prefix) {
+  const clause = prefix.split(/[;!?]|\b(?:whereas|while|but)\b/i).at(-1);
+  let start = 0;
+  for (const join of clause.matchAll(/\band\b|(?:,|—|\bso\b)(?:\s+so)?(?=\s+(?:(?:just |right |as of )?now|currently)\b)/gi)) {
+    const left = clause.slice(start, join.index);
+    const right = clause.slice(join.index + join[0].length);
+    // An action can itself end with several coordinated dates. The
+    // next present-tense predicate still starts after the last join.
+    const completed = /\b(?:I|you) (?:just |then )?(?:took|captured)\b/i.test(clause.slice(0, join.index));
+    if (join[0] === ',' && !completed) continue;
+    if (!completed && coordinatedTime.test(right) && modifiersOnly(left + ' ')) continue;
+    const here = /\b(?:right )?here\s+$/i.exec(left);
+    if (here && /^\s+now\b/i.test(right)) {
+      const before = left.slice(0, here.index);
+      if (modifiersOnly(before) || /,\s*$/.test(before)) continue;
+    }
+    start = join.index + join[0].length;
+  }
+  return clause.slice(start);
+}
 
 export function exposureScope(lead, index) {
   const dates = [];
@@ -154,8 +185,13 @@ export function recordedCaptures(text, ctx, add) {
     const end = toolEnd + (free?.[0].length ?? 0);
     const lead = text.slice(0, start).split(/[;!?]|\b(?:while|whereas|but)\b/i).at(-1);
     const scope = exposureScope(lead, lead.length);
-    const suffix = actionTail(text.slice(end));
-    const recapture = /^[^;!?]*\btake back without leaving\b/i.test(text.slice(end));
+    // Both claims must use the same boundary. In "at ply N and at
+    // move M, your pawn can't take back", M introduces the warning.
+    const warning = /\b(?:cannot|can not|can['’]t) take back without leaving\b/i.exec(text.slice(end));
+    const recapture = warning && !/[;!?]/.test(text.slice(end, end + warning.index));
+    const prefixEnd = recapture ? end + warning.index : text.length;
+    const boundary = recapture ? prefixEnd - captureLead(text.slice(0, prefixEnd)).length : text.length;
+    const suffix = actionTail(text.slice(end, boundary));
     const inner = dated && (tool || square) ? prefix.dates : [];
     const dates = scope.dates && suffix.dates && (!square || square[1] === m[6]) &&
       [...scope.dates, ...inner, ...suffix.dates];

@@ -1668,3 +1668,19 @@ test('successive captures on one square keep their own legal replies', () => {
     }
   }
 });
+
+test('the recapture can introduce its own date after a dated action', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const take = voice === 'w' ? 'you took my' : 'I took your';
+    for (const [first, second] of [['at ply 6', 'at move three'], ['on move three', 'at ply 6']]) {
+      const warning = `${second}, ${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed`;
+      const yes = `After 3.Ng5, ${take} knight ${first} and ${warning}.`;
+      for (const no of [yes.replace('ply 6', 'ply 5'), yes.replace('three', 'two')]) paired(ctx, yes, no);
+      const { checked } = verifyText(yes, ctx);
+      assert.equal(checked.find(c => c.kind === 'capture date').token, first);
+      assert.equal(checked.find(c => c.kind === 'legal capture').token, warning);
+    }
+  }
+});

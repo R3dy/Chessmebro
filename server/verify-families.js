@@ -16,7 +16,7 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
 import { extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
-import { exposureModifier, exposureScope, matchesTrigger } from './verify-reply.js';
+import { captureLead, exposureScope, matchesTrigger } from './verify-reply.js';
 import { verifiedMove } from './verify-record.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
@@ -664,37 +664,6 @@ function capturingPiece(phrase) {
 
 const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
 const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([a-h][1-8])\s+)?(pawn|bishop|knight|rook|queen|piece|one)\b(?:\s+(?:on|at)\s+([a-h][1-8]))?/i;
-
-const coordinatedTime = new RegExp(String.raw`^\s+(?:at|on|after|now|currently|right|here|just now|as of now|as things stand|${NW})\b`, 'i');
-
-// "Here" can finish the preceding action. Keep "here and now" together
-// only when it introduces a clause or continues a time or truth modifier.
-function modifiersOnly(text) {
-  let match;
-  while ((match = exposureModifier.exec(text))) text = text.slice(0, match.index);
-  return !text.trim();
-}
-
-function captureLead(prefix) {
-  const clause = prefix.split(/[;!?]|\b(?:whereas|while|but)\b/i).at(-1);
-  let start = 0;
-  for (const join of clause.matchAll(/\band\b|(?:,|—|\bso\b)(?:\s+so)?(?=\s+(?:(?:just |right |as of )?now|currently)\b)/gi)) {
-    const left = clause.slice(start, join.index);
-    const right = clause.slice(join.index + join[0].length);
-    // An action can itself end with several coordinated dates. The
-    // next present-tense predicate still starts after the last join.
-    const completed = /\b(?:I|you) (?:just |then )?(?:took|captured)\b/i.test(clause.slice(0, join.index));
-    if (join[0] === ',' && !completed) continue;
-    if (!completed && coordinatedTime.test(right) && modifiersOnly(left + ' ')) continue;
-    const here = /\b(?:right )?here\s+$/i.exec(left);
-    if (here && /^\s+now\b/i.test(right)) {
-      const before = left.slice(0, here.index);
-      if (modifiersOnly(before) || /,\s*$/.test(before)) continue;
-    }
-    start = join.index + join[0].length;
-  }
-  return clause.slice(start);
-}
 
 // "Can't take back without leaving X exposed" describes a consequence
 // of the recapture. X belongs to the recapturing side, not its opponent.
