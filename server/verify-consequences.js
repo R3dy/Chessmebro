@@ -17,11 +17,12 @@ const owner = (word, voss) => !word || !voss || /^the$/i.test(word) ? null : /^y
 const result = (ok, detail) => ok ? { ok, via: detail } : { ok, via: null, why: detail };
 const proposalLead = String.raw`\b[Aa]fter\s+${SAN_RE.source},?\s+`;
 const afterMove = new RegExp(proposalLead + '$');
+const alternativeMove = new RegExp(String.raw`\b(?:if|when)\s+(?:instead\s+)?(I|you|White|Black)\s+(?:instead\s+)?plays?\s+${SAN_RE.source}(?:\s+instead)?\s*,?\s+(?:then\s+)?$`, 'i');
 // A comma can put the cue outside the square's own receipt. Read
 // board changes in order between predicates, including the cue on
 // the new predicate itself. A connector alone never changes boards.
 const presentCue = /\b(?:now|here|currently|at (?:present|the moment)|before that|this game|(?:this|the (?:current|actual|present)) (?:board|position))\b/i;
-const boardCue = new RegExp(presentCue.source + String.raw`|\b(?:after|following|before)\b`, 'gi');
+const boardCue = new RegExp(presentCue.source + String.raw`|\b(?:after|following|before|if|when|unless|once)\b`, 'gi');
 const occupancy = /\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?(?: (?:right )?(?:now|here))?\b/gi;
 // The proposal introduces a square claim, not another example of
 // an earlier defense. Consume it with its own predicate in both paths.
@@ -36,22 +37,23 @@ function moveAt(fen, san) {
   } catch { return null; }
 }
 
-function occupancyBoard(lead, history, present, add) {
+function occupancyBoard(lead, history, present, add, actor) {
   const token = extractSanTokens(lead[0])[0];
+  if (!token) return { detail: 'unresolved move for square occupancy' };
   const date = token.numbered && /^(\d+)\.(\.\.)?/.exec(token.raw);
   const ply = date && 2 * +date[1] - (date[2] ? 0 : 1);
   // A date already reached on this score cannot be tried again from
   // the field's board, even when the recorded turn is missing or wrong.
-  if (date && ply <= history.at(-1)?.ply) {
+  if (actor === undefined && date && ply <= history.at(-1)?.ply) {
     const { move } = resolveMove(token, history, { dates: [ply] });
     return { turn: move, fen: move?.fenAfter, detail: 'square occupancy after recorded move' };
   }
   const origin = present?.fenAfter;
   const move = moveAt(origin, token.token);
-  const legal = move && (!/[+#]$/.test(token.token) || move.san === token.token) &&
+  const legal = move && (actor === undefined || actor === move.color) && (!/[+#]$/.test(token.token) || move.san === token.token) &&
     (!date || (ply === present?.ply + 1 && +date[1] === +origin.split(' ')[5] &&
       move.color === (date[2] ? 'b' : 'w')));
-  if (date) {
+  if (date || actor !== undefined) {
     // Check this exact next turn directly. An unrelated analysis line
     // containing the same SAN cannot establish the date or side.
     const end = lead.index + token.index + token.token.length;
@@ -689,6 +691,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const lead = squareText.slice(0, m.index);
     const proposal = afterMove.exec(lead);
     const gap = lead.slice(previousEnd);
+    const alternative = alternativeMove.exec(lead);
     // The board belongs to the move, not to a particular conjunction.
     // This pass is sentence-local. Only a new board cue changes scope.
     const cue = [...gap.matchAll(boardCue)].at(-1);
@@ -701,14 +704,22 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       scope = prior || !text.startsWith(proposal[0], proposal.index)
         ? { ...prior, detail: 'square occupancy after earlier game move' }
         : occupancyBoard(proposal, history, present, add);
+    } else if (alternative) {
+      // A conditional choice starts on this field's board. It neither
+      // continues the previous variation nor cites a played turn.
+      const who = alternative[1].toLowerCase();
+      const actor = who === 'white' || who === 'black' ? who[0] : owner(who === 'i' ? 'my' : 'your', voss);
+      scope = occupancyBoard(alternative, history, present, add, actor);
     } else if (now) {
       scope = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
-    } else if (scope && cue) {
+    } else if (cue && (scope || tally)) {
       scope = { detail: 'unresolved position for square occupancy' };
     }
     previousEnd = m.index + m[0].length;
     if (!scope && !tally && !now) continue;
-    if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(lead)) continue;
+    // An antecedent ("if e7 is empty") isn't an assertion. A
+    // conditional move followed by a predicate is its own assertion.
+    if (!alternative && /\b(?:if|when|unless|once)\s*$/i.test(gap)) continue;
     const [, square, state, by, piece] = m;
     const fen = scope ? scope.fen : present?.fenAfter;
     const occupied = !!fen && positions.board(fen).get(square.toLowerCase());

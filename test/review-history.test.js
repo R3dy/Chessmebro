@@ -3112,6 +3112,39 @@ for (const format of ['full', 'compact']) {
       }
     }
   });
+  test(format + ' a conditional alternative starts again from the field board', () => {
+    const c = ctx(defenseGame());
+    const origin = c.history.at(-1).fenAfter;
+    const start = 'Last game, you parried both threats after move one, but after 1...e5, e5 is occupied, but ';
+    for (const choice of ['if I play 1...c5 instead, ', 'if I play c5 instead, ', 'if Black instead plays c5, ']) {
+      const lead = start + choice;
+      const text = lead + 'c7 is empty while c5 is occupied by my pawn and e7 is occupied.';
+      paired(c, [text, lead + 'e7 is not empty.', lead + 'c7 is empty, but if I play e6 instead, c7 is occupied and e6 is occupied.',
+        lead + 'c5 is occupied. Right now c5 is empty.'],
+        [lead + 'c5 is empty.', lead + 'c7 is occupied.', lead + 'e7 is empty.',
+          lead + 'c5 is occupied by your pawn.', lead + 'c7 is empty, but if I play e6 instead, c7 is empty.']);
+      const checks = verifyText(text, c).checked.filter(x => x.variation);
+      assert.deepEqual(checks.map(x => x.variation.moves), [['e5'], ['c5'], ['c5'], ['c5']]);
+      for (const claim of checks.slice(1)) {
+        assert.equal(claim.ply, undefined);
+        assert.equal(text.slice(...claim.span), claim.token);
+        assert.deepEqual(claim.variation, { origin, moves: ['c5'], fen: new Chess(origin).move('c5').after });
+      }
+    }
+    const score = game(2, 'w', 'e4 e5 Nf3 Nc6');
+    const review = lineContext(score, { kind: 'review', ply: 4 }, { others: [] });
+    const link = { ply: 1, label: '1.e4' };
+    for (const move of ['c5', '1...c5']) {
+      const claim = 'If I play ' + move + ' instead, c5 is occupied and c7 is empty.';
+      const linked = verifyText(claim, { ...review, reviewLinks: [link] });
+      assert.ok(linked.ok, JSON.stringify(linked.checked));
+      assert.deepEqual(linked.checked.filter(x => x.variation).map(x => x.variation.origin), [origin, origin]);
+      assert.equal(verifyText(claim, review).ok, false);
+    }
+    for (const choice of ['if you play c5', 'if I play 2...c5', 'if I play 1.c5', 'if I play c4', 'if I play something else']) {
+      for (const state of ['empty', 'occupied']) paired(c, [], [start + choice + ' instead, e7 is ' + state + '.']);
+    }
+  });
   test(format + ' a dated square claim uses that occurrence or a legal next turn', () => {
     const g = defenseGame(), others = [format === 'compact' ? compact(g) : g];
     const rec = game(2, 'w', 'e4 e5 Nf3 Nf6 Ng5 Nc6 Nf3 Na5 Ng5');

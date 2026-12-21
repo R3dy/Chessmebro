@@ -228,6 +228,10 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
       continue;
     }
     if (live?.legalHere) {
+      // A conditional occupancy claim already checked this exact move
+      // and actor on the field's board. Keep separate qualifications.
+      if (!predicate && !live.hasReply && live.replyTo == null &&
+          more.checked.some(c => c.kind === 'consequence' && c.via === 'legal' && c.origin && c.span?.[0] === tokenStart && c.token === t.raw)) continue;
       const parent = continuations.get(live.replyTo);
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
       for (const predicate of live.predicates || [live.predicate]) {
