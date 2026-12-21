@@ -17,6 +17,11 @@ const owner = (word, voss) => !word || !voss || /^the$/i.test(word) ? null : /^y
 const result = (ok, detail) => ok ? { ok, via: detail } : { ok, via: null, why: detail };
 const proposalLead = String.raw`\b[Aa]fter\s+${SAN_RE.source},?\s+`;
 const afterMove = new RegExp(proposalLead + '$');
+// A comma can put the cue outside the square's own receipt. Read
+// board changes in order between predicates, including the cue on
+// the new predicate itself. A connector alone never changes boards.
+const presentCue = /\b(?:now|here|currently|at (?:present|the moment)|before that|this game|(?:this|the (?:current|actual|present)) (?:board|position))\b/i;
+const boardCue = new RegExp(presentCue.source + String.raw`|\b(?:after|following|before)\b`, 'gi');
 const occupancy = /\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?(?: (?:right )?(?:now|here))?\b/gi;
 // The proposal introduces a square claim, not another example of
 // an earlier defense. Consume it with its own predicate in both paths.
@@ -686,7 +691,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const gap = lead.slice(previousEnd);
     // The board belongs to the move, not to a particular conjunction.
     // This pass is sentence-local. Only a new board cue changes scope.
-    const now = /\b(?:now|here)\b/i.test(m[0]) || /\b(?:before that|this game|on this board|currently)\b/i.test(gap);
+    const cue = [...gap.matchAll(boardCue)].at(-1);
+    const now = presentCue.test(m[0]) || (cue && presentCue.test(cue[0]));
     if (proposal) {
       // Prior-game clauses are blanked from the live checks, with
       // offsets preserved. Only a unique replay can supply their board.
@@ -697,7 +703,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
         : occupancyBoard(proposal, history, present, add);
     } else if (now) {
       scope = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
-    } else if (scope && /\b(?:after|following|before)\b/i.test(gap)) {
+    } else if (scope && cue) {
       scope = { detail: 'unresolved position for square occupancy' };
     }
     previousEnd = m.index + m[0].length;

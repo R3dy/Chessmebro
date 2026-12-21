@@ -3082,6 +3082,36 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), ['After e5, e5 is occupied, but after c5, e5 is empty.'],
       ['After e5, e5 is occupied, but after c5, e5 is occupied.']);
   });
+  test(format + ' a present cue resets every preceding board and carries through the next fact', () => {
+    const g = game(1, 'b', 'e4 c5 Nf3 Nc6');
+    const c = ctx(g);
+    for (const cue of ['right now', 'right now,', 'here,', 'in the current position', 'at the moment,', 'currently,']) {
+      for (const start of ['After 1...c5, c5 is occupied by my pawn', 'Last game, after 1...c5, c5 is occupied by your pawn']) {
+        const lead = start + ', but ' + cue + ' ';
+        const text = lead + 'c7 is occupied by my pawn while c5 is empty.';
+        paired(c, [text], [lead + 'c7 is empty.', lead + 'c7 is occupied by your pawn.',
+          lead + 'c7 is occupied and c5 is occupied.']);
+        const claims = verifyText(text, c).checked.filter(x => x.kind === 'consequence' && !x.origin);
+        const [first, ...rest] = claims;
+        assert.ok(first.variation || first.record?.ply === 2);
+        assert.deepEqual(rest.map(x => x.ply), [1, 1]);
+        assert.ok(rest.every(x => !x.record && !x.variation && text.slice(...x.span) === x.token));
+      }
+    }
+    const rec = game(2, 'w', 'e4 Nf6 e5 Nd5');
+    const review = lineContext(rec, { kind: 'review', ply: 4 }, { others: [] });
+    const link = { ply: 2, label: '1...Nf6' };
+    for (const cue of ['right now', 'right now,', 'in the current position']) {
+      const lead = 'After 1...Nf6, f6 is occupied, but ' + cue + ' f6 is ';
+      for (const [links, ply, state, wrong] of [[[], 4, 'empty', 'occupied'], [[link], 2, 'occupied', 'empty']]) {
+        const context = { ...review, reviewLinks: links };
+        const v = verifyText(lead + state + '.', context);
+        assert.ok(v.ok);
+        assert.deepEqual(v.checked.filter(x => x.kind === 'consequence').map(x => x.ply), [2, ply]);
+        assert.equal(verifyText(lead + wrong + '.', context).ok, false);
+      }
+    }
+  });
   test(format + ' a dated square claim uses that occurrence or a legal next turn', () => {
     const g = defenseGame(), others = [format === 'compact' ? compact(g) : g];
     const rec = game(2, 'w', 'e4 e5 Nf3 Nf6 Ng5 Nc6 Nf3 Na5 Ng5');
