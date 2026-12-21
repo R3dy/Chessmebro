@@ -1752,3 +1752,30 @@ test('a new subject after a capture has its own square on the resulting board', 
     paired(ctx, lead + ' on g5 and with a pawn.', lead + ' on g5 and with a queen.');
   }
 });
+
+test('a capture excludes the named alternative without losing the actual instrument', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const take = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const lead = 'After 3.Ng5, ' + take + ' on g5 with the ';
+    const deny = 'It is false that ';
+    for (const join of [' rather than ', ' instead of ', ', not ']) {
+      for (const repeat of ['', 'with ']) {
+        const sep = join + repeat + 'the ';
+        const yes = lead + 'pawn' + sep + 'queen.';
+        const no = lead + 'queen' + sep + 'pawn.';
+        paired(ctx, yes, no);
+        paired(ctx, deny + no, deny + yes);
+        for (const s of [yes, deny + no]) {
+          const proof = verifyText(s, ctx).checked.filter(c => c.captureSpan);
+          assert.deepEqual(proof.map(c => c.span), [[s === yes ? 13 : 0, s.length - 1]]);
+          assert.equal(verifyText(s, { ...ctx, history: ctx.history.slice(0, 5) }).ok, false);
+        }
+      }
+    }
+    paired(ctx, lead + 'pawn rather than the pawn from h5.', lead + 'pawn rather than the pawn from h6.');
+    for (const tail of ['pawn and with a rook.', 'h-pawn from h6 and from h5.']) {
+      for (const sign of ['', deny]) assert.equal(verifyText(sign + lead + tail, ctx).ok, false);
+    }
+  }
+});

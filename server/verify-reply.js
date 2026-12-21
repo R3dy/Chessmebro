@@ -134,7 +134,10 @@ function reply({ history, voss, links, fens }, dates, trigger, actor) {
 }
 
 const capture = /\b(I|you) (?:just |then )?(?:took|captured) (my|your) (?:(last|other) )?(?:([a-h][1-8])[- ])?(knight|bishop|rook|queen|pawn|piece)\b/gi;
-const captureDetail = /\s+(?:(?:with|using)\s+(?:(my|your|the|an?|white['’]s|black['’]s)\s+)?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b|(?:(?:right\s+)?there\s+|right\s+)?(on|from|at)\s+([a-h][1-8])\b|for\s+(free|nothing)\b)/gi;
+const captureDetail = new RegExp(
+  String.raw`\s+(?:(?:(rather than|instead of|not)\s+(?:(?:with|using)\s+)?|(?:with|using)\s+)` +
+  String.raw`(?:(my|your|the|an?|white['’]s|black['’]s)\s+)?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b` +
+  String.raw`|(?:(?:right\s+)?there\s+|right\s+)?(on|from|at)\s+([a-h][1-8])\b|for\s+(free|nothing)\b)`, 'gi');
 
 function actionDates(text) {
   const tail = text.replace(/^,/, ' ').replace(/(?:\s+(?:(?:right )?here|just now))?[, .]*$/i, '') + ' ';
@@ -146,35 +149,42 @@ function actionDates(text) {
 // describes its source ("with the pawn on h6"). Once the source is
 // given, a following location describes the victim ("from h6 on g5").
 function captureDetails(rest, first, voss) {
-  const details = { end: 0, dates: [], consistent: true };
-  function bind(key, value) {
-    if (key in details && details[key] !== value) details.consistent = false;
-    details[key] = value;
+  const details = { end: 0, dates: [], excluded: [], consistent: true };
+  function bind(subject, key, value) {
+    if (key in subject && subject[key] !== value) details.consistent = false;
+    subject[key] = value;
   }
-  if (first) bind('square', first);
-  let instrument = false;
+  if (first) bind(details, 'square', first);
+  let instrument;
   for (const detail of rest.matchAll(captureDetail)) {
     const gap = rest.slice(details.end, detail.index).replace(/,?\s+and$/i, '');
     if (gap.trim()) {
       const between = actionDates(gap);
       if (!between.dates || between.tail.slice(0, between.index).trim()) details.consistent = false;
       else details.dates.push(...between.dates);
-      instrument = false;
+      instrument = null;
     }
-    const [, owner, origin, piece, prep, square, price] = detail;
+    const [, excluded, owner, origin, piece, prep, square, price] = detail;
     if (piece) {
-      if (owner && !/^(?:the|an?)$/i.test(owner)) bind('owner', actorColor(owner, voss));
-      bind('piece', pieces[piece.toLowerCase()]);
-      if (origin) bind(origin.length === 1 ? 'file' : 'source', origin);
-      instrument = !origin || origin.length === 1;
+      // Contrasts constrain the same mover without asserting a second
+      // instrument. Keep any source or owner with the correct alternative.
+      instrument = excluded ? {} : details;
+      if (excluded) details.excluded.push(instrument);
+      if (owner && !/^(?:the|an?)$/i.test(owner)) bind(instrument, 'owner', actorColor(owner, voss));
+      bind(instrument, 'piece', pieces[piece.toLowerCase()]);
+      if (origin) bind(instrument, origin.length === 1 ? 'file' : 'source', origin);
+      if (origin?.length === 2) instrument = null;
     } else {
       if (price) details.free = true;
-      else bind(instrument || /^from$/i.test(prep) ? 'source' : 'square', square);
-      instrument = false;
+      else if (instrument || /^from$/i.test(prep)) bind(instrument || details, 'source', square);
+      else bind(details, 'square', square);
+      instrument = null;
     }
     details.end = detail.index + detail[0].length;
   }
-  if (details.source && details.file && details.source[0] !== details.file) details.consistent = false;
+  for (const tool of [details, ...details.excluded]) {
+    if (tool.source && tool.file && tool.source[0] !== tool.file) details.consistent = false;
+  }
   // Never certify a prefix if a following instrument could not be parsed.
   const remaining = rest.slice(details.end);
   details.suffix = actionDates(remaining);
@@ -185,7 +195,6 @@ function captureDetails(rest, first, voss) {
 function describesCapture(record, m, details, voss) {
   const { turn, move } = record;
   const [, who, whose, qualifier, , name] = m;
-  const { owner, source, file, piece, free } = details;
   if (!details.consistent) return;
   if (!move.captured || actorColor(who, voss) !== move.color || actorColor(whose, voss) === move.color) return false;
   const victim = name.toLowerCase();
@@ -196,9 +205,10 @@ function describesCapture(record, m, details, voss) {
   }
   const square = move.isEnPassant() ? move.to[0] + move.from[1] : move.to;
   if (details.square && details.square !== square) return false;
-  if (free && new Chess(move.after).moves({ verbose: true }).some(r => r.to === move.to && r.captured)) return false;
-  return (!owner || owner === move.color) && (!piece || move.piece === piece) &&
+  if (details.free && new Chess(move.after).moves({ verbose: true }).some(r => r.to === move.to && r.captured)) return false;
+  const matches = ({ owner, source, file, piece }) => (!owner || owner === move.color) && (!piece || move.piece === piece) &&
     (!file || move.from[0] === file) && (!source || move.from === source);
+  return matches(details) && !details.excluded.some(matches);
 }
 
 // A fronted square is a capture detail only until another subject
