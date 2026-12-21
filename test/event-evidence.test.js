@@ -1377,6 +1377,13 @@ test('truth and temporal modifiers scope over the whole recapture warning', () =
     const side = voice === 'w' ? 'my' : 'your';
     const warning = `${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed`;
     for (const [lead, denied] of [
+      ["It's false that after 3...hxg5 in our game,", true],
+      ['It’s false that after 3...hxg5, however,', true],
+      ['It is false that right after 3...hxg5 in the game, now', true],
+      ['It isn’t true that after 3...hxg5 in this position,', true],
+      ["It's false that right now in this position", true],
+      ["It's false that here and now", true], ["It's false that as of now", true],
+      ["It's false that just now", true], ["It's false that at this moment", true],
       ['Right now', false], ["It isn't true that right now", true],
       ['It isn’t true that at the moment', true], ['It is not true that after 3...hxg5, right now', true],
       ["It's false that, right after 3...hxg5,", true], ["It's not the case that", true],

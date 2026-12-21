@@ -17,9 +17,10 @@ const hypothetical = lead => /\b(?:if|could|would|might|never|not|don't|didn't)\
 // Keep the same introductory date (including its modifiers) when splitting
 // boards and when attaching a governing denial to the following predicate.
 export const positionDate = /\b(?:(?:right|immediately|even|just|directly)\s+)*(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi;
+export const dateQualifier = /(?:\s+in (?:our game|this position|the game)|,\s*however)?/;
 const denialPrefix = new RegExp(
   String.raw`\bit(?: is|['’]s| isn['’]t) (?:false|not true|true) that\s+` +
-  String.raw`(?:${positionDate.source}(?: in (?:our game|this position|the game)|, however)?,?\s+)?(?:the )?$`, 'i');
+  String.raw`(?:${positionDate.source}${dateQualifier.source},?\s+)?(?:the )?$`, 'i');
 
 // Include the outer denial in the receipt, even across an introductory
 // date. Callers must establish evidence before testing either polarity.

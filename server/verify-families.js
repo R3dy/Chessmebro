@@ -16,7 +16,7 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
 import { extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
-import { positionDate } from './verify-history.js';
+import { dateQualifier, positionDate } from './verify-history.js';
 import { verifiedMove } from './verify-record.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
@@ -670,7 +670,8 @@ const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([
 // in "can't take back without" belongs to the consequence itself.
 const exposureModifier = new RegExp(
   String.raw`(?:\bit(?:\s+is|['’]s|\s+isn['’]t)\s+(?:not\s+)?(true|false|untrue|incorrect|the case)\s+that` +
-  String.raw`|\b(?:(?:right\s+)?now|currently|at (?:the moment|present))|${positionDate.source}),?\s+$`, 'i');
+  String.raw`|(?:\b(?:(?:(?:right|just|as of|here and)\s+)?now|currently|(?:right )?at (?:(?:the|this) moment|present))` +
+  String.raw`|${positionDate.source})${dateQualifier.source}),?\s+$`, 'i');
 
 function exposureScope(lead) {
   const noun = [...lead.matchAll(capturer)].at(-1);
@@ -736,7 +737,8 @@ function namedCaptures(source, ctx) {
   const checks = [];
   let position, prior;
   for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
-    const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:and|whereas|while|but)\b/i).at(-1);
+    // The conjunction in “here and now” is internal to the time phrase.
+    const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:(?!(?<=\bhere )and\s+now\b)and|whereas|while|but)\b/i).at(-1);
     const start = verb.index + verb[0].length;
     // Resolve object contrasts inside each clause. Only a "but" whose
     // own following phrase contains a capture verb begins a new predicate.
