@@ -215,31 +215,74 @@ function describesCapture(record, m, details, voss) {
 // takes it. In "and on d8 sits my queen" it belongs to the queen.
 // Resolve that placement on the board produced by the recorded reply.
 const occupant = String.raw`\b(my|your|white['’]s|black['’]s)\s+(king|queen|rook|bishop|knight|pawn)\b`;
-const placement = new RegExp(String.raw`^${occupant}\s+(?:is\s+)?(?:(?:still|now)\s+)?(?:(?:sits|stands|remains)\s+)?(?:on|at)\s+([a-h][1-8])\b`, 'i');
-const inverted = new RegExp(String.raw`^(?:on|at)\s+([a-h][1-8])\s+(?:(?:(?:now|still)\s+)?(?:sits|stands|remains|is)\s+)?${occupant}(?:\s+(?:is\s+)?(?:still\s+|now\s+)?(?:there|safe|sits|stands|remains)\b)?`, 'i');
+const placementLead = new RegExp(
+  String.raw`^(?:(?:${positionDate.source}${dateQualifier.source}|(?:right )?now|currently),?\s+)+`, 'i');
+const alternativeOccupant = new RegExp(String.raw`^\s+(?:instead of|rather than)\s+${occupant}`, 'i');
+const posture = String.raw`(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)?(?:(?:sits?|stands?|remains?)\s+)?`;
+const placement = new RegExp(String.raw`^${occupant}\s+${posture}(?:on|at)\s+([a-h][1-8])\b`, 'i');
+const inverted = new RegExp(
+  String.raw`^(?:on|at)\s+([a-h][1-8])\s+(?:${posture}${occupant})` +
+  String.raw`(?:\s+(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)?(?:there|missing|safe|sits?|stands?|remains?)\b)?`, 'i');
 
 function followingPlacement(tail) {
   for (const join of tail.matchAll(/(?:,?\s+(?:and|but|while|whereas)\s+|,\s*)/gi)) {
-    const index = join.index + join[0].length;
-    const rest = tail.slice(index);
-    const front = inverted.exec(rest);
-    if (front) return { boundary: join.index, index, token: front[0], square: front[1], side: front[2], name: front[3] };
-    const intro = /^(leaving|with|now)\s+/i.exec(rest)?.[0] ?? '';
-    const match = placement.exec(rest.slice(intro.length));
+    const rest = tail.slice(join.index + join[0].length);
+    const lead = placementLead.exec(rest)?.[0] ?? '';
+    const body = rest.slice(lead.length);
+    const intro = /^(leaving|with)\s+/i.exec(body)?.[0] ?? '';
+    const front = inverted.exec(body);
+    const match = front ?? placement.exec(body.slice(intro.length));
     if (!match) continue;
     // "with my pawn on h6" alone describes the instrument.
     if (/^with/i.test(intro) && !/\b(?:still|now|is)\b/i.test(match[0])) continue;
-    return { boundary: join.index, index: index + intro.length, token: match[0], side: match[1], name: match[2], square: match[3] };
+    const index = tail.length - body.length + intro.length;
+    const [side, name, square] = front ? [front[2], front[3], front[1]] : match.slice(1);
+    const alternative = alternativeOccupant.exec(tail.slice(index + match[0].length));
+    const token = match[0] + (alternative?.[0] ?? '');
+    // An unresolved date before a comma must not become an immediate placement.
+    const prior = tail.slice(0, join.index).split(/\b(?:and|but|while|whereas)\b/i).at(-1);
+    const trailing = tail.slice(index + token.length).replace(/[.!?]+$/, '') + ' ';
+    const suffix = placementLead.exec(trailing.trimStart())?.[0] ?? '';
+    const unresolved = (!lead && /^\s*(?:after|at ply|on move)\b/i.test(prior)) ||
+      (!suffix && /^\s*(?:after|at ply|on move)\b/i.test(trailing)) ||
+      /^\s*(?:is|does|not|no longer|isn't|doesn't)\b/i.test(trailing);
+    return { boundary: join.index, index, token, side, name, square, lead: lead + suffix, alternative, unresolved };
   }
 }
 
-function checkPlacement(claim, start, record, voss, add) {
-  const { index, token, side, name, square } = claim;
-  const board = record && new Chess(record.move.after);
+// A date on the new predicate names the position itself, not the
+// move preceding the capture. "Now" uses the displayed or live turn.
+function placementTurn({ lead, unresolved }, record, { history, links, voss, fens }) {
+  if (!record || unresolved) return;
+  if (!lead) return record.turn;
+  const { dates, index } = exposureScope(lead, lead.length);
+  if (index || !dates) return;
+  const current = /\b(?:now|currently)\b/i.test(lead);
+  if (current && links?.length > 1) return;
+  const displayed = links?.[0]?.ply ?? history.at(-1)?.ply;
+  const candidates = history.filter(h => (!current || h.ply === displayed) && matchesTrigger(h, dates, { voss }));
+  if (candidates.length !== 1) return;
+  const turn = unique(history, candidates[0].ply);
+  if (!played(turn)) return;
+  if (turn === history.at(-1) && fens.length && turn.fenAfter !== fens.at(-1)) return;
+  const prior = unique(history, turn.ply - 1);
+  if (turn.ply > 1 && (!played(prior) || prior.fenAfter !== turn.fenBefore)) return;
+  return turn;
+}
+
+function checkPlacement(claim, start, record, ctx, add) {
+  const { index, token, side, name, square, alternative } = claim;
+  const turn = placementTurn(claim, record, ctx);
+  const board = turn && new Chess(turn.fenAfter);
   const piece = board?.get(square);
-  const ok = !!piece && piece.type === pieces[name.toLowerCase()] && piece.color === actorColor(side, voss) &&
-    (!/\bsafe$/i.test(token) || !board.isAttacked(square, piece.color === 'w' ? 'b' : 'w'));
-  add(token, record?.turn, { ok, span: [start + index, start + index + token.length], capturePosition: true,
+  const matches = (piece, side, name) => piece?.type === pieces[name.toLowerCase()] && piece.color === actorColor(side, ctx.voss);
+  const absent = /\b(?:no longer|missing)\b/i.test(token);
+  const denied = /\bnot\b|n['’]t\b/i.test(token);
+  const expected = absent === denied;
+  const ok = !!board && !!ctx.voss && matches(piece, side, name) === expected &&
+    (!alternative || !matches(piece, alternative[1], alternative[2])) &&
+    (!/\bsafe$/i.test(token) || piece && !board.isAttacked(square, piece.color === 'w' ? 'b' : 'w'));
+  add(token, turn, { ok, span: [start + index, start + index + token.length], capturePosition: true,
     ...(ok ? { via: 'occupant of ' + square } : { why: 'unsupported placement after capture' }) });
 }
 
@@ -279,6 +322,6 @@ export function recordedCaptures(text, ctx, add) {
       const span = [end + suffix.index, dateEnd];
       add(text.slice(...span), record?.turn, { kind: 'capture date', span, ok: !!record, via: record?.turn.label ?? null });
     }
-    if (following) checkPlacement(following, nounEnd, record, voss, add);
+    if (following) checkPlacement(following, nounEnd, record, ctx, add);
   }
 }

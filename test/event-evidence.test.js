@@ -1779,3 +1779,52 @@ test('a capture excludes the named alternative without losing the actual instrum
     }
   }
 });
+
+test('following placements have their own dated, displayed or immediate board', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4', voice);
+    const [take, owner] = voice === 'b' ? ['I took your knight', 'your'] : ['you took my knight', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ', ';
+    const pawn = owner + ' pawn is on ';
+    for (const time of ['but after 4.d4, ', 'and after 4.d4 ', 'but at ply 7, ', 'but now ']) {
+      const text = lead + time + pawn + 'd4.';
+      paired(ctx, text, lead + time + pawn + 'd2.');
+      const receipts = verifyText(text, ctx).checked.filter(c => c.capturePosition || c.captureSpan);
+      assert.deepEqual(receipts.map(c => [c.ply, text.slice(...c.span)]), [[6, take], [7, pawn + 'd4']]);
+    }
+    paired(ctx, lead + 'and ' + pawn + 'd2.', lead + 'and ' + pawn + 'd4.');
+    paired(ctx, lead + 'and ' + pawn + 'd4 after 4.d4.', lead + 'and ' + pawn + 'd2 after 4.d4.');
+    const current = lead + 'but now ' + pawn + 'd2.';
+    const review = { summary: current, keyMoments: [6, 7].map(ply => ({ ply, comment: current })) };
+    checkReview(review, ctx);
+    assert.deepEqual([review.summary, ...review.keyMoments.map(x => x.comment)], ['', current, '']);
+    for (const date of ['after 4.e4', 'at ply 8', 'after 4.d4 at ply 6']) {
+      for (const sign of ['is', 'is not']) {
+        const s = lead + 'but ' + date + ', ' + owner + ' pawn ' + sign + ' on d2.';
+        assert.equal(verifyText(s, ctx).ok, false, s);
+      }
+    }
+  }
+});
+
+test('a fronted location needs the whole signed predicate, even after a valid capture', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ', and ';
+    for (const suffix of ['is no longer there', 'does not sit', 'is missing', "doesn't stand", 'isn’t there']) {
+      const clause = 'on d8 ' + us + ' queen ' + suffix;
+      const s = lead + clause + '.';
+      paired(ctx, s.replace('d8', 'e8'), s);
+      paired(ctx, s.replace(us + ' queen', them + ' queen'), s);
+      const check = verifyText(s, ctx).checked.find(c => c.capturePosition);
+      assert.deepEqual([s.slice(...check.span), check.ok], [clause, false]);
+    }
+    for (const suffix of ['is no longer on', 'does not sit on', 'is not on', 'doesn’t stand on']) {
+      const s = lead + us + ' queen ' + suffix + ' d8.';
+      paired(ctx, s.replace('d8', 'e8'), s);
+    }
+    const s = lead + 'on d8 sits ' + us + ' queen instead of ';
+    paired(ctx, s + them + ' queen.', s + us + ' queen.');
+  }
+});
