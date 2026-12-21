@@ -5,6 +5,16 @@ import { other } from './chess/board.js';
 
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', pawn: 'p', king: 'k' };
 
+const location = /\b(my|your) (king|queen|rook|bishop|knight|pawn)(?: on ([a-h][1-8]))? (?:(?:is(?:n't)?|remains) (?:(?:not|(?:right )?now|still|here) )*(?:on|at)|occupies|sits on|stands on) ([a-h][1-8])\b/gi;
+
+export function hasPresentLocation(text) {
+  for (const m of text.matchAll(location)) {
+    if (/\b(?:now|still|here|remains)\b/i.test(m[0]) || /^ (?:right )?(?:now|here)\b/i.test(text.slice(m.index + m[0].length)) ||
+        /\b(?:now|here) $/i.test(text.slice(0, m.index))) return true;
+  }
+  return false;
+}
+
 const adjacency = /\b(my|your) king (?:is |was )?(?:standing )?(?:right )?next to (it|(my|your) (?:([a-h][1-8]) (pawn|rook|knight|bishop|queen)|(pawn|rook|knight|bishop|queen) on ([a-h][1-8])))\b/gi;
 const guardClaim = /\bnothing of (mine|yours) guards it\b/gi;
 // A discourse marker does not supply a new piece. Do not carry a
@@ -70,9 +80,10 @@ export function positionFacts(text, h, voss, positions, add, refs = [], previous
   }
   // A piece standing on a square and a piece controlling it have
   // different witnesses. Keep any named source and side in both cases.
-  for (const m of text.matchAll(/\b(my|your) (king|queen|rook|bishop|knight|pawn)(?: on ([a-h][1-8]))? (?:is (?:now |still )?(?:on|at)|occupies|sits on|stands on) ([a-h][1-8])\b/gi)) {
+  for (const m of text.matchAll(location)) {
     if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
-    check(m, (!m[3] || m[3] === m[4]) && has(m[4], m[2], color(m[1])), 'occupant of ' + m[4]);
+    const denied = /\bnot\b|n't\b/i.test(m[0]);
+    check(m, (!m[3] || m[3] === m[4]) && has(m[4], m[2], color(m[1])) !== denied, 'occupant of ' + m[4]);
   }
   for (const m of text.matchAll(/\b(my|your) (queen|rook|knight|pawn|bishop|king) on ([a-h][1-8]) (?:guards|eyes|covers|attacks|defends) ([a-h][1-8])\b/gi)) {
     check(m, attacks(m[2], color(m[1]), m[4], m[3]), 'line from ' + m[3] + ' to ' + m[4]);

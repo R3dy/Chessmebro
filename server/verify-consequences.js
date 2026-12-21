@@ -1,4 +1,4 @@
-import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
+import { hasPresentLocation, positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
 import { actorColor, historyChecks, boardClaims } from './verify-history.js';
@@ -15,6 +15,7 @@ const norm = s => s?.replace(/[+#!?]/g, '');
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k', pawn: 'p' };
 const owner = (word, voss) => !word || !voss || /^the$/i.test(word) ? null : /^your$/i.test(word) ? other(voss) : voss;
 const result = (ok, detail) => ok ? { ok, via: detail } : { ok, via: null, why: detail };
+const occupancy = /\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?(?: (?:right )?(?:now|here))?\b/gi;
 const negated = lead => /(?:\bnot|\bnever|n't|\bwould|\bcould|\bmight)\s+(?:\w+\s+)?$/i.test(lead);
 
 function moveAt(fen, san) {
@@ -643,15 +644,20 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const present = linked ?? history.at(-1);
   const current = written && subject && !/\b(?:now|just)\b/i.test(text) ? subject : present;
   let anchor = written ? linked ?? h : current;
-  if (written && /\b(?:just played|(?:my|your) (?:king|queen|rook|bishop|knight|pawn) is (?:on|at) [a-h][1-8] (?:now|here))\b/i.test(text)) anchor = present;
-  // A square can also be the SAN of a cited pawn push. Its current
-  // occupancy is a separate fact on the displayed board.
-  for (const m of text.matchAll(/\b(?:now )?([a-h][1-8]) is (not )?(empty|occupied)(?: now| here)?\b/gi)) {
-    if (!/\b(?:now|here)\b/i.test(m[0])) continue;
-    const occupied = !!present?.fenAfter && !!positions.board(present.fenAfter).get(m[1].toLowerCase());
-    const expected = /^occupied$/i.test(m[3]) !== !!m[2];
-    add(m[0], present, { ...result(!!present?.fenAfter && occupied === expected, 'current square occupancy'),
-      span: [m.index, m.index + m[0].length] });
+  if (written && (/\bjust played\b/i.test(text) || hasPresentLocation(text))) anchor = present;
+  // A square may also name an earlier pawn push. Check the entire
+  // predicate on this board before applying its local negation.
+  for (const m of text.matchAll(occupancy)) {
+    if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
+    const [, square, state, by, piece] = m;
+    const occupied = !!present?.fenAfter && positions.board(present.fenAfter).get(square.toLowerCase());
+    const side = owner(by, voss);
+    const negative = /\bnot\b|n't\b/i.test(m[0]);
+    const matches = /^empty$/i.test(state) ? !occupied : !!occupied &&
+      (!piece || types[piece.toLowerCase()] === occupied.type) && (!by || /^the$/i.test(by) || occupied.color === side);
+    const complete = !/^ by\b/i.test(text.slice(m.index + m[0].length)) && (!by || !/^empty$/i.test(state));
+    const ok = !!present?.fenAfter && complete && (!by || !!voss) && matches !== negative;
+    add(m[0], present, { ...result(ok, 'current square occupancy'), span: [m.index, m.index + m[0].length] });
   }
   if (!anchor && written) {
     // A source square can identify an arrival even without a review link.

@@ -535,7 +535,7 @@ function trailingCue(after) {
 
 function humanDefense(text, m, re) {
   const before = text.slice(0, m.index);
-  const after = text.slice(m.index + m[0].length).split(/[.!?;:]|\b(?:and|but|while) (?:I|you) \w/i)[0];
+  const after = exampleEnd(text.slice(m.index + m[0].length).split(/[.!?;:]|\b(?:and|but|while) (?:I|you) \w/i)[0]);
   // The count alone gets a receipt. A method, beneficiary or agent
   // outside its span may constrain the verdict without being verified.
   const activeVoice = re === active || !!m.groups?.subject;
@@ -863,7 +863,7 @@ function replyList(text, offset) {
 // Stop consuming examples only when a new subject has its own predicate.
 // A conjunction alone can still introduce a further required witness.
 const boardSubject = String.raw`(?:${SAN_RE.source}|(?:my|your) (?:king|queen|rook|bishop|knight|pawn))`;
-const exampleSubject = new RegExp(String.raw`,? (?:and |but |while |then )?(?:now )?(which|that|it|this|we|they|the [a-z]+|${boardSubject}(?= (?:is|remains)\b)) `, 'gi');
+const exampleSubject = new RegExp(String.raw`,? (?:and |but |while |then )?(?:(?:right )?now |here )?(which|that|it|this|we|they|the [a-z]+|${boardSubject}(?= (?:is(?:n't)?|remains)\b)) `, 'gi');
 function exampleEnd(after) {
   for (const m of after.matchAll(exampleSubject)) {
     if (!m[0].includes(',') && !/ (?:and|but|while|then) /i.test(m[0])) continue;
@@ -873,7 +873,7 @@ function exampleEnd(after) {
     const predicate = after.slice(m.index + m[0].length);
     if (/^(?:was|came|occurred|happened) (?:with|by|on move|stopped|parried|defused)\b/i.test(predicate)) continue;
     const [verb] = predicateWords(predicate);
-    if (finiteVerb(verb) || /^(?:is|are|can|could|will|would)$/.test(verb)) return after.slice(0, m.index);
+    if (finiteVerb(verb) || /^(?:is(?:n't)?|remains|are|can|could|will|would)$/.test(verb)) return after.slice(0, m.index);
   }
   return after;
 }

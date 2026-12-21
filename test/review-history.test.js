@@ -2992,6 +2992,36 @@ function defenseGame() {
 for (const format of ['full', 'compact']) {
   const ctx = g => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
     { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+  test(format + ' present occupancy includes modifiers, owner and polarity after a dated stop', () => {
+    const c = ctx(defenseGame());
+    const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, but ';
+    for (const [yes, no] of [
+      ['a4 is now empty', 'a4 is now occupied'],
+      ['now a4 is empty', 'now a4 is occupied'],
+      ['a4 is still empty now', 'a4 is still occupied now'],
+      ['a4 is empty right now', 'a4 is occupied right now'],
+      ['a4 remains empty here', 'a4 remains occupied here'],
+      ['a4 is not occupied now', 'a4 is not empty now'],
+      ["a7 isn't empty now", "a7 isn't occupied now"],
+      ['a7 is occupied by my pawn now', 'a4 is occupied by my pawn now'],
+      ['a7 is now occupied by my pawn', 'a7 is now occupied by your pawn'],
+      ['a7 is not occupied by my rook here', 'a7 is not occupied by my pawn here'],
+      ['a7 is occupied by my pawn here', 'a7 is occupied by my bishop here'],
+    ]) {
+      for (const tail of [yes, no]) {
+        const v = verifyText(lead + tail + '.', c);
+        assert.equal(v.ok, tail === yes, tail + JSON.stringify(v.checked));
+        assert.ok(v.checked.some(x => x.record?.ply === 4 && x.ok));
+        const check = v.checked.find(x => x.span?.[0] === lead.length);
+        assert.deepEqual([check?.ok, check?.ply, check?.token, check?.span?.[1]],
+          [tail === yes, 1, tail, lead.length + tail.length], tail);
+      }
+    }
+    paired(c, ['Last game, you parried both threats after move one, but a7 is occupied by my pawn now.'],
+      ['Last game, you parried both threats after move one, but a7 is occupied by your pawn now.']);
+    paired(c, [lead + 'my pawn is now on a7.', lead + 'my pawn is not on a4 now.'],
+      [lead + 'my pawn is now on a4.', lead + 'my pawn is not on a7 now.']);
+  });
   test(format + ' a live predicate has its own board after a historical reply', () => {
     const c = ctx(defenseGame());
     const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, ';
