@@ -3293,6 +3293,53 @@ for (const format of ['full', 'compact']) {
     assert.ok(!verifyText(missing, ctx(g)).checked.some(c => c.kind === 'which game' && c.ok));
   });
 
+  test(format + ' modified defenses must each use a distinct stop in the cited game', () => {
+    const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
+    for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+      g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+    }
+    const context = ctx(g);
+    const lead = 'Last game, you parried both threats after move one, ';
+    const normal = lead + 'including bxa5 and gxh5, the first one was with a4, ';
+    const reversed = lead + 'including gxh5 and bxa5, the first one was with Nf6, ';
+    for (const noun of ['one', 'threat']) {
+      const second = 'and you did well, but you also stopped the second ' + noun + ' with ';
+      const first = lead + second + 'Nf6, and you ';
+      paired(context, [
+        normal + second + 'Nf6.', reversed + second + 'a4.',
+        normal + second + 'Nf6 in game one.', reversed + second + 'a4 last game.',
+        first + 'also stopped the first with a4.', first + 'stopped another on move two.',
+        first + 'also stopped one with a4.', first + 'quickly stopped another threat with a4.',
+        normal + 'and you then stopped another with Nf6.', normal + 'and you later stopped the second with Nf6.',
+        first + 'stopped one on move three.',
+      ], [
+        reversed + second + 'Nf6.', normal + second + 'a4.',
+        normal + second + 'Nf6 in game two.', reversed + second + 'a4 this game.',
+        first + 'later stopped the first with a4.', first + 'then stopped another on move two.',
+        first + 'also stopped one with Nf6.', first + 'quickly stopped another threat with Nf6.',
+        first + 'stopped another on move three.', first + 'stopped another on move four.',
+        first + 'still stopped the third on move four.', first + 'also stopped the first with Nf3.',
+        first + 'also stopped the first with my a4.', normal + 'and I also stopped the second with Nf6.',
+      ]);
+      const line = first + 'also stopped the first with a4.';
+      for (const [san, ply] of [['Nf6', 6], ['a4', 4]]) {
+        const check = verifyText(line, context).checked.find(c => c.token === san && c.ok);
+        assert.equal(check?.record?.ply, ply);
+        assert.deepEqual(check.span, [line.indexOf(san), line.indexOf(san) + san.length]);
+      }
+      const duplicate = first + 'also stopped the first ' + noun + ' with Nf6.';
+      const checks = verifyText(duplicate, context).checked;
+      assert.ok(checks.some(c => c.kind === 'count' && !c.ok));
+      assert.ok(!checks.some(c => c.ok && c.span?.[0] === duplicate.lastIndexOf('Nf6')));
+    }
+    const after = lead + 'and you did well, but you stopped the second threat with Nf6';
+    paired(context, [after + ' last game.', after + ' in game one.', after + ' in game 1 as Black.'],
+      [after + ' this game.', after + ' in game two.', after + ' in game six.',
+        after + ' in game one as White.', after + ' last game in game two.']);
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], [after + ' in game one.', normal + 'and you also stopped another with Nf6.']);
+  });
+
   test(format + ' the indexed threat names the same event as the indexed one', () => {
     const context = ctx(defenseGame());
     const lead = 'Last game, you parried both threats after move one, ';

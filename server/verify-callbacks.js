@@ -8,7 +8,7 @@ import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
-import { evidence, gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
+import { REF_RE, evidence, gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { hangingOutcome, positionAt } from './callback-history.js';
 import { Chess } from 'chess.js';
@@ -23,16 +23,7 @@ const PIECE = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
 const pieceOf = (san) => (/^O-O/.test(san) ? 'king' : PIECE[san[0]] || 'pawn');
 const PIECES = '(?:king|queen|rook|bishop|knight|pawn|piece|minor piece)';
 
-// Which game a phrase names.
-export const REF_RE = new RegExp([
-  `\\b(?:the\\s+|that\\s+|our\\s+|your\\s+)?(?:last|previous|prior)\\s+(?:game|time|round|match|outing)\\b`,
-  `\\b(?:the\\s+)?game\\s+before(?:\\s+(?:last|that))?\\b`,
-  `\\b${NW}\\s+games?\\s+ago\\b`,
-  `\\bgame\\s+${NW}(?:'s)?(?![\\w])`,
-  `\\b(?:our|your|the|that)\\s+${OW}\\s+game\\b(?!\\s+in\\s+a\\s+row)`,
-  `\\b(?:earlier\\s+)?(?:this|tonight's|today's)\\s+game\\b`,
-  `\\b(?:earlier\\s+)?(?:today|tonight)\\b`,
-].join('|'), 'gi');
+export { REF_RE };
 
 export function resolveRef(text, facts, sentence) {
   const t = text.toLowerCase();
@@ -910,12 +901,17 @@ function overFiveChecks(text) {
 // or numbered move elsewhere in the sentence cannot date the tally.
 function defenseWindow(clause, facts) {
   if (!facts?.games) return null;
-  const refs = [...clause.matchAll(REF_RE)];
-  if (!refs.length) return undefined;
-  if (refs.length !== 1) return null;
-  const date = resolveRef(refs[0][0], facts, clause);
-  if (date?.current) return date.games.length ? null : facts.current;
-  return date?.games.length === 1 ? date.games[0] : null;
+  // A resumed explanation can restate the date in a different form.
+  // Every mention must unambiguously identify the same record.
+  let window;
+  for (const [ref] of clause.matchAll(REF_RE)) {
+    const date = resolveRef(ref, facts, clause);
+    const game = date?.current ? !date.games.length && facts.current
+      : date?.games.length === 1 && date.games[0];
+    if (!game || (window && window !== game)) return null;
+    window = game;
+  }
+  return window;
 }
 
 // Resolve the list once, before classifying historical SAN occurrences.

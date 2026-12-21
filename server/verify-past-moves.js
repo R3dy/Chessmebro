@@ -616,7 +616,9 @@ export function pastMoves(text, tokens, facts, history, defenses) {
     const direct = predicate?.length && (nominationHere || response || predicate.availability ||
       /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
     cursor = end;
-    if (t.numbered || !t.bareSquare || choosing || direct) {
+    // A verified reply identifies a pawn push even when the SAN is just a square.
+    const reply = defenses?.get(start);
+    if (t.numbered || !t.bareSquare || choosing || direct || (reply?.game && reply.end === end)) {
       let claim = (choosing || direct) && predicate;
       if (proposal && !claim?.length) {
         const denied = /(?:not|never|n['’]t)\b/i.test(proposal[0]);

@@ -1,7 +1,7 @@
 import { SAN_RE } from './chess/motifs.js';
 import { pawnOrdinal, pawnOrdinalMatches } from './verify-pawn-offers.js';
 import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
-import { completeHistory, evidence } from './verify-comparisons.js';
+import { completeHistory, evidence, REF_RE } from './verify-comparisons.js';
 import { boardEvidence, threatOutcome } from './verify-consequences.js';
 
 export const castleRun = new RegExp(String.raw`\b(${OW}) (?:game (?:running|straight|in a row)|(?:straight|consecutive) game)[, :—]+(?:(my|your|the) )?(?:king )?(?:(?:is|was) )?(?:still )?(?:uncastled|without castling|not (?:yet )?castled)\b`, 'i');
@@ -744,7 +744,8 @@ const defenseSeat = /\b(?:as|playing) (white|black)\b/gi;
 // The boundary and item parser must consume the same complete reference.
 // Otherwise "the second one" can restart at "one" and lose its index.
 const indexed = String.raw`(?:the )?(${OW}|other|last|next|former|latter)(?: (?:one|threat))?`;
-const reference = String.raw`(?:one|another|${indexed}) `;
+const linkedReply = String.raw`(?:another(?: (?:one|threat))?|${indexed})`;
+const reference = String.raw`(?:one|${linkedReply}) `;
 const exampleRef = new RegExp('^' + reference, 'i');
 const explanation = new RegExp(',? (?:and )?(?=' + reference + '(?:with|by playing|on move|was|came|occurred|happened)\\b)', 'i');
 const exampleTurn = new RegExp(String.raw`^on move (${turnNumber})`, 'i');
@@ -834,7 +835,8 @@ function stoppedExamples(events, threats, replies) {
 
 // Peel complete outer qualifiers from the right. In "one on move N"
 // the date belongs to the item and must not filter the denominator.
-const outerQualifier = new RegExp('(?:' + [defenseSeat, boundLimit, ordinalLimit, turnLimit]
+const gameQualifier = new RegExp('(?:in )?(?:' + REF_RE.source + ')', 'gi');
+const outerQualifier = new RegExp('(?:' + [defenseSeat, boundLimit, ordinalLimit, turnLimit, gameQualifier]
   .map(re => re.source).join('|') + ')$', 'i');
 
 function splitExplanation(after) {
@@ -875,9 +877,9 @@ function exampleEnd(after) {
 }
 
 // A repeated subject can introduce another tally, or point back to
-// this one. Only fold indexed objects into the same list of replies.
-const defenseBoundary = new RegExp(String.raw`[;:]|\b(?:and(?: then)?|but|while|then) (?=(?:I|you)\b|${indexed} (?:was|came|occurred|happened|with|by playing|on move)\b)`, 'gi');
-const resumed = new RegExp(String.raw`^(you|I) (?:then )?(?:${defense.source}) (?=${indexed}\b)`, 'i');
+// this one. An additional stop also needs its own witness.
+const defenseBoundary = new RegExp(String.raw`[;:]|\b(?:and(?: then| later| also)?|but|while|though|then) (?=(?:I|you)\b|${indexed} (?:was|came|occurred|happened|with|by playing|on move)\b)`, 'gi');
+const resumed = new RegExp(String.raw`^(you|I)\b(.*?) (?:${defense.source}) (?=${linkedReply}\b|one (?:with|by playing) )`, 'i');
 
 // Parse coordinated objects in their original slices. A conversational
 // aside can interrupt a list, but a new tally starts a different list.
@@ -895,7 +897,10 @@ function defenseTail(text, start, dates) {
       if (active.test(clause) || passive.test(clause) || continuedDefense.test(clause) || defenseRate(clause)) break;
       continue;
     }
-    if (verb && verb[1].toLowerCase() !== 'you') return null;
+    // Find the object before deciding whether its subject and modifiers
+    // are supported. An unfamiliar modifier must not hide a further stop.
+    if (verb && (verb[1].toLowerCase() !== 'you' ||
+        !modifiersOnly.test(verb[2].replace(/ (?:then|later)\b/gi, '')))) detail.invalid = true;
     const prefix = verb?.[0] || '';
     const offset = start + subject + prefix.length;
     const item = exampleEnd(clause.slice(prefix.length));
@@ -906,7 +911,7 @@ function defenseTail(text, start, dates) {
     }
     const { replies, suffix } = replyList(item, offset);
     if (!replies) return null;
-    if (/then /i.test(join[0] + prefix)) replies[0].ordered = true;
+    if (/\b(?:then|later) /i.test(join[0] + prefix)) replies[0].ordered = true;
     detail.replies.push(...replies);
     detail.outer += suffix;
   }
@@ -924,6 +929,7 @@ function scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves
   // Reserve the exact occurrence even when a grade is missing. The
   // general history check must not fall back to an unrelated play.
   for (const { span } of replies) if (span) moves.set(span[0], { end: span[1] });
+  if (detail.invalid) return null;
   const clause = before + m[0] + outer;
   if (/\b(?:your(?! opponent's)|our)\b/i.test(m[0])) return null;
   const seats = [...clause.matchAll(defenseSeat)].map(x => x[1][0].toLowerCase());
@@ -950,7 +956,7 @@ function scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves
   const marker = exampleMarker.exec(scoped);
   if (!replies.length && !marker) return events;
   const threats = marker ? exampleList(scoped.slice(marker.index + marker[0].length)
-    .replace(defenseSeat, '').replace(/\s+/g, ' '), false) : [];
+    .replace(gameQualifier, '').replace(defenseSeat, '').replace(/\s+/g, ' '), false) : [];
   const matched = stoppedExamples(events, threats, replies);
   if (!matched) return null;
   if (window && window !== facts.current) {
