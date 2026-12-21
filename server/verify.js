@@ -11,7 +11,7 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { recordedRank, verifyEngineClaims } from './verify-engine.js';
-import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
+import { callbackTallies, verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { pastMoves } from './verify-past-moves.js';
 import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
 import { NW, OW, numOf } from './numwords.js';
@@ -106,7 +106,8 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
   const tokens = extractSanTokens(text);
-  const { scoped, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history);
+  const tallies = callbackTallies(text, past?.callbacks, history, replay);
+  const { scoped, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves);
   const unsupported = [];
   // A live option's rank or exclusivity must not be reinterpreted as
   // a verdict on the last recorded turn or on the preceding SAN.
@@ -149,7 +150,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
-  const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, replay, previous, history, past, voss, fens });
+  const callbacks = verifyCallbacks(text, { tallies, scoped, present, review, readResults, replay, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {

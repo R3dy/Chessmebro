@@ -1,7 +1,6 @@
 // A named game owns occurrences, not SAN strings. Resolve the reference
 // before looking at legal moves, engine lines or the current score.
 import { extractSanTokens } from './chess/motifs.js';
-import { continuesDefense } from './verify-tallies.js';
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 
@@ -229,7 +228,7 @@ function reference(text, refs, move, prev, next) {
     return null;
   }
   if (live || after?.where?.current || (contrast && !/\b(?:played|took|collected|replied|answered|was|were)\b/i.test(left + ' ' + right) &&
-      !continuesDefense(text.slice(before?.end || 0, start), left))) {
+      !move.defense)) {
     move.current = !!before && !before.where?.current;
     return null;
   }
@@ -306,9 +305,10 @@ function variations(text, moves) {
   }
 }
 
-function occurrence(game, { t, who }, prior, within = 2) {
+function occurrence(game, { t, who, defense }, prior, within = 2) {
   if (!game || game.rec?.status !== 'over') return null;
   const matches = [...game.moves.values()].filter(m =>
+    (!defense || (defense.game === game && defense.ply === m.ply && m.human)) &&
     clean(t.numbered ? m.label : m.san) === clean(t.raw.replace(/\s/g, '')) &&
     (!who || m.human === /^you/i.test(who)) &&
     (!prior || (m.ply > prior.ply && m.ply <= prior.ply + within)));
@@ -560,7 +560,7 @@ function predicateClause(tail) {
     turns: turns.map(m => Number(m[1])), plies: plies.map(m => Number(m[1])), dated };
 }
 
-export function pastMoves(text, tokens, facts, history) {
+export function pastMoves(text, tokens, facts, history, defenses) {
   const scoped = new Map(), present = new Map(), priorRanks = [], scopedPlays = [];
   if (!tokens.length) return { scoped, present };
   const refs = [...text.matchAll(REF_RE)].map(m => ({
@@ -638,6 +638,8 @@ export function pastMoves(text, tokens, facts, history) {
   for (let i = moves.length - 1; i >= 0; i--) {
     const m = moves[i], next = moves[i + 1];
     const limit = prefixes.get(next?.t)?.start ?? next?.start ?? text.length;
+    const defense = defenses?.get(m.start);
+    if (defense?.end === m.end) m.defense = defense;
     m.ref = reference(text, refs, m, moves[i - 1]?.end || 0, limit);
     if (m.legalHere) continue;
     if (next?.ref && next.t.numbered && /^\s+after\s+$/i.test(text.slice(m.end, next.start))) {

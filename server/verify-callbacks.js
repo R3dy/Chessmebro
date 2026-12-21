@@ -918,12 +918,19 @@ function defenseWindow(clause, facts) {
   return date?.games.length === 1 ? date.games[0] : null;
 }
 
-export function verifyCallbacks(sentence, { scoped, present, review, readResults, replay, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
+// Resolve the list once, before classifying historical SAN occurrences.
+export function callbackTallies(sentence, facts, history, replay) {
+  const dated = new Map(), moves = new Map();
+  const checks = tallyChecks(String(sentence).replace(/[’]/g, "'"), facts, history, replay, defenseWindow, dated, moves);
+  return { checks, dated, moves };
+}
+
+export function verifyCallbacks(sentence, { tallies, scoped, present, review, readResults, replay, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
-  const dated = new Map();
-  out.push(...resultChecks(text, facts, history, review, readResults), ...tallyChecks(text, facts, history, replay, defenseWindow, dated));
+  const { checks, dated } = tallies ?? callbackTallies(text, facts, history, replay);
+  out.push(...resultChecks(text, facts, history, review, readResults), ...checks);
   if (!facts || !('games' in facts)) return out;
   const refs = [...text.matchAll(REF_RE)];
   for (const m of refs) {

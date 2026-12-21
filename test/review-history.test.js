@@ -3250,6 +3250,68 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], [lead + named + 'the first was with a4, and you stopped the second with h4.']);
   });
 
+  test(format + ' a resumed historical defense needs its own distinct witness across an aside', () => {
+    const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
+    for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+      g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+    }
+    const context = ctx(g);
+    const lead = 'Last game, you parried both threats after move one, ';
+    const reversed = lead + 'including gxh5 and bxa5, the first one was with Nf6, ';
+    const normal = lead + 'including bxa5 and gxh5, the first one was with a4, ';
+    for (const aside of ['', 'and you did well, ', 'and you hesitated, ']) {
+      const second = aside + 'but you stopped the second one with ';
+      const other = aside + 'but you stopped the other one with ';
+      const passive = aside + 'but the second threat was stopped by ';
+      paired(context, [
+        lead + second + 'Nf6.', normal + other + 'your Nf6.', reversed + other + 'a4.',
+        normal + passive + 'Nf6.', reversed + passive + 'a4.',
+      ], [
+        lead + aside + 'but you stopped the third one with Nf6.',
+        reversed + other + 'Nf6.', normal + other + 'a4.', normal + second + 'my Nf6.',
+        normal + passive + 'a4.', reversed + passive + 'Nf6.',
+        reversed + second + 'Nf6.', lead + second + 'Nf3.',
+      ]);
+      for (const [prefix, ok] of [[normal, true], [reversed, false]]) {
+        const text = prefix + second + 'Nf6.';
+        const at = text.lastIndexOf('Nf6');
+        const checks = verifyText(text, context).checked;
+        const move = checks.find(c => c.kind === 'which game' && c.span[0] === at);
+        assert.equal(checks.find(c => c.kind === 'count').ok, ok);
+        assert.equal(!!move?.ok, ok);
+        if (ok) {
+          assert.deepEqual(move.span, [at, at + 3]);
+          assert.equal(move.record.ply, 6);
+        }
+      }
+    }
+    paired(context, [normal + 'and you did well.', lead + 'and you parried one on move two.'],
+      [lead + 'and you parried one on move four.']);
+    g.humanMoves[2].tagsUnknown = true;
+    const missing = normal + 'and you did well, but you stopped the other one with Nf6.';
+    paired(ctx(g), [], [missing]);
+    assert.ok(!verifyText(missing, ctx(g)).checked.some(c => c.kind === 'which game' && c.ok));
+  });
+
+  test(format + ' the indexed threat names the same event as the indexed one', () => {
+    const context = ctx(defenseGame());
+    const lead = 'Last game, you parried both threats after move one, ';
+    for (const list of ['', 'including bxa5 and gxh5, ', 'including gxh5 and bxa5, ']) {
+      const [a, b, n] = list.startsWith('including g') ? ['h4', 'a4', 2] : ['a4', 'h4', 3];
+      const first = lead + list + 'the first threat was with ' + a + ', ';
+      for (const noun of ['one', 'threat']) {
+        const reply = first + 'and you stopped the second ' + noun;
+        paired(context, [
+          reply + ' with your ' + b + '.', reply + ' on move ' + n + '.',
+          first + 'and you took your time, but you stopped the other ' + noun + ' with ' + b + '.',
+        ], [
+          reply + ' with ' + a + '.', reply + ' on move ' + (5 - n) + '.',
+          reply + ' with my ' + b + '.', first + 'but you stopped the third ' + noun + ' with ' + b + '.',
+        ]);
+      }
+    }
+  });
+
   test(format + ' dated piece replies use their own SAN instead of a previous pawn square', () => {
     const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
     for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {

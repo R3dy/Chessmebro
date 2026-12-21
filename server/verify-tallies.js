@@ -659,7 +659,7 @@ function defenses(moves, grades, human, positions) {
       || h.tags.filter(t => t.tag === 'parried_threat' || t.tag === 'missed_threat').length > 1) return null;
     const grade = threatGrade(h.tags);
     if (!grade) continue;
-    const event = { turn: Number(move.before.split(' ')[5]), defender: move.color, action: move.san };
+    const event = { ply: i + 1, turn: Number(move.before.split(' ')[5]), defender: move.color, action: move.san };
     events.push(event);
     const detail = /(?:threat of|was threatening) ([^ ;]+)/.exec(grade.detail || '')?.[1];
     const san = h.aiThreatBefore?.san || h.threat || detail;
@@ -743,7 +743,7 @@ const exampleMove = new RegExp('^' + SAN_RE.source);
 const defenseSeat = /\b(?:as|playing) (white|black)\b/gi;
 // The boundary and item parser must consume the same complete reference.
 // Otherwise "the second one" can restart at "one" and lose its index.
-const indexed = String.raw`(?:the )?(${OW}|other|last|next|former|latter)(?: one)?`;
+const indexed = String.raw`(?:the )?(${OW}|other|last|next|former|latter)(?: (?:one|threat))?`;
 const reference = String.raw`(?:one|another|${indexed}) `;
 const exampleRef = new RegExp('^' + reference, 'i');
 const explanation = new RegExp(',? (?:and )?(?=' + reference + '(?:with|by playing|on move|was|came|occurred|happened)\\b)', 'i');
@@ -760,10 +760,11 @@ function describesMove(event, move, defense) {
 
 // Keep the reference until the cited threats have been assigned to stops.
 // A reply may give a date, a move, or both on the same event.
-function exampleList(text, defense) {
+function exampleList(text, defense, offset) {
   let rest = text.trim().replace(/[, .!?]+$/, '');
   const inOrder = /,? in that order$/i.test(rest);
   if (inOrder) rest = rest.replace(/,? in that order$/i, '');
+  const end = offset == null ? null : offset + rest.length;
   const both = /^both /i.test(rest);
   if (both) rest = rest.slice(5);
   const items = [];
@@ -787,13 +788,15 @@ function exampleList(text, defense) {
     if (withMove) rest = rest.slice(withMove[0].length);
     const move = exampleMove.exec(rest);
     if (!move && (!turn || withMove)) return null;
+    const start = move && end != null ? end - rest.length : null;
     if (move) rest = rest.slice(move[0].length);
     if (defense && !turn && rest.startsWith(' ')) {
       turn = exampleTurn.exec(rest.slice(1));
       if (turn) rest = rest.slice(1 + turn[0].length);
     }
     const ordinal = ref?.[1]?.toLowerCase();
-    items.push({ ordered, ordinal, matches: e =>
+    const span = start == null ? null : [start, start + move[0].length];
+    items.push({ ordered, ordinal, span, matches: e =>
       (!turn || e.turn === numOf(turn[1])) && (!move || describesMove(e, move, defense)) });
     if (!rest) return both && items.length !== 2 ? null : items;
     const join = exampleJoin.exec(rest);
@@ -821,11 +824,12 @@ function stoppedExamples(events, threats, replies) {
       if (position && event !== pool[position - 1]) continue;
       if (ordered && chosen.length && stops.indexOf(event) <= stops.indexOf(chosen.at(-1))) continue;
       if (chosen.includes(event) || !matches(event)) continue;
-      if (assign(items, pool, accept, [...chosen, event])) return true;
+      const assignment = assign(items, pool, accept, [...chosen, event]);
+      if (assignment) return assignment;
     }
     return false;
   }
-  return assign(threats, stops, named => assign(replies, named.length ? named : stops, () => true));
+  return assign(threats, stops, named => assign(replies, named.length ? named : stops, chosen => chosen));
 }
 
 // Peel complete outer qualifiers from the right. In "one on move N"
@@ -837,7 +841,12 @@ function splitExplanation(after) {
   const detail = explanation.exec(after);
   if (!detail) return { outer: after, replies: [] };
   const start = detail.index + detail[0].length;
-  let rest = after.slice(start).replace(/[ .!?]+$/, '');
+  const { suffix, replies } = replyList(after.slice(start));
+  return { outer: after.slice(0, detail.index) + suffix, replies };
+}
+
+function replyList(text, offset) {
+  let rest = text.replace(/[, .!?]+$/, '');
   for (;;) {
     const suffix = outerQualifier.exec(rest);
     if (!suffix) break;
@@ -845,10 +854,7 @@ function splitExplanation(after) {
     if (/^on move /i.test(suffix[0]) && !lead.endsWith(',')) break;
     rest = lead.replace(/,$/, '');
   }
-  return {
-    outer: after.slice(0, detail.index) + after.slice(start + rest.length),
-    replies: exampleList(rest, true),
-  };
+  return { suffix: text.slice(rest.length), replies: exampleList(rest, true, offset) };
 }
 
 // Stop consuming examples only when a new subject has its own predicate.
@@ -870,45 +876,54 @@ function exampleEnd(after) {
 
 // A repeated subject can introduce another tally, or point back to
 // this one. Only fold indexed objects into the same list of replies.
-const defenseBoundary = /[;:]|\b(?:and(?: then)?|but|while|then) (?=I\b|you\b)/gi;
+const defenseBoundary = new RegExp(String.raw`[;:]|\b(?:and(?: then)?|but|while|then) (?=(?:I|you)\b|${indexed} (?:was|came|occurred|happened|with|by playing|on move)\b)`, 'gi');
 const resumed = new RegExp(String.raw`^(you|I) (?:then )?(?:${defense.source}) (?=${indexed}\b)`, 'i');
-const historicalReply = new RegExp(String.raw`^you (?:then )?(?:${defense.source}) ${indexed} (?:with|by playing) (?:your )?$`, 'i');
 
-// A contrast can continue a historical list. Only the reply immediately
-// governed by that reference inherits the game's scope.
-export function continuesDefense(prefix, clause) {
-  return historicalReply.test(clause.trimStart()) && active.test(prefix);
-}
-
+// Parse coordinated objects in their original slices. A conversational
+// aside can interrupt a list, but a new tally starts a different list.
 function defenseTail(text, start, dates) {
   const tail = text.slice(start);
-  let result = '', from = 0;
-  for (const join of tail.matchAll(defenseBoundary)) {
-    result += tail.slice(from, join.index);
+  const joins = [...tail.matchAll(defenseBoundary)];
+  const detail = splitExplanation(exampleEnd(tail.slice(0, joins[0]?.index)));
+  if (!detail.replies) return null;
+  for (const [i, join] of joins.entries()) {
+    if (join[0] === ';' || join[0] === ':') break;
     const subject = join.index + join[0].length;
-    if (join[0] === ';' || join[0] === ':') return result;
-    const verb = resumed.exec(tail.slice(subject));
-    if (!verb) return result;
-    if (verb[1].toLowerCase() !== 'you') return null;
-    from = subject + verb[0].length;
-    const item = tail.slice(from);
-    const ref = exampleRef.exec(item);
-    if (!ref || !/^(?:with|by playing|on move) /i.test(item.slice(ref[0].length))) return null;
-    if (exampleTurn.test(item.slice(ref[0].length))) dates.push(start + from + ref[0].length);
-    result += /then /i.test(join[0] + verb[0]) ? 'and then ' : 'and ';
+    const clause = tail.slice(subject, joins[i + 1]?.index);
+    const verb = resumed.exec(clause);
+    if (!verb && !exampleRef.test(clause)) {
+      if (active.test(clause) || passive.test(clause) || continuedDefense.test(clause) || defenseRate(clause)) break;
+      continue;
+    }
+    if (verb && verb[1].toLowerCase() !== 'you') return null;
+    const prefix = verb?.[0] || '';
+    const offset = start + subject + prefix.length;
+    const item = exampleEnd(clause.slice(prefix.length));
+    if (verb) {
+      const ref = exampleRef.exec(item);
+      if (!ref || !/^(?:with|by playing|on move) /i.test(item.slice(ref[0].length))) return null;
+      if (exampleTurn.test(item.slice(ref[0].length))) dates.push(offset + ref[0].length);
+    }
+    const { replies, suffix } = replyList(item, offset);
+    if (!replies) return null;
+    if (/then /i.test(join[0] + prefix)) replies[0].ordered = true;
+    detail.replies.push(...replies);
+    detail.outer += suffix;
   }
-  return result + tail.slice(from);
+  return detail;
 }
 
 // Filter the verified turns, never the stored grades or a previously
 // computed ratio. A second clause can use a different game or interval.
-function scopedDefenses(text, m, facts, history, replay, windowFor, dates) {
+function scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves) {
   const boundary = /[;:]|\b(?:and|but|while|then) (?:I|you)\b/i;
   const before = text.slice(0, m.index).split(boundary).at(-1);
-  const after = defenseTail(text, m.index + m[0].length, dates);
-  if (after == null) return null;
-  const { outer, replies } = splitExplanation(exampleEnd(after));
-  if (!replies) return null;
+  const detail = defenseTail(text, m.index + m[0].length, dates);
+  if (!detail) return null;
+  const { outer, replies } = detail;
+  // Reserve the exact occurrence even when a grade is missing. The
+  // general history check must not fall back to an unrelated play.
+  for (const { span } of replies) if (span) moves.set(span[0], { end: span[1] });
   const clause = before + m[0] + outer;
   if (/\b(?:your(?! opponent's)|our)\b/i.test(m[0])) return null;
   const seats = [...clause.matchAll(defenseSeat)].map(x => x[1][0].toLowerCase());
@@ -936,7 +951,14 @@ function scopedDefenses(text, m, facts, history, replay, windowFor, dates) {
   if (!replies.length && !marker) return events;
   const threats = marker ? exampleList(scoped.slice(marker.index + marker[0].length)
     .replace(defenseSeat, '').replace(/\s+/g, ' '), false) : [];
-  return stoppedExamples(events, threats, replies) ? events : null;
+  const matched = stoppedExamples(events, threats, replies);
+  if (!matched) return null;
+  if (window && window !== facts.current) {
+    for (const [i, { span }] of replies.entries()) {
+      if (span) moves.set(span[0], { end: span[1], game: window, ply: matched[i].ply });
+    }
+  }
+  return events;
 }
 
 function supported(m, events) {
@@ -955,7 +977,7 @@ function supported(m, events) {
   return stopped === upper && n === stopped;
 }
 
-export function tallyChecks(text, facts, history, replay = evidence(facts, history), windowFor, dated = new Map()) {
+export function tallyChecks(text, facts, history, replay = evidence(facts, history), windowFor, dated = new Map(), moves = new Map()) {
   const out = [];
   for (const m of text.matchAll(new RegExp(pawnOrdinal, 'gi'))) {
     if (numOf(m[2]) > COUNT_CAP) continue; // overFiveChecks supplies the policy receipt
@@ -968,7 +990,7 @@ export function tallyChecks(text, facts, history, replay = evidence(facts, histo
   // All counts on this pass share the same replay, but each chooses
   // its own game window before summing the verified defenses.
   const dates = [];
-  const totals = m => scopedDefenses(text, m, facts, history, replay, windowFor, dates);
+  const totals = m => scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves);
   function record(m, ok) {
     out.push(receipt(m, ok));
     // A date without its own SAN must come from the same assignment.
