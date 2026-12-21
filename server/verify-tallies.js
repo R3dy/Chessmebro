@@ -862,9 +862,10 @@ function replyList(text, offset) {
 
 // Stop consuming examples only when a new subject has its own predicate.
 // A conjunction alone can still introduce a further required witness.
+const boardSubject = String.raw`(?:${SAN_RE.source}|(?:my|your) (?:king|queen|rook|bishop|knight|pawn))`;
+const exampleSubject = new RegExp(String.raw`,? (?:and |but |while |then )?(?:now )?(which|that|it|this|we|they|the [a-z]+|${boardSubject}(?= (?:is|remains)\b)) `, 'gi');
 function exampleEnd(after) {
-  const subject = /,? (?:and |but |while |then )?(which|that|it|this|we|they|the [a-z]+) /gi;
-  for (const m of after.matchAll(subject)) {
+  for (const m of after.matchAll(exampleSubject)) {
     if (!m[0].includes(',') && !/ (?:and|but|while|then) /i.test(m[0])) continue;
     // "The second was ..." points into the list even though it has a
     // finite verb. Only a separate subject can end the example sequence.

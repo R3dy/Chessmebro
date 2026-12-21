@@ -643,7 +643,16 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const present = linked ?? history.at(-1);
   const current = written && subject && !/\b(?:now|just)\b/i.test(text) ? subject : present;
   let anchor = written ? linked ?? h : current;
-  if (written && /\bjust played\b/i.test(text)) anchor = present;
+  if (written && /\b(?:just played|(?:my|your) (?:king|queen|rook|bishop|knight|pawn) is (?:on|at) [a-h][1-8] (?:now|here))\b/i.test(text)) anchor = present;
+  // A square can also be the SAN of a cited pawn push. Its current
+  // occupancy is a separate fact on the displayed board.
+  for (const m of text.matchAll(/\b(?:now )?([a-h][1-8]) is (not )?(empty|occupied)(?: now| here)?\b/gi)) {
+    if (!/\b(?:now|here)\b/i.test(m[0])) continue;
+    const occupied = !!present?.fenAfter && !!positions.board(present.fenAfter).get(m[1].toLowerCase());
+    const expected = /^occupied$/i.test(m[3]) !== !!m[2];
+    add(m[0], present, { ...result(!!present?.fenAfter && occupied === expected, 'current square occupancy'),
+      span: [m.index, m.index + m[0].length] });
+  }
   if (!anchor && written) {
     // A source square can identify an arrival even without a review link.
     const source = /\b(my|your) (queen|rook|bishop|knight|pawn|king) on ([a-h][1-8]) (?:guards|eyes|covers|attacks|defends)\b/i.exec(text);

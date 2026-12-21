@@ -2992,6 +2992,17 @@ function defenseGame() {
 for (const format of ['full', 'compact']) {
   const ctx = g => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
     { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+  test(format + ' a live predicate has its own board after a historical reply', () => {
+    const c = ctx(defenseGame());
+    const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, ';
+    paired(c, ['but a5 is legal here.', 'but a4 is empty now.', 'and now a4 is empty.', 'but my pawn is on a7 now.'].map(s => lead + s),
+      ['but a4 is legal here.', 'but a7 is empty now.', 'and now a4 is occupied.', 'but my pawn is on a4 now.',
+        'and the second with a4, but a5 is legal here.', 'and also, but a5 is legal here.'].map(s => lead + s));
+    const text = lead + 'but a4 is empty now.';
+    const checks = verifyText(text, c).checked;
+    assert.ok(checks.some(x => x.ok && x.span?.[0] === text.indexOf('a4') && x.record?.ply === 4), JSON.stringify(checks));
+    assert.ok(checks.some(x => x.ok && x.span?.[0] === text.lastIndexOf('a4') && x.ply === 1));
+  });
   test(format + ' coordinated counts inherit only the game across modifiers', () => {
     const older = defenseGame(), last = defenseGame();
     Object.assign(last, { num: 2, id: 'game2', createdAt: new Date(2000).toISOString() });
