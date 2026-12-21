@@ -541,6 +541,7 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
             check(reply + response + ' ' + tail, [...replies, [response, ok, after.fen, parent]]);
           }
         }
+        for (const state of ['empty', 'occupied']) check(reply + 'e3 is ' + state, replies);
         for (const tail of ['is empty after that move', 'is occupied on the next move',
           'is occupied since your move', 'is empty throughout the next move',
           'is still a weakness despite the legal reply', 'has your pawn on it before that capture']) {

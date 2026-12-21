@@ -694,7 +694,11 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const alternative = alternativeMove.exec(lead);
     // The board belongs to the move, not to a particular conjunction.
     // This pass is sentence-local. Only a new board cue changes scope.
-    const cue = [...gap.matchAll(boardCue)].at(-1);
+    // Before the first square, a cue can belong to an earlier verb
+    // ("if I play now, you can reply ... and ..."). Only read the
+    // clause introducing this predicate, keeping its punctuation.
+    const clause = previousEnd == null ? gap.split(/\b(?:and|but|while|whereas|yet|or)\b/i).at(-1) : gap;
+    const cue = [...clause.matchAll(boardCue)].at(-1);
     const now = presentCue.test(m[0]) || (cue && presentCue.test(cue[0]));
     if (proposal) {
       // Prior-game clauses are blanked from the live checks, with
