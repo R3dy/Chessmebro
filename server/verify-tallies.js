@@ -895,7 +895,10 @@ function defenseTail(text, start, dates) {
     const clause = tail.slice(subject, joins[i + 1]?.index);
     const verb = resumed.exec(clause);
     if (!verb && !exampleRef.test(clause)) {
-      if (active.test(clause) || passive.test(clause) || continuedDefense.test(clause) || defenseRate(clause)) break;
+      if (active.test(clause) || passive.test(clause) || continuedDefense.test(clause) || defenseRate(clause)) {
+        detail.next = start + subject;
+        break;
+      }
       continue;
     }
     // Find the object before deciding whether its subject and modifiers
@@ -921,9 +924,10 @@ function defenseTail(text, start, dates) {
 
 // Filter the verified turns, never the stored grades or a previously
 // computed ratio. A second clause can use a different game or interval.
-function scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves) {
-  const boundary = /[;:]|\b(?:and|but|while|then) (?:I|you)\b/i;
-  const before = text.slice(0, m.index).split(boundary).at(-1);
+function scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves, windows) {
+  const join = [...text.slice(0, m.index).matchAll(defenseBoundary)].at(-1);
+  const start = join ? join.index + join[0].length : 0;
+  const before = text.slice(start, m.index);
   const detail = defenseTail(text, m.index + m[0].length, dates);
   if (!detail) return null;
   const { outer, replies } = detail;
@@ -937,10 +941,8 @@ function scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves
   let window = windowFor?.(clause, facts);
   // A coordinated second tally can retain the first tally's game,
   // but never its narrower turn filter or examples.
-  const prefix = text.slice(0, m.index);
-  if (window === undefined && /\b(?:and|but) (?:I|you) $/i.test(prefix) && active.test(prefix)) {
-    window = windowFor?.(prefix, facts);
-  }
+  if (window === undefined) window = windows.get(start);
+  if (detail.next != null) windows.set(detail.next, window);
   const rows = defenseTotals(facts, history, replay, window, seats);
   if (!rows || rows.some(r => !r)) return null;
   // History is newest first, but each score runs forward.
@@ -996,21 +998,26 @@ export function tallyChecks(text, facts, history, replay = evidence(facts, histo
   }
   // All counts on this pass share the same replay, but each chooses
   // its own game window before summing the verified defenses.
-  const dates = [];
-  const totals = m => scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves);
+  const dates = [], windows = new Map();
+  const totals = m => scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves, windows);
   function record(m, ok) {
     out.push(receipt(m, ok));
     // A date without its own SAN must come from the same assignment.
     for (const offset of dates) dated.set(offset, !!ok);
     dates.length = 0;
   }
-  for (const rate of defenseRates(text)) {
-    const quantity = /always/i.test(rate[2]) ? 'all' : /never|any/i.test(rate[2]) ? 'zero'
-      : /^all$/i.test(rate[2]) ? 'not all' : 'most';
-    const ok = /^you$/i.test(rate[1]) && supported([rate[0], quantity], totals(rate));
-    record(rate, ok);
+  // Resolve in speech order even when a shortened count precedes a full one.
+  const counts = [...defenseRates(text)].map(m => ({ m }));
+  for (const pattern of [active, passive, continuedDefense]) {
+    for (const m of text.matchAll(new RegExp(pattern, 'gi'))) counts.push({ m, pattern });
   }
-  for (const pattern of [active, passive, continuedDefense]) for (const m of text.matchAll(new RegExp(pattern, 'gi'))) {
+  for (const { m, pattern } of counts.sort((a, b) => a.m.index - b.m.index)) {
+    if (!pattern) {
+      const quantity = /always/i.test(m[2]) ? 'all' : /never|any/i.test(m[2]) ? 'zero'
+        : /^all$/i.test(m[2]) ? 'not all' : 'most';
+      record(m, /^you$/i.test(m[1]) && supported([m[0], quantity], totals(m)));
+      continue;
+    }
     // "You parried one threat ... and you parried one on move N."
     const re = pattern === continuedDefense ? active : pattern;
     if (pattern === continuedDefense && !active.test(text.slice(0, m.index))) continue;

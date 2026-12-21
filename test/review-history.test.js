@@ -2992,6 +2992,24 @@ function defenseGame() {
 for (const format of ['full', 'compact']) {
   const ctx = g => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
     { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+  test(format + ' coordinated counts inherit only the game across modifiers', () => {
+    const older = defenseGame(), last = defenseGame();
+    Object.assign(last, { num: 2, id: 'game2', createdAt: new Date(2000).toISOString() });
+    last.humanMoves[2].tags = [];
+    const current = () => lineContext(game(3, 'w', 'e4'), { kind: 'review', ply: 1 },
+      { others: [older, last].map(g => format === 'compact' ? compact(g) : g) });
+    const lead = 'Last game, you parried one threat on move two, and you did well, but you also stopped the first threat with a4, ';
+    for (const adverb of ['', 'also ', 'still ']) {
+      const claim = lead + 'and you ' + adverb + 'stopped one on move ';
+      const check = () => paired(current(), [claim + '2.'], [claim + '3.', claim + '1.']);
+      check();
+      paired(current(), [claim + '3 in game one.'], [claim + '3 in game two.', lead + 'and I also stopped one on move 2.']);
+      const tags = older.humanMoves.map(m => m.tags);
+      older.humanMoves.forEach(m => { m.tags = []; });
+      check();
+      older.humanMoves.forEach((m, i) => { m.tags = tags[i]; });
+    }
+  });
   test(format + ' named defense turns select only their members, unlike inclusive ranges', () => {
     const g = defenseGame();
     const on = (count, turns) => ['Last game, you parried ' + count + ' threats ' + turns + '.',
