@@ -3153,6 +3153,39 @@ for (const format of ['full', 'compact']) {
     ].map(claim));
   });
 
+  test(format + ' finite ordinal clauses retain the named threat and its reply', () => {
+    const g = defenseGame();
+    const claim = s => 'Last game, you parried both threats after move one, ' + s + '.';
+    const list = 'including my bxa5 and gxh5, ';
+    const reverse = 'including gxh5 and bxa5, ';
+    const yes = [
+      list + 'the first was with a4 and the second was with h4',
+      list + 'the first with a4 and the other was with your h4',
+      list + 'the first was stopped by 2...a4 and the second was stopped by 3...h4',
+      list + 'the second was on move three', list + 'the second came on move three',
+      list + 'the first came on move two with a4 and the other was with h4',
+      reverse + 'the first was with h4 and the second was with a4',
+      reverse + 'the second was with a4 and then the first was with h4',
+      list + 'one was with h4 and the other was with a4',
+      list + 'the first was with a4, but the game went on',
+      list + 'which was impressive', 'the first was with a4 and the other was with h4',
+    ].map(claim);
+    paired(ctx(g), yes, [
+      list + 'the first was with h4 and the second was with a4',
+      list + 'the first with a4 and the second was with a4',
+      list + 'the first was stopped by 2.a4', list + 'the second came on move two',
+      list + 'the first came on move three with a4', list + 'the second was on move two',
+      list + 'the second was with my h4', list + 'the other was with h4',
+      reverse + 'the first was with a4', reverse + 'the first was with h4 and then the other was with a4',
+      list + 'and the third was Qh4#', list + 'and the last was with Qh4#',
+      list + 'the second was with', list + 'the second was not with h4',
+      list + 'the first was with h4, but the game went on',
+      'the third was with a4', 'the first was with h4 and the second was with a4',
+    ].map(claim));
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], yes);
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);

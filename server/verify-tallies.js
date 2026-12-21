@@ -559,6 +559,9 @@ function humanDefense(text, m, re) {
       continue;
     }
     if (/^move$/i.test(word)) continue;
+    // A cited reply is checked against its stop below, not a new agent.
+    if (activeVoice && explanation.test(after) && /\bwas (?:stopped|parried|defused) $/i.test(after.slice(0, by.index))
+      && exampleMove.test(text.slice(m.index + m[0].length + by.index + 3).replace(/^your /i, ''))) continue;
     if (/ing$/i.test(word) || (activeVoice && /^yourself$/i.test(word))) continue;
     if (agent || !/^you$/i.test(word)) return false;
     if (/^,? (?:and|or) (?!not\b)/i.test(after.slice(by.index + by[0].length))) return false;
@@ -738,8 +741,9 @@ const exampleMarker = /\b(?:including|such as)\s+/i;
 const exampleJoin = /^(?:,? (?:and|or|plus|as well as),? |, )/i;
 const exampleMove = new RegExp('^' + SAN_RE.source);
 const defenseSeat = /\b(?:as|playing) (white|black)\b/gi;
-const exampleRef = /^(?:one|another|(?:the )?(first|second|other)) /i;
-const explanation = new RegExp(',? (?=' + exampleRef.source.slice(1) + '(?:with|by playing|on move) )', 'i');
+const reference = String.raw`(?:one|another|(?:the )?(${OW}|other|last|next|former|latter)) `;
+const exampleRef = new RegExp('^' + reference, 'i');
+const explanation = new RegExp(',? (?:and )?(?=' + reference + '(?:with|by playing|on move|was|came|occurred|happened)\\b)', 'i');
 const exampleTurn = new RegExp(String.raw`^on move (${turnNumber})`, 'i');
 
 function describesMove(event, move, defense) {
@@ -765,7 +769,14 @@ function exampleList(text, defense) {
     if (adverb) rest = rest.slice(adverb[0].length);
     const ordered = inOrder || /^(then|later)$/i.test(adverb?.[1]);
     const ref = defense && exampleRef.exec(rest);
-    if (ref) rest = rest.slice(ref[0].length);
+    if (ref) {
+      rest = rest.slice(ref[0].length);
+      // A finite predicate still describes this item. Do not interpret
+      // an unspecified "was X" as a defense or discard a denial.
+      rest = rest.replace(/^was (?:stopped|parried|defused) by /i, 'with ')
+        .replace(/^was (?=with |by playing |on move )/i, '')
+        .replace(/^(?:came|occurred|happened) (?=on move )/i, '');
+    }
     if (!defense) rest = rest.replace(/^(?:(?:my |the )?threats? of (?:my )?|my |the )/i, '');
     let turn = defense && exampleTurn.exec(rest);
     if (turn) rest = rest.slice(turn[0].length);
@@ -794,13 +805,17 @@ function exampleList(text, defense) {
 function stoppedExamples(events, threats, replies) {
   if (!threats || !replies) return false;
   const stops = events.filter(e => e.stopped);
+  // Reject impossible tails before enumerating assignments for repeated
+  // notation. Each item needs a witness and each stop can be used once.
   function assign(items, pool, accept, chosen = []) {
+    if (!chosen.length && (items.length > pool.length || items.some(item => !pool.some(item.matches)))) return false;
     if (chosen.length === items.length) return accept(chosen);
     const { ordered, ordinal, matches } = items[chosen.length];
-    const index = ordinal === 'first' ? 0 : ordinal === 'second' ? 1 : null;
+    const position = ordinal && ordinal !== 'other' ? numOf(ordinal) : undefined;
+    if (position !== undefined && !position) return false;
     if (ordinal === 'other' && (pool.length !== 2 || chosen.length !== 1)) return false;
     for (const event of pool) {
-      if (index != null && event !== pool[index]) continue;
+      if (position && event !== pool[position - 1]) continue;
       if (ordered && chosen.length && stops.indexOf(event) <= stops.indexOf(chosen.at(-1))) continue;
       if (chosen.includes(event) || !matches(event)) continue;
       if (assign(items, pool, accept, [...chosen, event])) return true;
@@ -839,7 +854,12 @@ function exampleEnd(after) {
   const subject = /,? (?:and |but |while |then )?(which|that|it|this|we|they|the [a-z]+) /gi;
   for (const m of after.matchAll(subject)) {
     if (!m[0].includes(',') && !/ (?:and|but|while|then) /i.test(m[0])) continue;
-    const [verb] = predicateWords(after.slice(m.index + m[0].length));
+    // "The second was ..." points into the list even though it has a
+    // finite verb. Only a separate subject can end the example sequence.
+    if (exampleRef.test(m[1] + ' ')) continue;
+    const predicate = after.slice(m.index + m[0].length);
+    if (/^(?:was|came|occurred|happened) (?:with|by|on move|stopped|parried|defused)\b/i.test(predicate)) continue;
+    const [verb] = predicateWords(predicate);
     if (finiteVerb(verb) || /^(?:is|are|can|could|will|would)$/.test(verb)) return after.slice(0, m.index);
   }
   return after;
