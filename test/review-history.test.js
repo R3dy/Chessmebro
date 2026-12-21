@@ -3116,6 +3116,8 @@ for (const format of ['full', 'compact']) {
     const c = ctx(defenseGame());
     const origin = c.history.at(-1).fenAfter;
     const start = 'Last game, you parried both threats after move one, but after 1...e5, e5 is occupied, but ';
+    paired(c, ['Last game, you parried both threats after move one, but e7 is occupied.'],
+      ['Last game, you parried both threats after move one, but e7 is empty.']);
     for (const choice of ['if I play 1...c5 instead, ', 'if I play c5 instead, ', 'if Black instead plays c5, ']) {
       const lead = start + choice;
       const text = lead + 'c7 is empty while c5 is occupied by my pawn and e7 is occupied.';

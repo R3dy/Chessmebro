@@ -712,7 +712,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       scope = occupancyBoard(alternative, history, present, add, actor);
     } else if (now) {
       scope = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
-    } else if (cue && (scope || tally)) {
+    } else if (scope && cue) {
       scope = { detail: 'unresolved position for square occupancy' };
     }
     previousEnd = m.index + m[0].length;
