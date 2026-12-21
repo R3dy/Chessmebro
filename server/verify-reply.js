@@ -1,3 +1,4 @@
+import { piecePath } from './verify-motion.js';
 import { Chess } from 'chess.js';
 import { actorColor, dateQualifier, positionDate } from './verify-history.js';
 import { NW, OW, numOf } from './numwords.js';
@@ -138,7 +139,8 @@ const instrumentNoun = String.raw`(?:(my|your|the|an?|white['’]s|black['’]s)
 const captureDetail = new RegExp(
   String.raw`\s+(?:(?:(rather than|instead of|not)\s+(?:(?:with|using)\s+)?|(?:with|using)\s+|but\s+(?:(?:with|using)\s+)?)` +
   instrumentNoun + String.raw`|(?:(?:right\s+)?there\s+|right\s+)?(on|from|at)\s+([a-h][1-8])\b|for\s+(free|nothing)\b)`, 'gi');
-const contrastedInstrument = new RegExp(String.raw`^\s+(?:(?:with|using)\s+)?${instrumentNoun}`, 'i');
+const contrastedInstrument = new RegExp(
+  String.raw`^\s+(?:(?:with|using)\s+)?${instrumentNoun}(?=\s*(?:$|[,;.!?—]|(?:on|at|from|after|for|and|but)\b))`, 'i');
 
 // Only a contrasting instrument continues the same action across "but".
 // Preserve the connector and its original offsets in the capture receipt.
@@ -240,12 +242,20 @@ const inverted = new RegExp(
   String.raw`^(?:on|at)\s+([a-h][1-8])\s+(?:${posture}${occupant})` +
   String.raw`(?:\s+${safety}|\s+(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)?(?:there|missing|sits?|stands?|remains?)\b)?`, 'i');
 
-function followingPlacement(tail) {
+const followup = new RegExp(
+  String.raw`^${instrumentNoun}(?:\s+on\s+([a-h][1-8]))?\s+` +
+  String.raw`(?:can(?:not|['’]t| not)?\s+(?:take back|recapture)|(?:has(?: not|n['’]t)? )?moved)\b(?! without leaving)`, 'i');
+
+function followingClaim(tail) {
   for (const join of tail.matchAll(/(?:,?\s+(?:and|but|while|whereas)\s+|,\s*)/gi)) {
     const rest = tail.slice(join.index + join[0].length);
     const lead = placementLead.exec(rest)?.[0] ?? '';
     const body = rest.slice(lead.length);
     const intro = /^(leaving|with)\s+/i.exec(body)?.[0] ?? '';
+    // A subject with its own predicate ends the instrument contrast.
+    // Parse the action before treating a source square as a placement.
+    const action = followup.exec(body);
+    if (action) return { boundary: join.index, index: tail.length - body.length, token: action[0], action, lead };
     const front = inverted.exec(body);
     const subject = body.slice(intro.length);
     const match = front ?? locatedSafety.exec(subject) ?? placement.exec(subject);
@@ -269,7 +279,7 @@ function followingPlacement(tail) {
 
 // A date on the new predicate names the position itself, not the
 // move preceding the capture. "Now" uses the displayed or live turn.
-function placementTurn({ lead, unresolved }, record, { history, links, voss, fens }) {
+function followingTurn({ lead, unresolved }, record, { history, links, voss, fens }) {
   if (!record || unresolved) return;
   if (!lead) return record.turn;
   const { dates, index } = exposureScope(lead, lead.length);
@@ -287,9 +297,37 @@ function placementTurn({ lead, unresolved }, record, { history, links, voss, fen
   return turn;
 }
 
+function checkFollowup(claim, start, record, ctx, add) {
+  const { index, token, action } = claim;
+  const [, side, origin, name, square] = action;
+  const turn = followingTurn(claim, record, ctx);
+  const board = turn && new Chess(turn.fenAfter);
+  const color = /^(?:my|your|white|black)/i.test(side) ? actorColor(side, ctx.voss) : board?.turn();
+  const candidates = board?.findPiece({ color, type: pieces[name.toLowerCase()] })
+    .filter(sq => (!origin || sq.startsWith(origin)) && (!square || sq === square));
+  const denied = /\b(?:cannot|not)\b|n['’]t\b/i.test(token);
+  let ok = false, via;
+  if (candidates?.length && /moved$/i.test(token)) {
+    // A later move in the review cannot change the piece's history here.
+    const past = ctx.history.slice(0, turn.ply);
+    if (past.length === turn.ply && past.every((h, i) => h.ply === i + 1 && played(h) &&
+        (!i || h.fenBefore === past[i - 1].fenAfter))) {
+      ok = candidates.every(sq => (piecePath(past, sq, color).length > 0) !== denied);
+      via = 'game record';
+    }
+  } else if (candidates?.length && turn === record.turn && record.move.captured && board.turn() === color) {
+    const reply = board.moves({ verbose: true }).find(m => candidates.includes(m.from) &&
+      m.to === record.move.to && m.captured);
+    ok = !!reply !== denied;
+    via = reply?.san ?? 'no legal recapture by the named piece';
+  }
+  add(token, turn, { ok, span: [start + index, start + index + token.length], captureFollowup: true,
+    ...(ok ? { via } : { why: 'unsupported action after capture' }) });
+}
+
 function checkPlacement(claim, start, record, ctx, add) {
   const { index, token, side, name, square, alternative } = claim;
-  const turn = placementTurn(claim, record, ctx);
+  const turn = followingTurn(claim, record, ctx);
   const board = turn && new Chess(turn.fenAfter);
   const piece = board?.get(square);
   const matches = (piece, side, name) => piece?.type === pieces[name.toLowerCase()] && piece.color === actorColor(side, ctx.voss);
@@ -323,7 +361,7 @@ export function recordedCaptures(text, ctx, add) {
     const boundary = recapture ? prefixEnd - captureLead(text.slice(0, prefixEnd)).length : text.length;
     // Keep coordinated details in this action up to the next predicate.
     const tail = text.slice(nounEnd, boundary);
-    const following = followingPlacement(tail.split(/[;!?—]/, 1)[0]);
+    const following = followingClaim(tail.split(/[;!?—]/, 1)[0]);
     const clause = captureClause(tail.slice(0, following?.boundary));
     const details = captureDetails(clause, m[4], voss);
     const { suffix } = details;
@@ -342,6 +380,7 @@ export function recordedCaptures(text, ctx, add) {
       const span = [end + suffix.index, dateEnd];
       add(text.slice(...span), record?.turn, { kind: 'capture date', span, ok: !!record, via: record?.turn.label ?? null });
     }
-    if (following) checkPlacement(following, nounEnd, record, ctx, add);
+    if (following?.action) checkFollowup(following, nounEnd, record, ctx, add);
+    else if (following) checkPlacement(following, nounEnd, record, ctx, add);
   }
 }

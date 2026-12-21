@@ -150,12 +150,13 @@ function pieceMoves(history, sq, color) {
 }
 
 const WORDNUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
-function historyChecks(text, voss, history, board) {
+function historyChecks(text, voss, history, board, consequences) {
   const out = [];
   if (!history?.length) return out;
   const nps = nounPhrases(text, voss);
   const RE = /\b(?:since\s+(?:move\s+(one|two|three|\d+)|the\s+(?:start|opening|beginning|first\s+move)|move\s+1\b)|(?:has|have|had)\s*(?:n't|\s+not|\s+never)\s+(?:moved|budged|left\s+(?:home|its\s+square))|\bnever\s+(?:moved|budged)|\bnot\s+(?:yet\s+)?moved|\bstill\s+(?:at\s+home|on\s+its\s+(?:home|starting|original)\s+square)|\byet\s+to\s+move)/gi;
   for (const m of text.matchAll(RE)) {
+    if (consequences.some(c => c.captureFollowup && c.span[0] <= m.index && c.span[1] === m.index + m[0].length)) continue;
     const np = npBefore(nps, m.index);
     if (!np?.type) continue;
     // A dated stay before this turn's departure is checked against the
@@ -1150,7 +1151,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   const hanging = hangingChecks(text, voss, pos, fens, history, past, consequences);
   const results = [
     ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0], consequences),
-    ...historyChecks(text, voss, history, pos.after),
+    ...historyChecks(text, voss, history, pos.after, consequences),
     ...turns,
     ...castleChecks(text, voss, history),
     ...doubledChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
@@ -1175,7 +1176,8 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
       c.span[0] >= r.captureSpan[0] && c.span[1] <= r.captureSpan[1])),
     ...frozenChecks(text, voss, pos, fens),
     ...passedChecks(text, voss, pos),
-    ...recaptureChecks(text, voss, fens, history),
+    ...recaptureChecks(text, voss, fens, history).filter(c => !consequences.some(r => r.captureFollowup &&
+      r.span[0] === c.span[0] && r.span[1] === c.span[1])),
     ...runChecks(text, voss, history),
     ...escapedPinChecks(text, voss, pos),
     ...purposeGuardChecks(text, voss, pos),

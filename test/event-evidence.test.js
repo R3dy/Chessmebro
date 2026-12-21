@@ -1885,3 +1885,37 @@ test('safety after a capture keeps the named occupant under either sign', () => 
     }
   }
 });
+
+test('a subject with its own verb after an exclusion gets an independent reply check', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const capture = take + ' with a pawn, not a queen';
+    for (const join of [', but ', ', and ']) {
+      const start = 'After 3.Ng5, ' + capture + join;
+      for (const [yes, no] of [
+        [them + ' pawn can take back', them + ' pawn cannot take back'],
+        [them + ' h-pawn can take back', them + ' g-pawn can take back'],
+        [them + ' pawn on h4 can take back', them + ' pawn on g2 can take back'],
+        [them + ' pawn can recapture', us + ' pawn can recapture'],
+        [them + " g-pawn can't recapture", them + " h-pawn can't recapture"],
+        [us + ' queen has not moved', us + ' queen has moved'],
+        [us + ' queen hasn’t moved', us + ' queen moved'],
+        [them + ' rook has not moved', them + ' rook has moved'],
+      ]) {
+        paired(ctx, start + yes + '.', start + no + '.');
+        for (const tail of [yes, no]) {
+          const s = start + tail + '.';
+          const checks = verifyText(s, ctx).checked.filter(c => c.captureSpan || c.captureFollowup);
+          assert.deepEqual(checks.map(c => [s.slice(...c.span), c.ok, c.ply]), [[capture, true, 6], [tail, tail === yes, 6]]);
+        }
+      }
+      const s = start + us + ' queen has not moved.';
+      assert.equal(verifyText(s, { ...ctx, history: ctx.history.slice(1) }).ok, false);
+    }
+    const later = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4 d5', voice);
+    const s = 'After 3.Ng5, ' + capture + ', but ' + them + ' pawn can take back.';
+    const proof = verifyText(s, later).checked.find(c => c.captureFollowup);
+    assert.deepEqual([proof.ok, proof.ply, proof.via], [true, 6, 'hxg5']);
+  }
+});
