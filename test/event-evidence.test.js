@@ -1490,6 +1490,15 @@ test('each explicit date must identify the recapture trigger on the linked or li
       ['at ply 5', false], ['at ply 6', true], ['on ply 7', false],
       ['at move 2', false], ['on move 3', true], ['at move 4', false],
       ['after 3...hxg5, at ply 5', false], ['after 3...hxg5, at ply 6', true],
+      ['at ply', false], ['at ply 6.5', false], ['at ply 6 or later', false],
+      ['at ply 6 - 7', false], ['at ply six to seven', false], ['at ply 6 and 7', false],
+      ['at ply 6-7', false], ['at ply 6–7', false], ['at ply 6x', false],
+      ['at ply 5 and at move three', false], ['at move three and at ply 5', false],
+      ['at ply six and at move 3', true], ['at move three and at ply 6', true],
+      ["at Black’s third move", true], ["at White's third move", false],
+      ['on move 3 by White', false], ['on move 3 by Black', true],
+      ['at ply 5 and now', false], ['at ply 6 and now', true], ['at ply 6, and now', true],
+      ['after 3...hxg5 in this game', true], ['at ply 5, in our game', false],
       ['at ply six', true], ['at ply five', false], ['on ply unknown', false],
       ["at Black’s move three", true], ["at White's move 3", false],
       ['after 3.hxg5', false], ['after 3.Ng5', false],
@@ -1502,7 +1511,7 @@ test('each explicit date must identify the recapture trigger on the linked or li
         assert.deepEqual(proof.span, [0, text.length - 1], text);
         assert.equal(proof.ok, matches, text);
         const written = { keyMoments: [5, 6, 7].map(ply => ({ ply, comment: text })) };
-        checkReview(written, later);
+        checkReview(written, { ...later, past: {} });
         assert.deepEqual(written.keyMoments.map(m => m.comment), ['', matches ? text : '', ''], text);
       }
     }
