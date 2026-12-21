@@ -3053,6 +3053,34 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), ['After e5, e5 is occupied, but after c5, e5 is empty.'],
       ['After e5, e5 is occupied, but after c5, e5 is occupied.']);
   });
+  test(format + ' a dated square claim uses that occurrence or a legal next turn', () => {
+    const g = defenseGame(), others = [format === 'compact' ? compact(g) : g];
+    const rec = game(2, 'w', 'e4 e5 Nf3 Nf6 Ng5 Nc6 Nf3 Na5 Ng5');
+    const c = lineContext(rec, { kind: 'review', ply: 9 }, { others });
+    for (const [move, ply, square, state] of [['3.Ng5', 5, 'a5', 'empty'], ['5.Ng5', 9, 'a5', 'occupied'],
+      ['4.Nf3', 7, 'c6', 'occupied'], ['3.Ng5', 5, 'g5', 'occupied'], ['3.Ng5', 5, 'f3', 'empty']]) {
+      const lead = 'Last game, you parried both threats after move one, but after ' + move + ', ';
+      const yes = lead + square + ' is ' + state + '.';
+      const no = lead + square + ' is ' + (state === 'empty' ? 'occupied' : 'empty') + '.';
+      paired(c, [yes], [no]);
+      const proof = verifyText(yes, c).checked.find(x => x.kind === 'consequence');
+      assert.equal(proof.ply, ply);
+      assert.equal(proof.variation, undefined);
+      assert.equal(yes.slice(...proof.span), yes.slice(lead.indexOf('after ' + move), -1));
+    }
+    const sentence = 'After 3.Ng5, g5 is occupied and f3 is empty.';
+    paired(c, [sentence], ['After 3.Ng5, g5 is occupied and f3 is occupied.', 'After 3...Ng5, f3 is empty.']);
+    const item = { summary: 'Last game, you played 2...a4. ' + sentence };
+    checkReview(item, c);
+    assert.equal(item.summary, 'Last game, you played 2...a4. ' + sentence);
+    for (const history of [c.history.filter(h => h.ply !== 5), c.history.map(h => h.ply === 5 ? { ...h, fenAfter: null } : h)]) {
+      for (const state of ['empty', 'occupied']) assert.equal(verifyText('After 3.Ng5, g5 is ' + state + '.', { ...c, history }).ok, false);
+    }
+    const short = ctx(g);
+    paired(short, ['After 1.e4, e4 is occupied.', 'After 1...e5, e5 is occupied and e7 is empty.'],
+      ['After 1.e4, e4 is empty.', 'After 1...e5, e5 is empty.', 'After 1.e5, e5 is occupied.',
+        'After 2...e5, e5 is occupied.', 'After 1...e3, e3 is empty.']);
+  });
   test(format + ' after a proposal the square proof uses the legal continuation only', () => {
     const g = defenseGame(), c = ctx(g);
     for (const lead of ['', 'Last game, you played 2...a4, but ',

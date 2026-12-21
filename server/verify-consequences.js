@@ -31,12 +31,31 @@ function moveAt(fen, san) {
   } catch { return null; }
 }
 
-function proposedMove(origin, proposal) {
-  const move = moveAt(origin, proposal[1]);
-  if (!move || (/[+#]$/.test(proposal[1]) && move.san !== proposal[1])) return null;
-  const date = /^after\s+(\d+)\.(\.\.)?/i.exec(proposal[0]);
-  if (date && (+date[1] !== +origin.split(' ')[5] || move.color !== (date[2] ? 'b' : 'w'))) return null;
-  return move;
+function occupancyBoard(lead, history, present, add) {
+  const token = extractSanTokens(lead[0])[0];
+  const date = token.numbered && /^(\d+)\.(\.\.)?/.exec(token.raw);
+  const ply = date && 2 * +date[1] - (date[2] ? 0 : 1);
+  // A date already reached on this score cannot be tried again from
+  // the field's board, even when the recorded turn is missing or wrong.
+  if (date && ply <= history.at(-1)?.ply) {
+    const { move } = resolveMove(token, history, { dates: [ply] });
+    return { turn: move, fen: move?.fenAfter, detail: 'square occupancy after recorded move' };
+  }
+  const origin = present?.fenAfter;
+  const move = moveAt(origin, token.token);
+  const legal = move && (!/[+#]$/.test(token.token) || move.san === token.token) &&
+    (!date || (ply === present?.ply + 1 && +date[1] === +origin.split(' ')[5] &&
+      move.color === (date[2] ? 'b' : 'w')));
+  if (date) {
+    // Check this exact next turn directly. An unrelated analysis line
+    // containing the same SAN cannot establish the date or side.
+    const end = lead.index + token.index + token.token.length;
+    add(token.raw, null, { ...result(!!legal, 'legal'), ...(legal && { origin }), span: [end - token.raw.length, end] });
+  }
+  // An invalid proposal still scopes its predicates. Neither sign may
+  // fall back to the unchanged position.
+  const variation = legal && { origin, moves: [move.san], fen: move.after };
+  return { variation, fen: variation?.fen, detail: 'square occupancy after proposed move' };
 }
 
 // Only credit a material refutation if a legal capture actually exists.
@@ -667,12 +686,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const gap = lead.slice(previousEnd);
     const now = /\b(?:now|here)\b/i.test(m[0]) || /\bbefore that,? $/i.test(gap);
     if (proposal) {
-      const origin = present?.fenAfter;
-      const move = proposedMove(origin, proposal);
-      // Keep even an invalid proposal scoped. Neither sign can fall
-      // back to the unchanged board when the proposed move fails.
-      scope = { fen: move?.after, detail: 'square occupancy after proposed move',
-        variation: move && { origin, moves: [move.san], fen: move.after } };
+      scope = occupancyBoard(proposal, history, present, add);
     } else if (now || !/^(?:\s*,\s*|\s*,?\s+(?:and|but)\s+)$/i.test(gap)) {
       scope = undefined;
     }
@@ -689,7 +703,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const complete = !/^ by\b/i.test(text.slice(m.index + m[0].length)) && (!by || !/^empty$/i.test(state));
     const ok = !!fen && complete && (!by || !!voss) && matches !== negative;
     const start = proposal?.index ?? m.index, end = m.index + m[0].length;
-    add(text.slice(start, end), scope ? null : present, {
+    add(text.slice(start, end), scope ? scope.turn : present, {
       ...result(ok, scope?.detail ?? 'current square occupancy'),
       ...(scope?.variation && { variation: scope.variation }), span: [start, end],
     });
