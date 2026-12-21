@@ -1,7 +1,8 @@
+import { REF_RE } from './verify-game-refs.js';
 import { SAN_RE } from './chess/motifs.js';
 import { pawnOrdinal, pawnOrdinalMatches } from './verify-pawn-offers.js';
 import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
-import { completeHistory, evidence, REF_RE } from './verify-comparisons.js';
+import { completeHistory, evidence } from './verify-comparisons.js';
 import { boardEvidence, threatOutcome } from './verify-consequences.js';
 
 export const castleRun = new RegExp(String.raw`\b(${OW}) (?:game (?:running|straight|in a row)|(?:straight|consecutive) game)[, :—]+(?:(my|your|the) )?(?:king )?(?:(?:is|was) )?(?:still )?(?:uncastled|without castling|not (?:yet )?castled)\b`, 'i');

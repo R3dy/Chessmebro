@@ -1,3 +1,4 @@
+import { REF_RE } from './verify-game-refs.js';
 import { pawnOrdinal } from './verify-pawn-offers.js';
 import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 // Checks of what Voss says about earlier games, against the callback facts (callbacks.js), which the verify context
@@ -8,7 +9,7 @@ import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
-import { REF_RE, evidence, gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
+import { evidence, gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { hangingOutcome, positionAt } from './callback-history.js';
 import { Chess } from 'chess.js';
