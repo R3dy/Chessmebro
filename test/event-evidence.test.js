@@ -1854,3 +1854,34 @@ test('an excluded instrument before but cannot stand in for the affirmative capt
     }
   }
 });
+
+test('safety after a capture keeps the named occupant under either sign', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const prefix = 'After 3.Ng5, ' + take + ', and ';
+    for (const phrase of [
+      (p, sq, sign) => 'on ' + sq + ' ' + p + ' ' + sign,
+      (p, sq, sign) => p + ' on ' + sq + ' ' + sign,
+      (p, sq, sign) => p + ' ' + sign + ' on ' + sq,
+    ]) {
+      for (const [piece, sq, attacked] of [
+        [us + ' pawn', 'g5', true], [us + ' queen', 'd8', false], [us + ' king', 'e8', false],
+        [us + ' pawn', 'd8'], [them + ' pawn', 'd8'], [us + ' queen', 'e8'], [them + ' pawn', 'g5'], [us + ' pawn', 'h6'],
+      ]) {
+        for (const sign of ['is safe', 'is not safe', 'isn’t safe']) {
+          const token = phrase(piece, sq, sign);
+          const s = prefix + token + '.';
+          const expected = attacked === (sign !== 'is safe');
+          const v = verifyText(s, ctx);
+          assert.equal(v.ok, expected, s);
+          const receipt = v.checked.find(c => c.capturePosition);
+          assert.deepEqual([s.slice(...receipt.span), receipt.ply, receipt.ok], [token, 6, expected]);
+          const written = { keyMoments: [{ ply: 6, comment: s }] };
+          checkReview(written, ctx);
+          assert.equal(written.keyMoments[0].comment, expected ? s : '');
+        }
+      }
+    }
+  }
+});

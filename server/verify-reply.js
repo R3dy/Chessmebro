@@ -232,10 +232,13 @@ const placementLead = new RegExp(
   String.raw`^(?:(?:${positionDate.source}${dateQualifier.source}|(?:right )?now|currently),?\s+)+`, 'i');
 const alternativeOccupant = new RegExp(String.raw`^\s+(?:instead of|rather than)\s+${occupant}`, 'i');
 const posture = String.raw`(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)?(?:(?:sits?|stands?|remains?)\s+)?`;
+const safety = String.raw`(?:is|isn['’]t)\s+(?:(?:still|now)\s+)?(?:(?:not|no longer)\s+)?safe\b`;
+const locatedSafety = new RegExp(
+  String.raw`^${occupant}\s+(?:${safety}\s+(?:on|at)\s+([a-h][1-8])\b|(?:on|at)\s+([a-h][1-8])\s+${safety})`, 'i');
 const placement = new RegExp(String.raw`^${occupant}\s+${posture}(?:on|at)\s+([a-h][1-8])\b`, 'i');
 const inverted = new RegExp(
   String.raw`^(?:on|at)\s+([a-h][1-8])\s+(?:${posture}${occupant})` +
-  String.raw`(?:\s+(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)?(?:there|missing|safe|sits?|stands?|remains?)\b)?`, 'i');
+  String.raw`(?:\s+${safety}|\s+(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)?(?:there|missing|sits?|stands?|remains?)\b)?`, 'i');
 
 function followingPlacement(tail) {
   for (const join of tail.matchAll(/(?:,?\s+(?:and|but|while|whereas)\s+|,\s*)/gi)) {
@@ -244,12 +247,13 @@ function followingPlacement(tail) {
     const body = rest.slice(lead.length);
     const intro = /^(leaving|with)\s+/i.exec(body)?.[0] ?? '';
     const front = inverted.exec(body);
-    const match = front ?? placement.exec(body.slice(intro.length));
+    const subject = body.slice(intro.length);
+    const match = front ?? locatedSafety.exec(subject) ?? placement.exec(subject);
     if (!match) continue;
     // "with my pawn on h6" alone describes the instrument.
     if (/^with/i.test(intro) && !/\b(?:still|now|is)\b/i.test(match[0])) continue;
     const index = tail.length - body.length + intro.length;
-    const [side, name, square] = front ? [front[2], front[3], front[1]] : match.slice(1);
+    const [side, name, square] = front ? [front[2], front[3], front[1]] : [match[1], match[2], match[3] ?? match[4]];
     const alternative = alternativeOccupant.exec(tail.slice(index + match[0].length));
     const token = match[0] + (alternative?.[0] ?? '');
     // An unresolved date before a comma must not become an immediate placement.
@@ -291,12 +295,16 @@ function checkPlacement(claim, start, record, ctx, add) {
   const matches = (piece, side, name) => piece?.type === pieces[name.toLowerCase()] && piece.color === actorColor(side, ctx.voss);
   const absent = /\b(?:no longer|missing)\b/i.test(token);
   const denied = /\bnot\b|n['’]t\b/i.test(token);
-  const expected = absent === denied;
+  // "Not safe" denies safety, never the identity of the occupant.
+  const safetyClaim = /\bsafe\b/i.test(token);
+  const negative = absent !== denied;
+  const expected = safetyClaim || !negative;
   const ok = !!board && !!ctx.voss && matches(piece, side, name) === expected &&
     (!alternative || !matches(piece, alternative[1], alternative[2])) &&
-    (!/\bsafe$/i.test(token) || piece && !board.isAttacked(square, piece.color === 'w' ? 'b' : 'w'));
+    (!safetyClaim || board.isAttacked(square, piece.color === 'w' ? 'b' : 'w') === negative);
+  const via = safetyClaim ? (negative ? 'attacked' : 'unattacked') + ' occupant of ' + square : 'occupant of ' + square;
   add(token, turn, { ok, span: [start + index, start + index + token.length], capturePosition: true,
-    ...(ok ? { via: 'occupant of ' + square } : { why: 'unsupported placement after capture' }) });
+    ...(ok ? { via } : { why: 'unsupported placement after capture' }) });
 }
 
 export function recordedCaptures(text, ctx, add) {
