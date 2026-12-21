@@ -741,7 +741,9 @@ const exampleMarker = /\b(?:including|such as)\s+/i;
 const exampleJoin = /^(?:,? (?:and|or|plus|as well as),? |, )/i;
 const exampleMove = new RegExp('^' + SAN_RE.source);
 const defenseSeat = /\b(?:as|playing) (white|black)\b/gi;
-const reference = String.raw`(?:one|another|(?:the )?(${OW}|other|last|next|former|latter)) `;
+// The boundary and item parser must consume the same complete reference.
+// Otherwise "the second one" can restart at "one" and lose its index.
+const reference = String.raw`(?:one|another|(?:the )?(${OW}|other|last|next|former|latter)(?: one)?) `;
 const exampleRef = new RegExp('^' + reference, 'i');
 const explanation = new RegExp(',? (?:and )?(?=' + reference + '(?:with|by playing|on move|was|came|occurred|happened)\\b)', 'i');
 const exampleTurn = new RegExp(String.raw`^on move (${turnNumber})`, 'i');

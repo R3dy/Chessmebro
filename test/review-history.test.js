@@ -3186,6 +3186,34 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], yes);
   });
 
+  test(format + ' optional one preserves the ordinal of a stopped threat', () => {
+    const context = ctx(defenseGame());
+    const cite = detail => 'Last game, you parried both threats after move one, ' + detail + '.';
+    const named = 'including bxa5 and gxh5, ';
+    const reversed = 'including gxh5 and bxa5, ';
+    for (const noun of ['', ' one']) {
+      const first = 'the first' + noun, second = 'the second' + noun, third = 'the third' + noun;
+      paired(context, [
+        first + ' came on move two', second + ' was on move three',
+        second + ' was stopped by your h4', first + ' was with a4',
+        named + second + ' came on move three', reversed + second + ' came on move two',
+        reversed + first + ' was with h4 and the other' + noun + ' was with a4',
+        named + first + ' was with a4 and then ' + second + ' was with h4',
+        second + ' was with h4 on move three, but the game went on',
+      ].map(cite), [
+        first + ' came on move three', second + ' was on move two',
+        second + ' was stopped by your a4', second + ' was stopped by my h4',
+        first + ' was with h4', third + ' was with h4', third + ' came on move two',
+        named + second + ' came on move two', reversed + second + ' came on move three',
+        reversed + first + ' was with h4 and then ' + second + ' was with a4',
+        named + first + ' was with a4 and the other' + noun + ' was with a4',
+        second + ' was with h4 on move two, but the game went on',
+      ].map(cite));
+    }
+    paired(context, ['one came on move two', 'one came on move three', 'one was with h4 and one was with a4'].map(cite),
+      ['one came on move four', 'the 3rd one was with a4', 'the last one was with h4'].map(cite));
+  });
+
   test(format + ' dated piece replies use their own SAN instead of a previous pawn square', () => {
     const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
     for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
