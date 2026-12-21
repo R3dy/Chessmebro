@@ -145,7 +145,7 @@ const contrastedInstrument = new RegExp(
 // Only a contrasting instrument continues the same action across "but".
 // Preserve the connector and its original offsets in the capture receipt.
 function captureClause(tail) {
-  for (const join of tail.matchAll(/[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after|with|using|from)\b)|,\s*(?:(?:right|just|as of) )?now\b)/gi)) {
+  for (const join of tail.matchAll(/[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after|with|using|from|for (?:free|nothing))\b)|,\s*(?:(?:right|just|as of) )?now\b)/gi)) {
     const left = tail.slice(0, join.index);
     if (/\bbut$/i.test(join[0]) && /\bnot\b/i.test(left) &&
         contrastedInstrument.test(tail.slice(join.index + join[0].length))) continue;
@@ -207,6 +207,18 @@ function captureDetails(rest, first, voss) {
   return details;
 }
 
+// A legal reply can still cost material. Check direct recaptures and
+// newly exposed victims that can be taken without an immediate reply.
+function captureCost(move) {
+  const before = new Chess(move.before);
+  for (const answer of new Chess(move.after).moves({ verbose: true })) {
+    if (!answer.captured) continue;
+    if (answer.to === move.to) return answer;
+    if (before.isAttacked(answer.to, answer.color)) continue;
+    if (!new Chess(answer.after).moves({ verbose: true }).some(m => m.to === answer.to && m.captured)) return answer;
+  }
+}
+
 function describesCapture(record, m, details, voss) {
   const { turn, move } = record;
   const [, who, whose, qualifier, , name] = m;
@@ -220,7 +232,7 @@ function describesCapture(record, m, details, voss) {
   }
   const square = move.isEnPassant() ? move.to[0] + move.from[1] : move.to;
   if (details.square && details.square !== square) return false;
-  if (details.free && new Chess(move.after).moves({ verbose: true }).some(r => r.to === move.to && r.captured)) return false;
+  if (details.free && captureCost(move)) return false;
   const matches = ({ owner, source, file, piece }) => (!owner || owner === move.color) && (!piece || move.piece === piece) &&
     (!file || move.from[0] === file) && (!source || move.from === source);
   return matches(details) && !details.excluded.some(matches);
@@ -248,7 +260,7 @@ const followup = new RegExp(
 
 // Read the qualifiers together. A single legal move must satisfy all
 // of them, even when a date separates the source from the destination.
-const replyDetail = /^(?:(from|to|on|at)\s+([a-h][1-8])|(with|without)\s+check)\b/i;
+const replyDetail = /^(?:(from|to|on|at)\s+([a-h][1-8])|(with|without)\s+check|for\s+(free|nothing))\b/i;
 
 function followupDetails(tail, action) {
   const details = { length: 0, dates: '', unresolved: false };
@@ -262,7 +274,10 @@ function followupDetails(tail, action) {
     if (date) {
       details.dates += date;
       details.length += join[0].length + date.trimEnd().length;
-    } else if (detail) {
+    } else if (detail?.[4] && !/moved$/i.test(action[0])) {
+      details.free = true;
+      details.length += join[0].length + detail[0].length;
+    } else if (detail && !detail[4]) {
       const key = detail[3] ? 'check' : /^from$/i.test(detail[1]) ? 'from' : 'to';
       const value = detail[3] ? /^with$/i.test(detail[3]) : detail[2];
       if (key in details && details[key] !== value) details.unresolved = true;
@@ -350,13 +365,15 @@ function checkFollowup(claim, start, record, ctx, add) {
       via = 'game record';
     }
   } else if (candidates?.length && turn === record.turn && record.move.captured && board.turn() === color) {
-    const reply = board.moves({ verbose: true }).find(m => candidates.includes(m.from) &&
+    const replies = board.moves({ verbose: true }).filter(m => candidates.includes(m.from) &&
       m.to === record.move.to && m.captured && matches(m));
+    const costs = details.free ? replies.map(captureCost) : [];
+    const reply = replies.find((_, i) => !costs[i]);
     ok = !!reply !== denied;
-    via = reply?.san ?? 'no legal recapture by the named piece';
+    via = reply?.san ?? (costs.length ? replies[0].san + ' allows ' + costs[0].san : 'no matching legal recapture');
   }
-  add(token, turn, { ok, span: [start + index, start + index + token.length], captureFollowup: true,
-    ...(ok ? { via } : { why: 'unsupported action after capture' }) });
+  add(token, turn, { ok, span: [start + index, start + index + token.length], captureFollowup: true, pricedCapture: details.free,
+    ...(ok ? { via } : { why: via || 'unsupported action after capture' }) });
 }
 
 function checkPlacement(claim, start, record, ctx, add) {
@@ -408,7 +425,7 @@ export function recordedCaptures(text, ctx, add) {
     const from = scope.denied || scope.dates?.some(d => !d.label) ? start - lead.length + scope.index : start;
     const dateEnd = suffix.dates?.length === 0 ? end : end + suffix.tail.trimEnd().length;
     const span = [from, scope.denied ? dateEnd : end];
-    add(text.slice(...span), record?.turn, { ok, span, captureSpan: [start, end],
+    add(text.slice(...span), record?.turn, { ok, span, captureSpan: [start, end], pricedCapture: details.free,
       ...(ok ? { via: 'game record' } : { why: record ? 'capture does not match reply' : 'unverified reply' }) });
     if (!scope.denied && dateEnd > end) {
       const span = [end + suffix.index, dateEnd];

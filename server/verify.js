@@ -481,6 +481,10 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   bad.push(...more.bad);
   // claim families (#84): free material, material and evaluation words, mobility, tactics, development
   for (const c of fam) {
+    // A priced reply already checked its mover, victim and cost. The
+    // generic noun match can otherwise price the instrument as the victim.
+    if (c.kind === 'free material' && c.span && more.checked.some(x => x.pricedCapture &&
+        x.span[0] <= c.span[0] && x.span[1] >= c.span[1])) continue;
     if (c.kind === 'mobility' && more.checked.some(x => x.forcedMate && x.span[0] === c.span[0] && x.span[1] === c.span[1])) continue;
     const move = c.span && present.get(c.span[0]);
     // The dated alternative already checks material on the named turn.

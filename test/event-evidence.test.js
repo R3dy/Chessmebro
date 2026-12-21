@@ -1978,3 +1978,26 @@ test('recapture details share one reply and stop at another predicate', () => {
     }
   }
 });
+
+test('a priced recapture accounts for opened lines as well as taking back', () => {
+  for (const voice of ['b', 'w']) {
+    const moves = 'Nf3 Nc6 h4 h6 Ng5 hxg5';
+    const ctx = game(moves, voice);
+    const safe = game(moves, voice, 'rnbqkbn1/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQq - 0 1');
+    const [take, them] = voice === 'b' ? ['I took your knight', 'your'] : ['you took my knight', 'my'];
+    const action = 'After 3.Ng5, ' + take;
+    for (const price of [' for free', ' and for free', ' for nothing']) {
+      const claim = action + ' on move three' + price + '.';
+      paired(ctx, 'It is false that ' + claim, claim);
+      for (const contrast of ['', ', not a queen']) {
+        const lead = action + ' with a pawn' + contrast + ', but ' + them + ' pawn ';
+        const yes = lead + 'can recapture' + price + '.';
+        const no = lead + 'cannot recapture' + price + '.';
+        paired(ctx, no, yes);
+        paired(safe, yes, no);
+        const proof = verifyText(no, ctx).checked.filter(c => c.pricedCapture || c.kind === 'free material');
+        assert.deepEqual(proof.map(c => [c.token, c.via]), [[them + ' pawn cannot recapture' + price, 'hxg5 allows Rxh1']]);
+      }
+    }
+  }
+});
