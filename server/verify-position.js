@@ -72,6 +72,7 @@ export function positionFacts(text, h, voss, positions, add, refs = [], previous
   // different witnesses. Keep any named source and side in both cases.
   for (const m of text.matchAll(/\b(my|your) (king|queen|rook|bishop|knight|pawn)(?: on ([a-h][1-8]))? (?:is (?:now |still )?(?:on|at)|occupies|sits on|stands on) ([a-h][1-8])\b/gi)) {
     if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
+    if (checks.some(c => c.capturePosition && c.span[0] === m.index && c.token === m[0])) continue;
     check(m, (!m[3] || m[3] === m[4]) && has(m[4], m[2], color(m[1])), 'occupant of ' + m[4]);
   }
   for (const m of text.matchAll(/\b(my|your) (queen|rook|knight|pawn|bishop|king) on ([a-h][1-8]) (?:guards|eyes|covers|attacks|defends) ([a-h][1-8])\b/gi)) {

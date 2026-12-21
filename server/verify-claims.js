@@ -308,6 +308,7 @@ function turnChecks(text, voss, history, pos, fens, previous, consequences) {
   const add = (m, ok) => out.push({ token: m[0], span: [m.index, m.index + m[0].length], ok: !!ok, via: ok ? 'game record' : null });
   const last = history.at(-1);
   for (const m of text.matchAll(/\b(?:(my|your|our|the)\s+)?(pawn|knight|bishop|rook|queen|king)(?:'s|\s+is)?\s+(?:still\s+(?:(?:sitting|standing|parked|camped)\s+)?|(?:sitting|standing|parked|camped)\s+)(?:on|at)\s+([a-h][1-8])\b/gi)) {
+    if (consequences.some(c => c.capturePosition && c.span[0] === m.index && c.token === m[0])) continue;
     // An embedded taker location is already tested on the capture's
     // cited board. A later snapshot may contain a different occupant.
     if (consequences.some(c => c.span?.[1] === m.index + m[0].length && c.span[0] < m.index &&

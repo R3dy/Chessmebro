@@ -1721,3 +1721,34 @@ test('dated captures check both locations and the instrument before applying a d
     }
   }
 });
+
+test('a new subject after a capture has its own square on the resulting board', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, black, white] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take;
+    const warning = ' and now ' + white + " h4 pawn can't take back without leaving " + white + ' rook on h1 exposed.';
+    for (const [clause, square, bad] of [
+      [', and on d8 sits ' + black + ' queen', 'd8', 'd7'],
+      [', and on d8 now sits ' + black + ' queen', 'd8', 'e8'],
+      [', and ' + black + ' queen is still on d8', 'd8', 'd7'],
+      [', and on h1 ' + white + ' rook is still there', 'h1', 'h2'],
+      [', leaving ' + white + ' rook on h1', 'h1', 'h2'],
+      [', with ' + black + ' queen still on d8', 'd8', 'g5'],
+      [', and on g5 now sits ' + black + ' pawn', 'g5', 'h6'],
+    ]) {
+      const sentence = lead + clause + '.';
+      paired(ctx, sentence, 'It is false that ' + sentence);
+      paired(ctx, lead + ' on g5' + clause + warning, lead + ' on g5' + clause.replace(square, bad) + warning);
+      const proof = verifyText(sentence, ctx).checked;
+      assert.deepEqual(proof.filter(c => c.captureSpan).map(c => c.token), [take]);
+      const [position] = proof.filter(c => c.capturePosition);
+      assert.equal(position.ply, 6);
+      assert.equal(position.token, sentence.slice(...position.span));
+      assert.ok(position.span[0] > lead.length);
+    }
+    paired(ctx, lead + ', and on d8 sits ' + black + ' queen.', lead + ', and on d8 sits ' + white + ' queen.');
+    paired(ctx, lead + ' on g5, on move three, with a pawn.', lead + ' on g5, on move three, with a bishop.');
+    paired(ctx, lead + ' on g5 and with a pawn.', lead + ' on g5 and with a queen.');
+  }
+});

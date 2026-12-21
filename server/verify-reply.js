@@ -137,7 +137,7 @@ const capture = /\b(I|you) (?:just |then )?(?:took|captured) (my|your) (?:(last|
 const captureDetail = /\s+(?:(?:with|using)\s+(?:(my|your|the|an?|white['’]s|black['’]s)\s+)?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b|(?:(?:right\s+)?there\s+|right\s+)?(on|from|at)\s+([a-h][1-8])\b|for\s+(free|nothing)\b)/gi;
 
 function actionDates(text) {
-  const tail = text.replace(/(?:\s+(?:(?:right )?here|just now))?[, .]*$/i, '') + ' ';
+  const tail = text.replace(/^,/, ' ').replace(/(?:\s+(?:(?:right )?here|just now))?[, .]*$/i, '') + ' ';
   return { tail, ...exposureScope(tail, tail.length) };
 }
 
@@ -201,6 +201,38 @@ function describesCapture(record, m, details, voss) {
     (!file || move.from[0] === file) && (!source || move.from === source);
 }
 
+// A fronted square is a capture detail only until another subject
+// takes it. In "and on d8 sits my queen" it belongs to the queen.
+// Resolve that placement on the board produced by the recorded reply.
+const occupant = String.raw`\b(my|your|white['’]s|black['’]s)\s+(king|queen|rook|bishop|knight|pawn)\b`;
+const placement = new RegExp(String.raw`^${occupant}\s+(?:is\s+)?(?:(?:still|now)\s+)?(?:(?:sits|stands|remains)\s+)?(?:on|at)\s+([a-h][1-8])\b`, 'i');
+const inverted = new RegExp(String.raw`^(?:on|at)\s+([a-h][1-8])\s+(?:(?:(?:now|still)\s+)?(?:sits|stands|remains|is)\s+)?${occupant}(?:\s+(?:is\s+)?(?:still\s+|now\s+)?(?:there|safe|sits|stands|remains)\b)?`, 'i');
+
+function followingPlacement(tail) {
+  for (const join of tail.matchAll(/(?:,?\s+(?:and|but|while|whereas)\s+|,\s*)/gi)) {
+    const index = join.index + join[0].length;
+    const rest = tail.slice(index);
+    const front = inverted.exec(rest);
+    if (front) return { boundary: join.index, index, token: front[0], square: front[1], side: front[2], name: front[3] };
+    const intro = /^(leaving|with|now)\s+/i.exec(rest)?.[0] ?? '';
+    const match = placement.exec(rest.slice(intro.length));
+    if (!match) continue;
+    // "with my pawn on h6" alone describes the instrument.
+    if (/^with/i.test(intro) && !/\b(?:still|now|is)\b/i.test(match[0])) continue;
+    return { boundary: join.index, index: index + intro.length, token: match[0], side: match[1], name: match[2], square: match[3] };
+  }
+}
+
+function checkPlacement(claim, start, record, voss, add) {
+  const { index, token, side, name, square } = claim;
+  const board = record && new Chess(record.move.after);
+  const piece = board?.get(square);
+  const ok = !!piece && piece.type === pieces[name.toLowerCase()] && piece.color === actorColor(side, voss) &&
+    (!/\bsafe$/i.test(token) || !board.isAttacked(square, piece.color === 'w' ? 'b' : 'w'));
+  add(token, record?.turn, { ok, span: [start + index, start + index + token.length], capturePosition: true,
+    ...(ok ? { via: 'occupant of ' + square } : { why: 'unsupported placement after capture' }) });
+}
+
 export function recordedCaptures(text, ctx, add) {
   const { voss } = ctx;
   for (const m of text.matchAll(capture)) {
@@ -216,7 +248,9 @@ export function recordedCaptures(text, ctx, add) {
     const prefixEnd = recapture ? nounEnd + warning.index : text.length;
     const boundary = recapture ? prefixEnd - captureLead(text.slice(0, prefixEnd)).length : text.length;
     // Keep coordinated details in this action up to the next predicate.
-    const clause = text.slice(nounEnd, boundary).split(
+    const tail = text.slice(nounEnd, boundary);
+    const following = followingPlacement(tail.split(/[;!?—]/, 1)[0]);
+    const clause = tail.slice(0, following?.boundary).split(
       /[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after|with|using|from)\b)|,\s*(?:(?:right|just|as of) )?now\b)/i, 1)[0];
     const details = captureDetails(clause, m[4], voss);
     const { suffix } = details;
@@ -235,5 +269,6 @@ export function recordedCaptures(text, ctx, add) {
       const span = [end + suffix.index, dateEnd];
       add(text.slice(...span), record?.turn, { kind: 'capture date', span, ok: !!record, via: record?.turn.label ?? null });
     }
+    if (following) checkPlacement(following, nounEnd, record, voss, add);
   }
 }
