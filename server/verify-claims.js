@@ -156,7 +156,7 @@ function historyChecks(text, voss, history, board, consequences) {
   const nps = nounPhrases(text, voss);
   const RE = /\b(?:since\s+(?:move\s+(one|two|three|\d+)|the\s+(?:start|opening|beginning|first\s+move)|move\s+1\b)|(?:has|have|had)\s*(?:n't|\s+not|\s+never)\s+(?:moved|budged|left\s+(?:home|its\s+square))|\bnever\s+(?:moved|budged)|\bnot\s+(?:yet\s+)?moved|\bstill\s+(?:at\s+home|on\s+its\s+(?:home|starting|original)\s+square)|\byet\s+to\s+move)/gi;
   for (const m of text.matchAll(RE)) {
-    if (consequences.some(c => c.captureFollowup && c.span[0] <= m.index && c.span[1] === m.index + m[0].length)) continue;
+    if (consequences.some(c => c.captureFollowup && c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     const np = npBefore(nps, m.index);
     if (!np?.type) continue;
     // A dated stay before this turn's departure is checked against the
@@ -309,7 +309,7 @@ function turnChecks(text, voss, history, pos, fens, previous, consequences) {
   const add = (m, ok) => out.push({ token: m[0], span: [m.index, m.index + m[0].length], ok: !!ok, via: ok ? 'game record' : null });
   const last = history.at(-1);
   for (const m of text.matchAll(/\b(?:(my|your|our|the)\s+)?(pawn|knight|bishop|rook|queen|king)(?:'s|\s+is)?\s+(?:still\s+(?:(?:sitting|standing|parked|camped)\s+)?|(?:sitting|standing|parked|camped)\s+)(?:on|at)\s+([a-h][1-8])\b/gi)) {
-    if (consequences.some(c => c.capturePosition && c.span[0] === m.index && c.token === m[0])) continue;
+    if (consequences.some(c => c.capturePosition && c.span[0] === m.index && c.span[1] >= m.index + m[0].length)) continue;
     // An embedded taker location is already tested on the capture's
     // cited board. A later snapshot may contain a different occupant.
     if (consequences.some(c => c.span?.[1] === m.index + m[0].length && c.span[0] < m.index &&

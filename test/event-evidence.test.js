@@ -1919,3 +1919,31 @@ test('a subject with its own verb after an exclusion gets an independent reply c
     assert.deepEqual([proof.ok, proof.ply, proof.via], [true, 6, 'hxg5']);
   }
 });
+
+test('a follow-up resolves its own time across the whole predicate', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4', voice);
+    const [take, owner] = voice === 'b' ? ['I took your knight', 'your'] : ['you took my knight', 'my'];
+    const prefix = 'After 3.Ng5, ' + take + ' with a pawn, not a queen, but ';
+    for (const time of ['now', 'after 4.d4', 'at ply 7']) {
+      for (const [lead, tail] of [[time + ', ', ''], ['', ' ' + time]]) {
+        const s = prefix + lead + owner + ' d-pawn has moved' + tail + '.';
+        paired(ctx, s, s.replace('has moved', 'has not moved'));
+        const proof = verifyText(s, ctx).checked.find(c => c.captureFollowup);
+        assert.deepEqual([proof.ply, s.slice(...proof.span)], [7, owner + ' d-pawn has moved' + tail]);
+      }
+    }
+    const text = prefix + owner + ' pawn is now on d4.';
+    paired(ctx, text, text.replace('d4', 'd2'));
+    const review = { keyMoments: [{ ply: 6, comment: text }, { ply: 6, comment: text.replace('d4', 'd2') }] };
+    checkReview(review, ctx);
+    assert.deepEqual(review.keyMoments.map(m => m.comment), ['', text.replace('d4', 'd2')]);
+    paired(ctx, prefix + owner + ' d-pawn has now moved.', prefix + owner + ' d-pawn has not moved now.');
+    for (const suffix of ['at ply 8', 'after 4.e4', 'at ply 7 at ply 6', 'at ply 6-7', 'now at ply 6']) {
+      for (const sign of ['', 'not ']) {
+        const s = prefix + owner + ' d-pawn has ' + sign + 'moved ' + suffix + '.';
+        assert.equal(verifyText(s, ctx).ok, false, s);
+      }
+    }
+  }
+});

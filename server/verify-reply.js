@@ -233,7 +233,7 @@ const occupant = String.raw`\b(my|your|white['’]s|black['’]s)\s+(king|queen|
 const placementLead = new RegExp(
   String.raw`^(?:(?:${positionDate.source}${dateQualifier.source}|(?:right )?now|currently),?\s+)+`, 'i');
 const alternativeOccupant = new RegExp(String.raw`^\s+(?:instead of|rather than)\s+${occupant}`, 'i');
-const posture = String.raw`(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)?(?:(?:sits?|stands?|remains?)\s+)?`;
+const posture = String.raw`(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)*(?:(?:sits?|stands?|remains?)\s+)?`;
 const safety = String.raw`(?:is|isn['’]t)\s+(?:(?:still|now)\s+)?(?:(?:not|no longer)\s+)?safe\b`;
 const locatedSafety = new RegExp(
   String.raw`^${occupant}\s+(?:${safety}\s+(?:on|at)\s+([a-h][1-8])\b|(?:on|at)\s+([a-h][1-8])\s+${safety})`, 'i');
@@ -244,7 +244,7 @@ const inverted = new RegExp(
 
 const followup = new RegExp(
   String.raw`^${instrumentNoun}(?:\s+on\s+([a-h][1-8]))?\s+` +
-  String.raw`(?:can(?:not|['’]t| not)?\s+(?:take back|recapture)|(?:has(?: not|n['’]t)? )?moved)\b(?! without leaving)`, 'i');
+  String.raw`(?:(?:now|currently)\s+)?(?:can(?:not|['’]t| not)?\s+(?:now\s+)?(?:take back|recapture)|(?:has(?: not|n['’]t)? (?:now )?)?moved)\b(?! without leaving)`, 'i');
 
 function followingClaim(tail) {
   for (const join of tail.matchAll(/(?:,?\s+(?:and|but|while|whereas)\s+|,\s*)/gi)) {
@@ -255,25 +255,30 @@ function followingClaim(tail) {
     // A subject with its own predicate ends the instrument contrast.
     // Parse the action before treating a source square as a placement.
     const action = followup.exec(body);
-    if (action) return { boundary: join.index, index: tail.length - body.length, token: action[0], action, lead };
+    const boundary = join.index;
     const front = inverted.exec(body);
     const subject = body.slice(intro.length);
-    const match = front ?? locatedSafety.exec(subject) ?? placement.exec(subject);
+    const match = action ?? front ?? locatedSafety.exec(subject) ?? placement.exec(subject);
     if (!match) continue;
     // "with my pawn on h6" alone describes the instrument.
     if (/^with/i.test(intro) && !/\b(?:still|now|is)\b/i.test(match[0])) continue;
     const index = tail.length - body.length + intro.length;
     const [side, name, square] = front ? [front[2], front[3], front[1]] : [match[1], match[2], match[3] ?? match[4]];
-    const alternative = alternativeOccupant.exec(tail.slice(index + match[0].length));
+    const alternative = !action && alternativeOccupant.exec(tail.slice(index + match[0].length));
     const token = match[0] + (alternative?.[0] ?? '');
     // An unresolved date before a comma must not become an immediate placement.
     const prior = tail.slice(0, join.index).split(/\b(?:and|but|while|whereas)\b/i).at(-1);
     const trailing = tail.slice(index + token.length).replace(/[.!?]+$/, '') + ' ';
     const suffix = placementLead.exec(trailing.trimStart())?.[0] ?? '';
+    const remaining = trailing.trimStart().slice(suffix.length);
     const unresolved = (!lead && /^\s*(?:after|at ply|on move)\b/i.test(prior)) ||
-      (!suffix && /^\s*(?:after|at ply|on move)\b/i.test(trailing)) ||
-      /^\s*(?:is|does|not|no longer|isn't|doesn't)\b/i.test(trailing);
-    return { boundary: join.index, index, token, side, name, square, lead: lead + suffix, alternative, unresolved };
+      /^(?:after|at ply|on move|is|does|not|no longer|isn't|doesn't)\b/i.test(remaining);
+    // Dates on either side and present cues inside the predicate are
+    // simultaneous constraints, even when a capture precedes this clause.
+    const time = lead + (/\b(?:now|currently)\b/i.test(token) ? 'now ' : '') + suffix;
+    const end = index + token.length + (suffix ? trailing.indexOf(suffix) + suffix.trimEnd().length : 0);
+    return { boundary, index, token: tail.slice(index, end).trimEnd(), action, side, name, square,
+      lead: time, alternative, unresolved };
   }
 }
 
@@ -307,7 +312,7 @@ function checkFollowup(claim, start, record, ctx, add) {
     .filter(sq => (!origin || sq.startsWith(origin)) && (!square || sq === square));
   const denied = /\b(?:cannot|not)\b|n['’]t\b/i.test(token);
   let ok = false, via;
-  if (candidates?.length && /moved$/i.test(token)) {
+  if (candidates?.length && /moved$/i.test(action[0])) {
     // A later move in the review cannot change the piece's history here.
     const past = ctx.history.slice(0, turn.ply);
     if (past.length === turn.ply && past.every((h, i) => h.ply === i + 1 && played(h) &&
