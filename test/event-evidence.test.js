@@ -1516,3 +1516,32 @@ test('each explicit date must identify the recapture trigger on the linked or li
     }
   }
 });
+
+test('a completed capture here and a recapture now have separate anchors', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const action = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const warning = `${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed`;
+    for (const tail of [' here', ' here,', '']) {
+      const opening = 'After 3.Ng5, ' + action + tail + ' and ';
+      for (const denial of ['', 'it’s false that ']) {
+        const now = 'now ' + denial + warning;
+        const yes = denial ? now.replace('h1', 'a1') : now;
+        const no = denial ? now : now.replace('h1', 'a1');
+        paired(ctx, opening + yes + '.', opening + no + '.');
+        const { checked } = verifyText(opening + yes + '.', ctx);
+        assert.ok(checked.some(c => c.ok && c.token === '3.Ng5'));
+        if (voice === 'b') assert.deepEqual(checked.find(c => c.token === action)?.span, [13, 31]);
+        const proof = checked.find(c => c.kind === 'legal capture');
+        assert.deepEqual(proof.span, [opening.length, opening.length + yes.length]);
+        assert.equal(proof.via, denial ? 'hxg5 keeps a1 safe' : 'hxg5 allows Rxh1');
+      }
+    }
+    for (const start of ['It’s false that here and now ', 'It’s false that after 3...hxg5, here and now ']) {
+      const text = start + warning;
+      paired(ctx, text.replace('h1', 'a1') + '.', text + '.');
+      assert.deepEqual(verifyText(text + '.', ctx).checked.at(-1).span, [0, text.length]);
+    }
+  }
+});

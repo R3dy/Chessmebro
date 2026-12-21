@@ -670,9 +670,26 @@ const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([
 // in "can't take back without" belongs to the consequence itself.
 const exposureModifier = new RegExp(
   String.raw`(?:\bit(?:\s+is|['’]s|\s+isn['’]t)\s+(?:not\s+)?(true|false|untrue|incorrect|the case)\s+that` +
-  String.raw`|(?:\b(?:(?:(?:right|just|as of|here and)\s+)?now|currently|(?:right )?at (?:(?:the|this) moment|present))` +
+  String.raw`|(?:\b(?:(?:(?:right|just|as of|(?:right )?here and)\s+)?now|currently|(?:right )?at (?:(?:the|this) moment|present))` +
   String.raw`|${positionDate.source}|\b(?:at|on)\s+(?:(my|your|white's|black's)\s+)?(move|ply)\s+(${NW}|[\w-]+))` +
   String.raw`${dateQualifier.source}),?\s+$`, 'i');
+
+// "Here" can finish the preceding action. Keep "here and now" together
+// only when it introduces a clause or continues a time or truth modifier.
+function captureLead(prefix) {
+  const clause = prefix.split(/[;!?]|\b(?:whereas|while|but)\b/i).at(-1);
+  let start = 0;
+  for (const join of clause.matchAll(/\band\b/gi)) {
+    const left = clause.slice(start, join.index);
+    const here = /\b(?:right )?here\s+$/i.exec(left);
+    if (here && /^\s+now\b/i.test(clause.slice(join.index + 3))) {
+      const before = left.slice(0, here.index);
+      if (!before.trim() || /,\s*$/.test(before) || exposureModifier.test(before)) continue;
+    }
+    start = join.index + 3;
+  }
+  return clause.slice(start);
+}
 
 function exposureScope(lead) {
   const noun = [...lead.matchAll(capturer)].at(-1);
@@ -754,8 +771,7 @@ function namedCaptures(source, ctx) {
   const checks = [];
   let position, prior;
   for (const verb of text.matchAll(new RegExp(CAN_CAPTURE, 'gi'))) {
-    // The conjunction in “here and now” is internal to the time phrase.
-    const lead = text.slice(0, verb.index).split(/[;!?]|\b(?:(?!(?<=\bhere )and\s+now\b)and|whereas|while|but)\b/i).at(-1);
+    const lead = captureLead(text.slice(0, verb.index));
     const start = verb.index + verb[0].length;
     // Resolve object contrasts inside each clause. Only a "but" whose
     // own following phrase contains a capture verb begins a new predicate.
