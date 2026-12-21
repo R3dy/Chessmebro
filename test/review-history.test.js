@@ -3018,6 +3018,41 @@ for (const format of ['full', 'compact']) {
       assert.ok(v.checked.some(c => c.ply === 4 && c.kind === 'consequence' && c.ok), JSON.stringify(v.checked));
     }
   });
+  test(format + ' coordinated square claims share a proposed board until a switch', () => {
+    const g = defenseGame();
+    for (const [opening, push, from] of [['e4', 'e5', 'e7'], ['e4 c5', 'd4', 'd2']]) {
+      const current = game(2, from === 'e7' ? 'w' : 'b', opening);
+      const c = lineContext(current, { kind: 'review', ply: current.moves.length },
+        { others: [format === 'compact' ? compact(g) : g] });
+      const origin = current.moves.at(-1).fenAfter;
+      const fen = new Chess(origin).move(push).after;
+      const to = push + ' is occupied by my pawn';
+      const vacated = from + ' is empty', duplicate = from + ' is occupied by my pawn';
+      for (const lead of ['After ', 'Last game, you parried both threats after move one, but after ']) {
+        const start = lead + push + ', ';
+        for (const join of [' and ', ', and ', ', but ', ', ']) {
+          const text = start + to + join + vacated + '.';
+          const v = verifyText(text, c);
+          assert.equal(v.ok, true, text);
+          const checks = v.checked.filter(x => x.variation);
+          assert.deepEqual(checks.map(x => text.slice(...x.span)),
+            [(lead === 'After ' ? 'After ' : 'after ') + push + ', ' + to, vacated]);
+          for (const check of checks) {
+            assert.deepEqual(check.variation, { origin, moves: [push], fen });
+            assert.equal(check.ply, undefined);
+          }
+          paired(c, [text, start + vacated + join + to + '.'],
+            [start + to + join + duplicate + '.', start + duplicate + join + to + '.']);
+        }
+        paired(c, [start + to + ' and ' + from + ' is not occupied.',
+          start + to + ', but right now ' + duplicate + '.'],
+        [start + to + ' and ' + from + ' is not empty.',
+          start + to + ', but right now ' + vacated + '.']);
+      }
+    }
+    paired(ctx(g), ['After e5, e5 is occupied, but after c5, e5 is empty.'],
+      ['After e5, e5 is occupied, but after c5, e5 is occupied.']);
+  });
   test(format + ' after a proposal the square proof uses the legal continuation only', () => {
     const g = defenseGame(), c = ctx(g);
     for (const lead of ['', 'Last game, you played 2...a4, but ',

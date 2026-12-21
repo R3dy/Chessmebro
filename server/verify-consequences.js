@@ -660,19 +660,27 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   if (written && (/\bjust played\b/i.test(text) || hasPresentLocation(text))) anchor = present;
   // A square may also name an earlier pawn push. Check the entire
   // predicate on this board before applying its local negation.
+  let scope, previousEnd;
   for (const m of text.matchAll(occupancy)) {
     const lead = text.slice(0, m.index);
     const proposal = afterMove.exec(lead);
-    // An undated square in a move proposal can describe a candidate
-    // position. Only anchor it here with a present cue or a joined tally.
-    if (!proposal && !tally && !/\b(?:now|here)\b/i.test(m[0])) continue;
+    const gap = lead.slice(previousEnd);
+    const now = /\b(?:now|here)\b/i.test(m[0]) || /\bbefore that,? $/i.test(gap);
+    if (proposal) {
+      const origin = present?.fenAfter;
+      const move = proposedMove(origin, proposal);
+      // Keep even an invalid proposal scoped. Neither sign can fall
+      // back to the unchanged board when the proposed move fails.
+      scope = { fen: move?.after, detail: 'square occupancy after proposed move',
+        variation: move && { origin, moves: [move.san], fen: move.after } };
+    } else if (now || !/^(?:\s*,\s*|\s*,?\s+(?:and|but)\s+)$/i.test(gap)) {
+      scope = undefined;
+    }
+    previousEnd = m.index + m[0].length;
+    if (!scope && !tally && !now) continue;
     if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(lead)) continue;
     const [, square, state, by, piece] = m;
-    // The proposed turn starts at this field's board. A prior callback
-    // date supplies neither the origin nor proof the move was played.
-    const origin = present?.fenAfter;
-    const move = proposal && proposedMove(origin, proposal);
-    const fen = proposal ? move?.after : origin;
+    const fen = scope ? scope.fen : present?.fenAfter;
     const occupied = !!fen && positions.board(fen).get(square.toLowerCase());
     const side = owner(by, voss);
     const negative = /\bnot\b|n't\b/i.test(m[0]);
@@ -681,9 +689,9 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const complete = !/^ by\b/i.test(text.slice(m.index + m[0].length)) && (!by || !/^empty$/i.test(state));
     const ok = !!fen && complete && (!by || !!voss) && matches !== negative;
     const start = proposal?.index ?? m.index, end = m.index + m[0].length;
-    add(text.slice(start, end), proposal ? null : present, {
-      ...result(ok, proposal ? 'square occupancy after proposed move' : 'current square occupancy'),
-      ...(move && { variation: { origin, moves: [move.san], fen } }), span: [start, end],
+    add(text.slice(start, end), scope ? null : present, {
+      ...result(ok, scope?.detail ?? 'current square occupancy'),
+      ...(scope?.variation && { variation: scope.variation }), span: [start, end],
     });
   }
   if (!anchor && written) {
