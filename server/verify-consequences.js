@@ -422,7 +422,7 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, linked, engine, previous, links, written = false,
-  positions = boardEvidence(), resolved, nominations }) {
+  positions = boardEvidence(), resolved, nominations, tally }) {
   // Some older records supply the final board separately. Complete the
   // turn before resolving references so paths still find it in history.
   if (!written && history.length && !history.at(-1).fenAfter && fens.length >= 2) {
@@ -648,6 +648,9 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // A square may also name an earlier pawn push. Check the entire
   // predicate on this board before applying its local negation.
   for (const m of text.matchAll(occupancy)) {
+    // An undated square in a move proposal can describe a candidate
+    // position. Only anchor it here with a present cue or a joined tally.
+    if (!tally && !/\b(?:now|here)\b/i.test(m[0])) continue;
     if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
     const [, square, state, by, piece] = m;
     const occupied = !!present?.fenAfter && positions.board(present.fenAfter).get(square.toLowerCase());

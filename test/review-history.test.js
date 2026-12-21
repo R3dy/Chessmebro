@@ -3022,6 +3022,8 @@ for (const format of ['full', 'compact']) {
     const c = ctx(defenseGame());
     const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, but ';
     for (const [yes, no] of [
+      ['a4 is empty', 'a4 is occupied'],
+      ['a4 is still empty', 'a4 is still occupied'],
       ['a4 is now empty', 'a4 is now occupied'],
       ['now a4 is empty', 'now a4 is occupied'],
       ['a4 is still empty now', 'a4 is still occupied now'],

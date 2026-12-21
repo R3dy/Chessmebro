@@ -1,4 +1,4 @@
-import { castleDate, castleRun } from './verify-tallies.js';
+import { castleDate, castleRun, mentionsTally } from './verify-tallies.js';
 // More claim forms for the speech verifier (issue #25 regression set). Each finds one kind of statement in a
 // sentence and checks it against the board, the game record or the earlier-game evidence:
 //  - pins: "the b3-pawn pins your a3-pawn to the a1 rook", "your knight is pinned to the queen"
@@ -1115,7 +1115,8 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, linked, subject, engine, links, previous, nominations });
+  const tally = /\b(?:empty|occupied)\b/i.test(current) && mentionsTally(text);
+  const consequences = consequenceChecks(current, { tally, history, lines, fens, voss, written: review, linked, subject, engine, links, previous, nominations });
   // Keep typographic apostrophes in receipt tokens. The normalised text
   // has identical offsets, but the browser locates the original wording.
   if (sentence.includes('’')) for (const c of consequences) {
