@@ -800,6 +800,9 @@ function liveTurn(present, match) {
   return false;
 }
 
+const exampleBoundary = new RegExp(String.raw`(?:, |\b(?:and|then) )(?=(?:one|another|(?:the )?(?:other|${OW})) )`, 'i');
+const datedReply = new RegExp(String.raw`\b(?:with|by playing|stopped by|parried by|defused by) (?:your )?${SAN_RE.source} $`);
+
 // "your bishop strolled to c7 on move 11" (last game), "hopped to h6 twice, once on move four": a move of the player's
 // with that number in the earlier game, of the piece and to the square named before it in the sentence
 function moveNumberChecks(text, facts, outcomes, present, history) {
@@ -825,18 +828,21 @@ function moveNumberChecks(text, facts, outcomes, present, history) {
     }
     // the piece and the square of this clause or the one before it
     const from = Math.max(0, before.search(/[^,;:]*[,;:][^,;:]*$/));
-    // In a list of defenses, "one on move N" starts a new example.
-    // The previous reply's square belongs to the preceding turn.
-    const near = /\bthreats?\b/i.test(before)
-      ? before.slice(from).split(/\b(?:and|then) (?=(?:one|another|the (?:other|first|second)) $)/i).at(-1)
-      : before.slice(from);
-    const piece = [...near.matchAll(/\b(king|queen|rook|bishop|knight|pawn)s?\b/gi)].at(-1)?.[1]?.toLowerCase() || null;
-    const sq = [...near.matchAll(/\b([a-h][1-8])\b/g)].at(-1)?.[1] || null;
+    // A new example resets the move reference, even when a verb
+    // separates its ordinal and date. Prefer the local reply's SAN
+    // (including a piece prefix) over any preceding bare square.
+    const defenses = /\bthreats?\b/i.test(before);
+    const near = defenses ? before.slice(from).split(exampleBoundary).at(-1) : before.slice(from);
+    const reply = defenses && datedReply.exec(near)?.[1];
+    const piece = reply ? pieceOf(reply) :
+      [...near.matchAll(/\b(king|queen|rook|bishop|knight|pawn)s?\b/gi)].at(-1)?.[1]?.toLowerCase() || null;
+    const sq = reply ? destOf(reply) : [...near.matchAll(/\b([a-h][1-8])\b/g)].at(-1)?.[1] || null;
     if (!piece && !sq) continue;
     if (/\b(?:my|I)\b/.test(near.slice(-40)) && !/\byour\b/i.test(near)) continue; // Voss's own move: compact records may not have it
     const cl = clauseOf(text, [m.index, m.index + m[0].length]);
     const ref = refs.find((r) => r.m.index >= cl.start && r.m.index < cl.end) || refs.filter((r) => r.m.index < m.index).at(-1) || refs[0];
     const ok = ref.w.games.some((g) => [...g.moves.values()].some((mv) => mv.human && parseInt(mv.label, 10) === n
+      && (!reply || norm(mv.san) === norm(reply))
       && (!piece || pieceOf(norm(mv.san)) === piece) && (!sq || destOf(mv.san) === sq)));
     out.push({ token: m[0], ok, via: ok ? 'earlier game record' : null, span: [m.index, m.index + m[0].length], kind: 'earlier position' });
   }

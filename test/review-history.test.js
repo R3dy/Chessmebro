@@ -3186,6 +3186,27 @@ for (const format of ['full', 'compact']) {
     paired(ctx(g), [], yes);
   });
 
+  test(format + ' dated piece replies use their own SAN instead of a previous pawn square', () => {
+    const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
+    for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+      g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+    }
+    const lead = 'Last game, you parried both threats after move one, ';
+    const dated = lead + 'one with a4 and the other with Nf6 on move ';
+    const context = ctx(g);
+    for (const [n, ok] of [[2, false], [3, true]]) {
+      const text = dated + n + '.';
+      const checks = verifyText(text, context).checked;
+      for (const kind of ['count', 'earlier position']) {
+        const check = checks.find(c => c.kind === kind);
+        assert.equal(check?.ok, ok, kind + ' ' + text);
+        assert.equal(text.slice(...check.span), kind === 'count' ? 'parried both threats' : 'on move ' + n);
+      }
+    }
+    paired(context, [dated + '3.', lead + 'the first with a4 and the second was on move three.'],
+      [dated + '2.', lead + 'the first with a4 and the second was on move two.']);
+  });
+
   const claim = n => 'Last game, you parried ' + n + ' serious threats.';
   test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
     paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
