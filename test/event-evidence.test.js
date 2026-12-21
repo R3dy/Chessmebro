@@ -1947,3 +1947,34 @@ test('a follow-up resolves its own time across the whole predicate', () => {
     }
   }
 });
+
+test('recapture details share one reply and stop at another predicate', () => {
+  for (const voice of ['b', 'w']) {
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    for (const contrast of ['', ', not a queen']) {
+      const lead = 'After 3.Ng5, ' + take + ' with a pawn' + contrast + ', but ';
+      for (const [good, bad] of [
+        ['on g5', 'on f3'], ['from h4', 'from h3'], ['without check', 'with check'],
+        ['on g5 from h4', 'on f3 from h4'], ['from h4 on g5', 'from h4 on f3'],
+        ['from h4 at ply 6 without check', 'from h4 at ply 6 with check'],
+      ]) {
+        for (const sign of ['can', 'cannot']) {
+          const base = them + ' pawn ' + sign + ' take back ';
+          const [yes, no] = sign === 'can' ? [good, bad] : [bad, good];
+          paired(ctx, lead + base + yes + '.', lead + base + no + '.');
+          const proof = verifyText(lead + base + yes + '.', ctx).checked.filter(c => c.captureFollowup);
+          assert.deepEqual(proof.map(c => c.token), [base + yes]);
+        }
+      }
+      const start = lead + them + ' pawn can recapture and ' + us + ' queen has ';
+      paired(ctx, start + 'not moved.', start + 'moved.');
+      for (const sign of ['can', 'cannot']) {
+        for (const tail of ['after 4.d4', 'at ply 7', 'from h4 from h3']) {
+          const s = lead + them + ' pawn ' + sign + ' recapture ' + tail + '.';
+          assert.equal(verifyText(s, ctx).ok, false, s);
+        }
+      }
+    }
+  }
+});

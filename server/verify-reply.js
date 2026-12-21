@@ -246,6 +246,37 @@ const followup = new RegExp(
   String.raw`^${instrumentNoun}(?:\s+on\s+([a-h][1-8]))?\s+` +
   String.raw`(?:(?:now|currently)\s+)?(?:can(?:not|['’]t| not)?\s+(?:now\s+)?(?:take back|recapture)|(?:has(?: not|n['’]t)? (?:now )?)?moved)\b(?! without leaving)`, 'i');
 
+// Read the qualifiers together. A single legal move must satisfy all
+// of them, even when a date separates the source from the destination.
+const replyDetail = /^(?:(from|to|on|at)\s+([a-h][1-8])|(with|without)\s+check)\b/i;
+
+function followupDetails(tail, action) {
+  const details = { length: 0, dates: '', unresolved: false };
+  while (true) {
+    const rest = tail.slice(details.length).replace(/[.!?]+$/, '') + ' ';
+    const join = /^(?:,?\s+(?:and\s+)?)/i.exec(rest);
+    if (!join) break;
+    const body = rest.slice(join[0].length);
+    const date = placementLead.exec(body)?.[0];
+    const detail = action && replyDetail.exec(body);
+    if (date) {
+      details.dates += date;
+      details.length += join[0].length + date.trimEnd().length;
+    } else if (detail) {
+      const key = detail[3] ? 'check' : /^from$/i.test(detail[1]) ? 'from' : 'to';
+      const value = detail[3] ? /^with$/i.test(detail[3]) : detail[2];
+      if (key in details && details[key] !== value) details.unresolved = true;
+      details[key] = value;
+      details.length += join[0].length + detail[0].length;
+    } else {
+      if (/^(?:after|at ply|on move|is|does|not|no longer|isn't|doesn't)\b/i.test(body) ||
+          action && /^(?:from|to|on|at)\b/i.test(body)) details.unresolved = true;
+      break;
+    }
+  }
+  return details;
+}
+
 function followingClaim(tail) {
   for (const join of tail.matchAll(/(?:,?\s+(?:and|but|while|whereas)\s+|,\s*)/gi)) {
     const rest = tail.slice(join.index + join[0].length);
@@ -268,17 +299,12 @@ function followingClaim(tail) {
     const token = match[0] + (alternative?.[0] ?? '');
     // An unresolved date before a comma must not become an immediate placement.
     const prior = tail.slice(0, join.index).split(/\b(?:and|but|while|whereas)\b/i).at(-1);
-    const trailing = tail.slice(index + token.length).replace(/[.!?]+$/, '') + ' ';
-    const suffix = placementLead.exec(trailing.trimStart())?.[0] ?? '';
-    const remaining = trailing.trimStart().slice(suffix.length);
-    const unresolved = (!lead && /^\s*(?:after|at ply|on move)\b/i.test(prior)) ||
-      /^(?:after|at ply|on move|is|does|not|no longer|isn't|doesn't)\b/i.test(remaining);
-    // Dates on either side and present cues inside the predicate are
-    // simultaneous constraints, even when a capture precedes this clause.
-    const time = lead + (/\b(?:now|currently)\b/i.test(token) ? 'now ' : '') + suffix;
-    const end = index + token.length + (suffix ? trailing.indexOf(suffix) + suffix.trimEnd().length : 0);
-    return { boundary, index, token: tail.slice(index, end).trimEnd(), action, side, name, square,
-      lead: time, alternative, unresolved };
+    const details = followupDetails(tail.slice(index + token.length), action);
+    const unresolved = details.unresolved || (!lead && /^\s*(?:after|at ply|on move)\b/i.test(prior));
+    const time = lead + (/\b(?:now|currently)\b/i.test(token) ? 'now ' : '') + details.dates;
+    const end = index + token.length + details.length;
+    return { boundary, index, token: tail.slice(index, end), action, side, name, square,
+      lead: time, alternative, unresolved, details };
   }
 }
 
@@ -303,13 +329,16 @@ function followingTurn({ lead, unresolved }, record, { history, links, voss, fen
 }
 
 function checkFollowup(claim, start, record, ctx, add) {
-  const { index, token, action } = claim;
+  const { index, token, action, details } = claim;
   const [, side, origin, name, square] = action;
   const turn = followingTurn(claim, record, ctx);
   const board = turn && new Chess(turn.fenAfter);
   const color = /^(?:my|your|white|black)/i.test(side) ? actorColor(side, ctx.voss) : board?.turn();
   const candidates = board?.findPiece({ color, type: pieces[name.toLowerCase()] })
     .filter(sq => (!origin || sq.startsWith(origin)) && (!square || sq === square));
+  const matches = move => (!details.from || details.from === move.from) &&
+    (!details.to || details.to === move.to) &&
+    (details.check === undefined || details.check === /[+#]$/.test(move.san));
   const denied = /\b(?:cannot|not)\b|n['’]t\b/i.test(token);
   let ok = false, via;
   if (candidates?.length && /moved$/i.test(action[0])) {
@@ -317,12 +346,12 @@ function checkFollowup(claim, start, record, ctx, add) {
     const past = ctx.history.slice(0, turn.ply);
     if (past.length === turn.ply && past.every((h, i) => h.ply === i + 1 && played(h) &&
         (!i || h.fenBefore === past[i - 1].fenAfter))) {
-      ok = candidates.every(sq => (piecePath(past, sq, color).length > 0) !== denied);
+      ok = candidates.every(sq => piecePath(past, sq, color).some(({ h }) => matches(played(h))) !== denied);
       via = 'game record';
     }
   } else if (candidates?.length && turn === record.turn && record.move.captured && board.turn() === color) {
     const reply = board.moves({ verbose: true }).find(m => candidates.includes(m.from) &&
-      m.to === record.move.to && m.captured);
+      m.to === record.move.to && m.captured && matches(m));
     ok = !!reply !== denied;
     via = reply?.san ?? 'no legal recapture by the named piece';
   }
@@ -366,7 +395,7 @@ export function recordedCaptures(text, ctx, add) {
     const boundary = recapture ? prefixEnd - captureLead(text.slice(0, prefixEnd)).length : text.length;
     // Keep coordinated details in this action up to the next predicate.
     const tail = text.slice(nounEnd, boundary);
-    const following = followingClaim(tail.split(/[;!?—]/, 1)[0]);
+    let following = followingClaim(tail.split(/[;!?—]/, 1)[0]);
     const clause = captureClause(tail.slice(0, following?.boundary));
     const details = captureDetails(clause, m[4], voss);
     const { suffix } = details;
@@ -385,7 +414,12 @@ export function recordedCaptures(text, ctx, add) {
       const span = [end + suffix.index, dateEnd];
       add(text.slice(...span), record?.turn, { kind: 'capture date', span, ok: !!record, via: record?.turn.label ?? null });
     }
-    if (following?.action) checkFollowup(following, nounEnd, record, ctx, add);
-    else if (following) checkPlacement(following, nounEnd, record, ctx, add);
+    let offset = 0;
+    while (following) {
+      const check = following.action ? checkFollowup : checkPlacement;
+      check(following, nounEnd + offset, record, ctx, add);
+      offset += following.index + following.token.length;
+      following = followingClaim(tail.slice(offset).split(/[;!?—]/, 1)[0]);
+    }
   }
 }

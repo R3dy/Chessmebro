@@ -1177,7 +1177,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
     ...frozenChecks(text, voss, pos, fens),
     ...passedChecks(text, voss, pos),
     ...recaptureChecks(text, voss, fens, history).filter(c => !consequences.some(r => r.captureFollowup &&
-      r.span[0] === c.span[0] && r.span[1] === c.span[1])),
+      r.span[0] === c.span[0] && r.span[1] >= c.span[1])),
     ...runChecks(text, voss, history),
     ...escapedPinChecks(text, voss, pos),
     ...purposeGuardChecks(text, voss, pos),
