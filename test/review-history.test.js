@@ -3030,7 +3030,7 @@ for (const format of ['full', 'compact']) {
       const vacated = from + ' is empty', duplicate = from + ' is occupied by my pawn';
       for (const lead of ['After ', 'Last game, you parried both threats after move one, but after ']) {
         const start = lead + push + ', ';
-        for (const join of [' and ', ', and ', ', but ', ', ']) {
+        for (const join of [' and ', ', and ', ', but ', ', ', ' while ', ', while ', ' whereas ', ', whereas ', ', and meanwhile ']) {
           const text = start + to + join + vacated + '.';
           const v = verifyText(text, c);
           assert.equal(v.ok, true, text);
@@ -3044,6 +3044,9 @@ for (const format of ['full', 'compact']) {
           paired(c, [text, start + vacated + join + to + '.'],
             [start + to + join + duplicate + '.', start + duplicate + join + to + '.']);
         }
+        paired(c, [start + to + ', while ' + from + ' is not occupied and e4 is occupied.'],
+          [start + to + ', whereas ' + from + ' is not empty.', start + to + ', while ' + vacated + ' and e4 is empty.',
+            start + to + ', but after another move, ' + vacated + '.']);
         paired(c, [start + to + ' and ' + from + ' is not occupied.',
           start + to + ', but right now ' + duplicate + '.'],
         [start + to + ' and ' + from + ' is not empty.',
@@ -3067,6 +3070,17 @@ for (const format of ['full', 'compact']) {
       assert.equal(proof.ply, ply);
       assert.equal(proof.variation, undefined);
       assert.equal(yes.slice(...proof.span), yes.slice(lead.indexOf('after ' + move), -1));
+    }
+    for (const [move, ply, state, wrong] of [['3.Ng5', 5, 'empty', 'occupied'], ['5.Ng5', 9, 'occupied', 'empty']]) {
+      for (const join of [', while ', ' whereas ', ', yet ']) {
+        const start = 'Last game, you parried both threats after move one, but after ' + move + ', g5 is occupied' + join;
+        const linked = { ...c, reviewLinks: [{ ply: ply === 5 ? 9 : 5 }] };
+        const text = start + 'a5 is ' + state + '.';
+        paired(linked, [text], [start + 'a5 is ' + wrong + '.']);
+        const checks = verifyText(text, linked).checked.filter(x => x.kind === 'consequence');
+        assert.deepEqual(checks.map(x => x.ply), [ply, ply]);
+        assert.equal(text.slice(...checks[1].span), 'a5 is ' + state);
+      }
     }
     const sentence = 'After 3.Ng5, g5 is occupied and f3 is empty.';
     paired(c, [sentence], ['After 3.Ng5, g5 is occupied and f3 is occupied.', 'After 3...Ng5, f3 is empty.']);

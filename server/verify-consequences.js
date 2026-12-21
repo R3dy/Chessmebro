@@ -684,11 +684,15 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const lead = text.slice(0, m.index);
     const proposal = afterMove.exec(lead);
     const gap = lead.slice(previousEnd);
-    const now = /\b(?:now|here)\b/i.test(m[0]) || /\bbefore that,? $/i.test(gap);
+    // The board belongs to the move, not to a particular conjunction.
+    // This pass is sentence-local. Only a new board cue changes scope.
+    const now = /\b(?:now|here)\b/i.test(m[0]) || /\b(?:before that|this game|on this board|currently)\b/i.test(gap);
     if (proposal) {
       scope = occupancyBoard(proposal, history, present, add);
-    } else if (now || !/^(?:\s*,\s*|\s*,?\s+(?:and|but)\s+)$/i.test(gap)) {
-      scope = undefined;
+    } else if (now) {
+      scope = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
+    } else if (scope && /\b(?:after|following|before)\b/i.test(gap)) {
+      scope = { detail: 'unresolved position for square occupancy' };
     }
     previousEnd = m.index + m[0].length;
     if (!scope && !tally && !now) continue;
