@@ -1828,3 +1828,29 @@ test('a fronted location needs the whole signed predicate, even after a valid ca
     paired(ctx, s + them + ' queen.', s + us + ' queen.');
   }
 });
+
+test('an excluded instrument before but cannot stand in for the affirmative capture', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ' on g5 not with the queen';
+    for (const join of [' but with ', ', but using ', ' but ']) {
+      const yes = lead + join + us + ' pawn from h6.';
+      for (const tool of ['the bishop', 'the pawn from g6', them + ' pawn', 'the queen']) {
+        const no = lead + join + tool + '.';
+        paired(ctx, yes, no);
+        paired(ctx, 'It is false that ' + no, 'It is false that ' + yes);
+        for (const s of [yes, no, 'It is false that ' + no]) {
+          const proof = verifyText(s, ctx).checked.filter(c => c.captureSpan);
+          assert.deepEqual(proof.map(c => c.span), [[s.startsWith('After') ? 13 : 0, s.length - 1]]);
+        }
+      }
+      const ending = ', and on d8 sits ' + us + ' queen.';
+      paired(ctx, yes.slice(0, -1) + ending, yes.slice(0, -1) + ending.replace('d8', 'd7'));
+    }
+    for (const sign of ['', 'It is false that ']) {
+      const s = sign + lead + ' but with the pawn.';
+      assert.equal(verifyText(s, { ...ctx, history: ctx.history.slice(0, 5) }).ok, false);
+    }
+  }
+});

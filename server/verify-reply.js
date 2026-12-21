@@ -134,10 +134,23 @@ function reply({ history, voss, links, fens }, dates, trigger, actor) {
 }
 
 const capture = /\b(I|you) (?:just |then )?(?:took|captured) (my|your) (?:(last|other) )?(?:([a-h][1-8])[- ])?(knight|bishop|rook|queen|pawn|piece)\b/gi;
+const instrumentNoun = String.raw`(?:(my|your|the|an?|white['’]s|black['’]s)\s+)?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b`;
 const captureDetail = new RegExp(
-  String.raw`\s+(?:(?:(rather than|instead of|not)\s+(?:(?:with|using)\s+)?|(?:with|using)\s+)` +
-  String.raw`(?:(my|your|the|an?|white['’]s|black['’]s)\s+)?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b` +
-  String.raw`|(?:(?:right\s+)?there\s+|right\s+)?(on|from|at)\s+([a-h][1-8])\b|for\s+(free|nothing)\b)`, 'gi');
+  String.raw`\s+(?:(?:(rather than|instead of|not)\s+(?:(?:with|using)\s+)?|(?:with|using)\s+|but\s+(?:(?:with|using)\s+)?)` +
+  instrumentNoun + String.raw`|(?:(?:right\s+)?there\s+|right\s+)?(on|from|at)\s+([a-h][1-8])\b|for\s+(free|nothing)\b)`, 'gi');
+const contrastedInstrument = new RegExp(String.raw`^\s+(?:(?:with|using)\s+)?${instrumentNoun}`, 'i');
+
+// Only a contrasting instrument continues the same action across "but".
+// Preserve the connector and its original offsets in the capture receipt.
+function captureClause(tail) {
+  for (const join of tail.matchAll(/[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after|with|using|from)\b)|,\s*(?:(?:right|just|as of) )?now\b)/gi)) {
+    const left = tail.slice(0, join.index);
+    if (/\bbut$/i.test(join[0]) && /\bnot\b/i.test(left) &&
+        contrastedInstrument.test(tail.slice(join.index + join[0].length))) continue;
+    return left;
+  }
+  return tail;
+}
 
 function actionDates(text) {
   const tail = text.replace(/^,/, ' ').replace(/(?:\s+(?:(?:right )?here|just now))?[, .]*$/i, '') + ' ';
@@ -303,8 +316,7 @@ export function recordedCaptures(text, ctx, add) {
     // Keep coordinated details in this action up to the next predicate.
     const tail = text.slice(nounEnd, boundary);
     const following = followingPlacement(tail.split(/[;!?—]/, 1)[0]);
-    const clause = tail.slice(0, following?.boundary).split(
-      /[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after|with|using|from)\b)|,\s*(?:(?:right|just|as of) )?now\b)/i, 1)[0];
+    const clause = captureClause(tail.slice(0, following?.boundary));
     const details = captureDetails(clause, m[4], voss);
     const { suffix } = details;
     const end = nounEnd + details.end;
