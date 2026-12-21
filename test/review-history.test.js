@@ -3018,6 +3018,37 @@ for (const format of ['full', 'compact']) {
       assert.ok(v.checked.some(c => c.ply === 4 && c.kind === 'consequence' && c.ok), JSON.stringify(v.checked));
     }
   });
+  test(format + ' after a proposal the square proof uses the legal continuation only', () => {
+    const g = defenseGame(), c = ctx(g);
+    for (const lead of ['', 'Last game, you played 2...a4, but ',
+      'Last game, you parried both threats after move one, but ',
+      'Last game, you parried both threats after move one, and you also stopped the first threat with a4, but ']) {
+      const after = lead + (lead ? 'after ' : 'After ');
+      paired(c, [after + 'e5, e5 is occupied by my pawn.', after + 'e5, e7 is empty.',
+        after + 'e5, e5 is not empty.', lead + 'e5 is empty now.'],
+      [after + 'e5, e5 is empty.', after + 'e5, e7 is occupied.', after + 'e5, e5 is occupied by your pawn.',
+        after + 'e5, e7 is not empty.', after + 'e3, e3 is empty.', after + 'e3, e3 is occupied.', lead + 'e5 is occupied now.']);
+      const text = after + 'e5, e5 is occupied.';
+      const proof = verifyText(text, c).checked.find(x => x.variation);
+      const board = new Chess(c.history[0].fenAfter);
+      const move = board.move('e5');
+      assert.deepEqual(proof?.variation, { origin: move.before, moves: ['e5'], fen: move.after });
+      assert.equal(proof.ply, undefined);
+      assert.deepEqual(proof.span, [lead.length, text.length - 1]);
+    }
+    paired(c, ['After e5, e5 is occupied, but e5 is empty now.'],
+      ['After e5, e5 is occupied, but e5 is occupied now.', 'After e5+, e5 is occupied.',
+        'Last game, you parried both threats after move two, but after e5, e7 is empty.']);
+    const current = game(2, 'b', 'e4 c5');
+    const review = lineContext(current, { kind: 'review', ply: 2 }, { others: [format === 'compact' ? compact(g) : g] });
+    paired(review, ['After d4, d4 is occupied by my pawn.', 'After d4, d2 is empty.'],
+      ['After d4, d4 is empty.', 'After d4, d2 is occupied.', 'After d4, d4 is occupied by your pawn.']);
+    const text = 'Last game, you parried both threats after move one, but after e5, e7 is empty.';
+    const item = { summary: text, strengths: [{ text, refs: [{ ply: 1, label: '1.e4' }] }] };
+    checkReview(item, review);
+    assert.equal(item.summary, '');
+    assert.equal(item.strengths[0]?.text, text);
+  });
   test(format + ' present occupancy includes modifiers, owner and polarity after a dated stop', () => {
     const c = ctx(defenseGame());
     const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, but ';

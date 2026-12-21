@@ -8,14 +8,19 @@ import { identityChecks } from './verify-identities.js';
 import { afterRankClause, choiceChecks } from './verify-choices.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
-import { analyzeMove, extractSanTokens } from './chess/motifs.js';
+import { analyzeMove, extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { idx, nullMoveFen, other, parseFen, see, VALUES } from './chess/board.js';
 
 const norm = s => s?.replace(/[+#!?]/g, '');
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k', pawn: 'p' };
 const owner = (word, voss) => !word || !voss || /^the$/i.test(word) ? null : /^your$/i.test(word) ? other(voss) : voss;
 const result = (ok, detail) => ok ? { ok, via: detail } : { ok, via: null, why: detail };
+const proposalLead = String.raw`\b[Aa]fter\s+${SAN_RE.source},?\s+`;
+const afterMove = new RegExp(proposalLead + '$');
 const occupancy = /\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?(?: (?:right )?(?:now|here))?\b/gi;
+// The proposal introduces a square claim, not another example of
+// an earlier defense. Consume it with its own predicate in both paths.
+export const joinedOccupancy = new RegExp(String.raw`,? (?:and|but|while|then) ${proposalLead}(?=${occupancy.source})`, 'i');
 const negated = lead => /(?:\bnot|\bnever|n't|\bwould|\bcould|\bmight)\s+(?:\w+\s+)?$/i.test(lead);
 
 function moveAt(fen, san) {
@@ -24,6 +29,14 @@ function moveAt(fen, san) {
     const move = new Chess(fen).move(norm(san));
     return norm(move.san) === norm(san) ? move : null;
   } catch { return null; }
+}
+
+function proposedMove(origin, proposal) {
+  const move = moveAt(origin, proposal[1]);
+  if (!move || (/[+#]$/.test(proposal[1]) && move.san !== proposal[1])) return null;
+  const date = /^after\s+(\d+)\.(\.\.)?/i.exec(proposal[0]);
+  if (date && (+date[1] !== +origin.split(' ')[5] || move.color !== (date[2] ? 'b' : 'w'))) return null;
+  return move;
 }
 
 // Only credit a material refutation if a legal capture actually exists.
@@ -648,19 +661,30 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // A square may also name an earlier pawn push. Check the entire
   // predicate on this board before applying its local negation.
   for (const m of text.matchAll(occupancy)) {
+    const lead = text.slice(0, m.index);
+    const proposal = afterMove.exec(lead);
     // An undated square in a move proposal can describe a candidate
     // position. Only anchor it here with a present cue or a joined tally.
-    if (!tally && !/\b(?:now|here)\b/i.test(m[0])) continue;
-    if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
+    if (!proposal && !tally && !/\b(?:now|here)\b/i.test(m[0])) continue;
+    if (/\b(?:if|when|unless|once)\b[^,;]*$/i.test(lead)) continue;
     const [, square, state, by, piece] = m;
-    const occupied = !!present?.fenAfter && positions.board(present.fenAfter).get(square.toLowerCase());
+    // The proposed turn starts at this field's board. A prior callback
+    // date supplies neither the origin nor proof the move was played.
+    const origin = present?.fenAfter;
+    const move = proposal && proposedMove(origin, proposal);
+    const fen = proposal ? move?.after : origin;
+    const occupied = !!fen && positions.board(fen).get(square.toLowerCase());
     const side = owner(by, voss);
     const negative = /\bnot\b|n't\b/i.test(m[0]);
     const matches = /^empty$/i.test(state) ? !occupied : !!occupied &&
       (!piece || types[piece.toLowerCase()] === occupied.type) && (!by || /^the$/i.test(by) || occupied.color === side);
     const complete = !/^ by\b/i.test(text.slice(m.index + m[0].length)) && (!by || !/^empty$/i.test(state));
-    const ok = !!present?.fenAfter && complete && (!by || !!voss) && matches !== negative;
-    add(m[0], present, { ...result(ok, 'current square occupancy'), span: [m.index, m.index + m[0].length] });
+    const ok = !!fen && complete && (!by || !!voss) && matches !== negative;
+    const start = proposal?.index ?? m.index, end = m.index + m[0].length;
+    add(text.slice(start, end), proposal ? null : present, {
+      ...result(ok, proposal ? 'square occupancy after proposed move' : 'current square occupancy'),
+      ...(move && { variation: { origin, moves: [move.san], fen } }), span: [start, end],
+    });
   }
   if (!anchor && written) {
     // A source square can identify an arrival even without a review link.

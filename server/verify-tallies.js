@@ -3,7 +3,7 @@ import { SAN_RE } from './chess/motifs.js';
 import { pawnOrdinal, pawnOrdinalMatches } from './verify-pawn-offers.js';
 import { COUNT_CAP, NW, OW, numOf } from './numwords.js';
 import { completeHistory, evidence } from './verify-comparisons.js';
-import { boardEvidence, threatOutcome } from './verify-consequences.js';
+import { boardEvidence, joinedOccupancy, threatOutcome } from './verify-consequences.js';
 
 export const castleRun = new RegExp(String.raw`\b(${OW}) (?:game (?:running|straight|in a row)|(?:straight|consecutive) game)[, :—]+(?:(my|your|the) )?(?:king )?(?:(?:is|was) )?(?:still )?(?:uncastled|without castling|not (?:yet )?castled)\b`, 'i');
 const deadline = String.raw`(?:(?:you|I)(?:'ve| have)? |(?:your|my) king )?(?:hit|reached) move (?:ten|10) (?:with (?:your|my) king )?(?:still )?(?:uncastled|without castling)`;
@@ -865,6 +865,8 @@ function replyList(text, offset) {
 const boardSubject = String.raw`(?:${SAN_RE.source}|(?:my|your) (?:king|queen|rook|bishop|knight|pawn))`;
 const exampleSubject = new RegExp(String.raw`,? (?:and |but |while |then )?(?:(?:right )?now |here )?(which|that|it|this|we|they|the [a-z]+|${boardSubject}(?= (?:is(?:n't)?|remains)\b)) `, 'gi');
 function exampleEnd(after) {
+  const proposal = joinedOccupancy.exec(after);
+  if (proposal) after = after.slice(0, proposal.index);
   for (const m of after.matchAll(exampleSubject)) {
     if (!m[0].includes(',') && !/ (?:and|but|while|then) /i.test(m[0])) continue;
     // "The second was ..." points into the list even though it has a
