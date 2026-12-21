@@ -454,7 +454,7 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, linked, engine, previous, links, written = false,
-  positions = boardEvidence(), resolved, nominations, tally }) {
+  positions = boardEvidence(), resolved, nominations, tally, squareText = text, priorBoards }) {
   // Some older records supply the final board separately. Complete the
   // turn before resolving references so paths still find it in history.
   if (!written && history.length && !history.at(-1).fenAfter && fens.length >= 2) {
@@ -680,15 +680,21 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // A square may also name an earlier pawn push. Check the entire
   // predicate on this board before applying its local negation.
   let scope, previousEnd;
-  for (const m of text.matchAll(occupancy)) {
-    const lead = text.slice(0, m.index);
+  for (const m of squareText.matchAll(occupancy)) {
+    const lead = squareText.slice(0, m.index);
     const proposal = afterMove.exec(lead);
     const gap = lead.slice(previousEnd);
     // The board belongs to the move, not to a particular conjunction.
     // This pass is sentence-local. Only a new board cue changes scope.
     const now = /\b(?:now|here)\b/i.test(m[0]) || /\b(?:before that|this game|on this board|currently)\b/i.test(gap);
     if (proposal) {
-      scope = occupancyBoard(proposal, history, present, add);
+      // Prior-game clauses are blanked from the live checks, with
+      // offsets preserved. Only a unique replay can supply their board.
+      const start = proposal.index + /^after\s+/i.exec(proposal[0])[0].length;
+      const prior = priorBoards?.get(start);
+      scope = prior || !text.startsWith(proposal[0], proposal.index)
+        ? { ...prior, detail: 'square occupancy after earlier game move' }
+        : occupancyBoard(proposal, history, present, add);
     } else if (now) {
       scope = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
     } else if (scope && /\b(?:after|following|before)\b/i.test(gap)) {
@@ -700,15 +706,17 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     const [, square, state, by, piece] = m;
     const fen = scope ? scope.fen : present?.fenAfter;
     const occupied = !!fen && positions.board(fen).get(square.toLowerCase());
-    const side = owner(by, voss);
+    const speaker = scope?.voss ?? voss;
+    const side = owner(by, speaker);
     const negative = /\bnot\b|n't\b/i.test(m[0]);
     const matches = /^empty$/i.test(state) ? !occupied : !!occupied &&
       (!piece || types[piece.toLowerCase()] === occupied.type) && (!by || /^the$/i.test(by) || occupied.color === side);
-    const complete = !/^ by\b/i.test(text.slice(m.index + m[0].length)) && (!by || !/^empty$/i.test(state));
-    const ok = !!fen && complete && (!by || !!voss) && matches !== negative;
-    const start = proposal?.index ?? m.index, end = m.index + m[0].length;
-    add(text.slice(start, end), scope ? scope.turn : present, {
+    const complete = !/^ by\b/i.test(squareText.slice(m.index + m[0].length)) && (!by || !/^empty$/i.test(state));
+    const ok = !!fen && complete && (!by || !!speaker) && matches !== negative;
+    const start = scope?.record ? m.index : proposal?.index ?? m.index, end = m.index + m[0].length;
+    add(squareText.slice(start, end), scope ? scope.turn : present, {
       ...result(ok, scope?.detail ?? 'current square occupancy'),
+      ...(scope?.record && { record: scope.record }),
       ...(scope?.variation && { variation: scope.variation }), span: [start, end],
     });
   }

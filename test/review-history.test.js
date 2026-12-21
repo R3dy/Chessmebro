@@ -3018,6 +3018,32 @@ for (const format of ['full', 'compact']) {
       assert.ok(v.checked.some(c => c.ply === 4 && c.kind === 'consequence' && c.ok), JSON.stringify(v.checked));
     }
   });
+  test(format + ' historical square evidence follows a unique replay and its own seats', () => {
+    const g = game(1, 'b', 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6');
+    const c = ctx(g);
+    for (const [san, ply, from, to, piece] of [['1...c5', 2, 'c7', 'c5', 'pawn'],
+      ['2...Nc6', 4, 'b8', 'c6', 'knight'], ['Nc6', 4, 'b8', 'c6', 'knight']]) {
+      const lead = 'Last game, after ' + san + ', ';
+      const yes = to + ' is occupied by your ' + piece;
+      const text = lead + yes + ', while ' + from + ' is empty.';
+      paired(c, [text, lead + to + ' is not empty.', lead + yes + ', but right now ' + to + ' is empty.'],
+        [lead + to + ' is empty.', lead + from + ' is occupied.', lead + to + ' is occupied by my ' + piece + '.',
+          lead + yes + ', but right now ' + to + ' is occupied.']);
+      const proofs = verifyText(text, c).checked.filter(x => x.kind === 'consequence');
+      assert.deepEqual(proofs.map(x => text.slice(...x.span)), [yes, from + ' is empty']);
+      for (const check of proofs) {
+        assert.equal(check.record.game, 1);
+        assert.equal(check.record.ply, ply);
+        assert.equal(check.ply, undefined);
+      }
+    }
+    const twice = ctx(game(1, 'b', 'e4 Nc6 Nf3 Nb8 d4 Nc6'));
+    for (const state of ['empty', 'occupied']) {
+      const text = 'Last game, after Nc6, c6 is ' + state + '.';
+      paired(twice, [], [text]);
+      paired(ctx(game(1, 'b', 'e4 e5')), [], [text]);
+    }
+  });
   test(format + ' coordinated square claims share a proposed board until a switch', () => {
     const g = defenseGame();
     for (const [opening, push, from] of [['e4', 'e5', 'e7'], ['e4 c5', 'd4', 'd2']]) {

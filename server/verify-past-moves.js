@@ -561,7 +561,7 @@ function predicateClause(tail) {
 }
 
 export function pastMoves(text, tokens, facts, history, defenses) {
-  const scoped = new Map(), present = new Map(), priorRanks = [], scopedPlays = [];
+  const scoped = new Map(), priorBoards = new Map(), present = new Map(), priorRanks = [], scopedPlays = [];
   if (!tokens.length) return { scoped, present };
   const refs = [...text.matchAll(REF_RE)].map(m => ({
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
@@ -739,6 +739,9 @@ export function pastMoves(text, tokens, facts, history, defenses) {
       continue;
     }
     result.record = citation(game, move);
+    // Keep the verified board private to this pass. The public move
+    // receipt alone cannot establish an assertion about another square.
+    priorBoards.set(start, { fen: move.played.after, voss: game.humanColor === 'w' ? 'b' : 'w', record: result.record });
     result.annotation = { token: text.slice(ref.start, ref.end), span: [ref.start, ref.end] };
     // Show the immediate capture as evidence only when it actually
     // took the named mover. This says nothing about the analogy or cause.
@@ -752,5 +755,5 @@ export function pastMoves(text, tokens, facts, history, defenses) {
       }
     }
   }
-  return { scoped, present, priorRanks, scopedPlays };
+  return { scoped, priorBoards, present, priorRanks, scopedPlays };
 }

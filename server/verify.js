@@ -107,7 +107,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const checked = [], bad = [];
   const tokens = extractSanTokens(text);
   const tallies = callbackTallies(text, past?.callbacks, history, replay);
-  const { scoped, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves);
+  const { scoped, priorBoards, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves);
   const unsupported = [];
   // A live option's rank or exclusivity must not be reinterpreted as
   // a verdict on the last recorded turn or on the preceding SAN.
@@ -144,7 +144,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
     }
   }
   const nominations = [];
-  const more = verifyClaims(remaining, { nominations, scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
+  const more = verifyClaims(remaining, { nominations, priorBoards, scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
   // A named free capture has one board, actor and date for both the
   // move receipt and the material check. Other move tokens stay independent.
   const offers = new Map();

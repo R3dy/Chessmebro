@@ -1095,7 +1095,7 @@ function linkedTurn(links, history, current) {
     (!ref.label || ref.label === h.label) && (!ref.fenBefore || ref.fenBefore === h.fenBefore));
 }
 
-export function verifyClaims(sentence, { nominations, scoped, present, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+export function verifyClaims(sentence, { nominations, priorBoards, scoped, present, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
   const linked = review ? linkedTurn(links, history, past?.callbacks?.current) : undefined;
   const checked = [], bad = [];
   const text = String(sentence).replace(/[’]/g, "'");
@@ -1116,7 +1116,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
   const tally = /\b(?:empty|occupied)\b/i.test(current) && mentionsTally(text);
-  const consequences = consequenceChecks(current, { tally, history, lines, fens, voss, written: review, linked, subject, engine, links, previous, nominations });
+  const consequences = consequenceChecks(current, { squareText: text, priorBoards, tally, history, lines, fens, voss, written: review, linked, subject, engine, links, previous, nominations });
   // Keep typographic apostrophes in receipt tokens. The normalised text
   // has identical offsets, but the browser locates the original wording.
   if (sentence.includes('’')) for (const c of consequences) {
