@@ -1084,12 +1084,24 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
+// A written field can point at one current-game turn. Its sentence
+// subject may instead be an earlier example or a retained antecedent.
+function linkedTurn(links, history, current) {
+  if (links?.length !== 1) return;
+  const [ref] = links;
+  if (!ref?.ply || (ref.game != null && ref.game !== current?.recordedNum) ||
+      (ref.id != null && ref.id !== current?.id)) return;
+  return history.find(h => h.ply === ref.ply && h.fenAfter &&
+    (!ref.label || ref.label === h.label) && (!ref.fenBefore || ref.fenBefore === h.fenBefore));
+}
+
 export function verifyClaims(sentence, { nominations, scoped, present, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+  const linked = review ? linkedTurn(links, history, past?.callbacks?.current) : undefined;
   const checked = [], bad = [];
   const text = String(sentence).replace(/[’]/g, "'");
   if (!fens.length) {
     if (/\b(?:only|engine|computer|stockfish)\b/i.test(text)) {
-      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links, nominations });
+      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, linked, subject, engine, links, nominations });
       return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
     }
     return { checked, bad };
@@ -1097,13 +1109,13 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // A rhetorical question can presuppose a concrete free capture.
     if (!/\b(?:had a free|breathing on)\b/i.test(text)) return { checked, bad };
-    const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject })
+    const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, linked, subject })
       .filter(c => c.kind === 'free capture' || /breathing on/i.test(c.token));
     return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
   }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous, nominations });
+  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, linked, subject, engine, links, previous, nominations });
   // Keep typographic apostrophes in receipt tokens. The normalised text
   // has identical offsets, but the browser locates the original wording.
   if (sentence.includes('’')) for (const c of consequences) {

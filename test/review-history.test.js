@@ -2992,6 +2992,32 @@ function defenseGame() {
 for (const format of ['full', 'compact']) {
   const ctx = g => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
     { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+  test(format + ' mixed callbacks use the unique field link for the present predicate', () => {
+    const g = defenseGame(), current = game(2, 'w', 'e4 Nf6 e5 Nd5');
+    const others = [format === 'compact' ? compact(g) : g];
+    const review = lineContext(current, { kind: 'review', ply: 4 }, { others });
+    const link = { ply: 2, label: '1...Nf6', fenBefore: current.moves[1].fenBefore };
+    const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4';
+    for (const [end, atLink] of [['f6 is empty here', false], ['f6 is occupied here', true],
+      ['my knight is on f6 now', true], ['my knight is on d5 now', false]]) {
+      const text = lead + ', but ' + end + '.';
+      const item = { summary: text, strengths: [{ text, refs: [link] }] };
+      checkReview(item, review);
+      assert.equal(item.summary, atLink ? '' : text);
+      assert.equal(item.strengths[0]?.text || '', atLink ? text : '');
+      const linked = verifyText(text, { ...review, reviewLinks: [link] });
+      assert.equal(linked.ok, atLink);
+      assert.ok(linked.checked.some(c => c.ok && c.record?.ply === 4 && c.record.game === 1));
+      assert.ok(linked.checked.some(c => c.ply === 2 && c.ok === atLink && c.span[0] === text.indexOf(end)));
+    }
+    // A discourse subject, a stale link or a coincident ply from a
+    // different score cannot supply a current-board link.
+    for (const reviewLinks of [undefined, [link, { ply: 1 }], [{ ply: 9 }],
+      [{ ...link, game: 1 }], [{ ...link, label: '1...e5' }], [{ ...link, fenBefore: g.startFen }]]) {
+      const v = verifyText(lead + ', but f6 is empty here.', { ...review, reviewTurn: review.history[1], reviewLinks });
+      assert.ok(v.checked.some(c => c.ply === 4 && c.kind === 'consequence' && c.ok), JSON.stringify(v.checked));
+    }
+  });
   test(format + ' present occupancy includes modifiers, owner and polarity after a dated stop', () => {
     const c = ctx(defenseGame());
     const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, but ';
