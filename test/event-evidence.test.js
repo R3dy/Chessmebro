@@ -1684,3 +1684,40 @@ test('the recapture can introduce its own date after a dated action', () => {
     }
   }
 });
+
+test('dated captures check both locations and the instrument before applying a denial', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, actor, victim] = voice === 'b' ? ['I took your', 'my', 'your'] : ['you took my', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ' knight ';
+    const deny = 'It is false that ';
+    const warning = ' and now ' + victim + " h4 pawn can't take back without leaving " + victim + ' rook on h1 exposed.';
+    for (const [detail, wrong] of [
+      ['on move three on g5 with the pawn', 'on move three on g5 with the queen'],
+      ['at ply 6 on g5 with the h-pawn', 'at ply 6 on g5 with the g-pawn'],
+      ['on move 3 with a pawn from h6 on g5', 'on move 3 with a pawn from h6 on f3'],
+      ['there on g5', 'there on f3'], ['using a pawn', 'using a bishop'],
+      ['using a pawn at ply 6 on g5', 'using a bishop at ply 6 on g5'],
+      ['on g5 on move three with ' + actor + ' pawn', 'on g5 on move three with ' + victim + ' pawn'],
+      ['with the h-pawn there on h6', 'with the h-pawn there on h5'],
+      ['on g5 with the pawn from h6 at ply 6', 'on g5 with the pawn from h5 at ply 6'],
+    ]) {
+      paired(ctx, lead + detail + warning, lead + wrong + warning);
+      paired(ctx, deny + lead + wrong + '.', deny + lead + detail + '.');
+      const signed = deny + lead + wrong;
+      const checks = verifyText(signed + warning, ctx).checked;
+      assert.deepEqual(checks.filter(c => c.token.includes('took')).map(c => c.span), [[0, signed.length]]);
+      assert.ok(checks.some(c => c.ok && c.via === 'hxg5 allows Rxh1'));
+    }
+    const duplicate = lead + 'on g5 on move three on g5 with a pawn from h6';
+    paired(ctx, duplicate + '.', duplicate.replace('on g5 with', 'on f3 with') + '.');
+    for (const conflict of ['on g5 on f3', 'using a pawn with a queen', 'at ply 5 on g5 using a pawn']) {
+      for (const sign of ['', deny]) assert.equal(verifyText(sign + lead + conflict + '.', ctx).ok, false);
+    }
+    for (const history of [ctx.history.slice(0, 5), ctx.history.with(5, { ...ctx.history[5], uci: 'd8g5' })]) {
+      for (const sign of ['', deny]) {
+        assert.equal(verifyText(sign + lead + 'on move three on g5 using a pawn.', { ...ctx, history }).ok, false);
+      }
+    }
+  }
+});

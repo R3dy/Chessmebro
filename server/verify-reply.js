@@ -133,22 +133,60 @@ function reply({ history, voss, links, fens }, dates, trigger, actor) {
   if (move) return { turn, move };
 }
 
-const capture = /\b(I|you) (?:just |then )?(?:took|captured) (my|your) (?:(last|other) )?(?:([a-h][1-8])[- ])?(knight|bishop|rook|queen|pawn|piece)\b(?: (?:right )?(?:on|at) ([a-h][1-8])\b)?/gi;
-const instrument = /^ with (?:(my|your|the|an?|white's|black's) )?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b(?: (?:on|from|at) ([a-h][1-8])\b)?/i;
+const capture = /\b(I|you) (?:just |then )?(?:took|captured) (my|your) (?:(last|other) )?(?:([a-h][1-8])[- ])?(knight|bishop|rook|queen|pawn|piece)\b/gi;
+const captureDetail = /\s+(?:(?:with|using)\s+(?:(my|your|the|an?|white['’]s|black['’]s)\s+)?(?:([a-h][1-8]?)(?:-file)?[- ])?(king|knight|bishop|rook|queen|pawn)\b|(?:(?:right\s+)?there\s+|right\s+)?(on|from|at)\s+([a-h][1-8])\b|for\s+(free|nothing)\b)/gi;
 
-// End the action at the next predicate. Coordinated dates inside the
-// action constrain the same reply, including dates after an instrument.
-function actionTail(text) {
-  const clause = text.split(/[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after)\b)|,\s*(?:(?:right|just|as of) )?now\b)/i, 1)[0];
-  const tail = clause.replace(/(?:\s+(?:(?:right )?here|just now))?[, .]*$/i, '') + ' ';
+function actionDates(text) {
+  const tail = text.replace(/(?:\s+(?:(?:right )?here|just now))?[, .]*$/i, '') + ' ';
   return { tail, ...exposureScope(tail, tail.length) };
 }
 
-function describesCapture(record, m, tool, voss, free) {
+// A date between details constrains the same event. Only trailing
+// dates get a separate receipt. An immediate location on an instrument
+// describes its source ("with the pawn on h6"). Once the source is
+// given, a following location describes the victim ("from h6 on g5").
+function captureDetails(rest, first, voss) {
+  const details = { end: 0, dates: [], consistent: true };
+  function bind(key, value) {
+    if (key in details && details[key] !== value) details.consistent = false;
+    details[key] = value;
+  }
+  if (first) bind('square', first);
+  let instrument = false;
+  for (const detail of rest.matchAll(captureDetail)) {
+    const gap = rest.slice(details.end, detail.index).replace(/,?\s+and$/i, '');
+    if (gap.trim()) {
+      const between = actionDates(gap);
+      if (!between.dates || between.tail.slice(0, between.index).trim()) details.consistent = false;
+      else details.dates.push(...between.dates);
+      instrument = false;
+    }
+    const [, owner, origin, piece, prep, square, price] = detail;
+    if (piece) {
+      if (owner && !/^(?:the|an?)$/i.test(owner)) bind('owner', actorColor(owner, voss));
+      bind('piece', pieces[piece.toLowerCase()]);
+      if (origin) bind(origin.length === 1 ? 'file' : 'source', origin);
+      instrument = !origin || origin.length === 1;
+    } else {
+      if (price) details.free = true;
+      else bind(instrument || /^from$/i.test(prep) ? 'source' : 'square', square);
+      instrument = false;
+    }
+    details.end = detail.index + detail[0].length;
+  }
+  if (details.source && details.file && details.source[0] !== details.file) details.consistent = false;
+  // Never certify a prefix if a following instrument could not be parsed.
+  const remaining = rest.slice(details.end);
+  details.suffix = actionDates(remaining);
+  if (/\b(?:with|using)\b[^.;!?]*\b(?:pawn|king|queen|bishop|rook|knight)\b/i.test(remaining)) details.consistent = false;
+  return details;
+}
+
+function describesCapture(record, m, details, voss) {
   const { turn, move } = record;
-  const [, who, whose, qualifier, first, name, last] = m;
-  if (first && last && first !== last) return;
-  if (tool && tool[2] && tool[4] && !tool[4].startsWith(tool[2])) return;
+  const [, who, whose, qualifier, , name] = m;
+  const { owner, source, file, piece, free } = details;
+  if (!details.consistent) return;
   if (!move.captured || actorColor(who, voss) !== move.color || actorColor(whose, voss) === move.color) return false;
   const victim = name.toLowerCase();
   if (victim === 'piece' ? move.captured === 'p' : move.captured !== pieces[victim]) return false;
@@ -157,12 +195,10 @@ function describesCapture(record, m, tool, voss, free) {
     if (new Chess(turn.fenBefore).findPiece({ type: move.captured, color: actorColor(whose, voss) }).length !== 1) return false;
   }
   const square = move.isEnPassant() ? move.to[0] + move.from[1] : move.to;
-  if ((first || last) && (first || last) !== square) return false;
+  if (details.square && details.square !== square) return false;
   if (free && new Chess(move.after).moves({ verbose: true }).some(r => r.to === move.to && r.captured)) return false;
-  if (!tool) return true;
-  const [, owner, origin, piece, from] = tool;
-  return (!owner || /^(?:the|an?)$/i.test(owner) || actorColor(owner, voss) === move.color) &&
-    move.piece === pieces[piece.toLowerCase()] && (!origin || move.from.startsWith(origin)) && (!from || move.from === from);
+  return (!owner || owner === move.color) && (!piece || move.piece === piece) &&
+    (!file || move.from[0] === file) && (!source || move.from === source);
 }
 
 export function recordedCaptures(text, ctx, add) {
@@ -170,34 +206,25 @@ export function recordedCaptures(text, ctx, add) {
   for (const m of text.matchAll(capture)) {
     const start = m.index;
     const nounEnd = start + m[0].length;
-    // A date can intervene before the named instrument or victim square.
-    const rest = text.slice(nounEnd);
-    const at = rest.search(/ with | (?:on|at) [a-h][1-8]\b/i);
-    const intervening = at > 0 ? rest.slice(0, at) + ' ' : '';
-    const prefix = intervening && exposureScope(intervening, intervening.length);
-    const dated = prefix && prefix.dates?.length && !intervening.slice(0, prefix.index).trim();
-    const offset = dated ? at : 0;
-    const tool = instrument.exec(rest.slice(offset));
-    const square = dated && !tool && /^ (?:on|at) ([a-h][1-8])\b/i.exec(rest.slice(offset));
-    if (square && !m[6]) m[6] = square[1];
-    const toolEnd = nounEnd + (tool || square ? offset + (tool || square)[0].length : 0);
-    const free = /^ for (?:free|nothing)\b/i.exec(text.slice(toolEnd));
-    const end = toolEnd + (free?.[0].length ?? 0);
     const lead = text.slice(0, start).split(/[;!?]|\b(?:while|whereas|but)\b/i).at(-1);
     const scope = exposureScope(lead, lead.length);
     // Both claims must use the same boundary. In "at ply N and at
     // move M, your pawn can't take back", M introduces the warning.
-    const warning = /\b(?:cannot|can not|can['’]t) take back without leaving\b/i.exec(text.slice(end));
-    const recapture = warning && !/[;!?]/.test(text.slice(end, end + warning.index));
-    const prefixEnd = recapture ? end + warning.index : text.length;
+    const rest = text.slice(nounEnd);
+    const warning = /\b(?:cannot|can not|can['’]t) take back without leaving\b/i.exec(rest);
+    const recapture = warning && !/[;!?]/.test(rest.slice(0, warning.index));
+    const prefixEnd = recapture ? nounEnd + warning.index : text.length;
     const boundary = recapture ? prefixEnd - captureLead(text.slice(0, prefixEnd)).length : text.length;
-    const suffix = actionTail(text.slice(end, boundary));
-    const inner = dated && (tool || square) ? prefix.dates : [];
-    const dates = scope.dates && suffix.dates && (!square || square[1] === m[6]) &&
-      [...scope.dates, ...inner, ...suffix.dates];
+    // Keep coordinated details in this action up to the next predicate.
+    const clause = text.slice(nounEnd, boundary).split(
+      /[, ]*(?:[;!?—]|\b(?:while|whereas|but|so)\b|\band\b(?!\s+(?:on|at|after|with|using|from)\b)|,\s*(?:(?:right|just|as of) )?now\b)/i, 1)[0];
+    const details = captureDetails(clause, m[4], voss);
+    const { suffix } = details;
+    const end = nounEnd + details.end;
+    const dates = scope.dates && suffix.dates && scope.dates.concat(details.dates, suffix.dates);
     if (!recapture && dates?.length === 0) continue;
     const record = reply(ctx, dates, recapture, actorColor(m[1], voss));
-    const match = record && voss && describesCapture(record, m, tool, voss, free);
+    const match = record && voss && describesCapture(record, m, details, voss);
     const ok = typeof match === 'boolean' && match !== scope.denied;
     const from = scope.denied || scope.dates?.some(d => !d.label) ? start - lead.length + scope.index : start;
     const dateEnd = suffix.dates?.length === 0 ? end : end + suffix.tail.trimEnd().length;
