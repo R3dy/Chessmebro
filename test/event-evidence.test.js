@@ -1576,3 +1576,24 @@ test('an action can end with its own date before a present consequence', () => {
     }
   }
 });
+
+test('both speakers must name the victim of the recorded reply', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const action = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const intro = 'After 3.Ng5, ' + action;
+    const warning = ` here and now ${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed.`;
+    for (const wrong of ['bishop', 'queen', 'rook', 'pawn']) {
+      const falseIntro = intro.replace('knight', wrong);
+      for (const ending of ['.', warning]) paired(ctx, intro + ending, falseIntro + ending);
+      const { checked } = verifyText(falseIntro + warning, ctx);
+      assert.equal(checked.filter(c => c.span?.[0] === 13 && !c.ok).length, 1);
+      assert.ok(checked.some(c => c.ok && c.via === 'hxg5 allows Rxh1'));
+    }
+    const verdict = verifyText(intro + warning, ctx);
+    assert.deepEqual(verdict.checked.filter(c => c.token === action).map(c => c.span), [[13, 31]]);
+    paired(ctx, intro + warning, intro.replace(side, voice === 'w' ? 'your' : 'my') + warning);
+    paired(ctx, intro + warning, intro.replace('3.Ng5', '1.Nf3') + warning);
+  }
+});

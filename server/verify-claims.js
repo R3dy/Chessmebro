@@ -846,11 +846,13 @@ function captureChecks(text, voss, history, past, pos) {
         const sq = history[i].uci.slice(2, 4);
         for (const h of history.slice(i + 1)) {
           if (!h.uci) return null;
-          if (h.color !== human && h.uci.slice(2, 4) === sq) return true; // taken where it stood
+          if (h.color !== human && h.uci.slice(2, 4) === sq) {
+            return capType ? h.captured === capType : type !== 'piece' || (h.captured && h.captured !== 'p');
+          }
           if (h.color === human && h.uci.slice(0, 2) === sq) return false; // it moved away first
         }
         // not answered yet ("16.Qd1 hands me your queen" right after it): true while I attack it there
-        return pos.current.some((b) => b[sq]?.color === human && attackersOf(b, sq, voss).length > 0);
+        return pos.current.some((b) => b[sq]?.color === human && (!capType || b[sq].type === capType) && attackersOf(b, sq, voss).length > 0);
       }).filter((v) => v !== null);
       if (traced.length) ok = traced.every(Boolean);
       else if (!labels.length && type && type !== 'exchange') {

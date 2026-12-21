@@ -412,6 +412,44 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
   return turn;
 }
 
+// A named reply is a claim about that occurrence, not about a piece
+// captured elsewhere in the score or merely attacked on the cited square.
+function recordedCaptures(text, history, voss, links, add) {
+  for (const m of text.matchAll(/\b(I|you) (?:took|captured) (my|your) (knight|bishop|rook|queen|pawn)\b/gi)) {
+    const end = m.index + m[0].length;
+    const date = [...text.slice(0, m.index).matchAll(positionDate)].at(-1);
+    const after = date?.[1] && /^,?\s*$/.test(text.slice(date.index + date[0].length, m.index));
+    const recapture = /^[^;!?]*\btake back without leaving\b/i.test(text.slice(end));
+    if (!after && !recapture) continue;
+    const matches = after && history.filter(h => norm(h.label) === norm(date[1]));
+    const prior = matches?.length === 1 ? matches[0] : null;
+    const live = links?.length ? links[0].ply : history.at(-1)?.ply;
+    const ply = recapture ? live : prior && prior.ply + 1;
+    const turns = history.filter(h => h.ply === ply);
+    const turn = turns.length === 1 ? turns[0] : null;
+    const actor = actorColor(m[1], voss);
+    let ok = false;
+    if (turn?.fenBefore && turn.color === actor && actor !== actorColor(m[2], voss) &&
+        (!recapture || !links || links.length <= 1) &&
+        (!after || (prior && prior.ply + 1 === ply && prior.fenAfter === turn.fenBefore))) {
+      try {
+        const board = new Chess(turn.fenBefore);
+        const num = board.moveNumber();
+        const move = board.move(turn.san);
+        ok = num === turn.num && ply === 2 * num - (actor === 'w' ? 1 : 0) &&
+          norm(turn.label) === num + (actor === 'w' ? '.' : '...') + turn.san &&
+          move.color === actor && move.captured === types[m[3].toLowerCase()] &&
+          move.lan === turn.uci && move.after === turn.fenAfter && norm(move.san) === turn.san &&
+          (!turn.recordedSan || turn.recordedSan === move.san) &&
+          (!turn.captured || turn.captured === move.captured);
+      } catch { /* incomplete or illegal reply */ }
+    }
+    const span = [m.index, end];
+    add(m[0], turn, { ok, span, captureSpan: span,
+      ...(ok ? { via: 'game record' } : { why: 'no matching recorded capture' }) });
+  }
+}
+
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, linked, engine, previous, links, written = false,
@@ -424,6 +462,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   resolved ??= moveReferences(text, history, voss);
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
+  recordedCaptures(text, history, voss, links, add);
   const at = ply => history.find(h => h.ply === ply);
   const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect, move === history.at(-1) ? lines : [], move && at(move.ply + 1));
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
