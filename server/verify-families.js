@@ -675,32 +675,39 @@ const exposureModifier = new RegExp(
   String.raw`(?:(?<unit>move|ply)\s+(?:(?<count>${NW})|(?<unknown>[\w-]+(?:\s*(?:[-–—/]|to|through|or|and)\s*${NW})?))|(?<ordinal>${OW})\s+move))` +
   String.raw`(?: by (?<by>white|black|me|you))?${dateQualifier.source}),?\s+(?:and\s+)?$`, 'i');
 
-const coordinatedTime = new RegExp(String.raw`^\s+(?:at|on|after|now|currently|right|here|${NW})\b`, 'i');
+const coordinatedTime = new RegExp(String.raw`^\s+(?:at|on|after|now|currently|right|here|just now|as of now|as things stand|${NW})\b`, 'i');
 
 // "Here" can finish the preceding action. Keep "here and now" together
 // only when it introduces a clause or continues a time or truth modifier.
+function modifiersOnly(text) {
+  let match;
+  while ((match = exposureModifier.exec(text))) text = text.slice(0, match.index);
+  return !text.trim();
+}
+
 function captureLead(prefix) {
   const clause = prefix.split(/[;!?]|\b(?:whereas|while|but)\b/i).at(-1);
   let start = 0;
-  for (const join of clause.matchAll(/\band\b/gi)) {
+  for (const join of clause.matchAll(/\band\b|(?:,|—)(?:\s+so)?(?=\s+(?:(?:just |right |as of )?now|currently)\b)/gi)) {
     const left = clause.slice(start, join.index);
     const right = clause.slice(join.index + join[0].length);
-    // An adjacent date or a second endpoint constrains the same trigger.
-    if (exposureModifier.test(left) && coordinatedTime.test(right)) continue;
+    // A comma alone can also be part of an incomplete date.
+    if (join[0] === ',' && !/\b(?:I|you) (?:took|captured)\b/i.test(left)) continue;
+    // A date at the end of a completed action belongs to that action.
+    if (coordinatedTime.test(right) && modifiersOnly(left + ' ')) continue;
     const here = /\b(?:right )?here\s+$/i.exec(left);
     if (here && /^\s+now\b/i.test(right)) {
       const before = left.slice(0, here.index);
-      if (!before.trim() || /,\s*$/.test(before) || exposureModifier.test(before)) continue;
+      if (modifiersOnly(before) || /,\s*$/.test(before)) continue;
     }
     start = join.index + join[0].length;
   }
   return clause.slice(start);
 }
 
-function exposureScope(lead) {
-  const noun = [...lead.matchAll(capturer)].at(-1);
+function exposureScope(lead, index = [...lead.matchAll(capturer)].at(-1)?.index ?? 0) {
   const dates = [];
-  let index = noun?.index ?? 0, denied = false, modifier;
+  let denied = false, modifier;
   while ((modifier = exposureModifier.exec(lead.slice(0, index)))) {
     index = modifier.index;
     const [, , label, numericUnit, digits] = modifier;
@@ -727,6 +734,30 @@ function exposureScope(lead) {
   return { index, denied, dates };
 }
 
+function matchesTrigger(last, dates, ctx) {
+  if (!last || !dates) return false;
+  for (const { label, side, by, unit, number } of dates) {
+    if ([side, by].some(w => w && owner(w, ctx.voss) !== last.color)) return false;
+    if (label && norm(last.label) !== norm(label)) return false;
+    if (unit && (/^ply$/i.test(unit) ? last.ply : last.num) !== number) return false;
+  }
+  return true;
+}
+
+function completedCaptureDate(prefix, ctx) {
+  const action = /\b((?:I|you) (?:took|captured) (?:my|your) (?:knight|bishop|rook|queen|pawn))\b([^;!?]*?)(?:,?\s+(?:and|but)|,(?:\s+so)?|[;!?—])$/i.exec(prefix);
+  if (!action) return;
+  const tail = action[2] + ' ';
+  const { index, dates } = exposureScope(tail, tail.length);
+  if (dates?.length === 0) return;
+  const start = action.index + action[1].length + index;
+  const token = tail.slice(index).trimEnd();
+  const { history = [], links } = ctx;
+  const turn = links?.length ? history.find(h => h.ply === links[0].ply) : history.at(-1);
+  const ok = matchesTrigger(turn, dates, ctx);
+  return { token, span: [start, start + token.length], kind: 'capture date', ok, via: ok ? turn.label : null };
+}
+
 // "Can't take back without leaving X exposed" describes a consequence
 // of the recapture. X belongs to the recapturing side, not its opponent.
 function recaptureExposure(board, ctx, actor, target, square, dates) {
@@ -737,11 +768,7 @@ function recaptureExposure(board, ctx, actor, target, square, dates) {
   if (!last?.fenBefore || last.fenAfter !== board.fen() || history.filter(h => h.ply === last.ply).length !== 1) return;
   // Dates constrain the trigger selected by the link or live turn. A
   // different historical capture cannot replace it, even under denial.
-  for (const { label, side, by, unit, number } of dates) {
-    if ([side, by].some(w => w && owner(w, ctx.voss) !== last.color)) return;
-    if (label && norm(last.label) !== norm(label)) return;
-    if (unit && (/^ply$/i.test(unit) ? last.ply : last.num) !== number) return;
-  }
+  if (!matchesTrigger(last, dates, ctx)) return;
   // A linked review has the final game FEN in context, not the trigger.
   // For live speech require the supplied snapshots to agree with the move.
   if (!links?.length && (fens.at(-1) !== last.fenAfter || fens.length > 1 && fens.at(-2) !== last.fenBefore)) return;
@@ -822,6 +849,8 @@ function namedCaptures(source, ctx) {
       const target = CAPTURE_TARGET.exec(body.slice(consequence[0].length));
       const square = (target?.[2] || target?.[4])?.toLowerCase();
       if (square && !target.index && /^\s+exposed\b/i.test(body.slice(consequence[0].length + target[0].length))) {
+        const date = completedCaptureDate(source.slice(0, verb.index - lead.length), ctx);
+        if (date) checks.push(date);
         const { index, denied, dates } = exposureScope(lead);
         const result = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square, dates);
         const from = verb.index - lead.length + index;

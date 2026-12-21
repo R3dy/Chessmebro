@@ -1554,3 +1554,25 @@ test('a completed capture here and a recapture now have separate anchors', () =>
     }
   }
 });
+
+test('an action can end with its own date before a present consequence', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const action = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const warning = `${side} h4 pawn cannot take back without leaving ${side} rook on h1 exposed.`;
+    for (const join of [' and now ', ', and now ', ' but now ', ' and just now ', ' and as of now ', ', so now ', ', now ']) {
+      for (const [date, wrong] of [['on move three', 'on move four'], ['at ply 6', 'at ply 5']]) {
+        const lead = `After 3.Ng5, ${action} ${date}${join}`;
+        for (const end of [warning, 'it is false that ' + warning.replace('h1', 'a1')]) {
+          paired(ctx, lead + end, lead.replace(date, wrong) + end);
+          const proof = verifyText(lead + end, ctx).checked.find(c => c.kind === 'legal capture');
+          assert.equal(proof.token, join.split(/and |but |, (?:so )?/).at(-1) + end.slice(0, -1));
+        }
+      }
+    }
+    for (const time of ['just now', 'as of now', 'here and now']) {
+      paired(ctx, 'At ply 6 and ' + time + ' ' + warning, 'At ply 5 and ' + time + ' ' + warning);
+    }
+  }
+});
