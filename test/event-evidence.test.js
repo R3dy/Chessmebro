@@ -1479,3 +1479,40 @@ test('a profitable pawn capture cannot cover a losing queen capture of the same 
   const claim = 'After 1...Kh8, your e6 rook is hanging to my ';
   paired(ctx, claim + 'd5 pawn.', claim + 'e3 queen.');
 });
+
+test('each explicit date must identify the recapture trigger on the linked or live turn', () => {
+  for (const voice of ['w', 'b']) {
+    const score = 'Nf3 Nc6 h4 h6 Ng5 hxg5';
+    const ctx = game(score, voice);
+    const later = game(score + ' d4', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    for (const [date, matches] of [
+      ['at ply 5', false], ['at ply 6', true], ['on ply 7', false],
+      ['at move 2', false], ['on move 3', true], ['at move 4', false],
+      ['after 3...hxg5, at ply 5', false], ['after 3...hxg5, at ply 6', true],
+      ['at ply six', true], ['at ply five', false], ['on ply unknown', false],
+      ["at Black’s move three", true], ["at White's move 3", false],
+      ['after 3.hxg5', false], ['after 3.Ng5', false],
+    ]) {
+      for (const [intro, sq] of [['', 'h1'], ["It's false that ", 'a1']]) {
+        const text = `${intro}${date}, right now ${side} h4 pawn can’t take back without leaving ${side} rook on ${sq} exposed.`;
+        const verdict = verifyText(text, ctx);
+        assert.equal(verdict.ok, matches, text);
+        const proof = verdict.checked.find(c => c.kind === 'legal capture');
+        assert.deepEqual(proof.span, [0, text.length - 1], text);
+        assert.equal(proof.ok, matches, text);
+        const written = { keyMoments: [5, 6, 7].map(ply => ({ ply, comment: text })) };
+        checkReview(written, later);
+        assert.deepEqual(written.keyMoments.map(m => m.comment), ['', matches ? text : '', ''], text);
+      }
+    }
+    const last = ctx.history.at(-1);
+    for (const change of [{ num: 4 }, { label: '3.hxg5' }, { color: 'w' }, { ply: 5 }]) {
+      for (const [intro, sq] of [['', 'h1'], ['It is false that ', 'a1']]) {
+        const text = `${intro}at ply 6, ${side} h4 pawn cannot take back without leaving ${side} rook on ${sq} exposed.`;
+        const history = [...ctx.history.slice(0, -1), { ...last, ...change }];
+        assert.equal(verifyText(text, { ...ctx, history }).ok, false);
+      }
+    }
+  }
+});

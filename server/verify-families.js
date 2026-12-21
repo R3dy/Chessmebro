@@ -671,28 +671,42 @@ const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([
 const exposureModifier = new RegExp(
   String.raw`(?:\bit(?:\s+is|['’]s|\s+isn['’]t)\s+(?:not\s+)?(true|false|untrue|incorrect|the case)\s+that` +
   String.raw`|(?:\b(?:(?:(?:right|just|as of|here and)\s+)?now|currently|(?:right )?at (?:(?:the|this) moment|present))` +
-  String.raw`|${positionDate.source})${dateQualifier.source}),?\s+$`, 'i');
+  String.raw`|${positionDate.source}|\b(?:at|on)\s+(?:(my|your|white's|black's)\s+)?(move|ply)\s+(${NW}|[\w-]+))` +
+  String.raw`${dateQualifier.source}),?\s+$`, 'i');
 
 function exposureScope(lead) {
   const noun = [...lead.matchAll(capturer)].at(-1);
+  const dates = [];
   let index = noun?.index ?? 0, denied = false, modifier;
   while ((modifier = exposureModifier.exec(lead.slice(0, index)))) {
     index = modifier.index;
-    if (!modifier[1]) continue;
+    const [, truth, label, unit, number, side, namedUnit, count] = modifier;
+    if (!truth && (label || unit || namedUnit)) {
+      dates.push({ label, side, unit: unit || namedUnit, number: numOf(number || count) });
+    }
+    if (!truth) continue;
     const negative = /\bnot\b/i.test(modifier[0]) !== /isn['’]t/i.test(modifier[0]);
-    const falsehood = /^(?:false|untrue|incorrect)$/i.test(modifier[1]);
+    const falsehood = /^(?:false|untrue|incorrect)$/i.test(truth);
     if (negative !== falsehood) denied = !denied;
   }
-  return { index, denied };
+  return { index, denied, dates };
 }
 
 // "Can't take back without leaving X exposed" describes a consequence
 // of the recapture. X belongs to the recapturing side, not its opponent.
-function recaptureExposure(board, ctx, actor, target, square) {
+function recaptureExposure(board, ctx, actor, target, square, dates) {
   if (!board || !actor || actor.from === ambiguous) return;
   const { history = [], links, fens = [] } = ctx;
+  if (links?.length > 1) return;
   const last = links?.length ? history.find(h => h.ply === links[0].ply) : history.at(-1);
   if (!last?.fenBefore || last.fenAfter !== board.fen() || history.filter(h => h.ply === last.ply).length !== 1) return;
+  // Dates constrain the trigger selected by the link or live turn. A
+  // different historical capture cannot replace it, even under denial.
+  for (const { label, side, unit, number } of dates) {
+    if (side && owner(side, ctx.voss) !== last.color) return;
+    if (label && norm(last.label) !== norm(label)) return;
+    if (unit && (/^ply$/i.test(unit) ? last.ply : last.num) !== number) return;
+  }
   // A linked review has the final game FEN in context, not the trigger.
   // For live speech require the supplied snapshots to agree with the move.
   if (!links?.length && (fens.at(-1) !== last.fenAfter || fens.length > 1 && fens.at(-2) !== last.fenBefore)) return;
@@ -708,7 +722,10 @@ function recaptureExposure(board, ctx, actor, target, square) {
   try {
     const before = new Chess(last.fenBefore);
     if (last.ply !== 2 * before.moveNumber() - (before.turn() === 'w' ? 1 : 0)) return;
+    if (last.num !== before.moveNumber()) return;
     taken = before.move(last.san);
+    const label = last.num + (taken.color === 'w' ? '.' : '...') + taken.san;
+    if (norm(last.label) !== norm(label)) return;
   } catch { return; }
   if (!taken.captured || taken.after !== board.fen() || taken.lan !== last.uci || taken.color !== last.color ||
       norm(taken.san) !== norm(last.san) || last.recordedSan && last.recordedSan !== taken.san) return;
@@ -771,8 +788,8 @@ function namedCaptures(source, ctx) {
       const target = CAPTURE_TARGET.exec(body.slice(consequence[0].length));
       const square = (target?.[2] || target?.[4])?.toLowerCase();
       if (square && !target.index && /^\s+exposed\b/i.test(body.slice(consequence[0].length + target[0].length))) {
-        const result = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square);
-        const { index, denied } = exposureScope(lead);
+        const { index, denied, dates } = exposureScope(lead);
+        const result = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square, dates);
         const from = verb.index - lead.length + index;
         const end = start + body.search(/\bexposed\b/i) + 'exposed'.length;
         const ok = !!result && result.exposed !== denied;
