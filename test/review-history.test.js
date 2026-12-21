@@ -3214,12 +3214,50 @@ for (const format of ['full', 'compact']) {
       ['one came on move four', 'the 3rd one was with a4', 'the last one was with h4'].map(cite));
   });
 
+  test(format + ' coordinated defenses retain their list and date each response separately', () => {
+    const g = defenseGame(), context = ctx(g);
+    const lead = 'Last game, you parried both threats after move one, ';
+    const named = 'including bxa5 and gxh5, ', reverse = 'including gxh5 and bxa5, ';
+    for (const noun of ['', ' one']) {
+      const first = 'the first' + noun + ' was with ', second = 'the second' + noun;
+      const a = lead + named + first + 'a4, ', b = lead + reverse + first + 'h4, ';
+      const stopped = 'you stopped ' + second + ' with ';
+      const dated = 'and you parried ' + second + ' on move ';
+      paired(context, [
+        a + 'and ' + stopped + 'your h4.', b + 'and ' + stopped + 'a4.',
+        lead + first + 'a4, but you stopped the other' + noun + ' with h4.',
+        a + 'and then ' + stopped + 'h4.', a + 'and you did well.',
+        a + 'and you then stopped ' + second + ' with h4.',
+        a + 'and you parried one on move three.', a + 'and ' + second + ' was stopped by h4.',
+      ], [
+        a + 'and ' + stopped + 'a4.', b + 'and ' + stopped + 'h4.',
+        a + 'but ' + stopped + 'my h4.', a + 'and I stopped ' + second + ' with h4.',
+        b + 'and then ' + stopped + 'a4.', a + 'and you stopped the third' + noun + ' with h4.',
+        b + 'and you then stopped ' + second + ' with a4.',
+        a + 'and you parried one on move four.', lead + reverse + 'and ' + stopped + 'h4.',
+      ]);
+      for (const [prefix, turn] of [[a, 3], [b, 2]]) for (const n of [2, 3, 4]) {
+        const text = prefix + dated + n + '.';
+        const checks = verifyText(text, context).checked;
+        for (const kind of ['count', 'earlier position']) {
+          const check = checks.find(c => c.kind === kind);
+          assert.equal(check?.ok, n === turn, text + ' ' + kind);
+          assert.equal(text.slice(...check.span), kind === 'count' ? 'parried both threats' : 'on move ' + n);
+        }
+      }
+    }
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], [lead + named + 'the first was with a4, and you stopped the second with h4.']);
+  });
+
   test(format + ' dated piece replies use their own SAN instead of a previous pawn square', () => {
     const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
     for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
       g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
     }
     const lead = 'Last game, you parried both threats after move one, ';
+    const contrast = lead + 'the first one was with a4, but you stopped the other one with ';
+    paired(ctx(g), [contrast + 'Nf6.'], [contrast + 'a4.', contrast + 'my Nf6.', contrast + 'Nf6 on move two.']);
     const dated = lead + 'one with a4 and the other with Nf6 on move ';
     const context = ctx(g);
     for (const [n, ok] of [[2, false], [3, true]]) {

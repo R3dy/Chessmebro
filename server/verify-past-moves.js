@@ -1,6 +1,7 @@
 // A named game owns occurrences, not SAN strings. Resolve the reference
 // before looking at legal moves, engine lines or the current score.
 import { extractSanTokens } from './chess/motifs.js';
+import { continuesDefense } from './verify-tallies.js';
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 
@@ -227,7 +228,8 @@ function reference(text, refs, move, prev, next) {
     move.actor = conditional?.[1] || proposal?.[1] || /\b(my|your)\s+$/i.exec(left)?.[1];
     return null;
   }
-  if (live || after?.where?.current || (contrast && !/\b(?:played|took|collected|replied|answered|was|were)\b/i.test(left + ' ' + right))) {
+  if (live || after?.where?.current || (contrast && !/\b(?:played|took|collected|replied|answered|was|were)\b/i.test(left + ' ' + right) &&
+      !continuesDefense(text.slice(before?.end || 0, start), left))) {
     move.current = !!before && !before.where?.current;
     return null;
   }
