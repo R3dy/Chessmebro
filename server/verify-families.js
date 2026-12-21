@@ -16,12 +16,12 @@ import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
 import { extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { repeatedOffer } from './verify-comparisons.js';
-import { dateQualifier, positionDate } from './verify-history.js';
+import { exposureModifier, exposureScope, matchesTrigger } from './verify-reply.js';
 import { verifiedMove } from './verify-record.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { namedGames } from './verify-callbacks.js';
 import { captureAsides, combineOrigins, location, matchesOrigin, origin, sourcePrep, unresolved as ambiguous } from './verify-capture-origin.js';
-import { NW, OW, numOf } from './numwords.js';
+import { NW, numOf } from './numwords.js';
 
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
@@ -665,16 +665,6 @@ function capturingPiece(phrase) {
 const CURRENT_POSITION = /\b(?:now|currently|at (?:present|the moment)|as things stand|(?:current|present|this) (?:position|board|turn|move))\b/i;
 const CAPTURE_TARGET = /\b(?:(my|your|white's|black's|the)\s+)?(?:free\s+)?(?:([a-h][1-8])\s+)?(pawn|bishop|knight|rook|queen|piece|one)\b(?:\s+(?:on|at)\s+([a-h][1-8]))?/i;
 
-// Walk back from the recapturer through adjacent time and truth modifiers.
-// Each truth statement scopes over the rest of this clause. The negative
-// in "can't take back without" belongs to the consequence itself.
-const exposureModifier = new RegExp(
-  String.raw`(?:\bit(?:\s+is|['’]s|\s+isn['’]t)\s+(?:not\s+)?(?<truth>true|false|untrue|incorrect|the case)\s+that` +
-  String.raw`|(?:\b(?:(?:(?:right|just|as of|(?:right )?here and)\s+)?now|currently|as things stand|(?:right )?at (?:(?:the|this) moment|present))` +
-  String.raw`|${positionDate.source}|\b(?:at|on)\s+(?:(?<side>my|your|white's|black's)\s+)?` +
-  String.raw`(?:(?<unit>move|ply)\s+(?:(?<count>${NW})|(?<unknown>[\w-]+(?:\s*(?:[-–—/]|to|through|or|and)\s*${NW})?))|(?<ordinal>${OW})\s+move))` +
-  String.raw`(?: by (?<by>white|black|me|you))?${dateQualifier.source}),?\s+(?:and\s+)?$`, 'i');
-
 const coordinatedTime = new RegExp(String.raw`^\s+(?:at|on|after|now|currently|right|here|just now|as of now|as things stand|${NW})\b`, 'i');
 
 // "Here" can finish the preceding action. Keep "here and now" together
@@ -703,45 +693,6 @@ function captureLead(prefix) {
     start = join.index + join[0].length;
   }
   return clause.slice(start);
-}
-
-function exposureScope(lead, index = [...lead.matchAll(capturer)].at(-1)?.index ?? 0) {
-  const dates = [];
-  let denied = false, modifier;
-  while ((modifier = exposureModifier.exec(lead.slice(0, index)))) {
-    index = modifier.index;
-    const [, , label, numericUnit, digits] = modifier;
-    const { truth, side, by, unit, count, ordinal, unknown } = modifier.groups;
-    if (label || numericUnit || unit || ordinal) {
-      // Only feed a complete number to numOf. A range or malformed
-      // token is an unresolved constraint, never its leading digits.
-      dates.push({ label, side, by, unit: numericUnit || unit || (ordinal && 'move'),
-        number: unknown ? null : numOf(digits || count || ordinal) });
-    }
-    if (!truth) continue;
-    const negative = /\bnot\b/i.test(modifier[0]) !== /isn['’]t/i.test(modifier[0]);
-    const falsehood = /^(?:false|untrue|incorrect)$/i.test(truth);
-    if (negative !== falsehood) denied = !denied;
-  }
-  // A date cue left outside the parsed modifiers (for example a missing
-  // endpoint) must not silently turn into an undated live claim.
-  const incomplete = /\b(?:at|on)\s+(?:(?:my|your|white's|black's)\s+)?(?:move|ply)\b/i.exec(lead.slice(0, index));
-  if (incomplete) {
-    index = incomplete.index;
-    while ((modifier = exposureModifier.exec(lead.slice(0, index)))) index = modifier.index;
-    return { index, denied, dates: null };
-  }
-  return { index, denied, dates };
-}
-
-function matchesTrigger(last, dates, ctx) {
-  if (!last || !dates) return false;
-  for (const { label, side, by, unit, number } of dates) {
-    if ([side, by].some(w => w && owner(w, ctx.voss) !== last.color)) return false;
-    if (label && norm(last.label) !== norm(label)) return false;
-    if (unit && (/^ply$/i.test(unit) ? last.ply : last.num) !== number) return false;
-  }
-  return true;
 }
 
 function completedCaptureDate(prefix, ctx) {
@@ -851,7 +802,7 @@ function namedCaptures(source, ctx) {
       if (square && !target.index && /^\s+exposed\b/i.test(body.slice(consequence[0].length + target[0].length))) {
         const date = completedCaptureDate(source.slice(0, verb.index - lead.length), ctx);
         if (date) checks.push(date);
-        const { index, denied, dates } = exposureScope(lead);
+        const { index, denied, dates } = exposureScope(lead, [...lead.matchAll(capturer)].at(-1)?.index ?? 0);
         const result = recaptureExposure(capturePosition(position, ctx), ctx, actor, target, square, dates);
         const from = verb.index - lead.length + index;
         const end = start + body.search(/\bexposed\b/i) + 'exposed'.length;

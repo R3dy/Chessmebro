@@ -1597,3 +1597,25 @@ test('both speakers must name the victim of the recorded reply', () => {
     paired(ctx, intro + warning, intro.replace('3.Ng5', '1.Nf3') + warning);
   }
 });
+
+test('a denial needs a recorded reply that contradicts the capture', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const action = voice === 'w' ? 'you took my ' : 'I took your ';
+    for (const lead of ['It is false that ', "It isn't true that ", 'It’s not true that ']) {
+      const prefix = lead + 'after 3.Ng5, ' + action;
+      const yes = prefix + 'bishop.';
+      paired(ctx, yes, prefix + 'knight.');
+      const proof = verifyText(yes, ctx).checked.filter(c => c.token.includes('took'));
+      assert.deepEqual(proof.map(c => c.span), [[0, yes.length - 1]]);
+      for (const index of [4, 5]) {
+        for (const patch of [{ uci: 'a2a3' }, { color: '?' }, { fenBefore: ctx.fens[1] }]) {
+          const history = ctx.history.with(index, { ...ctx.history[index], ...patch });
+          assert.equal(verifyText(yes, { ...ctx, history }).ok, false);
+        }
+        assert.equal(verifyText(yes, { ...ctx, history: ctx.history.filter((_, i) => i !== index) }).ok, false);
+      }
+    }
+    paired(ctx, 'It is true that after 3.Ng5, ' + action + 'knight.', 'It is true that after 3.Ng5, ' + action + 'bishop.');
+  }
+});
