@@ -956,3 +956,50 @@ test('before a move stops at its starting board even when the played score flips
     assert.equal(scrubText(rank + end + tail, ctx).text, rank + end + tail);
   }
 });
+
+test('restating an event preserves its requested board until a new time or rank', () => {
+  for (const [color, line, voss, row, start] of [
+    ['w', 'Rb1 Kd7 Rg1 Kc6 Rf1', 'b', '1', 1], ['b', 'Rb8 Kd2 Rg8 Kc3 Rf8', 'w', '8', 7],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 ' + start, line, voss));
+    ctx.review = true;
+    const [first, reply, second, , last] = ctx.history;
+    first.tags = second.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxa' + row + '+';
+    second.threat = 'Rxh' + row + '+';
+    const bare = 'You kept parrying threats.';
+    const tail = 'You kept parrying threats in a lost position.';
+    const rank = last.label + " was the engine's first choice.";
+    for (const [event, words, digits] of [[second, 'second', '2nd'], [last, 'third', '3rd']]) {
+      const name = event.label, date = 'your ' + words + ' move', digit = 'your ' + digits + ' move';
+      for (const reference of [date, date + ', ' + name, date + '. Specifically, ' + name,
+        name + ' (' + date + ')', name + '. That is, ' + date, date + '. By ' + date + ' I mean ' + name,
+        digit + '. Well played. I mean ' + date, date + '. To be precise, ' + digit,
+        date + '. After ' + name + '. Before ' + name]) {
+        const text = 'Before ' + reference + '. ' + tail;
+        const v = scrubText(text, ctx);
+        const supported = event === last;
+        assert.equal(v.text.endsWith(bare), supported, text + ' => ' + v.text);
+        assert.deepEqual(v.checks.filter(c => c.ok && tail.includes(c.token)).map(c => c.ply),
+          supported ? [4] : [], text);
+        const review = { summary: text, keyMoments: [{ ply: event.ply, comment: text }],
+          strengths: [[first, event], [reply, event]].map(refs => ({ refs, text })) };
+        checkReview(review, ctx);
+        for (const s of [review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
+          assert.equal(s.endsWith(bare), supported, s);
+          assert.ok(!s.includes(tail));
+        }
+        assert.ok(!review.strengths[1].text.includes('parrying'));
+      }
+    }
+    for (const change of ['After ' + last.label, 'After your third move, ' + last.label, rank]) {
+      const v = scrubText('Before your third move. ' + change.replace(/\.$/, '') + '. ' + tail, ctx);
+      assert.ok(v.text.endsWith(tail), change);
+      assert.deepEqual(v.checks.filter(c => c.ok && tail.includes(c.token)).map(c => c.ply), [5, 5]);
+    }
+    for (const conflict of ['my third move', 'your first move', 'before and after your third move',
+      'after your third move, before ' + last.label, 'before I played ' + last.label, 'before my third move, ' + last.label]) {
+      assert.ok(!scrubText(rank + ' Specifically, ' + conflict + '. ' + tail, ctx).text.includes('parrying'), conflict);
+    }
+  }
+});

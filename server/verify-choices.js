@@ -883,9 +883,13 @@ function defenseTurn(text, history, voss, anchor, refs) {
     const time = times[0];
     const clause = time && turnLead.exec(lead.slice(time.index + time[0].length).trimStart());
     if (time && !clause) return null;
-    const prior = !!time && /^(before|prior to|start|beginning)/i.test(time[0]);
-    if (before != null && before !== prior) return null;
-    before = prior;
+    // An alias identifies the event without choosing a side of it.
+    // Only explicit timing can change the inherited board.
+    if (time) {
+      const prior = /^(before|prior to|start|beginning)/i.test(time[0]);
+      if (before != null && before !== prior) return null;
+      before = prior;
+    }
     const speaker = clause?.[1];
     if (date.ref) {
       if (!date.ref.move || (speaker && seat(speaker) !== date.ref.move.color)) return null;
@@ -906,7 +910,7 @@ function defenseTurn(text, history, voss, anchor, refs) {
     if (!candidates.some(h => h.ply === ply)) return null;
   }
   if (text.slice(offset).match(turnBoundary)) return null;
-  if (before === undefined) return anchor;
+  if (before === undefined) return anchor ?? ply;
   return before && ply != null ? { before: ply } : ply;
 }
 
@@ -919,6 +923,9 @@ export function rankPly(text, checks, priorPly, context) {
     if (/\b(?:ranked first|was best)\b/i.test(text)) return null;
     // Hidden cuts cannot supply a new subject, and an aside cannot
     // repair a disputed rank. Only another proved rank can do that.
+    // A rejected time instruction cannot safely leave the old board
+    // in force. Unrelated hidden cuts still preserve the visible date.
+    if (!checks && text?.match(turnBoundary)) return null;
     if (!checks || priorPly === null || !context) return priorPly;
     const { history, voss, links, resolved } = context;
     // Without a rank a unique link or an independently resolved
