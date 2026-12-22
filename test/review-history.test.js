@@ -3306,6 +3306,14 @@ for (const format of ['full', 'compact']) {
             }
           }
         }
+        for (const date of [answerTurn, '9.']) {
+          const line = prefix + 'if ' + actor + ' play ' + first + ' now, ' + opponent + ' can play ' +
+            date + answer + ', but right now ' + source + ' is occupied.';
+          const v = verifyText(line, ctx);
+          assert.equal(v.ok, date === answerTurn, line);
+          assert.deepEqual(v.checked.filter(c => c.token === first).map(c => c.origin), [origin]);
+          assert.deepEqual(v.checked.filter(c => c.token === date + answer).map(c => c.ok), [date === answerTurn]);
+        }
         const pair = start + ', then if ' + opponent + ' play ' + answerTurn + answer + ', ' + answer + ' is occupied';
         for (const join of [', and if ', ', then if ']) {
           const line = pair + join + actor + ' play ' + turn + first + ', ' + source + ' is empty.';
