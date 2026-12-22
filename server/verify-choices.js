@@ -2,7 +2,7 @@
 // is never a certificate about all legal alternatives.
 import { winChances } from './engine.js';
 import { NW, numOf } from './numwords.js';
-import { nullMoveFen, other } from './chess/board.js';
+import { nullMoveFen, other, VALUES } from './chess/board.js';
 import { Chess } from 'chess.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
@@ -792,6 +792,16 @@ const activity = /^(you|I|we|white|black) (?:kept|keep) (?:fighting|defending|pa
 // statement about the game's evaluation or result. Require a complete idiom.
 const subjective = /^in a position (?:most|many|some) (?:people|players) (?:would|might)(?:['’]ve| have) (?:resigned|given up|abandoned|thrown (?:away|out the window))$/i;
 
+// A checking capture may lose its check but still win the victim.
+// Require a newly available reply that recovers the material without
+// hanging the recapturing piece. Stay within the immediate exchange.
+function answeredCapture(move) {
+  if (VALUES[move.piece] < VALUES[move.captured] || move.promotion) return false;
+  return new Chess(move.after).moves({ verbose: true }).some(reply =>
+    reply.to === move.to && reply.captured &&
+    !new Chess(reply.after).moves({ verbose: true }).some(counter => counter.to === move.to));
+}
+
 // A parry tag nominates an idea. Even when the grade prefers a
 // different reply, the original capture or check may still work.
 function preventedThreat(h, board) {
@@ -805,11 +815,19 @@ function preventedThreat(h, board) {
     // the same destination can stay legal without the threatened capture.
     const replies = board.moves({ verbose: true, piece: idea.piece })
       .filter(m => m.to === idea.to && (m.from === idea.from || norm(m.san) === norm(idea.san)));
-    // Moving the victim can remove the capture marker while leaving
-    // the original mate or check intact. Test the forcing effect first.
-    if (idea.san.endsWith('#')) return !replies.some(m => m.san.endsWith('#'));
-    if (idea.san.endsWith('+')) return !replies.some(m => /[+#]$/.test(m.san));
-    if (idea.captured) return !replies.some(m => m.captured);
+    // Removing one effect cannot vouch for the others. In particular,
+    // a mate can become an answerable check, but a check becoming
+    // mate, or a mating capture becoming a quiet mate, still fails.
+    const mate = idea.san.endsWith('#');
+    const check = idea.san.endsWith('+');
+    if (!mate && !check && !idea.captured) return false;
+    return replies.every(reply => {
+      if (reply.san.endsWith('#') || (check && reply.san.endsWith('+'))) return false;
+      if (idea.captured && reply.captured) {
+        return (mate || check) && answeredCapture(reply) && !answeredCapture(idea);
+      }
+      return true;
+    });
   } catch { /* incomplete or inconsistent history */ }
   return false;
 }

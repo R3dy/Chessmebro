@@ -655,3 +655,17 @@ test('a checking capture that becomes a noncapture can still give the same check
     assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment], ['', '', '']);
   }
 });
+
+test('sidestepping check must also answer the capture', () => {
+  for (const [escape, answered] of [['Kc2', false], ['Kb2', true]]) {
+    const ctx = play('r3k2r/8/8/8/8/8/8/R1K4R w - - 0 1', 'Rh2 Kd7 ' + escape, 'b');
+    const [first, , last] = ctx.history;
+    first.tags = last.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxh1+';
+    last.threat = 'Rxa1+';
+    const board = new Chess(last.fenAfter);
+    assert.equal(board.move('Rxa1').san, 'Rxa1');
+    assert.equal(board.moves().includes('Kxa1'), answered);
+    expect(ctx, 'You kept parrying threats.', answered);
+  }
+});
