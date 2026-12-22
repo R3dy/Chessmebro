@@ -3341,7 +3341,8 @@ for (const format of ['full', 'compact']) {
         }
         for (const prior of [noSquare, start.trimEnd().slice(0, -1)]) {
           for (const join of ['as an alternative', 'as another option', 'in a different line',
-            'then back on the actual board', 'from there, but alternatively']) {
+            'then back on the actual board', 'from there, but alternatively',
+            'back in the starting position', 'whereas']) {
             const choice = prior + '; ' + join + ', if ' + actor + ' play ' + next + ', ';
             const v = verifyText(choice + next + ' is occupied and ' + source + ' is occupied.', ctx);
             assert.ok(v.ok, choice);

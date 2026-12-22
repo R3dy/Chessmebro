@@ -110,8 +110,9 @@ function occupancyBoard(lead, history, present, add, actor, previous, replies) {
 // follow a sequencing adverb, just as "but then" can continue a line.
 // Time words inside the play verb modify the action, not its origin.
 const continuation = /\b(?:then|next|later|after(?:wards)?|subsequently|following|at that point|in (?:that|this) (?:line|variation)|in that position|from there|in (?:reply|response))\b/i;
-const choice = /\b(?:but|or|alternatively|otherwise|instead|as (?:an?|another) (?:alternative|(?:separate |different )?option)|in (?:a (?:different|separate|new)|another) (?:line|variation))\b/i;
-const instruction = new RegExp(continuation.source + '|' + choice.source + '|' + presentCue.source, 'gi');
+const choice = /\b(?:but|or|whereas|alternatively|otherwise|instead|as (?:an?|another) (?:alternative|(?:separate |different )?option)|in (?:a (?:different|separate|new)|another) (?:line|variation))\b/i;
+const returnToOrigin = /\bback (?:in|on|to) (?:the |our )?(?:starting|original) (?:board|position)\b/;
+const instruction = new RegExp([continuation, choice, returnToOrigin, presentCue].map(re => re.source).join('|'), 'gi');
 
 function conditionOrigin(link, condition, variation) {
   if (!variation) return;
