@@ -757,6 +757,10 @@ export function gradedChoice(text, history, engine, voss, review) {
       !Number.isFinite(turn.bestCpHuman) || turn.bestCpHuman !== turn.playedCpHuman || !(turn.onlyMoveGap >= 0.15)) return text;
   const grade = engine?.positions?.find(p => p.fen === turn.fenBefore);
   if (!grade?.only || grade.top?.length !== 1 || norm(grade.top[0]) !== turn.san || norm(grade.played) !== turn.san) return text;
+  // Keep the original dated defence if the stronger existing
+  // non-losing and runner-up checks can prove it directly.
+  if (san && /^\d/.test(san) && turn.playedCpHuman >= 0 &&
+      winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150)) return text;
   if (/kept you level/i.test(phrase[0]) && Math.abs(turn.playedCpHuman) > 50) return text;
   if (/ that | to (?:hold|save)| (?:held|kept|won|was forced)/i.test(rest.slice(0, 12))) return text;
   return lead + "the engine's top choice" + rest;

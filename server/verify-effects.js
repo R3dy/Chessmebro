@@ -30,10 +30,12 @@ function gained(turn, positions, color, piece, square, source) {
 function traded(history, index) {
   const capture = history[index];
   let square = capture.uci.slice(2, 4);
+  let prior = capture;
   for (const h of history.slice(index + 1)) {
-    if (!h.uci) return;
+    if (!h.uci || !prior.fenAfter || h.fenBefore !== prior.fenAfter) return;
+    prior = h;
     if (h.color !== capture.color) {
-      if (h.captured && h.uci.slice(2, 4) === square) return h;
+      if (h.captured && h.uci.slice(2, 4) === square) return h.captured === moverType(capture) && h;
     } else {
       const step = motion(h, moverType(capture));
       if (step?.from === square) square = step.to;
@@ -67,7 +69,8 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     put(m, move && move.from + ' can now play ' + move.san);
   }
   for (const m of text.matchAll(guard)) {
-    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? square;
+    const where = /([a-h][1-8]),? where (?:only )?$/i.exec(text.slice(0, m.index));
+    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? where?.[1] ?? square;
     const color = owner(m[1], voss, turn.color);
     const guards = board().attackers(target, color);
     const found = new Set();
@@ -76,14 +79,24 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
       const from = guards.find(s => !found.has(s) && (!sq || sq === s) && board().get(s).type === type(name));
       if (from) found.add(from);
     }
-    const ok = board().get(target)?.color === color && found.size === (m[5] ? 2 : 1);
+    const ok = board().get(target)?.color === color && found.size === (m[5] ? 2 : 1) &&
+      (!where || !/only/i.test(where[0]) || guards.length === 1);
     put(m, ok && [...found].join(' and ') + ' defend ' + target);
   }
   for (const m of text.matchAll(exchange)) {
     if (/\b(?:if|consider|avoid|try|plan|instead of|without)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
     const turns = history.slice(0, history.indexOf(turn) + 1);
-    const i = turns.findLastIndex(h => h.uci && h.captured === type(m[3]) && moverType(h) === type(m[2]) &&
-      (!m[1] || h.color === actorColor(m[1], voss)));
+    // The speaker may have made either capture. The participant
+    // who took first is the one whose whereabouts we need to trace.
+    const side = m[1] && actorColor(m[1], voss);
+    const i = turns.findLastIndex((h, index) => {
+      if (index === turns.length - 1 && turns[index - 1]?.captured &&
+          h.uci?.slice(2, 4) === turns[index - 1].uci?.slice(2, 4)) return false;
+      if (!h.uci || !h.captured) return false;
+      const gives = side && h.color !== side ? type(m[3]) : type(m[2]);
+      const takes = side && h.color !== side ? type(m[2]) : type(m[3]);
+      return h.captured === takes && moverType(h) === gives;
+    });
     const loss = i >= 0 && traded(turns, i);
     put(m, loss && turns[i].label + ' and ' + loss.label);
   }
@@ -124,6 +137,18 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
       board().attackers(m[1], turn.color).includes(square) &&
       !positions.board(turn.fenBefore).attackers(m[1], turn.color).includes(turn.uci.slice(0, 2));
     put(m, ok && square + ' now guards ' + m[1]);
+  }
+  for (const m of text.matchAll(/\b(my|your) (rook|knight|bishop|queen|pawn)(?:'s| is) gone\b/gi)) {
+    const color = actorColor(m[1], voss);
+    if (turn.captured === type(m[2]) && color !== turn.color) put(m, 'captured on ' + turn.label);
+  }
+  for (const m of text.matchAll(/\b(?:the|my|your) ([a-h])-pawn (?:starts moving|starts walking|advances)\b/gi)) {
+    const color = owner(m[0].split(' ')[0], voss, turn.color);
+    put(m, moverType(turn) === 'p' && turn.uci[0] === m[1] && turn.color === color && turn.label);
+  }
+  for (const m of text.matchAll(/\b(my|your) (knight|bishop|queen|rook|pawn) (?:falls|pays the toll|is taken) on ([a-h][1-8])\b/gi)) {
+    put(m, turn.captured === type(m[2]) && actorColor(m[1], voss) !== turn.color &&
+      m[3] === square && 'captured on ' + turn.label);
   }
   const before = () => positions.board(turn.fenBefore);
   const prior = () => history.slice(0, history.indexOf(turn));
@@ -246,6 +271,17 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
 export function narrowEffect(text, history, voss, positions) {
   const turn = history.at(-1);
   if (!turn?.fenAfter || !turn.uci || /\b(?:last game|earlier game|game \d|if|would|could|false|not true)\b/i.test(text)) return text;
+  // Preserve a destination without a false implication that this
+  // particular unit has visited it before.
+  const back = /^(king|knight|rook|bishop|queen)('s| is)? back (on|to) ([a-h][1-8]),/i.exec(text);
+  if (back && type(back[1]) === moverType(turn) && turn.uci.slice(2, 4) === back[4] &&
+      !piecePath(history.slice(0, -1), turn.uci.slice(0, 2), turn.color).some(p => motion(p.h, moverType(turn))?.from === back[4])) {
+    return text.replace(/ back /i, ' ');
+  }
+  const count = / with (?:zero|no) pawns (?:left |remaining )?on the board[.!]?$/i.exec(text);
+  if (count && positions.board(turn.fenAfter).isCheckmate() && positions.board(turn.fenAfter).board().flat().some(p => p?.type === 'p')) {
+    return text.slice(0, count.index) + '.';
+  }
   const join = /(?:, and |,? with | while |: |, )(?=[^,;:]*\b(?:guard|bodyguard|opens?|gets|stops|aiming|seal|cover)\b)/ig;
   const splits = [...text.matchAll(join)];
   if (!splits.length) return text;
@@ -270,6 +306,13 @@ export function recordedObservation(text, history, voss, review) {
   const last = history.at(-1);
   if (!last?.fenAfter || !last.uci || !voss || /\b(?:never|not|false|if|would|last game|previous game|game \d+)\b/i.test(text.split(',')[0])) return text;
   if (review) {
+    const ending = /\bin (?:the|a) rook end(?:game|ing) (\d+\.(?:\.\.)?\w+[+#]?)/i.exec(text);
+    if (ending) {
+      const h = history.find(h => h.label === ending[1]);
+      if (h?.fenBefore && new Chess(h.fenBefore).board().flat().some(p => p && 'bnq'.includes(p.type))) {
+        return text.replace(ending[0], ending[1]);
+      }
+    }
     const pair = /\b(?:twice|two times)\b[^.;]*\b(?:handed|gave|lost|dropped)\b[^.;]*? (\d+\.(?:\.\.)?\w+[+#]?) and (\d+\.(?:\.\.)?\w+[+#]?)(?:,|\.)/i.exec(text);
     if (pair && pair[1] !== pair[2]) {
       const turns = pair.slice(1).map(label => history.find(h => h.label === label));
