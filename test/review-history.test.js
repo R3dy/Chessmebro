@@ -4412,6 +4412,11 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a lesson retains advice when
     reverifyRecord(g, { others });
     assert.equal(entry.text, live.text);
     assert.deepEqual(entry.verification, live.verification);
+    if (prior && tail.startsWith('A repeat')) {
+      assert.deepEqual(live.verification.checks[0].witnesses.map(w => w.reply), ['hxg5', 'hxg5']);
+      const different = game(1, 'w', 'e4 d5 exd5');
+      assert.equal(checkedLesson({ ...entry }, g, [fmt === 'full' ? different : compact(different)]).text.includes(tail), false);
+    }
     if (prior && altered !== tail) {
       assert.equal(checkedLesson({ ...entry, text: advice + ' ' + altered }, g, others).text, advice);
     }

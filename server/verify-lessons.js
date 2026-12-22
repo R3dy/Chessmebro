@@ -1,6 +1,6 @@
-import { pieceOfSan } from './habit-kinds.js';
 // Lesson advice is independent of any historical aside in its takeaway.
 // Use the same turn and grade evidence on generation and on a forced read.
+import { Chess } from 'chess.js';
 import { callbackFacts } from './callbacks.js';
 import { buildHistory } from './verify.js';
 import { completeHistory, evidence, offeredAt, witness } from './verify-comparisons.js';
@@ -36,15 +36,21 @@ function checkTurns(facts, replay, rec, ply, ordinal) {
 function pawnRepeat(facts, replay, ply, match) {
   const [prior] = facts.games;
   if (!prior || prior.disputed || prior.num !== facts.current.num - 1 || facts.current.ambiguousPrior) return;
-  const pawnAttack = (m, g) => m?.color === g.humanColor &&
-    offeredAt(m, m.to, pieceOfSan(m.san))?.piece === 'p';
   const latest = replay.current[ply - 2];
-  if (!pawnAttack(latest, facts.current)) return;
-  const score = replay.game(prior);
-  const old = match[1] ? score?.[2 * Number(match[1]) - (match[2] === '.' ? 2 : 1)]
-    : score?.find(m => pawnAttack(m, prior));
-  if (!pawnAttack(old, prior) || (match[1] && (old.san !== match[3] || old.piece !== latest.piece))) return;
-  return [witness(prior, old), witness(facts.current, latest)];
+  if (!latest || latest.piece === 'p') return;
+  function pawnAttack(m, g) {
+    if (m?.color !== g.humanColor || m.piece !== latest.piece) return;
+    const take = new Chess(m.after).moves({ piece: 'p', verbose: true }).find(t => t.captured && t.to === m.to);
+    if (take) return { ...witness(g, m), square: m.to, reply: take.san, attacker: take.from };
+  }
+  const live = pawnAttack(latest, facts.current);
+  if (!live) return;
+  for (const m of replay.game(prior) || []) {
+    if (match[1] && (m.san !== match[3] || m.color !== (match[2] === '.' ? 'w' : 'b') ||
+        Number(m.before.split(' ')[5]) !== Number(match[1]))) continue;
+    const old = pawnAttack(m, prior);
+    if (old) return [old, live];
+  }
 }
 
 export function checkedLesson(entry, rec, others, lesson) {
