@@ -861,7 +861,10 @@ function prospective(text, match) {
   return destination.test(consequence) || reward.test(consequence) || /^ celebrate\b/i.test(consequence);
 }
 
+const resigned = /\b(?:(?:last|previous) game,? (I|you) resigned|(I|you) resigned (?:last|previous) game)\b/i;
+
 export function mentionsResults(text) {
+  if (resigned.test(text)) return true;
   return streakGoal.test(text) || bareRun.test(text) || mateRun.test(text) || perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
     || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
@@ -1073,6 +1076,12 @@ function resultClaims(text, snapshot) {
 export function resultChecks(text, facts, history, review, readResults) {
   if (!mentionsResults(text)) return [];
   const snapshot = readResults ? readResults() : results(facts, history, review), out = [];
+  const concession = resigned.exec(text);
+  if (concession) {
+    const loser = /^you$/i.test(concession[1] || concession[2]);
+    const last = snapshot.last;
+    out.push(receipt(concession, last && methodOf(last) === 'resignation' && last.human === !loser));
+  }
   const goal = streakGoal.exec(text);
   if (goal) {
     // The goal is prospective. Only the seat and the existing run

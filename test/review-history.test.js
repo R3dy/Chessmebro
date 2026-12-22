@@ -1724,6 +1724,9 @@ for (const side of ['w', 'b']) for (const format of ['full', 'compact']) {
     await surfaces(t, current, prior(last), 'review', [[text, text], [tail, tail], [split, split],
       [text.replace('I easily beat you', 'you just beat me'), ''], [text.replace('resignation', 'checkmate'), ''],
       [tail.replace('this', 'last'), ''], [split.replace('checkmate', 'resignation'), '']]);
+    const resigned = 'Last game you resigned.';
+    paired(lineContext(current, { kind: 'review' }, { others: prior(last) }), [resigned], ['Last game I resigned.']);
+    paired(lineContext(current, { kind: 'review' }, { others: prior(win(1, other)) }), [], [resigned, 'I resigned last game.']);
     delete last.termination;
     await surfaces(t, current, prior(last), 'review', [[text, ''], [tail, tail]]);
   });
@@ -2951,7 +2954,9 @@ for (const format of ['compact', 'full']) {
       });
       return lineContext(game(5, 'b', 'e4 e5'), { kind: 'review', ply: 2 }, { others: records(games) });
     };
-    const rates = ['You handled most of my serious threats.', 'You stopped the majority of my serious threats.',
+    const rates = ['You thwarted most of my threats.', 'You handled the bulk of my threats.',
+      'You fended off most of my threats.', 'You parried over half of my direct threats.',
+      'More often than not, you stopped my threats.', 'You handled most of my serious threats.', 'You stopped the majority of my serious threats.',
       'You managed to parry most of my serious threats.', 'Most of my serious threats were successfully parried by you.',
       'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
     const zero = 'You never parried my serious threats.';
