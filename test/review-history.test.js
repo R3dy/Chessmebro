@@ -3259,6 +3259,75 @@ for (const format of ['full', 'compact']) {
       }
     }
   });
+  test(format + ' numbered conditional options share a turn but a reply advances it', () => {
+    const g = defenseGame();
+    const prior = format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g;
+    for (const [score, actor, turn, first, source, choice, answerTurn, answer] of [
+      ['e4', 'I', '1...', 'e6', 'e7', 'c5', '2.', 'd4'],
+      ['e4 c5', 'you', '2.', 'd3', 'd2', 'c4', '2...', 'c4'],
+    ]) {
+      const gameNow = game(2, 'w', score);
+      const origin = gameNow.moves.at(-1).fenAfter;
+      const afterFirst = new Chess(origin).move(first).after;
+      const option = new Chess(origin).move(choice);
+      const reply = new Chess(afterFirst).move(answer);
+      const opponent = actor === 'I' ? 'you' : 'I';
+      if (choice === answer) assert.deepEqual([option.from, reply.from], ['c2', 'c5']);
+      for (const others of [[], [prior]]) {
+        const ctx = lineContext(gameNow, { kind: 'review', ply: gameNow.moves.length }, { others });
+        const prefix = others.length ? 'Last game, you parried both threats after move one, but ' : '';
+        const start = prefix + 'if ' + actor + ' play ' + turn + first + ', ' + source + ' is empty';
+        function check(join, who, move, state, expected) {
+          const lead = start + join + 'if ' + who + ' play ';
+          const fact = source + ' is ' + state;
+          const text = lead + move + ', ' + fact + '.';
+          const v = verifyText(text, ctx);
+          const at = v.checked.filter(c => c.span?.[0] === lead.length);
+          assert.equal(at.length, 1, text + JSON.stringify(v.checked));
+          assert.deepEqual(at[0].span, [lead.length, lead.length + move.length]);
+          assert.equal(at[0].ok, !!expected, text);
+          const assertion = v.checked.find(c => c.token === fact && c.span[0] > lead.length);
+          assert.deepEqual(assertion.variation, expected, text);
+          assert.equal(assertion.ply, undefined);
+          const trueFact = !!expected && !!new Chess(expected.fen).get(source) === (state === 'occupied');
+          assert.equal(assertion.ok, trueFact, text);
+          assert.equal(v.ok, trueFact, text);
+          if (expected) assert.equal(at[0].origin, expected.moves.length === 1 ? origin : afterFirst);
+          if (prefix) assert.ok(v.checked.some(c => c.token === 'parried both threats' && c.ok));
+        }
+        // The black pawn can also reach c4 after d3. Test the actual
+        // source squares in addition to the identical destination.
+        if (choice === answer) {
+          for (const [play, cleared, retained] of [['you play 2.c4', 'c2', 'c5'], ['I play 2...c4', 'c5', 'c2']]) {
+            const line = start + '; if ' + play + ', ' + cleared + ' is empty and ' + retained + ' is occupied.';
+            assert.ok(verifyText(line, ctx).ok, line);
+            for (const state of ['empty', 'occupied']) {
+              assert.equal(verifyText(line.replace('is ' + state, 'is not ' + state), ctx).ok, false);
+            }
+          }
+        }
+        const pair = start + ', then if ' + opponent + ' play ' + answerTurn + answer + ', ' + answer + ' is occupied';
+        for (const join of [', and if ', ', then if ']) {
+          const line = pair + join + actor + ' play ' + turn + first + ', ' + source + ' is empty.';
+          const v = verifyText(line, ctx);
+          assert.equal(v.ok, false, line);
+          assert.deepEqual(v.checked.filter(c => c.token === turn + first).map(c => c.ok), [true, false]);
+        }
+        for (const state of ['occupied', 'empty']) {
+          for (const join of ['; ', ', and ', ', by contrast, ', ', whereas ', ', then back on the actual board, ']) {
+            check(join, actor, turn + choice, state, { origin, moves: [choice], fen: option.after });
+          }
+          for (const join of ['; ', ', then ']) {
+            check(join, opponent, answerTurn + answer, state, { origin, moves: [first, answer], fen: reply.after });
+          }
+          check(', then ', actor, turn + choice, state);
+          check('; ', opponent, turn + choice, state);
+          check('; ', actor, answerTurn + answer, state);
+          check('; ', actor, turn + 'a1', state);
+        }
+      }
+    }
+  });
   test(format + ' a fresh conditional after a reply starts at the field board', () => {
     const g = defenseGame();
     const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];

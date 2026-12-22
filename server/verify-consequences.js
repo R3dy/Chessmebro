@@ -71,6 +71,7 @@ function moveAt(fen, san) {
   } catch { return null; }
 }
 
+export const INVALID_PROPOSAL = 'illegal proposal for the stated side or turn';
 export const REPLY_LIMIT = 'continuation beyond the verified reply';
 
 function occupancyBoard(lead, history, present, add, actor, previous, replies) {
@@ -97,7 +98,7 @@ function occupancyBoard(lead, history, present, add, actor, previous, replies) {
     // containing the same SAN cannot establish the date or side.
     const end = lead.index + token.index + token.token.length;
     if (previous) replies.add(end - token.raw.length);
-    add(token.raw, null, { ...result(!!legal, beyondReply ? REPLY_LIMIT : 'legal'), ...(legal && { origin }),
+    add(token.raw, null, { ...result(!!legal, legal ? 'legal' : beyondReply ? REPLY_LIMIT : INVALID_PROPOSAL), ...(legal && { origin }),
       span: [end - token.raw.length, end] });
   }
   // An invalid proposal still scopes its predicates. Neither sign may
@@ -110,15 +111,23 @@ function occupancyBoard(lead, history, present, add, actor, previous, replies) {
 // follow a sequencing adverb, just as "but then" can continue a line.
 // Time words inside the play verb modify the action, not its origin.
 const continuation = /\b(?:then|next|later|after(?:wards)?|subsequently|following|at that point|in (?:that|this) (?:line|variation)|in that position|from there|in (?:reply|response))\b/i;
-const choice = /\b(?:but|or|whereas|alternatively|otherwise|instead|as (?:an?|another) (?:alternative|(?:separate |different )?option)|in (?:a (?:different|separate|new)|another) (?:line|variation))\b/i;
+const choice = /\b(?:but|or|whereas|(?:by|in) contrast|on the other hand|alternatively|otherwise|instead|as (?:an?|another) (?:alternative|(?:separate |different )?option)|in (?:a (?:different|separate|new)|another) (?:line|variation))\b/i;
 const returnToOrigin = /\bback (?:in|on|to) (?:the |our )?(?:starting|original) (?:board|position)\b/;
 const instruction = new RegExp([continuation, choice, returnToOrigin, presentCue].map(re => re.source).join('|'), 'gi');
 
-function conditionOrigin(link, condition, variation) {
+function conditionOrigin(link, condition, variation, actor) {
   if (!variation) return;
   const last = [...link.matchAll(instruction)].at(-1);
   if (last) return continuation.test(last[0]) ? variation : undefined;
   if (/\binstead\b/i.test(condition[0])) return;
+  // Two conditions naming the field's next turn are sibling choices.
+  // The same SAN may be legal for the opponent too, from another square.
+  if (variation.moves.length === 1) {
+    const [, side, , , , number] = variation.origin.split(' ');
+    const token = extractSanTokens(condition[0])[0];
+    const turn = number + (side === 'w' ? '.' : '...');
+    if (actor === side && token?.numbered && token.raw.replace(/\s/g, '') === turn + token.token) return;
+  }
   // Once the reply has been played the initial actor is on turn again.
   // "And if" alone cannot establish a fresh option.
   return variation;
@@ -156,7 +165,7 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
         }
       }
       const actor = mover(action[1]);
-      previous = conditionOrigin(gap.slice(cursor, action.index), action, scope?.variation);
+      previous = conditionOrigin(gap.slice(cursor, action.index), action, scope?.variation, actor);
       if (action === condition) break;
       cursor = action.index + action[0].length;
       action.index += previousEnd;
