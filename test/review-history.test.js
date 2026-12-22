@@ -3179,14 +3179,45 @@ for (const format of ['full', 'compact']) {
         }
       }
       const lead = 'If ' + actor + ' play ' + move + ' now, ';
-      const wrong = actor === 'I' ? 'you' : 'I';
+      const responder = actor === 'I' ? 'you' : 'I';
       const reply = actor === 'I' ? 'd4' : 'e5';
+      const from = actor === 'I' ? 'd2' : 'e7';
+      const owner = actor === 'I' ? 'your' : 'my';
+      const response = replay.move(reply);
+      const facts = from + ' is empty and ' + reply + ' is occupied by ' + owner + ' pawn.';
+      const start = lead + source + ' is empty, but ';
+      for (const verb of ['can push', 'can play', 'then push', 'can push the pawn to', 'can go',
+        'can follow with', 'can counter with', 'can reply with', 'can respond with', 'can answer with']) {
+        const line = start + responder + ' ' + verb + ' ' + reply + ' and ';
+        const text = line + facts;
+        const result = verifyText(text, c);
+        assert.ok(result.ok, text + JSON.stringify(result.checked));
+        const checks = result.checked.filter(x => x.variation);
+        assert.deepEqual(checks.map(x => x.variation.moves), [[move], [move, reply], [move, reply]]);
+        assert.equal(checks[0].variation.fen, push.after);
+        for (const claim of checks.slice(1)) {
+          assert.equal(claim.ply, undefined);
+          assert.equal(text.slice(...claim.span), claim.token);
+          assert.deepEqual(claim.variation, { origin, moves: [move, reply], fen: response.after });
+        }
+        assert.equal(verifyText(line + reply + ' is empty after that move.', c).ok, false);
+        assert.equal(verifyText(line + from + ' is occupied.', c).ok, false);
+      }
+      const numbered = (actor === 'I' ? '2.' : '2...') + reply;
+      const withCount = prior + start + responder + ' can play ' + numbered + ' and ';
+      paired(c, [withCount + facts, withCount + reply + ' is occupied, but right now, ' + reply + ' is empty.'],
+        [withCount + reply + ' is empty.', withCount + reply + ' is occupied by the knight.']);
+      for (const bad of [actor + ' can push ' + reply, responder + ' can push a1',
+        responder + ' can try ' + reply, responder + ' can play 9.' + reply, responder + ' can advance a pawn']) {
+        for (const state of ['empty', 'occupied']) {
+          const result = verifyText(start + bad + ' and ' + reply + ' is ' + state + '.', c);
+          assert.equal(result.ok, false, bad);
+          assert.ok(result.checked.some(x => x.variation?.fen === push.after && x.ok));
+          assert.ok(result.checked.some(x => x.token === reply + ' is ' + state && !x.ok && !x.variation));
+        }
+      }
       for (const state of ['empty', 'occupied']) {
-        const unsupported = lead + source + ' is empty, but ' + wrong + ' can reply with ' + reply + ' and ' + reply + ' is ' + state + '.';
-        const reviewed = verifyText(unsupported, c);
-        assert.equal(reviewed.ok, false);
-        assert.ok(reviewed.checked.some(x => x.token === reply + ' is ' + state && !x.ok && !x.variation));
-        assert.equal(verifyText('If ' + wrong + ' play ' + move + ' now, ' + source + ' is ' + state + '.', c).ok, false);
+        assert.equal(verifyText('If ' + responder + ' play ' + move + ' now, ' + source + ' is ' + state + '.', c).ok, false);
       }
       paired(c, [lead + source + ' is empty, but right now, ' + source + ' is occupied.'],
         [lead + source + ' is occupied.', lead + move + ' is empty.', lead + source + ' is empty, but right now, ' + source + ' is empty.']);
