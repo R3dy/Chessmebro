@@ -102,6 +102,22 @@ function occupancyBoard(lead, history, present, add, actor, previous, replies) {
   return { variation, fen: variation?.fen, detail: 'square occupancy after proposed move' };
 }
 
+const choiceLink = /\b(?:but|or|alternatively|otherwise)\b/i;
+function sequential(link) {
+  const tail = link.split(choiceLink).at(-1);
+  return /\b(?:then|next|after(?:wards)?|subsequently|following|at that point|in (?:that|this) line)\b/i.test(tail);
+}
+
+// After a reply the original player is on turn again. Actor and
+// legality alone cannot distinguish a continuation from a new option.
+function continuesLine(link, condition, variation) {
+  if (sequential(link)) return true;
+  if (variation.moves.length === 1) return false;
+  // A bare "and if" is ambiguous. Require a choice or a return to
+  // the field before reusing its board for another move.
+  return !(choiceLink.test(link) || presentCue.test(link) || /\binstead\b/i.test(link + condition[0]));
+}
+
 function squareEvidence(squareText, { text, history, present, priorBoards, voss, positions, tally }) {
   const squares = [], replies = new Set();
   const add = (token, h, evidence) => squares.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
@@ -118,7 +134,18 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
     const between = lead.slice(previousEnd);
     const gap = scope?.variation ? between.replace(/\bis (?:not )?(?:un)?available to (?:the |my |your )?(?:pawn|knight|bishop|rook|queen|king) (?:at|on|from) [a-h][1-8]\b/gi,
       match => ' '.repeat(match.length)) : between;
-    const condition = [...gap.matchAll(conditionalMove)].at(-1);
+    const conditions = [...gap.matchAll(conditionalMove)];
+    let condition = conditions.at(-1);
+    // Before the first square, keep a sequential conditional with its
+    // opening move so it goes through the same bounded reply parser.
+    const opening = conditions.at(-2);
+    if (opening && sequential(gap.slice(opening.index + opening[0].length, condition.index))) {
+      condition = opening;
+    }
+    // Select the origin before deciding whether this predicate describes
+    // the conditional move itself or a further reply to it.
+    const previous = condition && scope?.variation &&
+      continuesLine(gap.slice(0, condition.index), condition, scope.variation) ? scope.variation : undefined;
     const rest = condition && condition.index + condition[0].length;
     const alternative = condition && samePosition.test(gap.slice(rest)) ? condition : null;
     // The first predicate can already describe the reply. Its lead
@@ -150,7 +177,7 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
         (!alternative || mover(response[1]) === scope.fen.split(' ')[1])) {
       if (first) {
         first.index += previousEnd;
-        scope = occupancyBoard(first, history, present, add, mover(first[1]));
+        scope = occupancyBoard(first, history, present, add, mover(first[1]), previous, replies);
       }
       response.index += previousEnd + offset;
       if (scope.variation) {
@@ -160,11 +187,8 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
         if (scope.variation && placement === 'present') scope = current;
       }
     } else if (alternative) {
-      // A conditional choice starts on this field's board. It neither
-      // continues the previous variation nor cites a played turn.
       alternative.index += previousEnd;
-      const actor = mover(alternative[1]);
-      scope = occupancyBoard(alternative, history, present, add, actor);
+      scope = occupancyBoard(alternative, history, present, add, mover(alternative[1]), previous, replies);
     } else if (unresolvedPlay.test(gap) || ((first || (scope && extractSanTokens(gap).length)) &&
         !(now && condition && /^\s*,?\s*(?:but|and|yet)\b/i.test(gap.slice(rest))))) {
       scope = { detail: 'unresolved conditional move for square occupancy' };

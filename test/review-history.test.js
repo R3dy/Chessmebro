@@ -3296,6 +3296,70 @@ for (const format of ['full', 'compact']) {
       }
     }
   });
+  test(format + ' a sequential conditional cannot restart a completed line', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, first, reply, next, source, replySource] of [
+      ['e4', 'I', 'e6', 'd4', 'c5', 'e7', 'd2'], ['e4 c5', 'you', 'd3', 'e5', 'c4', 'd2', 'e7'],
+    ]) {
+      const r = game(2, 'w', score);
+      const ctx = lineContext(r, { kind: 'review', ply: r.moves.length }, { others });
+      const origin = r.moves.at(-1).fenAfter;
+      const board = new Chess(origin);
+      board.move(first);
+      const answered = board.move(reply).after;
+      board.move(next);
+      assert.ok(!board.get(source) && !board.get(replySource));
+      const respondent = actor === 'I' ? 'you' : 'I';
+      const lead = 'if ' + actor + ' play ' + first + ' now, ';
+      const line = lead + respondent + ' can reply with ' + reply + ' and ' + reply + ' is occupied, ';
+      const tally = 'Last game, you parried both threats after move one, but ';
+      for (const prefix of ['', tally]) {
+        const start = prefix + line;
+        for (const join of ['and then if ', 'then if ', 'after that reply, if ', 'only then, if ',
+          'at that point, if ', 'in that line, if ', 'and then ', 'and if ']) {
+          for (const state of ['empty', 'occupied']) {
+            const text = start + join + actor + ' play ' + next + ' now, ' + next + ' is occupied and ' + source + ' is ' + state + '.';
+            const v = verifyText(text, ctx);
+            assert.equal(v.ok, false, text);
+            if (prefix) assert.ok(v.checked.some(x => x.token === 'parried both threats' && x.ok));
+            assert.deepEqual(v.checked.find(x => x.token === reply + ' is occupied').variation,
+              { origin, moves: [first, reply], fen: answered });
+            for (const token of [next + ' is occupied', source + ' is ' + state]) {
+              const claim = v.checked.find(x => x.token === token);
+              assert.ok(!claim.ok && !claim.ply && !claim.variation, text);
+              assert.equal(text.slice(...claim.span), token);
+            }
+          }
+        }
+        const noSquare = prefix + lead + respondent + ' can reply with ' + reply;
+        for (const state of ['empty', 'occupied']) {
+          assert.equal(verifyText(noSquare + ' and then if ' + actor + ' play ' + next + ', ' +
+            source + ' is ' + state + '.', ctx).ok, false);
+        }
+        const follow = actor === 'I' ? 'Nf3' : 'Nc6';
+        const pair = actor + ' play ' + next + ', ' + respondent + ' can reply with ' + follow +
+          ' and ' + follow.slice(1) + ' is occupied.';
+        assert.equal(verifyText(start + 'and then if ' + pair, ctx).ok, false);
+        assert.equal(verifyText(start + 'but if ' + pair, ctx).ok, true);
+        const conditionalReply = verifyText(prefix + lead + 'and then if ' + respondent + ' play ' +
+          reply + ', ' + replySource + ' is empty.', ctx);
+        assert.deepEqual(conditionalReply.checked.find(x => x.token === replySource + ' is empty').variation,
+          { origin, moves: [first, reply], fen: answered });
+        for (const action of [actor + ' play ' + first, respondent + ' play ' + next, actor + ' play a1']) {
+          assert.equal(verifyText(start + 'then if ' + action + ', ' + replySource + ' is occupied.', ctx).ok, false);
+        }
+        for (const join of ['but if ', 'or if ', 'back on the actual board, if ']) {
+          const v = verifyText(start + join + actor + ' play ' + next + ', ' + source + ' is occupied.', ctx);
+          assert.ok(v.ok);
+          assert.deepEqual(v.checked.find(x => x.token === source + ' is occupied').variation,
+            { origin, moves: [next], fen: new Chess(origin).move(next).after });
+        }
+        const reset = verifyText(start + 'but right now ' + replySource + ' is occupied.', ctx);
+        assert.ok(reset.ok && reset.checked.some(x => x.ply === r.moves.length && !x.variation));
+      }
+    }
+  });
   test(format + ' a present placement after a reply uses the field board and still requires both moves', () => {
     const g = defenseGame();
     const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
