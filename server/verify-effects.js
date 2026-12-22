@@ -263,3 +263,63 @@ export function narrowEffect(text, history, voss, positions) {
   });
   return cut ?? text;
 }
+
+// Use concrete events when a draft also asserts a broader outcome. The
+// resulting sentence is verified again, including any move it names.
+export function recordedObservation(text, history, voss, review) {
+  const last = history.at(-1);
+  if (!last?.fenAfter || !last.uci || !voss || /\b(?:never|not|false|if|would|last game|previous game|game \d+)\b/i.test(text.split(',')[0])) return text;
+  if (review) {
+    const pair = /\b(?:twice|two times)\b[^.;]*\b(?:handed|gave|lost|dropped)\b[^.;]*? (\d+\.(?:\.\.)?\w+[+#]?) and (\d+\.(?:\.\.)?\w+[+#]?)(?:,|\.)/i.exec(text);
+    if (pair && pair[1] !== pair[2]) {
+      const turns = pair.slice(1).map(label => history.find(h => h.label === label));
+      if (turns.every(h => h?.uci && h.color === other(voss) && h.tags?.some(t => t.tag === 'hung_piece' &&
+          t.pieces?.some(p => p.square === h.uci.slice(2, 4))) &&
+          new Chess(h.fenAfter).moves({ verbose: true }).some(r => r.captured && r.to === h.uci.slice(2, 4)))) {
+        return pair[1] + ' and ' + pair[2] + ' both left a piece en prise.';
+      }
+    }
+    const idea = /\bstopping my ([KQRBN]x?[a-h][1-8][+#]?) (?:idea|threat)\b/i.exec(text);
+    if (idea) {
+      const turns = history.filter(h => h.color !== voss && h.threat?.replace(/[+#]$/, '') === idea[1] &&
+        h.tags?.some(t => t.tag === 'parried_threat'));
+      if (turns.length === 1) {
+        const h = turns[0], fen = nullMoveFen(h.fenBefore);
+        if (fen && new Chess(fen).moves().includes(h.threat)) return h.label + ' parried my threat of ' + h.threat + '.';
+      }
+    }
+    const mate = /\b(knight|rook|bishop|queen|pawn) on ([a-h][1-8]) (?:deliver|give) mate, (?:which|a)\b/i.exec(text);
+    if (mate && last.uci.slice(2, 4) === mate[2] && moverType(last) === type(mate[1]) && new Chess(last.fenAfter).isCheckmate()) {
+      return last.label + ' was checkmate.';
+    }
+  } else {
+    // A repeat of this position is not necessarily a cross-game
+    // habit. Retain just the current alignment, with an explicit king.
+    const line = /\b(my|your) king and (my|your) ([a-h][1-8]) (rook|queen|bishop|knight) (?:are|stand) (?:\w+ )?(?:on )?(?:one|the same) diagonal again\b/i.exec(text);
+    if (line && line[1].toLowerCase() === line[2].toLowerCase()) {
+      const color = actorColor(line[1], voss), board = new Chess(last.fenAfter);
+      const [king] = board.findPiece({ type: 'k', color });
+      const sq = line[3], p = board.get(sq);
+      if (p?.color === color && p.type === type(line[4]) &&
+          Math.abs(king.charCodeAt(0) - sq.charCodeAt(0)) === Math.abs(king[1] - sq[1])) {
+        return line[1] + ' king on ' + king + ' and ' + line[2] + ' ' + sq + ' ' + line[4] + ' share a diagonal.';
+      }
+    }
+    const grab = /\b(my|your) (bishop|knight|queen|rook)(?:'s| is) gone, but (?:that|the) (bishop|knight|queen|rook) on ([a-h][1-8]) is (?:stranded|trapped|stuck)\b/i.exec(text);
+    if (grab && last.captured === type(grab[2]) && last.color !== actorColor(grab[1], voss) &&
+        moverType(last) === type(grab[3]) && last.uci.slice(2, 4) === grab[4]) {
+      return text.slice(0, grab.index + grab[0].indexOf(',')) + '.';
+    }
+    const prediction = /\b(?:the check I expected|the check I predicted)\b/i.exec(text);
+    if (prediction && last.color !== voss && last.worries?.includes(last.san) && new Chess(last.fenAfter).isCheck()) {
+      return last.recordedSan + ', ' + prediction[0][0].toLowerCase() + prediction[0].slice(1) + '.';
+    }
+    const promotion = /\b(?:a new|a promoted) (queen|rook|bishop|knight) on ([a-h][18]) checks (you|me)\b/i.exec(text);
+    if (promotion && last.color === actorColor(promotion[3], voss)) {
+      const move = new Chess(last.fenAfter).moves({ verbose: true })
+        .find(r => r.promotion === type(promotion[1]) && r.to === promotion[2] && /[+#]$/.test(r.san));
+      if (move) return move.san + ' is check.';
+    }
+  }
+  return text;
+}

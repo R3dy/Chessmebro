@@ -100,3 +100,26 @@ test('alignment with the king only becomes a pin with an attacking slider', () =
     expect(ctx, '1.Ke1 walked into a pin.', ok);
   }
 });
+
+test('a strong recorded choice supports rank without promising a hold', () => {
+  const ctx = play(undefined, 'd4 Nf6', 'w');
+  const h = ctx.history.at(-1);
+  Object.assign(h, { tags: [{ tag: 'only_move' }], bestCpHuman: -320, playedCpHuman: -320, onlyMoveGap: 0.2 });
+  ctx.engine = { positions: [{ fen: h.fenBefore, top: ['Nf6'], played: 'Nf6', only: true }] };
+  const draft = 'Nf6 was the only move.';
+  assert.equal(scrubText(draft, ctx).text, "Nf6 was the engine's top choice.");
+  assert.equal(scrubText('Nf6 was the only legal move.', ctx).text, '');
+  assert.equal(scrubText('Nf6 was the only move that kept you level.', ctx).text, '');
+  h.onlyMoveGap = 0;
+  assert.equal(scrubText(draft, ctx).text, '');
+});
+
+test('predicting a check requires a recorded prediction for this move', () => {
+  const ctx = play(undefined, 'e4 d5 Bb5+', 'b');
+  const h = ctx.history.at(-1);
+  const draft = 'The check I expected, but f7 is hanging to my knight.';
+  h.worries = ['Bd3'];
+  assert.equal(scrubText(draft, ctx).text, '');
+  h.worries = ['Bb5'];
+  assert.equal(scrubText(draft, ctx).text, 'Bb5+, the check I expected.');
+});

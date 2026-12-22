@@ -1,10 +1,10 @@
-import { narrowEffect } from './verify-effects.js';
+import { narrowEffect, recordedObservation } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
 import { boardEvidence, moveReferences } from './verify-consequences.js';
 import { identityChecks } from './verify-identities.js';
 import { raceChecks, positionEvents, tradeEvents } from './verify-events.js';
-import { narrowChoice } from './verify-choices.js';
+import { narrowChoice, gradedChoice } from './verify-choices.js';
 import { other } from './chess/board.js';
 import { Chess } from 'chess.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
@@ -773,6 +773,7 @@ function narrowObservation(text, history, voss, engine) {
 }
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine }) {
+  text = recordedObservation(text, history, voss, review);
   if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
   // An extra minor for a pawn need not be an extra knight specifically.
@@ -788,6 +789,7 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
         !diff('r') && !diff('q') && diff('p') >= -1) text = text.replace(minor[0], 'the extra piece');
   }
   text = narrowChoice(text);
+  text = gradedChoice(text, history, engine, voss, review);
   const lead = perfect.exec(text) || score.exec(text);
   if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;
   const [claim] = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));

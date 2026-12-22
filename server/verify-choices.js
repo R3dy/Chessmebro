@@ -741,3 +741,23 @@ export function choiceChecks(text, context) {
     put(m, h, ok, ok ? 'all legal replies move the queen' : 'no proof the queen must move');
   }
 }
+
+// In a losing position an only_move tag can mean practical resistance.
+// Preserve the recorded rank without asserting a draw or a forced reply.
+export function gradedChoice(text, history, engine, voss, review) {
+  if (!/\bthe only (?:good )?move\b/i.test(text) ||
+      /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
+  const phrase = /\bthe only (?:good )?move(?: that (?:kept you level|holds))?\b/i.exec(text);
+  const lead = text.slice(0, phrase.index), rest = text.slice(phrase.index + phrase[0].length);
+  const san = /((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)(?: was|,) $/.exec(lead)?.[1]
+    ?? /^ (\d+\.(?:\.\.)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)/.exec(rest)?.[1];
+  const turn = san && /^\d/.test(san) ? history.find(h => norm(h.label) === norm(san)) : !review && history.at(-1);
+  if (!turn || turn.color === voss || !turn.tags?.some(t => t.tag === 'only_move') ||
+      !san && !/\bthat was $/i.test(lead) || san && !/^\d/.test(san) && norm(san) !== turn.san ||
+      !Number.isFinite(turn.bestCpHuman) || turn.bestCpHuman !== turn.playedCpHuman || !(turn.onlyMoveGap >= 0.15)) return text;
+  const grade = engine?.positions?.find(p => p.fen === turn.fenBefore);
+  if (!grade?.only || grade.top?.length !== 1 || norm(grade.top[0]) !== turn.san || norm(grade.played) !== turn.san) return text;
+  if (/kept you level/i.test(phrase[0]) && Math.abs(turn.playedCpHuman) > 50) return text;
+  if (/ that | to (?:hold|save)| (?:held|kept|won|was forced)/i.test(rest.slice(0, 12))) return text;
+  return lead + "the engine's top choice" + rest;
+}
