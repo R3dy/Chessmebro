@@ -76,6 +76,9 @@ test('undated recapture prices and sources use the same last move', () => {
     const later = play(fen, 'Kh1 cxd5 Kg2', 'b');
     expect(later, 'Your pawn can recapture on d5 now.', false);
     expect(later, 'Your pawn can no longer recapture on d5 now.', true);
+    expect(later, 'If I play Kh7, your pawn can recapture on d5.', true);
+    expect(later, 'If I play d4, your pawn can recapture on d5.', false);
+    expect(later, 'If you play Kh7, your pawn can recapture on d5.', false);
   }
 });
 
@@ -122,4 +125,15 @@ test('predicting a check requires a recorded prediction for this move', () => {
   assert.equal(scrubText(draft, ctx).text, '');
   h.worries = ['Bb5'];
   assert.equal(scrubText(draft, ctx).text, 'Bb5+, the check I expected.');
+});
+
+test('a trade can be described from either seat, but not with the costs reversed', () => {
+  const ctx = play('r6k/8/8/8/n7/8/8/R6K w - - 0 1', 'Rxa4 Rxa4');
+  expect(ctx, 'You traded a knight for a rook.', true);
+  expect(ctx, 'You traded a rook for a knight.', false);
+});
+
+test('keep a supported destination without inventing a prior visit', () => {
+  const ctx = play(undefined, 'Nf3');
+  assert.equal(scrubText('Knight back to f3, ready to go.', ctx).text, 'Knight to f3, ready to go.');
 });

@@ -440,33 +440,44 @@ function checkPlacement(claim, start, record, ctx, add) {
     ...(ok ? { via } : { why: 'unsupported placement after capture' }) });
 }
 
+// A delayed take-back after an explicit reply has a different board
+// from the immediate opportunity. Follow the victim through that reply.
+function immediateReply(text, ctx, displayed, add) {
+  const m = /^(?:if (I|you) play ([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?), (?:then )?)?(my|your) (pawn|bishop|knight|rook|queen|king) can(not|['’]t| not| no longer)? (?:now |immediately )?(?:recapture|take back) on ([a-h][1-8])(?: (?:right )?now| immediately)?[.!]?$/i.exec(text);
+  if (!m) return;
+  const last = played(displayed);
+  const color = actorColor(m[3], ctx.voss), piece = pieces[m[4].toLowerCase()];
+  const available = fen => new Chess(fen).moves({ verbose: true }).find(r =>
+    r.to === m[6] && r.captured && r.color === color && r.piece === piece);
+  const victim = move => move?.captured && move.to === m[6] && move.color !== color;
+  const prior = last && played(unique(ctx.history, displayed.ply - 1));
+  const delayed = m[1] || /longer/i.test(m[5]);
+  const capture = delayed ? prior : last;
+  const joined = last && (!delayed || prior && prior.after === last.before && last.from !== m[6] && last.to !== m[6]);
+  const branch = m[1] && last && new Chess(last.after).moves({ verbose: true }).find(r =>
+    r.color === actorColor(m[1], ctx.voss) && (r.san === m[2] || norm(r.san) === m[2]));
+  const known = color && joined && victim(capture) && (!m[1] || branch) && (!delayed || available(prior.after));
+  const reply = known && (!branch || branch.from !== m[6]) && available(branch?.after ?? last.after);
+  const ok = !!known && !!reply !== !!m[5];
+  const via = ok ? [displayed.label, branch?.san, reply?.san || 'no legal recapture'].filter(Boolean).join(' ') : null;
+  add(text, displayed, { ok, captureFollowup: true, span: [0, text.length], via });
+}
+
 export function recordedCaptures(text, ctx, add) {
   const { voss } = ctx;
   const displayed = ctx.links?.length === 1 ? unique(ctx.history, ctx.links[0].ply) : !ctx.links?.length && ctx.history.at(-1);
   // The grammatical subject can be the capturing piece. Its location
   // belongs to the before board, the victim's location to the capture.
   for (const m of text.matchAll(/\b(my|your) (pawn|bishop|knight|rook|queen|king) (?:on|from) ([a-h][1-8]) (?:took|captured) (my|your) (pawn|knight|bishop|queen|rook) on ([a-h][1-8])\b/gi)) {
-    const dates = exposureScope(text.slice(0, m.index), m.index).dates;
+    const { dates, denied } = exposureScope(text.slice(0, m.index), m.index);
     const record = reply(ctx, dates, !dates?.length, actorColor(m[1], voss));
     const move = record?.move;
-    const ok = !!move && move.from === m[3] && move.piece === pieces[m[2].toLowerCase()] &&
+    const ok = !!move && !denied && move.from === m[3] && move.piece === pieces[m[2].toLowerCase()] &&
       move.color === actorColor(m[1], voss) && actorColor(m[4], voss) !== move.color &&
       move.captured === pieces[m[5].toLowerCase()] && move.to === m[6];
     add(m[0], record?.turn, { ok, span: [m.index, m.index + m[0].length], via: ok ? record.turn.label : null });
   }
-  // A standalone immediate recapture is turn-sensitive. Conditional
-  // lines have their own boards and must not be tested as live moves.
-  const now = /^(my|your) (pawn|bishop|knight|rook|queen|king) can (no longer |not )?(?:recapture|take back) on ([a-h][1-8]) now[.!]?$/i.exec(text);
-  if (now) {
-    const last = played(displayed);
-    const color = actorColor(now[1], voss);
-    const available = move => move?.captured && move.to === now[4] && move.color !== color &&
-      new Chess(move.after).moves({ verbose: true }).some(m => m.to === move.to && m.captured && m.piece === pieces[now[2].toLowerCase()]);
-    const prior = last && played(unique(ctx.history, displayed.ply - 1));
-    const expired = !/^no longer/i.test(now[3]) || prior?.after === last?.before && available(prior);
-    const ok = !!last && !!color && !!expired && !!available(last) !== !!now[3];
-    add(text, displayed, { ok, captureFollowup: true, span: [0, text.length], via: ok ? 'legal replies after ' + displayed.label : null });
-  }
+  immediateReply(text, ctx, displayed, add);
   for (const m of text.matchAll(capture)) {
     const start = m.index;
     const nounEnd = start + m[0].length;
