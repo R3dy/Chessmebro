@@ -818,3 +818,55 @@ test('hidden non-rank cuts preserve the visible rank date but cannot bridge a di
     assert.equal(review.summary, changed);
   }
 });
+
+test('defense dates survive neutral speech and corroboration but not a new subject', () => {
+  for (const [color, line, voss, row] of [
+    ['w', 'Rb1 Kd7 Rg1', 'b', '1'], ['b', 'Rb8 Kd2 Rg8', 'w', '8'],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 1', line, voss));
+    ctx.review = true;
+    const [first, reply, last] = ctx.history;
+    first.tags = last.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxa' + row + '+';
+    last.threat = 'Rxh' + row + '+';
+    first.bestCpHuman = first.playedCpHuman = 0;
+    ctx.engine.positions.push({ fen: first.fenBefore, top: [first.san], played: first.san });
+    const rank = h => h.label + " was the engine's first choice.";
+    const claim = 'You kept parrying threats in a lost position.';
+    const lead = rank(last);
+    const early = rank(first);
+    const dispute = first.label.replace('Rb', 'Rc') + " was the engine's first choice.";
+    const cut = 'You played ' + first.label.replace('Rb', 'Rc') + '.';
+    function fields(text, links) {
+      const review = { headline: text, summary: text, keyMoments: [{ ply: links[0].ply, comment: text }],
+        strengths: [{ refs: links, text }] };
+      checkReview(review, ctx);
+      return [review.headline, review.summary, review.keyMoments[0].comment, review.strengths[0].text];
+    }
+    for (const aside of ['Nice work.', 'You kept fighting.', 'You played ' + last.label + '.', 'Good. I agree.']) {
+      const raw = [lead, aside, claim].join(' ');
+      const v = scrubText(raw, ctx);
+      assert.equal(v.text, raw);
+      assert.deepEqual(v.checks.filter(c => c.ok && c.kind === 'consequence' && claim.includes(c.token)).map(c => c.ply), [3, 3]);
+      assert.deepEqual(fields(raw, [last]), Array(4).fill(raw));
+      assert.deepEqual(fields(aside + ' ' + claim, [last]).slice(2), Array(2).fill(aside + ' ' + claim));
+      assert.ok(!fields(raw, [first])[2].includes('parrying'));
+      assert.equal(fields(raw, [last, first])[3], raw);
+      assert.ok(!fields(raw, [last, reply])[3].includes('parrying'));
+      assert.ok(!fields(raw, [last, { ...first, label: reply.label }])[3].includes('parrying'));
+      const inverse = raw.replace('lost', 'winning');
+      assert.equal(scrubText(inverse, ctx).text, raw.replace(' in a lost position', ''));
+    }
+    const played = 'You played ' + first.label + '. Nice work. ';
+    assert.equal(scrubText(played + claim, ctx).text, played.trim());
+    for (const prefix of [[early, 'Good.'], [lead, 'I played ' + reply.label + '.', 'Good.'],
+      [lead, 'You played ' + first.label + '.'], [lead, 'I kept fighting.'], [lead, 'That was on ply 1.'],
+      [lead, dispute, 'Nice work.', cut], [lead, cut, dispute, 'Good.']]) {
+      const raw = [...prefix, claim].join(' ');
+      assert.ok(!scrubText(raw, ctx).text.includes('parrying'), raw);
+      assert.ok(fields(raw, [last]).every(s => !s.includes('parrying')), raw);
+    }
+    const restored = [early, dispute, 'Good.', lead, 'Nice work.', cut, claim].join(' ');
+    assert.ok(scrubText(restored, ctx).text.endsWith(claim));
+  }
+});

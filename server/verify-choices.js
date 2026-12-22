@@ -850,7 +850,7 @@ function defensesThrough(history, turn, actor) {
       const played = board.move(h.recordedSan ?? h.san);
       const label = number + (played.color === 'w' ? '.' : '...') + played.san;
       if (played.lan !== h.uci || h.label !== label || played.after !== h.fenAfter) return [];
-      if (h.color === actor && preventedThreat(h, board)) defenses.push(label + ' stopped ' + h.threat);
+      if (h.color === actor && preventedThreat(h, board)) defenses.push(h);
     }
   } catch { return []; }
   return defenses;
@@ -858,17 +858,33 @@ function defensesThrough(history, turn, actor) {
 
 const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
 
-// Carry the rank verifier's decision across one sentence break. An
+// Keep the rank verifier's decision through neutral asides. An
 // unresolved or rejected rank (null) must not become an undated claim
 // (undefined), which could legitimately refer to the complete game.
-export function rankPly(text, checks, priorPly) {
+export function rankPly(text, checks, priorPly, context) {
   const matches = [...(text ?? '').matchAll(rank)];
   if (!matches.length) {
     if (/\b(?:ranked first|was best)\b/i.test(text)) return null;
-    // A withheld aside leaves the same rank visible. A surviving
-    // intervening sentence breaks that link without supplying a new rank.
-    if (!checks) return priorPly;
-    return priorPly === undefined ? undefined : null;
+    // Hidden cuts cannot supply a new subject, and an aside cannot
+    // repair a disputed rank. Only another proved rank can do that.
+    if (!checks || priorPly === null || !context) return priorPly;
+    const { history, voss, links, resolved } = context;
+    // Without a rank a unique link or an independently resolved
+    // played move can still date the observation.
+    const ply = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
+    if (ply == null) return;
+    const turn = history.find(h => h.ply === ply);
+    if (!turn || !datedTurn(turn, [...text.matchAll(rankDate)])) return null;
+    // A restatement must resolve to the same played move, not just
+    // share its destination or finish a list on the same date.
+    if (resolved.refs.some(r => !r.cited || r.invalid || r.move?.ply !== ply) ||
+        checks.some(c => c.ply != null && c.ply !== ply)) return null;
+    const actor = activity.exec(text)?.[1];
+    if (actor) {
+      const color = /^(white|black)$/i.test(actor) ? actor[0].toLowerCase() : voss && side(actor, voss);
+      if (/^we$/i.test(actor) || color !== turn.color) return null;
+    }
+    return ply;
   }
   if (!checks) return null;
   const plies = new Set(matches.map(m => checks.find(c => c.ok && c.kind === 'consequence' &&
@@ -878,6 +894,7 @@ export function rankPly(text, checks, priorPly) {
 
 export function parryDetail(text, history, voss, links, priorPly) {
   if (!parry.test(text)) return;
+  if (priorPly === null) return {};
   const effort = activity.exec(text);
   const modifier = text.slice(effort[0].length).replace(/[.!]$/, '').trim();
   let turn;
@@ -908,12 +925,19 @@ export function repeatedParries(text, history, voss, review, links, detail) {
   const start = text.lastIndexOf(claim);
   const check = { token: m[0], span: [start, start + m[0].length], kind: 'consequence', ply: turn?.ply };
   const actor = /^(white|black)$/i.test(m[1]) ? m[1][0].toLowerCase() : voss && side(m[1], voss);
-  const linked = turn && (!links?.length || links.some(l => l.ply === turn.ply &&
-    (!l.label || l.label === turn.label) && (!l.fenBefore || l.fenBefore === turn.fenBefore)));
-  if (linked && actor && !/^we$/i.test(m[1]) &&
+  if (turn && actor && !/^we$/i.test(m[1]) &&
       (!tail || subject.token === (turn.recordedSan ?? turn.san))) {
     const defenses = defensesThrough(history, turn, actor);
-    if (defenses.length >= 2) return { ...check, ok: true, via: defenses.slice(-2).join(', ') };
+    // A strength may point to both defenses. Require the nominated
+    // turn and allow only corroborating witnesses alongside it.
+    const matches = (link, h) => link.ply === h.ply && (!link.label || link.label === h.label) &&
+      (!link.fenBefore || link.fenBefore === h.fenBefore);
+    const linked = !links?.length || (links.some(l => matches(l, turn)) &&
+      links.every(l => matches(l, turn) || defenses.some(h => matches(l, h))));
+    if (linked && defenses.length >= 2) {
+      const via = defenses.slice(-2).map(h => h.label + ' stopped ' + h.threat).join(', ');
+      return { ...check, ok: true, via };
+    }
   }
   return { ...check, ok: false, why: 'no two verified defenses by that side through this turn' };
 }

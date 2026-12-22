@@ -9,7 +9,7 @@ import { phraseStreak, withResults } from './verify-comparisons.js';
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
-import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
+import { threatToken, reviewSubject, retainedTurn, moveReferences } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { recordedRank, verifyEngineClaims } from './verify-engine.js';
 import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
@@ -689,10 +689,16 @@ export function sentenceVerifier(ctx) {
     const result = verifyText(sentence, { ...current, previous, priorPly, reviewTurn, [reviewMoves]: current?.review ? moves : null });
     if (result.ok) {
       previous = sentence;
-      priorPly = rankPly(sentence, result.checked, priorPly);
       cut = undefined;
-      if (current.review) reviewTurn = retainedTurn(currentClauses(sentence, current.past),
-        current.history ?? [], reviewTurn, current.voss) ?? null;
+      let context;
+      if (current.review || priorPly != null || current.reviewLinks?.length) {
+        const { history = [], voss, reviewLinks: links } = current;
+        const clause = currentClauses(sentence, current.past);
+        const resolved = moveReferences(clause, history, voss);
+        context = { history, voss, links, resolved };
+        if (current.review) reviewTurn = retainedTurn(clause, history, reviewTurn, voss, resolved) ?? null;
+      }
+      priorPly = rankPly(sentence, result.checked, priorPly, context);
     } else verify.skip(raw);
     return { ...result, sentence };
   }

@@ -160,7 +160,7 @@ export function checkReview(review, ctx) {
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
       prior = sentence;
-      rankTurn = rankPly(current, checks, priorPly);
+      rankTurn = rankPly(current, checks, priorPly, { history, voss, links, resolved });
       cut = undefined;
     }
     if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');
