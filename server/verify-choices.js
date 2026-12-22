@@ -754,7 +754,7 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   const san = /((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)(?: was|,) $/.exec(lead)?.[1]
     ?? /^ (\d+\.(?:\.\.)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)/.exec(rest)?.[1];
   const turn = san && /^\d/.test(san) ? history.find(h => norm(h.label) === norm(san)) : !review && history.at(-1);
-  if (!turn || turn.color === voss || !turn.tags?.some(t => t.tag === 'only_move') ||
+  if (!voss || !turn || turn.color === voss || !turn.tags?.some(t => t.tag === 'only_move') ||
       !san && !/\bthat was $/i.test(lead) || san && !/^\d/.test(san) && norm(san) !== turn.san ||
       !Number.isFinite(turn.bestCpHuman) || turn.bestCpHuman !== turn.playedCpHuman || !(turn.onlyMoveGap >= 0.15)) return text;
   const grade = engine?.positions?.find(p => p.fen === turn.fenBefore);
@@ -766,6 +766,7 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   if (/kept you level/i.test(phrase[0]) && Math.abs(turn.playedCpHuman) > 50) return text;
   if (/ that | to (?:hold|save)| (?:held|kept|won|was forced)/i.test(rest.slice(0, 12))) return text;
   if (links?.length && !links.some(link => link.ply === turn.ply)) return text;
+  if (/^ (?:I|you) (?:could|can|had to) play\b/i.test(rest)) return text;
   // Rank licenses a single proposition. Only carry a separate predicate
   // when the board verifier understands the whole clause on recheck.
   const ranked = "the engine's top choice";
@@ -773,6 +774,7 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   const start = /^(?:(?:good|fine|well played|nice), )?(?:that|[KQRBN0-9][^ ]*) was $/i.test(lead)
     ? lead : (san ?? 'That') + ' was ';
   const tail = /^,? and (.+?)[.!]?$/i.exec(rest)?.[1];
-  if (tail && (/^you found it$/i.test(tail) || rankPredicate.test(tail))) return start + ranked + rest;
+  if (tail && (/^you found it$/i.test(tail) ||
+      turn.fenAfter && turn.uci && rankPredicate.test(tail))) return start + ranked + rest;
   return start + ranked + '.';
 }

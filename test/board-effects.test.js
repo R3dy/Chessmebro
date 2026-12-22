@@ -198,6 +198,10 @@ test('rank does not establish the capturer, outcome or legal replies', () => {
       }
     }
     assert.equal(scrubText(raw + 'it guarantees a win.', ctx).text, rank + '.');
+    assert.equal(scrubText(raw + 'it saved the draw.', ctx).text, rank + '.');
+    const incomplete = structuredClone(ctx);
+    delete incomplete.history.at(-1).fenAfter;
+    assert.ok(!scrubText(raw + 'your pawn took my knight.', incomplete).text.includes('took'));
   }
 });
 
