@@ -698,7 +698,20 @@ export function pastMoves(text, tokens, facts, history, defenses, readScore = ve
     const follows = anchor?.ref === ref && (!t.numbered || anchor.expectsReply);
     const prior = follows && anchor.move;
     const within = anchor?.expectsReply ? 1 : 2;
-    const move = follows && !prior ? null : occurrence(game, item, prior, within);
+    let move = follows && !prior ? null : occurrence(game, item, prior, within);
+    // Black's compact score starts just after White's first move. Only
+    // a unique transition into the first preboard and an intact replay
+    // can identify that missing row. Never infer a human opening here.
+    if (!move && !follows && !item.defense && !/^you/i.test(item.who) &&
+        game?.rec?.compact && game.rec.humanMoves?.[0]?.fenBefore &&
+        game.humanColor === 'b' && game.moves.values().next().value?.ply === 2 &&
+        /^1\.[^.]/.test(t.raw)) {
+      const played = readScore(game)?.[0];
+      if (played?.color === 'w' && clean(t.raw.replace(/\s/g, '')) === '1.' + clean(played.san) &&
+          (!/[+#]$/.test(t.token) || played.san === t.token)) {
+        move = { ply: 1, label: '1.' + played.san, human: false, played, inferred: true };
+      }
+    }
     // An explicit reply must also follow a bare move. An unrelated
     // observation ("I played ... earlier") can refer to any turn.
     const expectsReply = /\b(?:answered|replied) with\s*$/i.test(text.slice(end, next));
@@ -739,6 +752,7 @@ export function pastMoves(text, tokens, facts, history, defenses, readScore = ve
       continue;
     }
     result.record = citation(game, move, readScore);
+    if (move.inferred) result.record.inferred = true;
     // Keep the verified board private to this pass. The public move
     // receipt alone cannot establish an assertion about another square.
     priorBoards.set(start, { fen: move.played.after, voss: game.humanColor === 'w' ? 'b' : 'w', record: result.record });

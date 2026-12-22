@@ -4316,3 +4316,26 @@ for (const format of ['full', 'compact']) test(format + ' pawn citations reuse a
   earlier.rec.humanMoves[0].san = 'a3';
   assert.equal(withResults(ctx).replay.game(earlier), null);
 });
+
+for (const format of ['full', 'compact']) test(format + ' both seats, eventual captures and the first preboard are separate evidence', () => {
+  function context(now, previous) {
+    return lineContext(now, { kind: 'reaction', ply: now.moves.length },
+      { others: [format === 'full' ? previous : compact(previous)] });
+  }
+  const prior = game(1, 'b', 'e4 e5 d4 Ke7');
+  const seats = 'Last game 2...Ke7 gave up castling too, same move number, both as Black.';
+  const here = context(game(2, 'b', 'd4 d5 e4 Kd7'), prior);
+  paired(here, [seats], [seats.replace('Black', 'White')]);
+  paired(context(game(2, 'w', 'e4 e5 Ke2'), prior), [seats.replace('both as Black', 'opposite color')], [seats]);
+  const opening = 'Last game I played 1.e4.';
+  paired(here, [opening], [opening.replace('I', 'you'), opening.replace('e4', 'a4')]);
+  if (format === 'compact') {
+    assert.ok(verifyText(opening, here).checked.some(x => x.record?.inferred && x.record.from === 'e2'));
+    delete here.past.callbacks.games[0].rec.humanMoves[0].fenBefore;
+    assert.equal(verifyText(opening, here).ok, false);
+  }
+  const capture = 'Last game I eventually bagged your bishop on g4.';
+  const now = game(2, 'w', 'e4');
+  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 hxg4')), [capture], [capture.replace('your', 'my')]);
+  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 a4 Bf5')), [], [capture]);
+});

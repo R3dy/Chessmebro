@@ -95,7 +95,9 @@ function attributionChecks(toks, facts, text, scoped) {
     const span = [Math.min(tk.start, tk.ref.start), Math.max(tk.end, tk.ref.end)];
     const token = tk.ref.start > tk.start ? `${tk.raw} … ${tk.ref.text}` : `${tk.ref.text} … ${tk.raw}`;
     const owner = moveOwner(text, tk);
-    const inNamed = tk.where.games.some((g) => ownedMove(g, tk, owner));
+    const opening = scoped?.get(tk.start)?.record;
+    const inNamed = tk.where.games.some((g) => ownedMove(g, tk, owner) ||
+      (opening?.inferred && opening.game === g.num && opening.label === tk.key && owner !== true));
     const ok = inNamed || (!!tk.where.current && tk.inCurrent);
     // Keep contradictory dates and actors as failures. The replayed
     // occurrence owns the positive receipt, including its exact ply.
@@ -1199,7 +1201,7 @@ function outcomeChecks(text, toks, facts, games = namedGames(facts, text, text),
   const past = text.split(/;\s*(?:that|today|tonight)|\b(?:today|tonight|this game)\b/i)[0];
   const escape = /\b(?:let\s+(?:it|him|her|that|the|your|my)\b[^,;.]{0,45}\b(?:walk|escape|go|get away|off the hook|slip away|live)|spared|escaped|got lucky|got away|walked (?:away|free)|survived|went free|never (?:took|captured|ate|got)|did(?:n't| not) (?:take|capture|eat))\b/i.exec(past)
     || (!PASSIVE_LOSS.test(past) && /\bwas(?: not|n't) (?:taken|captured|lost)\b/i.exec(past));
-  const took = /\b(I|you|(?:my|your) (?:knight|rook|bishop|queen|pawn|king)) (?:(?:finally|later|eventually|then|immediately) )?(?:ate|took|captured|grabbed|pocketed|won|win) (it|(?:that|your|my|the|a)(?= (?:pawn|knight|bishop|rook|queen)\b))\b/i.exec(past);
+  const took = /\b(I|you|(?:my|your) (?:knight|rook|bishop|queen|pawn|king)) (?:(?:finally|later|eventually|then|immediately) )?(?:ate|took|captured|grabbed|pocketed|bagged|won|win) (it|(?:that|your|my|the|a)(?= (?:pawn|knight|bishop|rook|queen)\b))\b/i.exec(past);
   const contrast = /\bit was ([a-h][1-8]),\s*(?:tonight|today|this game) ([a-h][1-8])\b/i.exec(text);
   if (!escape && !took && !contrast) return [];
   const humanTook = !!took && /^you/i.test(took[1]);
@@ -1223,7 +1225,7 @@ function outcomeChecks(text, toks, facts, games = namedGames(facts, text, text),
     && (!actorPiece || pieceOf(move.san) === actorPiece) && (!taker || pieceOf(move.san) === taker[2].toLowerCase());
   // A trade needn't be a mistake. Read the victim from the board before
   // the capture. A named lead-in move also pins down the original occupant.
-  if (took && !escape && (!delayed || anchor)) {
+  if (took && !escape && (!delayed || anchor || (!delay && /\beventually\b/i.test(took[0])))) {
     const captures = facts.captures.filter((c) => {
       if (!owners) return false;
       const g = games.find((game) => game.id === c.gameId);

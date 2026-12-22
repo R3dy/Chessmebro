@@ -332,7 +332,7 @@ function motifChecks(text, previous, toks, games, facts, replay) {
   };
   // The colour of a numbered move belongs to that score. Compare
   // player seats, not just SAN, even when both sides made a king move.
-  const color = /\b(?:same move number,? )?(same|opposite|different) colou?r\b/i.exec(text);
+  const color = /\b(?:same move number,? )?(?:(same|opposite|different) colou?r|both (?:as|playing) (White|Black))\b/i.exec(text);
   if (color && games.length) {
     const game = games.length === 1 && games[0];
     const reference = toks.length === 1 && toks[0];
@@ -341,7 +341,8 @@ function motifChecks(text, previous, toks, games, facts, replay) {
     const gaveUp = move => move.piece === 'k' && !move.san.startsWith('O') &&
       (move.color === 'w' ? /[KQ]/ : /[kq]/).test(move.before.split(' ')[2]);
     out.push(receipt(color, old && live && old.color === game.humanColor && norm(old.san) === reference.san &&
-      (live.color === old.color) === /^same$/i.test(color[1]) &&
+      (color[2] ? live.color === old.color && live.color === color[2][0].toLowerCase()
+        : (live.color === old.color) === /^same$/i.test(color[1])) &&
       (!/move number/i.test(color[0]) || old.before.split(' ')[5] === live.before.split(' ')[5]) &&
       (!/\bcastling\b/i.test(text) || gaveUp(old) && gaveUp(live))));
   }
