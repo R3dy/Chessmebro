@@ -4258,3 +4258,38 @@ for (const format of ['full', 'compact']) {
     assert.equal(scrubText(line, ctx(score(2, false), score(1, true))).text, '');
   });
 }
+
+for (const format of ['full', 'compact']) {
+  function context(now, ...games) {
+    return lineContext(now, { kind: 'reaction', ply: now.moves.length },
+      { others: format === 'compact' ? games.map(compact) : games });
+  }
+  test(format + ' openings count only the named turn for the human in each game', () => {
+    const opening = 'd4 d5 a4';
+    const first = game(1, 'w', opening);
+    const now = game(3, 'w', opening);
+    const line = 'Third game with 2.a4.';
+    const list = 'You chose 2.a4 in game one and game two.';
+    paired(context(now, first, game(2, 'w', opening)), [line, list], [line.replace('Third', 'Second')]);
+    paired(context(now, first, game(2, 'b', opening + ' a5')), [], [line, list]);
+    paired(context(now, first), [], [line, list]);
+  });
+  test(format + ' a scoreboard and the recent finishing methods need independent evidence', () => {
+    const first = game(1, 'w', 'e4 e5');
+    const last = { ...game(2, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate' };
+    const c = lineContext(game(3, 'w', 'a4'), { kind: 'intro', ply: 0 },
+      { others: format === 'compact' ? [first, last].map(compact) : [first, last] });
+    const line = 'The scoreboard reads two for me, zero for you.';
+    paired(c, [line, 'Last time I got to finish it with checkmate.'], [
+      line.replace('two', 'one'), line.replace('zero', 'one'), 'The last two ending in checkmate.']);
+  });
+  test(format + ' distinguish the current piece from the earlier piece in a single comparison', () => {
+    const c = context(game(2, 'w', 'Nf3 d5 Ng5'), game(1, 'w', 'Nc3 d5'));
+    const line = 'From the g5 knight tonight to the c3 knight last game.';
+    const r = verifyText(line, c);
+    assert.equal(r.ok, true);
+    assert.ok(r.checked.some(check => check.token === 'the g5 knight' && check.ply === 3));
+    assert.equal(verifyText(line.replace('g5', 'c3'), c).ok, false);
+    assert.equal(verifyText(line.replace('c3', 'g5'), c).ok, false);
+  });
+}

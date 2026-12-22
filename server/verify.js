@@ -425,7 +425,12 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
     // played within the next two plies of a game that has that move ("8.Nd5 ... take it with cxd5" when 8...a5 was
     // played and cxd5 only came at move 14 does not verify)
-    const inPast = !live && !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
+    // A list of home squares before a comparison is a placement on
+    // this board. An identically spelled move in a prior score cannot
+    // supply that location.
+    const atHome = !t.numbered && /^[KQRBN][a-h][18]$/.test(t.token) &&
+      /^(?:,? (?:and )?[KQRBN][a-h][18])* (?:still )?(?:sit|remain|stand) at home\b/.test(text.slice(t.index + t.token.length));
+    const inPast = !atHome && !live && !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
     const own = ownerOf(text, t.index, voss);
     if (own) {
       // "my Ne6 idea": that side can play it, it is in a line on that side's turn, that side played it here, or that

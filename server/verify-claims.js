@@ -1000,12 +1000,12 @@ const PAST_GAME_RE = new RegExp(`\\b(?:last|previous|earlier|other)\\s+(?:game|t
 // "..., six games ago." (#83): a sentence that ends on a game reference alone is about that game throughout
 const TRAILING_REF = /[,;:—–]\s*((?:(?:that\s+was|this\s+was|all\s+the\s+way)\s+)?(?:back\s+)?(?:in\s+)?(?:(?:the\s+)?(?:last|previous|prior)\s+game|(?:the\s+)?game\s+before(?:\s+last)?|[\w-]+\s+games?\s+ago|game\s+[\w-]+))\s*[.!]*\s*$/i;
 export const trailingRef = (text) => TRAILING_REF.exec(text)?.[1] || null;
-function pastGameChecks(text, voss, past, scoped) {
+function pastGameChecks(text, voss, past, scoped, history) {
   const out = [];
   if (!(past?.text || past?.callbacks) || !PAST_GAME_RE.test(text)) return out;
   const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
   // only the clauses that talk about the earlier game: "that pawn on h6 just takes it, and that's ... last game"
-  const all = text.split(/[,;:—–]|\s+-\s+|\s+(?:but|and|while|whereas|unlike)\s+(?=(?:this|last|previous|prior) game\b|today\b|tonight\b|\w+ games ago\b)/i);
+  const all = text.split(/[,;:—–]|[.!?]\s+|\s+-\s+|\s+(?:but|and|while|whereas|unlike)\s+(?=(?:this|last|previous|prior) game\b|today\b|tonight\b|\w+ games ago\b)/i);
   const tr = trailingRef(text);
   let cursor = 0;
   for (const clause of all) {
@@ -1019,10 +1019,17 @@ function pastGameChecks(text, voss, past, scoped) {
       // current contrast) already have their own checks. Merely standing
       // on the square at some turn does not establish the move.
       if (scoped?.size && /\b[KQRBN][a-h][1-8]$/.test(np.text)) continue;
+      const start = offset + np.at;
+      if (/^\s+(?:tonight|today|this game)\b/i.test(clause.slice(np.end))) {
+        const turn = history?.findLast(h => h.fenAfter && boardOf(h.fenAfter)[np.sq]?.type === np.type &&
+          boardOf(h.fenAfter)[np.sq].color === (np.color || other(voss)));
+        out.push({ token: np.text, kind: 'position', span: [start, start + np.text.length], ok: !!turn,
+          ...(turn ? { via: 'game record', ply: turn.ply } : { why: 'no such placement in this game' }) });
+        continue;
+      }
       let ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
       // the earlier game's own moves (callback facts): "last game you ... dropped your bishop on a6"
       if (!ok && past.callbacks) ok = !!earlierStood(past.callbacks, { type: np.type, sq: np.sq, side: np.color ? (np.color === voss ? 'voss' : 'human') : null }, c, text);
-      const start = offset + np.at;
       out.push({ token: np.text, kind: 'earlier location', span: [start, start + np.text.length], ok, via: ok ? 'earlier game record' : null });
     }
   }
@@ -1185,7 +1192,7 @@ export function verifyClaims(sentence, { nominations, priorBoards, scoped, prese
       return move?.replyTo == null || c.token !== move.t.raw || c.span[1] !== move.end ||
         (c.why !== 'unavailable to the stated side' && c.via !== 'legal reply on this turn');
     }),
-    ...pastGameChecks(text, voss, past, scoped),
+    ...pastGameChecks(text, voss, past, scoped, history),
     // A resolved pronoun has a specific victim and a specific reply.
     ...captureChecks(text, voss, history, past, pos).filter(c => !consequences.some(r => r.captureSpan &&
       c.span[0] >= r.captureSpan[0] && c.span[1] <= r.captureSpan[1])),

@@ -207,7 +207,7 @@ function countClaims(text) {
       && /^, (?:ask|check|look|consider)\b/i.test(text.slice(m.index + m[0].length))) continue;
     // An instruction's condition ("before moving a piece twice, ...")
     // sets a threshold for the advice, not a count of past moves.
-    if (/(?:^|[,;:—–]|\bbut)\s*before\s+(?:moving|pushing|playing)\s+(?:it|(?:a|the|your|that)\s+(?:piece|knight|bishop|queen|king|rook|pawn))\s+$/i.test(text.slice(0, m.index))
+    if (/(?:^|[.!?,;:—–]|\bbut)\s*before\s+(?:moving|pushing|playing)\s+(?:it|(?:a|the|your|that)\s+(?:piece|knight|bishop|queen|king|rook|pawn))\s+$/i.test(text.slice(0, m.index))
         && /^\s*[,;:—–]/.test(text.slice(m.index + m[0].length))) continue;
     // "moved the same piece twice like this": what the move was, not a count (Arbiter 8409103, G8-W1)
     if (/^twice$/i.test(m[1]) && /\bsame\s+(?:piece|knight|bishop|rook|queen|king|pawn)\s+(?:(?:mov\w*|hop\w*|jump\w*|push\w*)\s+)?$/i.test(text.slice(0, m.index))) continue;
