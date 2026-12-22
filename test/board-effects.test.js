@@ -137,3 +137,15 @@ test('keep a supported destination without inventing a prior visit', () => {
   const ctx = play(undefined, 'Nf3');
   assert.equal(scrubText('Knight back to f3, ready to go.', ctx).text, 'Knight to f3, ready to go.');
 });
+
+test('a late loss must follow the original rook through a continuous record', () => {
+  const fen = 'r6k/8/8/8/n7/8/8/R6K w - - 0 1';
+  const ctx = play(fen, 'Rxa4 Rb8 Rb4 Rxb4');
+  expect(ctx, 'Trading a rook for a knight was expensive.', true);
+  delete ctx.history[1].fenAfter;
+  expect(ctx, 'Trading a rook for a knight was expensive.', true);
+  ctx.history[1].uci = 'a8a7';
+  expect(ctx, 'Trading a rook for a knight was expensive.', false);
+  const different = play('rr5k/8/8/8/n7/8/8/RR5K w - - 0 1', 'Rxa4 Rxb1+');
+  expect(different, 'Trading a rook for a knight was expensive.', false);
+});

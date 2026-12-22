@@ -29,13 +29,21 @@ function gained(turn, positions, color, piece, square, source) {
 // disappearing, even on the next turn, does not complete this exchange.
 function traded(history, index) {
   const capture = history[index];
-  let square = capture.uci.slice(2, 4);
-  let prior = capture;
-  for (const h of history.slice(index + 1)) {
-    if (!h.uci || !prior.fenAfter || h.fenBefore !== prior.fenAfter) return;
-    prior = h;
-    if (h.color !== capture.color) {
-      if (h.captured && h.uci.slice(2, 4) === square) return h.captured === moverType(capture) && h;
+  // Some historical contexts only retain fenBefore. Replay every
+  // transition, requiring any supplied after board to agree as well.
+  if (!capture.fenBefore) return;
+  const board = new Chess(capture.fenBefore);
+  let square;
+  for (const h of history.slice(index)) {
+    if (board.fen() !== h.fenBefore) return;
+    let played;
+    try { played = board.move(h.san); } catch { return; }
+    if (played.lan !== h.uci || played.color !== h.color ||
+        (h.fenAfter && played.after !== h.fenAfter) || (played.captured ?? null) !== h.captured) return;
+    if (h === capture) {
+      square = played.to;
+    } else if (h.color !== capture.color) {
+      if (played.captured && played.to === square) return played.captured === moverType(capture) && h;
     } else {
       const step = motion(h, moverType(capture));
       if (step?.from === square) square = step.to;
