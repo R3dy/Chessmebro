@@ -794,15 +794,11 @@ const subjective = /^in a position (?:most|many|some) (?:people|players) (?:woul
 
 // A parry tag nominates an idea. Even when the grade prefers a
 // different reply, the original capture or check may still work.
-function preventedThreat(h) {
+function preventedThreat(h, board) {
   if (!h.threat || !h.uci || !h.tags?.some(t => t.tag === 'parried_threat')) return false;
   try {
     const fen = nullMoveFen(h.fenBefore);
     if (!fen) return false;
-    const board = new Chess(h.fenBefore);
-    if (h.ply !== 2 * board.moveNumber() - Number(board.turn() === 'w')) return false;
-    const played = board.move(h.recordedSan ?? h.san);
-    if (played.lan !== h.uci || played.color !== h.color || played.after !== h.fenAfter) return false;
     const idea = new Chess(fen).move(h.threat);
     if (idea.san !== h.threat) return false;
     // Track the attack through changed SAN disambiguation. In particular,
@@ -816,6 +812,27 @@ function preventedThreat(h) {
   return false;
 }
 
+// Local plies start at one even when the opening FEN starts on
+// Black's turn or at a later move number. Replay through the linked
+// turn, using the board counters only for the displayed dates.
+function defensesThrough(history, turn, actor) {
+  if (!history[0]?.fenBefore || history[turn.ply - 1] !== turn) return [];
+  const defenses = [];
+  try {
+    const board = new Chess(history[0].fenBefore);
+    for (let i = 0; i < turn.ply; i++) {
+      const h = history[i];
+      const number = board.moveNumber();
+      if (h.ply !== i + 1 || h.color !== board.turn() || (i > 0 && h.fenBefore !== board.fen())) return [];
+      const played = board.move(h.recordedSan ?? h.san);
+      const label = number + (played.color === 'w' ? '.' : '...') + played.san;
+      if (played.lan !== h.uci || h.label !== label || played.after !== h.fenAfter) return [];
+      if (h.color === actor && preventedThreat(h, board)) defenses.push(label + ' stopped ' + h.threat);
+    }
+  } catch { return []; }
+  return defenses;
+}
+
 export function repeatedParries(text, history, voss, review, links) {
   if (!/parrying threats/i.test(text)) return;
   const tail = choiceTail(text);
@@ -827,22 +844,10 @@ export function repeatedParries(text, history, voss, review, links) {
   const start = text.lastIndexOf(claim);
   const check = { token: m[0], span: [start, start + m[0].length], kind: 'consequence', ply: turn?.ply };
   const actor = /^(white|black)$/i.test(m[1]) ? m[1][0].toLowerCase() : voss && side(m[1], voss);
-  const defenses = [];
   if (turn && actor && !/^we$/i.test(m[1]) &&
       (tail ? subject.token === (turn.recordedSan ?? turn.san) : /^[.!]?$/.test(text.slice(m[0].length)))) {
-    // Walk the current score backwards from the named move. A gap,
-    // duplicate ply or unrelated position cannot supply a second witness.
-    let ply = turn.ply, after = turn.fenAfter;
-    for (let i = history.indexOf(turn); i >= 0; i--) {
-      const h = history[i];
-      if (!h.fenBefore || !h.fenAfter || !Number.isInteger(h.ply) || h.ply !== ply || h.fenAfter !== after) break;
-      if (h.color === actor && preventedThreat(h)) {
-        defenses.push(h.label + ' stopped ' + h.threat);
-        if (defenses.length === 2) return { ...check, ok: true, via: defenses.reverse().join(', ') };
-      }
-      ply--;
-      after = h.fenBefore;
-    }
+    const defenses = defensesThrough(history, turn, actor);
+    if (defenses.length >= 2) return { ...check, ok: true, via: defenses.slice(-2).join(', ') };
   }
   return { ...check, ok: false, why: 'no two verified defenses by that side through this turn' };
 }

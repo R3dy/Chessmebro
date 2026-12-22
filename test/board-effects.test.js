@@ -6,9 +6,9 @@ import { checkReview } from '../server/verify-review.js';
 
 function play(fen, sans, voss = 'w') {
   const board = new Chess(fen);
-  const moves = sans.split(' ').map(san => {
+  const moves = sans.split(' ').map((san, index) => {
     const n = board.moveNumber(), color = board.turn(), m = board.move(san);
-    return { label: n + (color === 'w' ? '.' : '...') + m.san, color, ply: 2 * n - Number(color === 'w'),
+    return { label: n + (color === 'w' ? '.' : '...') + m.san, color, ply: index + 1,
       san: m.san, uci: m.lan, fenBefore: m.before, fenAfter: m.after };
   });
   const history = buildHistory({ moves });
