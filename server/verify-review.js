@@ -167,7 +167,16 @@ export function checkReview(review, ctx) {
   }
   clean(review, 'headline');
   clean(review, 'summary');
-  for (const m of review.keyMoments || []) clean(m, 'comment');
+  for (const m of review.keyMoments || []) {
+    // The modal renders the saved label. A legacy record can omit it,
+    // but conflicting metadata cannot identify the subject of praise.
+    const turn = history.find(h => h.ply === m.ply);
+    if (turn) {
+      if ((m.label && m.label !== turn.label) || (m.fenBefore && m.fenBefore !== turn.fenBefore)) m.comment = '';
+      m.label = turn.label;
+    }
+    clean(m, 'comment');
+  }
   for (const s of review.strengths || []) clean(s, 'text', true);
   for (const i of review.improvements || []) {
     for (const key of ['focus', 'why', 'habit']) clean(i, key);

@@ -743,3 +743,25 @@ test('adjacent defense receipts use the verified rank ply in either seat', () =>
     assert.ok(!scrubText(conflict, ctx).text.includes('parrying'));
   }
 });
+
+test('a saved moment cannot display a defense on another turn or board', () => {
+  const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R b - - 0 12', 'Rb8 Kd2 Rg8', 'w'));
+  ctx.review = true;
+  const [first, , last] = ctx.history;
+  first.tags = last.tags = [{ tag: 'parried_threat' }];
+  first.threat = 'Rxa8+';
+  last.threat = 'Rxh8+';
+  const comment = 'You kept parrying threats in a lost position.';
+  const correct = { ply: last.ply, label: last.label, fenBefore: last.fenBefore };
+  const refs = [correct, { ...correct, label: first.label }, { ...correct, fenBefore: first.fenBefore },
+    { ply: first.ply, label: first.label }, { ply: last.ply }];
+  const review = { keyMoments: refs.map(ref => ({ ...ref, comment })),
+    strengths: refs.map(ref => ({ refs: [ref], text: comment })) };
+  for (let i = 0; i < 2; i++) {
+    checkReview(review, ctx);
+    const expected = [comment, '', '', '', comment];
+    assert.deepEqual(review.keyMoments.map(m => m.comment), expected);
+    assert.deepEqual(review.strengths.map(s => s.text), expected);
+    for (const item of review.keyMoments.filter(m => m.comment)) assert.equal(item.label, last.label);
+  }
+});
