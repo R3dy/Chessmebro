@@ -4509,7 +4509,9 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a dated exposure and an advi
   const plain = "Last game it was the bishop on g5, this time it's g4";
   const named = "Last game it was the bishop on g5, now it's the bishop.";
   const aside = 'Quite the gamble: last game your bishop sat hanging on g5 too.';
-  paired(ctx, [plain + advice, line + advice, named, aside], [
+  const reminder = '; before a capture, check what the move threatens.';
+  paired(ctx, [plain + advice, line + advice, named, aside, plain + reminder], [
+    plain.replace('g4', 'h3') + reminder, plain + reminder.slice(0, -1) + ' on a4.',
     aside.replace('Quite the gamble', 'As Black'), named.replace('the bishop.', 'the queen.'),
     ...['was not hanging', "wasn't hanging", 'never hung', 'was never hanging'].map(s =>
       line.replace('was hanging', s) + advice),

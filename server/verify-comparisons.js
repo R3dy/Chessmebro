@@ -807,7 +807,11 @@ function placementScope(prefix, toks, prior) {
 
 // Advice has no board receipt. Only detach complete imperatives with no
 // additional assertion, leaving an unknown continuation inside the check.
-const adviceTail = /[,;:]\s*(?:so )?(?:(?:watch|check|mind) (?:that|the|this) (?:diagonal|file|rank|square)|(?:watch|check|consider) (?:what attacks|who covers) (?:a|the|that) square(?: before you (?:land|move) (?:on it|there))?)[.!]?$/i;
+const adviceTail = new RegExp('[,;:]\\s*(?:so )?(?:' + [
+  /(?:watch|check|mind) (?:that|the|this) (?:diagonal|file|rank|square)/,
+  /(?:watch|check|consider) (?:what attacks|who covers) (?:a|the|that) square(?: before you (?:land|move) (?:on it|there))?/,
+  /before (?:any |a |the )?(?:\w+ ){0,2}(?:push|move|capture), (?:ask|check) what (?:my|the) (?:last )?move threatens/,
+].map(r => r.source).join('|') + ')[.!]?$', 'i');
 
 function datedComparisons(text, toks, games, facts, replay, link) {
   const out = [], current = facts.current;
@@ -820,9 +824,12 @@ function datedComparisons(text, toks, games, facts, replay, link) {
     if (c.ok) c.witnesses = [witness(prior, old), ...(detail || [])];
     out.push(c);
   };
-  const placement = /\b(your|my) (knight|bishop|rook|queen) (?:(?:(?:(?:sat|was|stood) (?:not )?|wasn't |(?:was )?never )(?:hanging|en prise)|never hung) on ([a-h][1-8])|on ([a-h][1-8]) (?:was |wasn't )?(?:never |not )?left (?:hanging|en prise))\b/i.exec(text)
-    || /\b(your|my|the) (knight|bishop|rook|queen) on ([a-h][1-8])(?=[,;:]\s*(?:tonight|this time|now)\b)/i.exec(text);
-  if (placement && games.length) {
+  const exposure = /\b(your|my) (knight|bishop|rook|queen) (?:(?:(?:(?:sat|was|stood) (?:not )?|wasn't |(?:was )?never )(?:hanging|en prise)|never hung) on ([a-h][1-8])|on ([a-h][1-8]) (?:was |wasn't )?(?:never |not )?left (?:hanging|en prise))\b/i.exec(text);
+  // A plain location may also appear in a list or a figurative aside.
+  // Require the earlier reference first and a concrete second endpoint.
+  const placement = exposure || /\b(your|my|the) (knight|bishop|rook|queen) on ([a-h][1-8])(?=[,;:]\s*(?:tonight|this time|now)\b[^;.!?]*(?:\b[a-h][1-8]\b|\bit(?:'s| is) the (?:bishop|knight|rook|queen|pawn)\b))/i.exec(text);
+  if (placement && games.length && (exposure ||
+      [...text.slice(0, placement.index).matchAll(REF_RE)].length)) {
     const sq = placement[3] || placement[4], piece = placement[2].toLowerCase();
     const human = !/^my$/i.test(placement[1]);
     const side = prior && (human ? prior.humanColor : other(prior.humanColor));
