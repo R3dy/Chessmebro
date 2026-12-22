@@ -479,6 +479,27 @@ test('the historical date on a replacement cannot produce a current proposal rec
   }
 });
 
+// A square assertion is not another move option. It has its own proof
+// after the reply, while sibling alternatives use the first move's board.
+function checkReplySquares(verdict, text, score) {
+  const facts = verdict.checked.filter(x => x.variation);
+  const expected = score ? [...text.matchAll(/([a-h][1-8]) is (empty|occupied)\b/g)] : [];
+  assert.equal(facts.length, expected.length, text);
+  if (!expected.length) return 0;
+  const board = new Chess();
+  for (const san of score.split(' ')) board.move(san);
+  const origin = board.fen(), moves = score === b ? ['Qd2', 'Bd7'] : ['exf3', 'gxf3'];
+  for (const san of moves) board.move(san);
+  for (const [i, fact] of facts.entries()) {
+    const m = expected[i];
+    assert.deepEqual(fact.variation, { origin, moves, fen: board.fen() }, text);
+    assert.equal(fact.ply, undefined, text);
+    assert.deepEqual(fact.span, [m.index, m.index + m[0].length], text);
+    assert.equal(fact.ok, !!board.get(m[1]) === (m[2] === 'occupied'), text);
+  }
+  return facts.length;
+}
+
 test('a square assertion ends a list, while a pawn choice or conditional reply gets its own board', () => {
   const old = game(a, 4).rec, recent = game(b, 5, 'b').rec;
   for (const seat of ['w', 'b']) {
@@ -496,9 +517,12 @@ test('a square assertion ends a list, while a pawn choice or conditional reply g
       function check(phrase, expected) {
         for (const text of orders(prefix, phrase)) {
           const v = verifyText(text, ctx);
-          assert.equal(v.ok, expected.every(([, ok]) => ok), text);
+          const hasReply = phrase.startsWith('if ') && phrase.includes('can reply with');
+          const squaresOk = !checkReplySquares(v, text, hasReply ? score : null) ||
+            v.checked.filter(x => x.variation).every(x => x.ok);
+          assert.equal(v.ok, squaresOk && expected.every(([, ok]) => ok), text);
           assert.deepEqual(v.checked.filter(x => x.record).map(x => x.record.ply), [earlier], text);
-          const moves = v.checked.filter(x => !x.record);
+          const moves = v.checked.filter(x => !x.record && !x.variation);
           assert.equal(moves.length, expected.length, text);
           for (const [i, [token, ok, board = live.fen, parent]] of expected.entries()) {
             const start = text.indexOf(phrase) + phrase.indexOf(token);
@@ -1075,15 +1099,16 @@ test('a destination tests the named piece and a target opinion tests no move', (
       ['a3 is empty and ', 'is a possible target for the bishop'],
     ]) for (const text of orders(past, prefix + ' and ' + subject + predicate)) {
       const v = verifyText(text, ctx), ok = legal == null || legal !== predicate.includes('not');
-      assert.equal(v.ok, ok, text);
-      assert.equal(v.checked.length, (reply ? 3 : 2) + Number(legal != null), text);
+      const falseSquare = reply && subject.startsWith('e3 is empty');
+      assert.equal(v.ok, ok && !falseSquare, text);
+      assert.equal(v.checked.length - checkReplySquares(v, text, reply ? c : null), (reply ? 3 : 2) + Number(legal != null), text);
       assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
-      const live = v.checked.filter(x => !x.record);
+      const live = v.checked.filter(x => !x.record && !x.variation);
       assert.equal(live[0].origin, g.fen);
       if (reply) assert.equal(live[1].origin, board.fen);
       if (legal == null) continue;
       const x = live.at(-1), token = subject.match(/[a-h][1-8]/g).at(-1), at = text.lastIndexOf(token);
-      assert.deepEqual(v.bad, ok ? [] : [token], text);
+      assert.deepEqual(v.bad, [...(ok ? [] : [token]), ...(falseSquare ? ['e3 is empty'] : [])], text);
       assert.deepEqual(x.span, [at, at + 2], text);
       assert.equal(x.after, reply ? '7...exf3' : undefined);
       assert.equal(x.annotation.token, predicate);
@@ -1125,7 +1150,7 @@ test('passive play keeps the actor and turn with or without a modifier', () => {
         const v = verifyText(text, ctx);
         const x = v.checked.find(c => c.token === 'a3');
         assert.equal(v.ok, denied ? !valid : valid, text);
-        assert.equal(v.checked.length, (reply ? 3 : 2) + Number(!denied || valid), text);
+        assert.equal(v.checked.length - checkReplySquares(v, text, reply ? c : null), (reply ? 3 : 2) + Number(!denied || valid), text);
         if (denied && !valid) {
           assert.equal(x, undefined, text);
           assert.ok(v.unchecked.some(u => u.text.includes(predicate)), text);
@@ -1169,7 +1194,7 @@ test('a route must satisfy the source, piece, mover and date together before neg
         const token = subject.match(/[a-h][1-8]/g).at(-1), at = text.lastIndexOf(token);
         assert.equal(v.ok, ok, text);
         assert.deepEqual(v.bad, ok ? [] : [token], text);
-        assert.equal(v.checked.length, reply ? 4 : 3, text);
+        assert.equal(v.checked.length - checkReplySquares(v, text, reply ? c : null), reply ? 4 : 3, text);
         assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
         const x = v.checked.find(x => x.destinationPiece);
         assert.equal(x.checkedFrom, board.fen);
@@ -1190,7 +1215,7 @@ test('a route must satisfy the source, piece, mover and date together before neg
       for (const text of orders(past, prefix + ' and a3 is empty and ' + claim)) {
         const v = verifyText(text, ctx);
         assert.deepEqual(v.bad, ['a3'], text);
-        assert.equal(v.checked.length, reply ? 4 : 3);
+        assert.equal(v.checked.length - checkReplySquares(v, text, reply ? c : null), reply ? 4 : 3);
         const x = v.checked.find(x => !x.ok);
         assert.equal(x.checkedFrom, board.fen);
         assert.equal(x.annotation.token, claim);
@@ -1241,7 +1266,7 @@ test('each destination predicate keeps its source and the same verified reply po
     ]) for (const text of orders(past, prefix + ' and d3 is empty and ' + phrase)) {
       const v = verifyText(text, ctx);
       const claims = v.checked.filter(x => x.destinationPiece);
-      assert.equal(v.checked.length, (reply ? 3 : 2) + expected.length, text);
+      assert.equal(v.checked.length - checkReplySquares(v, text, reply ? c : null), (reply ? 3 : 2) + expected.length, text);
       assert.deepEqual(claims.map(x => [x.annotation.token, x.ok]), expected, text);
       assert.deepEqual(v.bad, expected.filter(x => !x[1]).map(([p]) => p === blackPawn ? 'a3' : 'd3'), text);
       for (const x of claims) {
@@ -1261,7 +1286,7 @@ test('each destination predicate keeps its source and the same verified reply po
           left + ' or ' + (explicit ? 'the bishop at ' : '') + right;
         for (const text of orders(past, prefix + ' and ' + sq + ' is empty and ' + predicate)) {
           const v = verifyText(text, ctx);
-          assert.equal(v.checked.length, (reply ? 3 : 2) + Number(explicit), text);
+          assert.equal(v.checked.length - checkReplySquares(v, text, reply ? c : null), (reply ? 3 : 2) + Number(explicit), text);
           assert.equal(v.ok, !explicit || (sq === 'd3') !== denied, text);
           if (!explicit) {
             assert.ok(v.unchecked.some(x => x.kind === 'move legality'), text);
@@ -1362,7 +1387,7 @@ test('availability to a player and to a piece use the same sibling board', () =>
       ['a3', 'is available to White as a target', null],
     ]) for (const text of orders(past, [prefix, 'and', subject, phrase].join(' '))) {
       const v = verifyText(text, ctx);
-      assert.equal(v.checked.length, (reply ? 3 : 2) + Number(ok !== null), text);
+      assert.equal(v.checked.length - checkReplySquares(v, text, reply ? c : null), (reply ? 3 : 2) + Number(ok !== null), text);
       assert.deepEqual(v.bad, ok === false ? ['a3'] : [], text);
       assert.equal(v.checked.find(x => x.record).record.ply, reply ? 12 : 19);
       assert.equal(v.checked.find(x => x.token === (reply ? 'gxf3' : 'Qd2')).origin, board.fen);

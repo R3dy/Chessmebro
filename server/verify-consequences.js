@@ -96,7 +96,11 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
   for (const m of squareText.matchAll(occupancy)) {
     const lead = squareText.slice(0, m.index);
     const proposal = afterMove.exec(lead);
-    const gap = lead.slice(previousEnd);
+    // A route predicate describes a sibling option independently checked
+    // by the move verifier. Its source is not an intervening pawn move.
+    const between = lead.slice(previousEnd);
+    const gap = scope?.variation ? between.replace(/\bis (?:not )?(?:un)?available to (?:the |my |your )?(?:pawn|knight|bishop|rook|queen|king) (?:at|on|from) [a-h][1-8]\b/gi,
+      match => ' '.repeat(match.length)) : between;
     const condition = [...gap.matchAll(conditionalMove)].at(-1);
     const rest = condition && condition.index + condition[0].length;
     const alternative = condition && samePosition.test(gap.slice(rest)) ? condition : null;
