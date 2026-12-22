@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { buildHistory, scrubText } from '../server/verify.js';
+import { buildHistory, scrubText, sentenceVerifier } from '../server/verify.js';
 import { checkReview } from '../server/verify-review.js';
 
 function play(fen, sans, voss = 'w') {
@@ -258,4 +258,24 @@ test('a prospective recapture names either its board or its reply ply', () => {
     expect(played, subject + ' queen recaptured on d5 at ply 4.', true);
     expect(played, subject + ' queen recaptured on d5 at ply 3.', false);
   }
+});
+
+test('review move enumeration belongs to one review and one exact position', t => {
+  const moves = Chess.prototype.moves;
+  const calls = [];
+  t.mock.method(Chess.prototype, 'moves', function (options) {
+    if (options?.verbose) calls.push(this.fen());
+    return moves.call(this, options);
+  });
+  const base = '4k3/8/8/3pP3/8/8/8/4K2R w K d6 0 2';
+  const ctx = { review: true, voss: 'w', fens: [base] };
+  const verify = sentenceVerifier(ctx);
+  for (const fen of [base, base.replace('d6', '-'), base.replace(' K ', ' - ')]) {
+    const here = { ...ctx, fens: [fen] };
+    assert.equal(verify('I can play exd6.', here).ok, fen.includes('d6'));
+    assert.equal(verify('I can play O-O.', here).ok, fen.includes(' K '));
+  }
+  assert.equal(calls.filter(f => f === base).length, 1);
+  sentenceVerifier(ctx)('A new review.');
+  assert.equal(calls.filter(f => f === base).length, 2);
 });

@@ -76,7 +76,9 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { readResults, replay, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+const reviewMoves = Symbol('review moves');
+
+export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -87,14 +89,27 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   // share that enumeration, never a union of legal or threat moves.
   const optionsByFen = new Map();
   const legalOptions = (fen, board) => {
-    if (!optionsByFen.has(fen)) optionsByFen.set(fen, board.moves({ verbose: true }));
+    if (!optionsByFen.has(fen)) {
+      let moves = shared?.get(fen);
+      if (!moves) {
+        moves = board.moves({ verbose: true });
+        if (shared) {
+          // Only immutable move facts cross a sentence boundary. Keep the
+          // full FEN, including turn, castling rights and en passant.
+          moves = Object.freeze(moves.map(({ san, from, to, color, piece }) =>
+            Object.freeze({ san, from, to, color, piece })));
+          shared.set(fen, moves);
+        }
+      }
+      optionsByFen.set(fen, moves);
+    }
     return optionsByFen.get(fen);
   };
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
   for (const f of moveFens) {
     try { const c = new Chess(f); for (const m of legalOptions(f, c)) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
     // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
-    try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves({ verbose: true })) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
+    try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; const flipped = p.join(' '); for (const m of legalOptions(flipped, new Chess(flipped))) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
   }
   const inLines = new Set(lines.flat().map(norm));
   // who plays each line move, where the line replays from a context position
@@ -647,10 +662,11 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
 // A cut leaves the review turn intact, but breaks adjacency. Never
 // resolve a dependent gain through it to an older accepted sentence.
 export function sentenceVerifier(ctx) {
+  const moves = ctx.review ? new Map() : null;
   let previous = '', reviewTurn = null, cut;
   function verify(raw, current = ctx) {
     const sentence = verify.prepare(raw);
-    const result = verifyText(sentence, { ...current, previous, reviewTurn });
+    const result = verifyText(sentence, { ...current, previous, reviewTurn, [reviewMoves]: current.review ? moves : null });
     if (result.ok) {
       previous = sentence;
       cut = undefined;
