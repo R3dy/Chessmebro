@@ -709,3 +709,37 @@ test('a separate defense keeps its own proof and the adjacent rank date', () => 
   checkReview(review, ctx);
   assert.deepEqual([review.summary, review.keyMoments[0].comment, ...review.strengths.map(s => s.text)], [early, '', '', line]);
 });
+
+test('adjacent defense receipts use the verified rank ply in either seat', () => {
+  for (const [color, line, voice, row] of [
+    ['w', 'Rb1 Kd7 Rg1', 'b', '1'], ['b', 'Rb8 Kd2 Rg8', 'w', '8'],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 1', line, voice));
+    ctx.review = true;
+    const [first, , last] = ctx.history;
+    first.tags = last.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxa' + row + '+';
+    last.threat = 'Rxh' + row + '+';
+    first.bestCpHuman = first.playedCpHuman = 0;
+    ctx.engine.positions.push({ fen: first.fenBefore, top: [first.san], played: first.san });
+    const claim = 'You kept parrying threats in a lost position.';
+    for (const description of ["engine's first choice", "engine's top choice", "computer's top choice", 'first choice', 'best move']) {
+      for (const move of [first, last]) {
+        const lead = move.label + ' was the ' + description + '.';
+        const text = lead + ' ' + claim;
+        const visible = move === last ? text : lead;
+        const joined = lead.slice(0, -1) + ', and you kept parrying threats in a lost position.';
+        assert.equal(scrubText(joined, ctx).text, move === last ? joined : lead);
+        const v = scrubText(text, ctx);
+        assert.equal(v.text, visible);
+        assert.deepEqual(v.checks.filter(c => c.ok && c.shownIndex === 1).map(c => c.ply), move === last ? [3, 3] : []);
+        const review = { headline: text, summary: text, keyMoments: [{ ply: move.ply, comment: text }] };
+        checkReview(review, ctx);
+        assert.deepEqual([review.headline, review.summary, review.keyMoments[0].comment], [visible, visible, visible]);
+      }
+    }
+    assert.equal(scrubText(claim, ctx).text, claim);
+    const conflict = '99.' + first.san + " was the engine's first choice. " + claim;
+    assert.ok(!scrubText(conflict, ctx).text.includes('parrying'));
+  }
+});

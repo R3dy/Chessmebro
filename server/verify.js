@@ -1,6 +1,6 @@
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
-import { namesEngineRank, parryDetail, repeatedParries } from './verify-choices.js';
+import { namesEngineRank, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
@@ -78,7 +78,7 @@ export function answerBoards(current, lastMove, decision) {
 
 const reviewMoves = Symbol('review moves');
 
-export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, previous = '', priorPly = rankPly(previous), review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -176,7 +176,7 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
   }
   const fam = familyChecks(familyText, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
-  const detail = parryDetail(remaining, history, voss, reviewLinks, previous);
+  const detail = parryDetail(remaining, history, voss, reviewLinks, priorPly);
   const parries = repeatedParries(remaining, history, voss, review, reviewLinks, detail);
   if (parries) {
     checked.push(parries);
@@ -683,12 +683,13 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
 // resolve a dependent gain through it to an older accepted sentence.
 export function sentenceVerifier(ctx) {
   const moves = ctx?.review ? new Map() : null;
-  let previous = '', reviewTurn = null, cut;
+  let previous = '', priorPly, reviewTurn = null, cut;
   function verify(raw, current = ctx) {
     const sentence = verify.prepare(raw, current);
-    const result = verifyText(sentence, { ...current, previous, reviewTurn, [reviewMoves]: current?.review ? moves : null });
+    const result = verifyText(sentence, { ...current, previous, priorPly, reviewTurn, [reviewMoves]: current?.review ? moves : null });
     if (result.ok) {
       previous = sentence;
+      priorPly = rankPly(sentence, result.checked);
       cut = undefined;
       if (current.review) reviewTurn = retainedTurn(currentClauses(sentence, current.past),
         current.history ?? [], reviewTurn, current.voss) ?? null;
@@ -697,9 +698,9 @@ export function sentenceVerifier(ctx) {
   }
   verify.prepare = (raw, current = ctx) => {
     const text = nameAfterCut(raw, cut);
-    return parryDetail(text, current?.history ?? [], current?.voss, current?.reviewLinks, previous)?.narrow ?? text;
+    return parryDetail(text, current?.history ?? [], current?.voss, current?.reviewLinks, priorPly)?.narrow ?? text;
   };
-  verify.skip = raw => { previous = ''; cut = raw; };
+  verify.skip = raw => { previous = ''; priorPly = rankPly(raw); cut = raw; };
   return verify;
 }
 

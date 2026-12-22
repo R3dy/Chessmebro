@@ -761,9 +761,12 @@ export const rankPredicate = /^(my|your) (pawn|bishop|knight|rook|queen|king) (?
 const choiceLead = /^(?:(?:good|fine|well played|nice)[,:!–—]?\s+)?(?:that|this|it|[KQRBN0-9][^ ]*) was $/i;
 const continuation = /^(?:\s*[,;:–—-]\s*|\s+)(?:(and|but|yet|so|though|however|although)\b,?\s+)?(.+?)[.!]?$/i;
 export function choiceTail(text) {
-  const rank = /\bengine['’]s top choice\b/i.exec(text);
-  if (!rank) return;
-  const end = rank.index + rank[0].length;
+  // Equivalent single-move ranks can introduce the same parry claim
+  // without a sentence break. Leave unrelated rewrites unchanged.
+  const phrase = /\bengine['’]s top choice\b/i.exec(text) ??
+    (/parrying threats/i.test(text) && text.matchAll(rank).next().value);
+  if (!phrase) return;
+  const end = phrase.index + phrase[0].length;
   const tail = continuation.exec(text.slice(end));
   if (tail) return { end, claim: tail[2] };
 }
@@ -772,7 +775,7 @@ export function choiceTail(text) {
 // verification. Do not guess the turn of an unlinked review fragment.
 export function rankedSubject(text, tail, history, review, links) {
   const lead = text.slice(0, tail.end);
-  const ref = /(?:^|\s)((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?|that|this|it) was the engine['’]s top choice$/i.exec(lead)?.[1];
+  const ref = /(?:^|\s)((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?|that|this|it) was (?:the )?(?:(?:engine|computer|stockfish)['’]s )?(?:(?:first|top) choice|(?:best|top) move)$/i.exec(lead)?.[1];
   if (!ref) return;
   const date = /^(\d+)\.(\.\.)?/.exec(ref);
   const turn = date ? history.find(h => h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) :
@@ -855,18 +858,25 @@ function defensesThrough(history, turn, actor) {
 
 const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
 
-// A sentence break does not move a dated observation to the end of
-// the game. A field with multiple dates needs an explicit anchor.
-export function parryDetail(text, history, voss, links, previous) {
+// Carry the rank verifier's decision across one sentence break. An
+// unresolved or rejected rank (null) must not become an undated claim
+// (undefined), which could legitimately refer to the complete game.
+export function rankPly(text, checks = []) {
+  if (!text) return;
+  const matches = [...text.matchAll(rank)];
+  if (!matches.length) return /\b(?:ranked first|was best)\b/i.test(text) ? null : undefined;
+  const plies = new Set(matches.map(m => checks.find(c => c.ok && c.kind === 'consequence' &&
+    c.span?.[0] === m.index && c.span[1] === m.index + m[0].length)?.ply));
+  return plies.size === 1 ? [...plies][0] ?? null : null;
+}
+
+export function parryDetail(text, history, voss, links, priorPly) {
   if (!parry.test(text)) return;
   const effort = activity.exec(text);
   const modifier = text.slice(effort[0].length).replace(/[.!]$/, '').trim();
-  const anchor = previous && /engine['’]s top choice\b/i.exec(previous);
   let turn;
-  if (anchor) {
-    const subject = rankedSubject(previous, { end: anchor.index + anchor[0].length }, history, true, links);
-    if (subject && subject.token === (subject.turn.recordedSan ?? subject.turn.san)) turn = subject.turn;
-  } else if (!links?.length) turn = history.at(-1);
+  if (priorPly !== undefined) turn = history.find(h => h.ply === priorPly);
+  else if (!links?.length) turn = history.at(-1);
   else if (links.length === 1) turn = history.find(h => h.ply === links[0].ply);
   if (!turn) return {};
   if (!modifier || subjective.test(modifier)) return { turn };

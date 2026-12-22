@@ -1,6 +1,6 @@
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
-import { matchesRankSubject, rankSubjects, parryDetail, repeatedParries } from './verify-choices.js';
+import { matchesRankSubject, rankSubjects, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
 import { mentionsTally } from './verify-tallies.js';
 import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
@@ -67,10 +67,11 @@ export function checkReview(review, ctx) {
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
     let antecedents = [];
-    let prior, cut;
+    let prior, rankTurn, cut;
     for (let raw of sentences) {
       // Only adjacent accepted sentences can supply an implied subject.
-      const previous = prior;
+      const previous = prior, priorPly = rankTurn;
+      rankTurn = rankPly(raw);
       prior = undefined;
       // A narrowed or missing observation no longer supplies the
       // antecedent for a claim about a recurring pattern.
@@ -122,10 +123,10 @@ export function checkReview(review, ctx) {
           if (failed?.cut != null) sentence = sentence.slice(0, failed.cut).trimEnd() + '.';
         }
       }
-      let detail = parryDetail(sentence, history, voss, links, previous);
+      let detail = parryDetail(sentence, history, voss, links, priorPly);
       if (detail?.narrow) {
         sentence = detail.narrow;
-        detail = parryDetail(sentence, history, voss, links, previous);
+        detail = parryDetail(sentence, history, voss, links, priorPly);
       }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
@@ -135,19 +136,21 @@ export function checkReview(review, ctx) {
       const subjects = rankSubjects(resolved.refs);
       if (subjects.length) antecedents = subjects;
       const nominations = [];
-      let replyStarts;
+      let replyStarts, checks;
 
       if (mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: links });
+        const verdict = verifyText(sentence, { ...ctx, previous, priorPly, reviewTurn: subject, reviewLinks: links });
         if (!verdict.ok) continue;
+        checks = verdict.checked;
         // Only replies already verified on a hypothetical continuation
         // must avoid a second legality check on the actual game board.
         replyStarts = new Set(verdict.checked.filter(c => c.ok && c.origin && c.after && c.span).map(c => c.span[0]));
-      } else if (repeatedParries(current, history, voss, true, links, detail)?.ok === false ||
-        consequenceChecks(current, { history, voss, subject, linked, previous,
-        engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
-        continue;
+      } else {
+        if (repeatedParries(current, history, voss, true, links, detail)?.ok === false) continue;
+        checks = consequenceChecks(current, { history, voss, subject, linked, previous,
+          engine: ctx.engine, links, written: true, positions, resolved, nominations });
+        if (checks.some(c => !c.ok)) continue;
       }
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
@@ -157,6 +160,7 @@ export function checkReview(review, ctx) {
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
       prior = sentence;
+      rankTurn = rankPly(current, checks);
       cut = undefined;
     }
     if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');
