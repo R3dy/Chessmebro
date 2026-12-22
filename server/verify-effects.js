@@ -26,6 +26,19 @@ function gained(turn, positions, color, piece, square, source) {
     !before.some(old => old.from === m.from && old.to === m.to));
 }
 
+// Resolve only the clause governed by the proposal. A present-tense
+// contrast and a separate proposal must not inherit its post-move board.
+function routeTurn(text, claim, turn, positions, voss) {
+  const before = text.slice(0, claim.index).split(/[;!?]|\bbut\b/i).at(-1);
+  const plan = /\b(?:if (I|you) play|(I|you) plan to play) (\S+?)(?:, (?:then )?| so (?:that )?)(.*)$/i.exec(before);
+  if (!plan) return turn;
+  if (!voss || !/(?:^|\band )(?:it )?$/i.test(plan[4])) return;
+  if (/\b(?:now|currently)\b/i.test(claim[0])) return turn;
+  const color = actorColor(plan[1] ?? plan[2], voss);
+  const move = positions.legal(turn.fenAfter).find(m => m.color === color && m.san === plan[3]);
+  if (move) return { fenBefore: move.before, fenAfter: move.after, color };
+}
+
 // Follow the actual capturing unit until it is lost. A different rook
 // disappearing, even on the next turn, does not complete this exchange.
 function traded(history, index) {
@@ -122,11 +135,13 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     put(m, king && !/ again$/i.test(m[0]) && king + ' and ' + m[4] + ' share a diagonal');
   }
   for (const m of text.matchAll(gainKing)) {
-    const move = gained(turn, positions, owner(m[1], voss, turn.color), 'k', m[2] ?? m[3]);
+    const at = routeTurn(text, m, turn, positions, voss);
+    const move = at && gained(at, positions, owner(m[1], voss, at.color), 'k', m[2] ?? m[3]);
     put(m, move && 'new legal king move ' + move.san);
   }
   for (const m of text.matchAll(opening)) {
-    const move = gained(turn, positions, owner(m[2], voss, turn.color), type(m[4]), m[1], m[3]);
+    const at = routeTurn(text, m, turn, positions, voss);
+    const move = at && gained(at, positions, owner(m[2], voss, at.color), type(m[4]), m[1], m[3]);
     put(m, move && move.from + ' can now play ' + move.san);
   }
   for (const m of text.matchAll(guard)) {
@@ -156,7 +171,17 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     put(m, ok && [...found].join(' and ') + ' defend ' + target);
   }
   for (const m of text.matchAll(exchange)) {
-    if (/\b(?:if|consider|avoid|try|plan|instead of|without)\b[^,;]*$/i.test(text.slice(0, m.index))) continue;
+    const lead = text.slice(0, m.index);
+    const line = /^(\S+) (\S+) would (?:mean|involve) $/i.exec(lead);
+    if (line) {
+      const first = positions.legal(turn.fenAfter).find(r => r.san === line[1] &&
+        r.piece === type(m[2]) && r.captured === type(m[3]));
+      const second = first && positions.legal(first.after).find(r => r.san === line[2] &&
+        r.to === first.to && r.captured === first.piece);
+      put(m, second && first.san + ' ' + second.san);
+      continue;
+    }
+    if (/\b(?:if|consider(?:ing)?|avoid|try|plan|instead of|without)\b[^,;]*$/i.test(lead)) continue;
     const turns = history.slice(0, history.indexOf(turn) + 1);
     // The speaker may have made either capture. The participant
     // who took first is the one whose whereabouts we need to trace.
@@ -235,7 +260,8 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   }
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (bishop|rook|queen|knight) (?:gets to |can )?(?:develop|move|come out|stop sulking) next\b/gi)) {
     const color = actorColor(m[1], voss);
-    const move = routes(turn.fenAfter, color, type(m[3]), positions)?.find(r => r.from === m[2]);
+    const at = routeTurn(text, m, turn, positions, voss);
+    const move = at && routes(at.fenAfter, color, type(m[3]), positions)?.find(r => r.from === m[2]);
     put(m, move?.san);
   }
   for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:backs up|defends|supports|guards) (my|your|the) ([a-h][1-8]) (passer|pawn|bishop|rook|queen|knight)\b/gi)) {

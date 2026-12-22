@@ -225,3 +225,17 @@ test('a parry must agree with both the named move and the item link', () => {
     assert.equal(r.strengths[0].text, ply === 6 ? fact : '');
   }
 });
+
+test('planned routes use the legal proposal while present facts stay on the displayed board', () => {
+  for (const voice of ['w', 'b']) {
+    const [actor, side] = voice === 'w' ? ['I', 'my'] : ['you', 'your'];
+    const ctx = play('6k1/8/8/8/8/8/PP6/1K6 b - - 0 1', 'Kh7', voice);
+    expect(ctx, `If ${actor} play a3, ${side} king gets a2.`, true);
+    expect(ctx, `If ${actor} play a3, ${side} king gets b2.`, false);
+    expect(ctx, `If ${actor} play a3, ${side} king now gets a2.`, false);
+    expect(ctx, `If ${actor} play a5, ${side} king gets a2.`, false);
+    const opening = play(undefined, 'd4 d5', voice);
+    expect(opening, `If ${actor} play e4, ${side} f1 bishop can develop next.`, true);
+    expect(opening, `If ${actor} play c4, ${side} f1 bishop can develop next.`, false);
+  }
+});
