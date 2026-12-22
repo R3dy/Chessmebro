@@ -853,19 +853,49 @@ function defensesThrough(history, turn, actor) {
   return defenses;
 }
 
-export function repeatedParries(text, history, voss, review, links) {
+const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
+
+// A sentence break does not move a dated observation to the end of
+// the game. A field with multiple dates needs an explicit anchor.
+export function parryDetail(text, history, voss, links, previous) {
+  if (!parry.test(text)) return;
+  const effort = activity.exec(text);
+  const modifier = text.slice(effort[0].length).replace(/[.!]$/, '').trim();
+  const anchor = previous && /engine['’]s top choice\b/i.exec(previous);
+  let turn;
+  if (anchor) {
+    const subject = rankedSubject(previous, { end: anchor.index + anchor[0].length }, history, true, links);
+    if (subject && subject.token === (subject.turn.recordedSan ?? subject.turn.san)) turn = subject.turn;
+  } else if (!links?.length) turn = history.at(-1);
+  else if (links.length === 1) turn = history.find(h => h.ply === links[0].ply);
+  if (!turn) return {};
+  if (!modifier || subjective.test(modifier)) return { turn };
+  // Only detach a recognized assessment. Other endings may change
+  // the event itself, for example by placing it in another game.
+  const cp = turn.playedCpHuman;
+  const holds = effortAssessment(modifier, effort[1], cp, turn.color);
+  if (holds == null) return {};
+  if (!holds || !voss || turn.color === voss || !Number.isFinite(cp)) return { narrow: effort[0] + '.' };
+  const start = text.lastIndexOf(modifier);
+  return { turn, evaluation: { token: modifier, kind: 'consequence', ok: true, ply: turn.ply,
+    span: [start, start + modifier.length], via: turn.label + ', recorded evaluation ' + cp + ' cp for you' } };
+}
+
+export function repeatedParries(text, history, voss, review, links, detail) {
   if (!/parrying threats/i.test(text)) return;
   const tail = choiceTail(text);
   const claim = tail?.claim ?? text;
-  const m = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i.exec(claim);
+  const m = parry.exec(claim);
   if (!m) return;
   const subject = tail && rankedSubject(text, tail, history, review, links);
-  const turn = tail ? subject?.turn : links?.length === 1 ? history.find(h => h.ply === links[0].ply) : history.at(-1);
+  const turn = tail ? subject?.turn : detail?.turn;
   const start = text.lastIndexOf(claim);
   const check = { token: m[0], span: [start, start + m[0].length], kind: 'consequence', ply: turn?.ply };
   const actor = /^(white|black)$/i.test(m[1]) ? m[1][0].toLowerCase() : voss && side(m[1], voss);
-  if (turn && actor && !/^we$/i.test(m[1]) &&
-      (tail ? subject.token === (turn.recordedSan ?? turn.san) : /^[.!]?$/.test(text.slice(m[0].length)))) {
+  const linked = turn && (!links?.length || links.some(l => l.ply === turn.ply &&
+    (!l.label || l.label === turn.label) && (!l.fenBefore || l.fenBefore === turn.fenBefore)));
+  if (linked && actor && !/^we$/i.test(m[1]) &&
+      (!tail || subject.token === (turn.recordedSan ?? turn.san))) {
     const defenses = defensesThrough(history, turn, actor);
     if (defenses.length >= 2) return { ...check, ok: true, via: defenses.slice(-2).join(', ') };
   }
@@ -880,7 +910,7 @@ export function evaluationHolds(word, cp) {
 function effortAssessment(modifier, actor, cp, human) {
   const implied = /^in (?:an? )?(winning|losing|lost|better|worse|equal|level|even|balanced|close) (?:position|game)(?: for (you|me|white|black))?$/i.exec(modifier);
   const named = /^in (?:a |the )?position where (white|black|you|I) (?:was|were|am|is|are) (winning|losing|lost|better|worse|ahead)$/i.exec(modifier);
-  if (!implied && !named) return false;
+  if (!implied && !named) return;
   const state = (implied?.[1] ?? named[2]).toLowerCase();
   if (/^(?:equal|level|even|balanced|close)$/.test(state)) return Math.abs(cp) <= 50;
   const owner = (implied?.[2] ?? named?.[1] ?? actor).toLowerCase();
@@ -904,7 +934,7 @@ function rankAssessment(text, history, voss, review, links) {
   if (!turn || !voss || turn.color === voss || subject.token !== (turn.recordedSan ?? turn.san) ||
       !Number.isFinite(turn.playedCpHuman) || turn.bestCpHuman !== turn.playedCpHuman) return { claim, turn, ok: false };
   const cp = turn.playedCpHuman;
-  if (effort) return { claim, turn, ok: effortAssessment(claim, effort[1], cp, turn.color) };
+  if (effort) return { claim, turn, ok: !!effortAssessment(claim, effort[1], cp, turn.color) };
   const state = claim.replace(/^(?:(?:it|this|that|the move) )?(?:kept|keeps?) |^(?:it|the game|the position) (?:is|was) /i, '');
   // Same level band as the only-move check, and the existing engine
   // "better" criterion for an explicitly identified beneficiary.

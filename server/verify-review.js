@@ -1,6 +1,6 @@
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
-import { matchesRankSubject, rankSubjects, repeatedParries } from './verify-choices.js';
+import { matchesRankSubject, rankSubjects, parryDetail, repeatedParries } from './verify-choices.js';
 import { mentionsTally } from './verify-tallies.js';
 import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
@@ -60,7 +60,7 @@ export function checkReview(review, ctx) {
   function clean(item, key, strength = false) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
-    const links = ply == null ? item.refs : [{ ply }];
+    const links = item.ply == null ? item.refs : [{ ply }];
     const linked = ply == null ? null : history.find(m => m.ply === ply);
     let subject = linked;
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
@@ -122,6 +122,11 @@ export function checkReview(review, ctx) {
           if (failed?.cut != null) sentence = sentence.slice(0, failed.cut).trimEnd() + '.';
         }
       }
+      let detail = parryDetail(sentence, history, voss, links, previous);
+      if (detail?.narrow) {
+        sentence = detail.narrow;
+        detail = parryDetail(sentence, history, voss, links, previous);
+      }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
@@ -139,7 +144,7 @@ export function checkReview(review, ctx) {
         // Only replies already verified on a hypothetical continuation
         // must avoid a second legality check on the actual game board.
         replyStarts = new Set(verdict.checked.filter(c => c.ok && c.origin && c.after && c.span).map(c => c.span[0]));
-      } else if (repeatedParries(current, history, voss, true, links)?.ok === false ||
+      } else if (repeatedParries(current, history, voss, true, links, detail)?.ok === false ||
         consequenceChecks(current, { history, voss, subject, linked, previous,
         engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
         continue;

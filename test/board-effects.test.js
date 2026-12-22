@@ -669,3 +669,43 @@ test('sidestepping check must also answer the capture', () => {
     expect(ctx, 'You kept parrying threats.', answered);
   }
 });
+
+test('a separate defense keeps its own proof and the adjacent rank date', () => {
+  const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1', 'Rb1 Kd7 Rg1', 'b'));
+  const [first, , last] = ctx.history;
+  first.tags = last.tags = [{ tag: 'parried_threat' }];
+  first.threat = 'Rxa1+';
+  last.threat = 'Rxh1+';
+  ctx.review = true;
+  ctx.past = { callbacks: { games: [], habits: [] } };
+  ctx.engine.positions.push({ fen: first.fenBefore, top: [first.san], played: first.san });
+  const early = first.label + " was the engine's top choice.";
+  const rank = last.label + " was the engine's top choice.";
+  const event = 'You kept parrying threats';
+  for (const ending of [' under pressure', ' in a lost position', ' in a position many players might have abandoned',
+    ' in a winning position', ' last game', '']) {
+    const text = rank + ' ' + event + ending + '.';
+    const expected = ending === ' last game' ? rank : rank + ' ' + event + (ending.includes('winning') ? '' : ending) + '.';
+    const review = { summary: text, headline: text, keyMoments: [{ ply: last.ply, comment: text }],
+      strengths: [{ refs: [{ ply: last.ply }], text }] };
+    checkReview(review, ctx);
+    for (const s of [review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text]) {
+      assert.equal(s, expected);
+    }
+    const v = scrubText(text, ctx);
+    assert.equal(v.text, expected);
+    if (expected !== rank) {
+      const c = v.checks.find(c => c.ok && c.token === event);
+      assert.equal(c.ply, last.ply);
+      assert.deepEqual(c.span, [0, event.length]);
+      assert.equal(c.shownIndex, 1);
+    }
+  }
+  const line = event + ' in a lost position.';
+  assert.equal(scrubText(early + ' ' + line, ctx).text, early);
+  assert.equal(scrubText(rank + ' I kept parrying threats.', ctx).text, rank);
+  const review = { summary: early + ' ' + event + '.', keyMoments: [{ ply: 1, comment: line }],
+    strengths: [{ refs: [{ ply: 1 }, { ply: 2 }], text: line }, { refs: [{ ply: 3 }], text: line }] };
+  checkReview(review, ctx);
+  assert.deepEqual([review.summary, review.keyMoments[0].comment, ...review.strengths.map(s => s.text)], [early, '', '', line]);
+});
