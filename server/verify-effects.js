@@ -78,16 +78,27 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   }
   for (const m of text.matchAll(guard)) {
     const where = /([a-h][1-8]),? where (?:only )?$/i.exec(text.slice(0, m.index));
-    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? where?.[1] ?? square;
+    const list = /\b([a-h][1-8])[- ](pawn|bishop|knight|rook|queen) has ((?:[a-h][1-8],? )+)and $/i.exec(text.slice(0, m.index));
+    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? where?.[1] ?? list?.[1] ?? square;
     const color = owner(m[1], voss, turn.color);
     const guards = board().attackers(target, color);
-    const found = new Set();
+    const sources = list?.[3].match(/[a-h][1-8]/g) ?? [];
+    const found = new Set(sources);
+    if (list) {
+      m[0] = list[0] + m[0];
+      m.index = list.index;
+      if (board().get(target)?.type !== type(list[2]) ||
+          sources.length !== found.size || sources.some(s => !guards.includes(s))) {
+        put(m, false);
+        continue;
+      }
+    }
     for (const [sq, name] of [[m[2], m[3]], [m[4], m[5]]]) {
       if (!name) continue;
       const from = guards.find(s => !found.has(s) && (!sq || sq === s) && board().get(s).type === type(name));
       if (from) found.add(from);
     }
-    const ok = board().get(target)?.color === color && found.size === (m[5] ? 2 : 1) &&
+    const ok = board().get(target)?.color === color && found.size === sources.length + (m[5] ? 2 : 1) &&
       (!where || !/only/i.test(where[0]) || guards.length === 1);
     put(m, ok && [...found].join(' and ') + ' defend ' + target);
   }

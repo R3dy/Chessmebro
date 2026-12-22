@@ -149,3 +149,11 @@ test('a late loss must follow the original rook through a continuous record', ()
   const different = play('rr5k/8/8/8/n7/8/8/RR5K w - - 0 1', 'Rxa4 Rxb1+');
   expect(different, 'Trading a rook for a knight was expensive.', false);
 });
+
+test('a coordinated list of defenders uses the named target even after a different move', () => {
+  for (const [rank, ok] of [['8', true], ['4B3', false]]) {
+    const ctx = play('7k/8/8/8/4P3/2NP4/' + rank + '/4R2K w - - 0 1', 'Kg1');
+    expect(ctx, 'The e4 pawn has c3, d3 and my rook guarding it.', ok);
+    expect(ctx, 'The e4 pawn has b3, d3 and my rook guarding it.', false);
+  }
+});
