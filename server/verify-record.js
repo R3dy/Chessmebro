@@ -29,9 +29,7 @@ function playRecorded(g, x, board, indexByPly) {
   if (!rows?.length || rows.some((r) => (r.ply != null && r.ply !== x.ply)
     || (r.human != null && r.human !== x.human) || (r.color && r.color !== color) || (r.by && r.by !== (x.human ? 'human' : 'ai'))
     || r.san !== x.san || norm(r.label) !== norm(label) || (r.fenBefore && !sameBoard(r.fenBefore, board)))) return null;
-  // UCI avoids parsing all candidate SANs. The generated SAN and every
-  // saved copy of the move and both positions must still agree.
-  const played = board.move(x.uci ? { from: x.uci.slice(0, 2), to: x.uci.slice(2, 4), promotion: x.uci[4] } : x.san);
+  const played = board.move(x.san);
   if (norm(played.san) !== norm(x.san) || rows.some((r) =>
     (r.uci && r.uci !== played.lan) || (r.fenAfter && !sameBoard(r.fenAfter, board)))) return null;
   return played;
