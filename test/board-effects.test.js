@@ -198,6 +198,11 @@ test('rank does not establish the capturer, outcome or legal replies', () => {
       }
     }
     assert.equal(scrubText(raw + 'it guarantees a win.', ctx).text, rank + '.');
+    assert.equal(scrubText(rank + ', so the game is level.', ctx).text, rank + '.');
+    assert.equal(scrubText(rank + ', and it guarantees a win.', ctx).text, rank + '.');
+    assert.equal(scrubText(rank + '. Your knight took my pawn.', ctx).text, rank + '.');
+    assert.equal(scrubText(rank + ', and your bishop took my knight on b3.', ctx).text, '');
+    assert.equal(scrubText(rank + ', and my king can move to ' + no + ' now.', ctx).text, '');
     assert.equal(scrubText(raw + 'it saved the draw.', ctx).text, rank + '.');
     assert.equal(scrubText(rank + ', so it secured a draw.', ctx).text, rank + '.');
     const guard = 'your bishop now guards e' + (voice === 'b' ? '5' : '4');
@@ -314,4 +319,19 @@ test('review move enumeration belongs to one review and one exact position', t =
 test('live commentary may supply the position only when the sentence arrives', () => {
   const verify = sentenceVerifier();
   assert.ok(verify('I played e4.', play(undefined, 'e4')).ok);
+});
+
+test('a predicted capture and its continuation have separate evidence', () => {
+  const ctx = play('4k3/8/8/8/4r3/8/4Q3/6K1 w - - 0 1', 'Qxe4+', 'b');
+  ctx.history.at(-1).worries = ['Qxe4'];
+  const fact = 'Qxe4+, the check I predicted';
+  for (const start of [fact, 'Exactly the check I predicted']) {
+    for (const tail of ['your queen took my rook on e4', 'your knight took my rook', 'my queen took your rook', 'your queen took my rook on e5']) {
+      const line = start + ', but ' + tail + '.';
+      const v = scrubText(line, ctx);
+      assert.equal(v.text, fact + (tail.endsWith('e4') ? ', but ' + tail : '') + '.');
+      assert.equal(v.checks.some(c => c.ok && c.token === tail), tail.endsWith('e4'));
+    }
+  }
+  assert.equal(scrubText('That was the check I never predicted.', ctx).text, '');
 });

@@ -89,6 +89,15 @@ function predictedCheck(turn, voss) {
     new Chess(turn.fenAfter).isCheck();
 }
 
+function confirmsCapture(turn, predicate, voss) {
+  if (!predicate?.[4] || !turn?.uci || !turn.fenBefore || !turn.fenAfter) return false;
+  const [, who, piece, victimSide, victim] = predicate;
+  const color = actorColor(who, voss);
+  return turn.color === color && actorColor(victimSide, voss) === other(color) &&
+    moverType(turn) === type(piece) && turn.captured === type(victim) &&
+    (!predicate.groups.target || turn.uci.slice(2, 4) === predicate.groups.target);
+}
+
 export function effectChecks(text, { turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const square = turn.uci.slice(2, 4);
@@ -107,21 +116,24 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     history.some(h => h.ply === l.ply && h.label === datedParry[1]))) put(datedParry, false);
   const unresolved = parry.exec(text);
   if (unresolved) put(unresolved, false);
-  const prediction = /\bthe check I (?:expected|predicted)\b/i.exec(text);
+  const prediction = /\bthe (?:last )?check I (?:(?:never|hardly|did not) )?(?:expected|predicted|expect|predict)\b/i.exec(text);
   if (prediction) {
     const lead = text.slice(0, prediction.index);
-    put(prediction, lead === turn.recordedSan + ', ' && predictedCheck(turn, voss) && 'recorded prediction');
+    const asserted = /^the check I (?:expected|predicted)$/i.test(prediction[0]) &&
+      !/\b(?:not|never|hardly)\b.*\b(?:expected|predicted|predict|expect)\b/i.test(text.slice(prediction.index + prediction[0].length));
+    put(prediction, asserted && lead === turn.recordedSan + ', ' && predictedCheck(turn, voss) && 'recorded prediction');
   }
-  const clause = /\bengine['’]s top choice,? and (.+?)[.!]?$/i.exec(text);
-  const predicate = clause && rankPredicate.exec(clause[1]);
-  if (predicate) {
-    const [, who, piece, victimSide, victim, modal, destination, defended] = predicate;
-    predicate.index = clause.index + clause[0].indexOf(predicate[0]);
+  const clause = /\b(?:engine['’]s top choice|the check I (?:expected|predicted)),? (?:and|but) (.+?)[.!]?$/i.exec(text);
+  const tail = clause?.[1] ?? text.replace(/[.!]$/, '');
+  const predicate = rankPredicate.exec(tail);
+  // A separate capture sentence also needs its own witness.
+  if (predicate && (clause || predicate[4])) {
+    const [, who, piece, , victim, , modal, destination, defended] = predicate;
+    predicate.index = text.lastIndexOf(predicate[0]);
     const color = actorColor(who, voss);
     const kind = type(piece);
     if (victim) {
-      const ok = turn.color === color && actorColor(victimSide, voss) === other(color) &&
-        moverType(turn) === kind && turn.captured === type(victim);
+      const ok = confirmsCapture(turn, predicate, voss);
       put(predicate, ok && 'capture on ' + turn.label);
     } else if (modal) {
       const sources = board().findPiece({ type: kind, color });
@@ -408,11 +420,17 @@ export function recordedObservation(text, history, voss, review, links) {
   const linked = h => !links?.length || links.some(l => l.ply === h.ply);
   const last = history.at(-1);
   if (!last?.fenAfter || !last.uci || !voss || /\b(?:never|not|false|if|would|last game|previous game|game \d+)\b/i.test(text.split(',')[0])) return text;
-  const prediction = /^(?:(?:that was|this was|exactly|just) )?(the check I (?:expected|predicted))(?:[.!]?$|, but )/i.exec(text);
+  const prediction = /^(?:(?:that was|this was|exactly|just) |([KQRBN]?[a-h1-8]*x?[a-h][1-8][+#]), )?(the check I (?:expected|predicted))(?:,? (and|but) (.+?))?[.!]?$/i.exec(text);
   if (prediction) {
-    const move = review ? links?.length === 1 && history.find(h => h.ply === links[0].ply) : last;
-    if (move?.fenAfter && predictedCheck(move, voss)) {
-      return move.recordedSan + ', ' + prediction[1][0].toLowerCase() + prediction[1].slice(1) + '.';
+    const [, san, claim, join, tail] = prediction;
+    if (tail && /\b(?:not|never|hardly)\b.*\b(?:expected|predicted|predict|expect)\b/i.test(tail)) return text;
+    const candidates = review ? history.filter(h => linked(h) &&
+      (san ? h.recordedSan === san : links?.length === 1)) : [last];
+    const move = candidates.length === 1 && candidates[0];
+    if (move?.fenAfter && (!san || san === move.recordedSan) && predictedCheck(move, voss)) {
+      const fact = move.recordedSan + ', ' + claim[0].toLowerCase() + claim.slice(1);
+      const keep = tail && confirmsCapture(move, rankPredicate.exec(tail), voss);
+      return fact + (keep ? ', ' + join + ' ' + tail : '') + '.';
     }
   }
   const idea = parry.exec(text);

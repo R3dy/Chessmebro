@@ -742,15 +742,16 @@ export function choiceChecks(text, context) {
   }
 }
 
-export const rankPredicate = /^(my|your) (pawn|bishop|knight|rook|queen|king) (?:(?:took|captured) (my|your) (pawn|bishop|knight|rook|queen)|(can|cannot|can’t|can't) move to ([a-h][1-8])|(?:now )?(?:guards|defends) ([a-h][1-8]))$/i;
+export const rankPredicate = /^(my|your) (pawn|bishop|knight|rook|queen|king) (?:(?:took|captured) (my|your) (pawn|bishop|knight|rook|queen)(?: on (?<target>[a-h][1-8]))?|(can|cannot|can’t|can't) move to ([a-h][1-8])(?: now)?|(?:now )?(?:guards|defends) ([a-h][1-8]))$/i;
 
 // In a losing position an only_move tag can mean practical resistance.
 // Preserve the recorded rank without asserting a draw or a forced reply.
 export function gradedChoice(text, history, engine, voss, review, links) {
   // A saved line can already contain the recovered rank. It still
   // carries no evidence about the eventual outcome of the game.
-  const outcome = /\bengine['’]s top choice(,? (?:and|so) (?:it|that) (?:saved|secured|guaranteed) (?:a|the) draw[.!]?)$/i.exec(text);
-  if (outcome) return text.slice(0, -outcome[1].length) + '.';
+  const saved = /^((?:that|[KQRBN0-9][^ ]*) was the engine['’]s top choice),? (and|so|but) (.+?)[.!]?$/i.exec(text);
+  if (saved && (!/^and$/i.test(saved[2]) ||
+      !/^(?:you|I) found it$/i.test(saved[3]) && !rankPredicate.test(saved[3]))) return saved[1] + '.';
   if (!/\bthe only (?:good )?move\b/i.test(text) ||
       /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
   const phrase = /\bthe only (?:good )?move(?: that (?:kept you level|holds))?\b/i.exec(text);
