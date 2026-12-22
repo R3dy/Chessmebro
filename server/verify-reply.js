@@ -310,11 +310,14 @@ function followupDetails(tail, action) {
     // A possible reply is played one ply after the board on which
     // the opportunity exists. Leave completed events and "at" alone.
     const replyDate = action && !/moved$/i.test(action[0]) &&
-      /^(after|on) ply (\d+)(?: (?:by|as) (white|black|me|you))?(?=[,\s])/i.exec(body);
+      /^(after|on) ply (\d+)(?: (by|as) (white|black|me|you))?(?=[,\s])/i.exec(body);
     if (replyDate) {
-      const [, when, ply, actor] = replyDate;
+      const [, when, ply, role, actor] = replyDate;
       const offset = /^on$/i.test(when) ? 1 : 0;
-      (details.replyDates ??= []).push({ boardPly: Number(ply) - offset, actor, offset });
+      // "By" identifies the mover on the cited ply. "As" always
+      // identifies the player proposing the recapture.
+      const acting = offset === 1 || /^as$/i.test(role);
+      (details.replyDates ??= []).push({ boardPly: Number(ply) - offset, actor, acting });
       details.length += join[0].length + replyDate[0].length;
       continue;
     }
@@ -334,7 +337,7 @@ function followupDetails(tail, action) {
       details.length += join[0].length + detail[0].length;
     } else {
       if (/^(?:after|at ply|on move|is|does|not|no longer|isn't|doesn't)\b/i.test(body) ||
-          action && /^(?:from|to|on|at)\b/i.test(body)) details.unresolved = true;
+          action && /^(?:from|to|on|at|by|as)\b/i.test(body)) details.unresolved = true;
       break;
     }
   }
@@ -396,8 +399,8 @@ function checkFollowup(claim, start, record, ctx, add) {
   const { index, token, action, details } = claim;
   const [, side, origin, name, square] = action;
   const turn = followingTurn(claim, record, ctx);
-  const dated = turn && !details.replyDates?.some(({ boardPly, actor, offset }) =>
-    boardPly !== turn.ply || actor && actorColor(actor, ctx.voss) !== (offset ? other(turn.color) : turn.color));
+  const dated = turn && !details.replyDates?.some(({ boardPly, actor, acting }) =>
+    boardPly !== turn.ply || actor && actorColor(actor, ctx.voss) !== (acting ? other(turn.color) : turn.color));
   const board = dated ? new Chess(turn.fenAfter) : null;
   const color = /^(?:my|your|white|black)/i.test(side) ? actorColor(side, ctx.voss) : board?.turn();
   const candidates = board?.findPiece({ color, type: pieces[name.toLowerCase()] })

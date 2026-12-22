@@ -261,6 +261,13 @@ test('a prospective recapture names either its board or its reply ply', () => {
       expect(ctx, prefix + 'on ply 4.', true);
       expect(ctx, prefix + 'on ply 3.', false);
       expect(ctx, prefix + 'after ply 4.', false);
+      expect(ctx, prefix + 'after ply 3 by White.', true);
+      expect(ctx, prefix + 'after ply 3 by Black.', false);
+      expect(ctx, prefix + 'after ply 3 as Black from d8 on d5.', true);
+      expect(ctx, prefix + 'after ply 3 as White.', false);
+      expect(ctx, prefix + 'after ply 3 as either side.', false);
+      expect(ctx, prefix + 'on ply 4 as Black from e8.', false);
+      expect(ctx, prefix + 'on ply 4 as Black on e5.', false);
       expect(ctx, prefix + 'on ply 4 by Black.', true);
       expect(ctx, prefix + 'on ply 4 by White.', false);
     }
