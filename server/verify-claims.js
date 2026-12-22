@@ -1,4 +1,4 @@
-import { castleDate, castleRun } from './verify-tallies.js';
+import { castleDate, castleRun, mentionsTally } from './verify-tallies.js';
 // More claim forms for the speech verifier (issue #25 regression set). Each finds one kind of statement in a
 // sentence and checks it against the board, the game record or the earlier-game evidence:
 //  - pins: "the b3-pawn pins your a3-pawn to the a1 rook", "your knight is pinned to the queen"
@@ -1120,12 +1120,24 @@ function enPriseCountChecks(text, voss, history, fens) {
   return out;
 }
 
-export function verifyClaims(sentence, { nominations, scoped, present, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+// A written field can point at one current-game turn. Its sentence
+// subject may instead be an earlier example or a retained antecedent.
+function linkedTurn(links, history, current) {
+  if (links?.length !== 1) return;
+  const [ref] = links;
+  if (!ref?.ply || (ref.game != null && ref.game !== current?.recordedNum) ||
+      (ref.id != null && ref.id !== current?.id)) return;
+  return history.find(h => h.ply === ref.ply && h.fenAfter &&
+    (!ref.label || ref.label === h.label) && (!ref.fenBefore || ref.fenBefore === h.fenBefore));
+}
+
+export function verifyClaims(sentence, { nominations, priorBoards, scoped, present, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
+  const linked = review ? linkedTurn(links, history, past?.callbacks?.current) : undefined;
   const checked = [], bad = [];
   const text = String(sentence).replace(/[’]/g, "'");
   if (!fens.length) {
     if (/\b(?:only|engine|computer|stockfish)\b/i.test(text)) {
-      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links, nominations, present });
+      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, linked, subject, engine, links, nominations, present });
       return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
     }
     return { checked, bad };
@@ -1133,13 +1145,14 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // A rhetorical question can presuppose a concrete free capture.
     if (!/\b(?:had a free|breathing on)\b/i.test(text)) return { checked, bad };
-    const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject })
+    const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, linked, subject })
       .filter(c => c.kind === 'free capture' || /breathing on/i.test(c.token));
     return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
   }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous, nominations, present });
+  const tally = /\b(?:empty|occupied)\b/i.test(current) && mentionsTally(text);
+  const consequences = consequenceChecks(current, { squareText: text, priorBoards, tally, history, lines, fens, voss, written: review, linked, subject, engine, links, previous, nominations, present });
   // Keep typographic apostrophes in receipt tokens. The normalised text
   // has identical offsets, but the browser locates the original wording.
   if (sentence.includes('’')) for (const c of consequences) {

@@ -15,8 +15,8 @@ const { compact } = await import('../public/js/store.js');
 const { verifyText } = await import('../server/verify.js');
 const { assignChecks, locate } = await import('../public/js/receipt-checks.js');
 
-function game(num, humanColor, moves, exposed) {
-  const c = new Chess();
+function game(num, humanColor, moves, exposed, startFen) {
+  const c = new Chess(startFen);
   const g = { id: 'game' + num, num, createdAt: new Date(num * 1000).toISOString(), startFen: c.fen(),
     humanColor, aiColor: humanColor === 'b' ? 'w' : 'b', status: 'over', termination: 'resignation', result: '0-1',
     moves: [], humanMoves: [], decisions: [], transcript: [], evals: [], gameTags: [], trash: 2 };
@@ -1782,6 +1782,13 @@ for (const side of ['w', 'b']) for (const format of ['full', 'compact']) {
       await surfaces(t, last, prior(first, middle), 'review', [[most, most], [all, stops ? all : ''],
         [exact, stops ? '' : exact], [passive, stops ? '' : passive], [passive.replace('Two of three', '29 of 34'), '']]);
     }
+    const forms = ['defused most', 'dealt with most', 'parried a majority', 'stopped more than half']
+      .map(action => 'You ' + action + ' of my serious threats.');
+    for (const wins of [0, 2, 3]) {
+      const scores = [1, 2, 3, 4].map(n => threat(n, n % 2 ? other : side, n <= wins));
+      const ctx = lineContext(scores.pop(), { kind: 'review', ply: side === 'w' ? 3 : 4 }, { others: prior(...scores) });
+      paired(ctx, wins > 2 ? forms : [], wins > 2 ? forms.map(s => s.replace('You ', 'I ')) : forms);
+    }
     delete first.humanMoves.at(-1).aiThreatBefore;
     delete first.humanMoves.at(-1).tags[0].detail;
     const lower = 'You stopped at least two serious threats across our games.';
@@ -2652,3 +2659,1513 @@ for (const color of ['w', 'b']) test('immediate result survives a pruned history
     }
   }
 });
+
+for (const format of ['full', 'compact']) {
+  const context = (current, ...prior) => lineContext(current, { kind: 'review', ply: current.moves.length },
+    { others: format === 'compact' ? prior.map(compact) : prior });
+
+  test(format + ' distinguishes pawn identity from capture geometry and checks the victim', () => {
+    const score = 'e4 d5 a3 d4 Nc3 dxc3';
+    const prior = game(1, 'w', score);
+    const same = 'Last game the same pawn on c3 took your knight.';
+    const pattern = 'Last game 3.Nc3 lost a knight to that same dxc3 capture.';
+    paired(context(game(2, 'w', score), prior), [same, pattern], [pattern.replace('knight', 'rook')]);
+    const other = context(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 dxc3'), prior);
+    paired(other, [pattern], [same, pattern.replace('dxc3', 'bxc3')]);
+    const drift = context(game(2, 'w', score), game(1, 'w', 'd4 a6 Bh6 gxh6 Nf3 a5 Ng5 hxg5'));
+    const file = 'Last game your knight landed on g5 in front of my g-pawn and I took it with hxg5.';
+    paired(drift, [file], [file.replace('g-pawn', 'h-pawn')]);
+  });
+
+  test(format + ' dates the two seats separately and requires both named games', async () => {
+    const current = game(3, 'w', 'e4 c5 a4');
+    const old = game(2, 'b', 'e4 c5 a4 a5');
+    const claim = 'a4 on move two, like your 2...a5 last game.';
+    paired(context(current, old), [claim], [claim.replace('two', 'one')]);
+    paired(context(current, game(2, 'w', 'e4 c5 a4 a5')), [], [claim]);
+    const { scrubText } = await import('../server/verify.js');
+    const echo = 'Game 1 and game 2 called.';
+    for (const move of ['a4', 'b4']) {
+      const ctx = context(current, game(1, 'w', 'd4 c5 ' + move), game(2, 'w', 'd4 d5 a4'));
+      assert.equal(scrubText('2.a4 again? ' + echo, ctx).text.includes(echo), move === 'a4');
+      assert.equal(scrubText(echo, ctx).text, '');
+    }
+  });
+
+  test(format + ' attaches two different pawn captures to the repeated knight trip', async () => {
+    const prior = game(1, 'b', 'e4 Nc6 a3 Nb4 axb4');
+    const now = game(2, 'b', 'd4 Nc6 c3 Nb4');
+    const { scrubText } = await import('../server/verify.js');
+    const lead = 'Nb4, the exact square from last game, where I took it with 3.axb4.';
+    const next = 'Different pawn this time, same free knight, because my c3 pawn attacks it.';
+    const ctx = context(now, prior);
+    assert.match(scrubText(lead + ' ' + next, ctx).text, /same knight target/);
+    assert.equal(scrubText(lead + ' ' + next.replace('c3', 'a3'), ctx).text, lead);
+    assert.equal(scrubText(next, ctx).text, '');
+    const hop = 'The same knight hop to b4 cost you a piece last game.';
+    const taken = 'Last game a knight of yours died on b4, with my a-pawn doing the honors.';
+    paired(context(game(2, 'b', 'd4 Nc6 c3 Nb4 cxb4'), prior), [hop, taken],
+      [hop.replace('b4', 'd4'), taken.replace('a-pawn', 'c-pawn')]);
+  });
+}
+
+for (const format of ['compact', 'full']) {
+  const records = (...gs) => format === 'compact' ? gs.map(compact) : gs;
+  test(format + ' counts exposed victims once and requires an actual capture of each', () => {
+    const bishop = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const knight = game(2, 'b', 'e4 Nc6 a3 Nb4 axb4');
+    knight.humanMoves[1].tags = [{ tag: 'hung_piece', detail: '2...Nb4 left the knight on b4 en prise' }];
+    knight.humanMoves[1].cpLoss = 350;
+    const intro = (...games) => lineContext(game(3, 'w', 'e4'), { kind: 'intro', ply: 0 }, { others: records(...games) });
+    const claim = "In every one of our two games you've left a piece hanging, a knight and a bishop, and I took every single one.";
+    paired(intro(bishop, knight), [claim], [claim.replace('knight', 'rook'), claim.replace('a bishop', 'two bishops'),
+      claim.replace('I took', 'you took'), claim.replace('every single one', 'none of them'),
+      claim.replace('every single one', 'only one')]);
+    const escaped = game(1, 'w', 'd4 h6 Bg5 a6 Bf4', 'Bg5');
+    const quantity = words => claim.replace('I took every single one', words);
+    const both = ['I took all two', 'I captured both of them', 'I took exactly two', 'I only took two',
+      'I took only two', 'I took two of them', 'I took all of them'];
+    const single = ['I only took one', 'I took only one', 'I took every one but one', 'I took every one except one',
+      'I took all but one', 'I captured exactly one'];
+    both.push('I took two out of two', 'I took two in total', 'I took two, one per game',
+      'I took every single one, too', 'I took every one of the two', 'I managed to take just two');
+    single.push('I captured one out of two', 'I took every one, except for one', 'I managed to take just one');
+    paired(intro(bishop, knight), both.map(quantity), single.map(quantity));
+    const wrong = ['I took two out of three', 'I took two out of one', 'I took two, two per game',
+      'I took two of the three', 'I took all two except one', 'I took two and you lost one'];
+    paired(intro(bishop, knight), [quantity('I took two and you lost two')], wrong.map(quantity));
+    paired(intro(escaped, knight), [], ['I took one out of one', 'I took one, one per game'].map(quantity));
+    paired(intro(escaped, knight), single.map(quantity), [claim, ...both.map(quantity)]);
+    const four = 'In every one of our four games you left a piece hanging, two knights and two bishops, and I took all four.';
+    const fourGames = lineContext(game(5, 'w', 'e4'), { kind: 'intro', ply: 0 }, { others: records(bishop, knight,
+      { ...bishop, num: 3, id: 'game3', createdAt: new Date(3000).toISOString() },
+      { ...knight, num: 4, id: 'game4', createdAt: new Date(4000).toISOString() }) });
+    const took = words => four.replace('all four', words);
+    paired(fourGames, ['four out of four', 'four in total', 'four, one per game', 'every single one, too',
+      'every single one in those four games'].map(took),
+      ['three out of four', 'four out of five', 'four, two per game', 'every one but one', 'every single one in those three games'].map(took));
+    paired(fourGames, [four, four.replace('took all four', 'captured all four of them'), four.replace('all', 'exactly')],
+      [four.replace('all four', 'all three'), four.replace('took all four', 'only took one')]);
+    paired(intro(knight), [], [claim]);
+  });
+  test(format + ' distinguishes moving into capture from ignoring an existing attack', () => {
+    const now = game(2, 'w', 'e4 e5 Nf3');
+    const ctx = score => ({ ...lineContext(now, { kind: 'review', ply: 3 }, { others: records(game(1, 'w', score)) }),
+      previous: 'You ignored the attack.' });
+    const claim = 'This is the same leak that cost you the bishop on g5 last game.';
+    assert.equal(verifyText(claim, ctx('d4 h6 Bg5 hxg5')).ok, false);
+    assert.equal(verifyText(claim, ctx('d4 a6 Bg5 h6 a3 hxg5')).ok, true);
+    paired(ctx('e4 e5 Ke2'), [], ['Your king walking into tactics is a repeat from earlier games.']);
+  });
+  test(format + ' rechecks a repeated capture across streamed speech and linked fields', async t => {
+    const line = 'e4 d5 a3 d4 Nc3 dxc3';
+    const s = 'Last game 3.Nc3 lost a knight to that same dxc3 capture.';
+    await surfaces(t, game(2, 'w', line), records(game(1, 'w', line)), 'review',
+      [[s, s], [s.replace('knight', 'bishop'), '']]);
+  });
+}
+
+for (const format of ['compact', 'full']) {
+  const earlier = (...gs) => format === 'compact' ? gs.map(compact) : gs;
+  test(format + ' checks color and turn on both sides of a castling comparison', () => {
+    const current = game(2, 'w', 'd4 d5 Kd2');
+    const old = game(1, 'b', 'd4 d5 e4 Kd7');
+    const ctx = lineContext(current, { kind: 'reaction', ply: 3 }, { others: earlier(old) });
+    const claim = 'Last game 2...Kd7 gave up castling too, same move number, opposite color.';
+    paired(ctx, [claim], [claim.replace('opposite', 'same')]);
+    const later = lineContext(game(2, 'w', 'd4 d5 e4 e5 Kd2'), { kind: 'reaction', ply: 5 }, { others: earlier(old) });
+    paired(later, [], [claim]);
+  });
+
+  test(format + ' distinguishes a last capture from a dated pawn departure', () => {
+    const ctx = lineContext(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 dxc3'), { kind: 'move', ply: 6 },
+      { others: earlier(game(1, 'w', 'e4 e5')) });
+    const s = 'That pawn left c7 on move one, and it just took a knight on c3.';
+    assert.equal(verifyText(s, ctx).ok, true);
+    for (const bad of [s.replace('c7', 'd7'), s.replace('one', 'two'), s.replace('knight', 'rook')]) {
+      assert.equal(verifyText(bad, ctx).ok, false);
+    }
+  });
+
+  test(format + ' elided streaks need a result and cannot count a future reply', async () => {
+    const { scrubText } = await import('../server/verify.js');
+    const win = n => ({ ...game(n, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate' });
+    const ctx = ply => lineContext(win(6), { kind: ply === 4 ? 'review' : 'reaction', ply },
+      { others: earlier(...[1, 2, 3, 4, 5].map(win)) });
+    const claim = "That's three straight games ending in checkmate you let in.";
+    assert.equal(scrubText(claim, ctx(3)).text, 'The last two games ended in checkmate.');
+    assert.equal(scrubText(claim, ctx(4)).text, claim);
+    assert.equal(scrubText('Six straight.', ctx(3)).text, '');
+    assert.equal(scrubText('Six straight.', ctx(4)).text, 'My winning streak continues.');
+    assert.equal(scrubText('Seven straight.', ctx(4)).text, '');
+  });
+}
+
+test('the final date qualifies the historical example, not the two current victims', () => {
+  const past = game(1, 'w', 'e4 d5 Bb5+ c6 Ba6 bxa6', 'Ba6');
+  const now = game(2, 'w', 'e4 h6 Nf3 d5 Ng5 hxg5 Qh5 Rxh5');
+  const move = now.humanMoves[2];
+  move.tags = [{ tag: 'hung_piece', detail: '3.Ng5 left the knight on g5 en prise' }];
+  move.cpLoss = 350;
+  const claim = "Your knight on g5 and your queen on h5 were both captured, and leaving pieces en prise is a pattern in every game we've played, including the bishop on a6 last game.";
+  for (const record of [past, compact(past)]) {
+    const ctx = lineContext(now, { kind: 'review', ply: 8 }, { others: [record] });
+    paired(ctx, [claim], [claim.replace('h5', 'h4'), claim.replace('a6', 'b5')]);
+    const stale = structuredClone(record);
+    stale.humanMoves.at(-1).uci = 'f1a6';
+    paired(lineContext(now, { kind: 'review', ply: 8 }, { others: [stale] }), [], [claim]);
+    assert.equal(verifyText(claim, ctx).ok, true);
+  }
+});
+
+for (const format of ['compact', 'full']) {
+  const ctx = (now, past) => lineContext(now, { kind: 'review', ply: now.moves.length },
+    { others: [format === 'compact' ? compact(past) : past] });
+  test(format + ' early repeats and home pieces follow the human through seat changes', () => {
+    const now = game(2, 'b', 'e4 Nf6 e5 Ng8');
+    const old = game(1, 'w', 'Nf3 e5 Ng5');
+    const claim = 'Moving the same piece twice while others sit at home is a recurring theme.';
+    const check = 'Your knight on b8 and bishop on c8 still haven\'t moved, an old story by move two.';
+    paired(ctx(now, old), [claim], ['Never ' + claim, 'My habit of ' + claim, claim.replace('twice', 'three times')]);
+    const state = 'Your knight and bishop stayed home, and you reached move two uncastled yet again.';
+    const development = line => verifyText(line, ctx(now, game(1, 'w', 'e4 e5 d4 d5'))).checked.find(c => c.kind === 'development');
+    assert.ok(development(state).ok);
+    assert.ok(!development(state.replace('Your', 'My')).ok);
+    assert.ok(!development(state.replace('you reached', 'I reached')).ok);
+    assert.ok(!development(state.replace('uncastled', 'castled')).ok);
+    assert.ok(verifyText(check, ctx(now, old)).ok);
+    assert.ok(!verifyText(check.replace('b8', 'g8'), ctx(now, old)).ok);
+    assert.ok(!verifyText(claim, ctx(now, game(1, 'w', 'e4 e5 Bc4'))).ok);
+  });
+
+  test(format + ' the two ignored attacks must precede the two cited king moves', () => {
+    const now = game(2, 'w', 'd4 a6 Bg5 h6 Kd2 hxg5');
+    const old = game(1, 'w', 'd4 a6 Bg5 h6 Kd2 hxg5');
+    const previous = '3.Kd2 let 3...hxg5 take your bishop, and last game 3.Kd2 let me play hxg5.';
+    const line = 'Both times a king move ignored what I was threatening.';
+    assert.ok(verifyText(line, { ...ctx(now, old), previous }).ok);
+    assert.ok(!verifyText(line, { ...ctx(now, old), previous: previous.replace('play hxg5', 'play hxg4') }).ok);
+    assert.ok(!verifyText(line, ctx(now, old)).ok);
+  });
+}
+
+for (const format of ['compact', 'full']) {
+  const ctx = (now, ...past) => lineContext(now, { kind: 'review', ply: now.moves.length },
+    { others: format === 'compact' ? past.map(compact) : past });
+
+  test(format + ' a dated knight comparison checks the mover, polarity and home count', () => {
+    const pos = ctx(game(2, 'w', 'd4 d5 Nf3 e6 Ng5'), game(1, 'w', 'e4 e5 Nf3 d6 Ng5'));
+    const line = 'Last game you played this exact knight hop to g5 with three minor pieces still at home.';
+    paired(pos, [line, line.replace('you played', 'White played')], [line.replace('you played', 'Black played'),
+      line.replace('you played', 'I played'), line.replace('played', 'never played'),
+      line.replace('three', 'two'), line.replace('to g5', 'to h4')]);
+    const actor = name => line.replace('you played', name);
+    paired(pos, ['on your third move you played', 'on your 3rd move you played'].map(actor),
+      ['on your fifth move you played', 'on my third move you played'].map(actor));
+    paired(pos, ['White also played', 'Black never played', 'you played as White', 'on move three you played'].map(actor),
+      ['Black also played', 'your opponent played', 'you played as Black', 'on move four you played', 'White never played'].map(actor));
+    assert.ok(verifyText(line, pos).checked.some(c => c.token.includes('you played') && c.token.includes('at home')));
+  });
+
+  test(format + ' a repeated loss binds both owners and the dated pawn', () => {
+    const pos = ctx(game(2, 'b', 'd4 Nc6 c3 Nb4 cxb4'), game(1, 'b', 'e4 Nc6 a3 Nb4 axb4'));
+    const loss = 'The same knight hop to b4 cost you a piece last game.';
+    const taken = 'Last game a knight of yours died on b4, with my a-pawn doing the honors.';
+    const source = who => taken.replace('my a-pawn', who);
+    paired(pos, ['my pawn from a3', 'my a-file pawn', 'my a-pawn, not my c-pawn,'].map(source),
+      ['my pawn from c3', 'my c-file pawn', 'my c-pawn, not my a-pawn,'].map(source));
+    const by = piece => loss.replace('a piece', 'a piece to ' + piece);
+    paired(pos, [by('my pawn'), by('my a-pawn'), loss.replace('cost you', 'did not cost me')],
+      [by('my rook'), by('your pawn'), by('my bishop'), by('my c-pawn')]);
+    paired(pos, [loss, taken, loss.replace('a piece', 'your knight')], [loss.replace('a piece', 'my knight'),
+      loss.replace('you', 'me'), loss.replace('cost', 'never cost'),
+      taken.replace('yours', 'mine'), taken.replace('my a-', 'your a-'), taken.replace('a-pawn', 'c-pawn')]);
+  });
+
+  test(format + ' projected capture checks the legal suffix and polarity', () => {
+    const prior = game(1, 'w', 'e4 d5 a3 d4 Nc3 dxc3');
+    const offer = 'My d4 pawn takes it without check, same dxc3 as last game.';
+    const pos = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3'), prior);
+    paired(pos, [offer], [offer.replace('without', 'with'), offer.replace('same', 'not the same')]);
+    const check = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 a6 Kd2'), prior);
+    const effect = value => offer.replace('without check', value);
+    const neither = ['without check or mate', 'without giving check or mate', 'with neither check nor mate',
+      'without checking or mating you'].map(effect);
+    const onlyCheck = ['with check but not mate', 'giving check but no mate',
+      'with check without giving mate', 'giving check without mate', 'with check without mating you',
+      'with check, without mating you', 'with check but without giving mate',
+      'without giving mate with check'].map(effect);
+    const mates = ['with check and mate', 'and checkmates you'].map(effect);
+    const mate = ctx(game(2, 'w', 'Nc3', undefined, '2r4k/8/8/8/3p4/3PP3/2PKP3/1NRQB3 w - - 0 1'), prior);
+    paired(mate, mates, [...neither, ...onlyCheck]);
+    paired(check, onlyCheck, [...neither, ...mates]);
+    paired(pos, neither, [...onlyCheck, ...mates]);
+    const quiet = ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 a6 Nf3'), prior);
+    paired(quiet, neither, [...onlyCheck, ...mates]);
+    paired(ctx(game(2, 'w', 'e4 c5 d4 cxd4 Nc3 a6 Kd2')), [], onlyCheck);
+    paired(check, [effect('with check, not mate'), effect('with check but without mate')],
+      [effect('without checking you'), effect('with mate'), effect('and gives no check')]);
+    paired(pos, [effect('without checking you'), effect('without giving mate')],
+      [effect('with mate'), effect('and checks you')]);
+    paired(check, [offer.replace('without', 'with')], [offer, offer.replace('without', 'without giving'),
+      offer.replace('without', 'with no')]);
+  });
+
+  test(format + ' a castling rook keeps its identity through a later capture', () => {
+    const past = game(1, 'w', 'O-O-O Nf2 Nc5 Nxd1', undefined, '6k1/8/8/8/N7/7n/8/R3K3 w Q - 0 1');
+    past.humanMoves[1].tags = [{ tag: 'hung_piece', detail: '2.Nc5 left the rook on d1 en prise' }];
+    past.humanMoves[1].cpLoss = 350;
+    const pos = ctx(game(2, 'w', 'd4 h6 Bg5 hxg5', 'Bg5'), past);
+    const line = 'Leaving pieces en prise is a pattern in every game, including the rook on d1 last game taken by my knight.';
+    const by = phrase => line.replace('taken by my knight', phrase);
+    paired(pos, ['captured by my knight', 'that I took with my knight', 'which my knight took'].map(by),
+      ['captured by my bishop', 'that I took with my bishop', 'which my bishop took',
+        'that my bishop captured', 'which was never captured'].map(by));
+    paired(pos, [line], [line.replace('my knight', 'my bishop'), line.replace('taken by my knight', 'that I never took')]);
+  });
+
+  test(format + ' the dated example and the universal quantifier are separate claims', () => {
+    const past = game(2, 'w', 'e4 d5 Bb5+ c6 Ba6 bxa6', 'Ba6');
+    const old = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const pos = ctx(game(3, 'w', 'd4 h6 Bg5 hxg5', 'Bg5'), old, past);
+    const line = 'Leaving pieces en prise is a pattern in every game, including the bishop on a6 last game.';
+    const extra = suffix => line.slice(0, -1) + ' ' + suffix + '.';
+    paired(pos, [extra('taken by my pawn'), extra('on move three'), extra('that I took')],
+      [extra('taken by your pawn'), extra('taken by my rook'), extra('on move two'), extra('that I never took')]);
+    paired(pos, [line, line.replace('a6 last game', 'g5 two games ago')],
+      [line.replace('last game', 'two games ago'), line.replace('every game', 'no game')]);
+  });
+}
+
+for (const format of ['compact', 'full']) {
+  const records = games => format === 'compact' ? games.map(compact) : games;
+
+  test(format + ' defense rates and dated majorities use their own denominator', () => {
+    const context = wins => {
+      const games = Array.from({ length: 4 }, (_, i) => {
+        const stopped = i < wins;
+        const g = game(i + 1, 'w', stopped ? 'e4 d5 e5' : 'e4 d5 a3 dxe4');
+        const move = g.humanMoves[1];
+        move.tags = [{ tag: stopped ? 'parried_threat' : 'missed_threat', detail: move.label + ' dealt with my threat of dxe4' }];
+        return g;
+      });
+      return lineContext(game(5, 'b', 'e4 e5'), { kind: 'review', ply: 2 }, { others: records(games) });
+    };
+    const rates = ['You handled most of my serious threats.', 'You stopped the majority of my serious threats.',
+      'You managed to parry most of my serious threats.', 'Most of my serious threats were successfully parried by you.',
+      'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
+    const zero = 'You never parried my serious threats.';
+    paired(context(0), [zero], rates);
+    paired(context(3), ['You parried most of my serious threats as White.'],
+      ['You parried most of my serious threats as Black.', 'You never parry my direct threats.',
+        'You usually parry my threats in game 1 but you always parry my threats in game 4.']);
+    const linked = "That's a strength you've shown across our games, not a one-off.";
+    for (const previous of ['', 'Good game.', 'The clock stopped.']) {
+      assert.ok(!verifyText(linked, { ...context(3), previous }).ok);
+    }
+    paired(context(3), [...rates, 'You parried most of my serious threats two games ago.'],
+      [zero, 'You parried most of my serious threats last game.', 'I usually parry your serious threats.']);
+  });
+
+  test(format + ' a future streak goal depends on a live run and the current seat', () => {
+    const games = Array.from({ length: 5 }, (_, i) => ({
+      ...game(i + 1, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate',
+    }));
+    const intro = () => lineContext(game(6, 'b', 'e4 e5'), { kind: 'intro', ply: 0 }, { others: records(games) });
+    const goal = "I've got White and a streak I fully intend to stretch to six.";
+    paired(intro(), [goal], [goal.replace('White', 'Black'), goal.replace('six', 'five')]);
+    games.pop();
+    paired(intro(), [], [goal]);
+  });
+}
+
+function defenseGame() {
+  // Moving the king ends check, but does not save the queen. Each
+  // subsequent pawn move really does remove the indicated capture.
+  const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 h4', undefined, '8/4k3/3q4/p6p/1P2P1P1/8/P7/4K3 w - - 0 1');
+  for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+    g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+  }
+  return g;
+}
+
+for (const format of ['full', 'compact']) {
+  const ctx = g => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
+    { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+  test(format + ' mixed callbacks use the unique field link for the present predicate', () => {
+    const g = defenseGame(), current = game(2, 'w', 'e4 Nf6 e5 Nd5');
+    const others = [format === 'compact' ? compact(g) : g];
+    const review = lineContext(current, { kind: 'review', ply: 4 }, { others });
+    const link = { ply: 2, label: '1...Nf6', fenBefore: current.moves[1].fenBefore };
+    const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4';
+    for (const [end, atLink] of [['f6 is empty here', false], ['f6 is occupied here', true],
+      ['my knight is on f6 now', true], ['my knight is on d5 now', false]]) {
+      const text = lead + ', but ' + end + '.';
+      const item = { summary: text, strengths: [{ text, refs: [link] }] };
+      checkReview(item, review);
+      assert.equal(item.summary, atLink ? '' : text);
+      assert.equal(item.strengths[0]?.text || '', atLink ? text : '');
+      const linked = verifyText(text, { ...review, reviewLinks: [link] });
+      assert.equal(linked.ok, atLink);
+      assert.ok(linked.checked.some(c => c.ok && c.record?.ply === 4 && c.record.game === 1));
+      assert.ok(linked.checked.some(c => c.ply === 2 && c.ok === atLink && c.span[0] === text.indexOf(end)));
+    }
+    // A discourse subject, a stale link or a coincident ply from a
+    // different score cannot supply a current-board link.
+    for (const reviewLinks of [undefined, [link, { ply: 1 }], [{ ply: 9 }],
+      [{ ...link, game: 1 }], [{ ...link, label: '1...e5' }], [{ ...link, fenBefore: g.startFen }]]) {
+      const v = verifyText(lead + ', but f6 is empty here.', { ...review, reviewTurn: review.history[1], reviewLinks });
+      assert.ok(v.checked.some(c => c.ply === 4 && c.kind === 'consequence' && c.ok), JSON.stringify(v.checked));
+    }
+  });
+  test(format + ' historical square evidence follows a unique replay and its own seats', () => {
+    const g = game(1, 'b', 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 Nf6');
+    const c = ctx(g);
+    for (const [san, ply, from, to, piece] of [['1...c5', 2, 'c7', 'c5', 'pawn'],
+      ['2...Nc6', 4, 'b8', 'c6', 'knight'], ['Nc6', 4, 'b8', 'c6', 'knight']]) {
+      const lead = 'Last game, after ' + san + ', ';
+      const yes = to + ' is occupied by your ' + piece;
+      const text = lead + yes + ', while ' + from + ' is empty.';
+      paired(c, [text, lead + to + ' is not empty.', lead + yes + ', but right now ' + to + ' is empty.'],
+        [lead + to + ' is empty.', lead + from + ' is occupied.', lead + to + ' is occupied by my ' + piece + '.',
+          lead + yes + ', but right now ' + to + ' is occupied.']);
+      const proofs = verifyText(text, c).checked.filter(x => x.kind === 'consequence');
+      assert.deepEqual(proofs.map(x => text.slice(...x.span)), [yes, from + ' is empty']);
+      for (const check of proofs) {
+        assert.equal(check.record.game, 1);
+        assert.equal(check.record.ply, ply);
+        assert.equal(check.ply, undefined);
+      }
+    }
+    const twice = ctx(game(1, 'b', 'e4 Nc6 Nf3 Nb8 d4 Nc6'));
+    for (const state of ['empty', 'occupied']) {
+      const text = 'Last game, after Nc6, c6 is ' + state + '.';
+      paired(twice, [], [text]);
+      paired(ctx(game(1, 'b', 'e4 e5')), [], [text]);
+    }
+  });
+  test(format + ' coordinated square claims share a proposed board until a switch', () => {
+    const g = defenseGame();
+    for (const [opening, push, from] of [['e4', 'e5', 'e7'], ['e4 c5', 'd4', 'd2']]) {
+      const current = game(2, from === 'e7' ? 'w' : 'b', opening);
+      const c = lineContext(current, { kind: 'review', ply: current.moves.length },
+        { others: [format === 'compact' ? compact(g) : g] });
+      const origin = current.moves.at(-1).fenAfter;
+      const fen = new Chess(origin).move(push).after;
+      const to = push + ' is occupied by my pawn';
+      const vacated = from + ' is empty', duplicate = from + ' is occupied by my pawn';
+      for (const lead of ['After ', 'Last game, you parried both threats after move one, but after ']) {
+        const start = lead + push + ', ';
+        for (const join of [' and ', ', and ', ', but ', ', ', ' while ', ', while ', ' whereas ', ', whereas ', ', and meanwhile ']) {
+          const text = start + to + join + vacated + '.';
+          const v = verifyText(text, c);
+          assert.equal(v.ok, true, text);
+          const checks = v.checked.filter(x => x.variation);
+          assert.deepEqual(checks.map(x => text.slice(...x.span)),
+            [(lead === 'After ' ? 'After ' : 'after ') + push + ', ' + to, vacated]);
+          for (const check of checks) {
+            assert.deepEqual(check.variation, { origin, moves: [push], fen });
+            assert.equal(check.ply, undefined);
+          }
+          paired(c, [text, start + vacated + join + to + '.'],
+            [start + to + join + duplicate + '.', start + duplicate + join + to + '.']);
+        }
+        paired(c, [start + to + ', while ' + from + ' is not occupied and e4 is occupied.'],
+          [start + to + ', whereas ' + from + ' is not empty.', start + to + ', while ' + vacated + ' and e4 is empty.',
+            start + to + ', but after another move, ' + vacated + '.']);
+        paired(c, [start + to + ' and ' + from + ' is not occupied.',
+          start + to + ', but right now ' + duplicate + '.'],
+        [start + to + ' and ' + from + ' is not empty.',
+          start + to + ', but right now ' + vacated + '.']);
+      }
+    }
+    paired(ctx(g), ['After e5, e5 is occupied, but after c5, e5 is empty.'],
+      ['After e5, e5 is occupied, but after c5, e5 is occupied.']);
+  });
+  test(format + ' a present cue resets every preceding board and carries through the next fact', () => {
+    const g = game(1, 'b', 'e4 c5 Nf3 Nc6');
+    const c = ctx(g);
+    for (const cue of ['right now', 'right now,', 'here,', 'in the current position', 'at the moment,', 'currently,']) {
+      for (const start of ['After 1...c5, c5 is occupied by my pawn', 'Last game, after 1...c5, c5 is occupied by your pawn']) {
+        const lead = start + ', but ' + cue + ' ';
+        const text = lead + 'c7 is occupied by my pawn while c5 is empty.';
+        paired(c, [text], [lead + 'c7 is empty.', lead + 'c7 is occupied by your pawn.',
+          lead + 'c7 is occupied and c5 is occupied.']);
+        const claims = verifyText(text, c).checked.filter(x => x.kind === 'consequence' && !x.origin);
+        const [first, ...rest] = claims;
+        assert.ok(first.variation || first.record?.ply === 2);
+        assert.deepEqual(rest.map(x => x.ply), [1, 1]);
+        assert.ok(rest.every(x => !x.record && !x.variation && text.slice(...x.span) === x.token));
+      }
+    }
+    const rec = game(2, 'w', 'e4 Nf6 e5 Nd5');
+    const review = lineContext(rec, { kind: 'review', ply: 4 }, { others: [] });
+    const link = { ply: 2, label: '1...Nf6' };
+    for (const cue of ['right now', 'right now,', 'in the current position']) {
+      const lead = 'After 1...Nf6, f6 is occupied, but ' + cue + ' f6 is ';
+      for (const [links, ply, state, wrong] of [[[], 4, 'empty', 'occupied'], [[link], 2, 'occupied', 'empty']]) {
+        const context = { ...review, reviewLinks: links };
+        const v = verifyText(lead + state + '.', context);
+        assert.ok(v.ok);
+        assert.deepEqual(v.checked.filter(x => x.kind === 'consequence').map(x => x.ply), [2, ply]);
+        assert.equal(verifyText(lead + wrong + '.', context).ok, false);
+      }
+    }
+  });
+  test(format + ' a conditional alternative starts again from the field board', () => {
+    const c = ctx(defenseGame());
+    const origin = c.history.at(-1).fenAfter;
+    const start = 'Last game, you parried both threats after move one, but after 1...e5, e5 is occupied, but ';
+    paired(c, ['Last game, you parried both threats after move one, but e7 is occupied.'],
+      ['Last game, you parried both threats after move one, but e7 is empty.']);
+    for (const choice of ['if I play 1...c5 instead, ', 'if I play c5 instead, ', 'if Black instead plays c5, ']) {
+      const lead = start + choice;
+      const text = lead + 'c7 is empty while c5 is occupied by my pawn and e7 is occupied.';
+      paired(c, [text, lead + 'e7 is not empty.', lead + 'c7 is empty, but if I play e6 instead, c7 is occupied and e6 is occupied.',
+        lead + 'c5 is occupied. Right now c5 is empty.'],
+        [lead + 'c5 is empty.', lead + 'c7 is occupied.', lead + 'e7 is empty.',
+          lead + 'c5 is occupied by your pawn.', lead + 'c7 is empty, but if I play e6 instead, c7 is empty.']);
+      const checks = verifyText(text, c).checked.filter(x => x.variation);
+      assert.deepEqual(checks.map(x => x.variation.moves), [['e5'], ['c5'], ['c5'], ['c5']]);
+      for (const claim of checks.slice(1)) {
+        assert.equal(claim.ply, undefined);
+        assert.equal(text.slice(...claim.span), claim.token);
+        assert.deepEqual(claim.variation, { origin, moves: ['c5'], fen: new Chess(origin).move('c5').after });
+      }
+    }
+    const score = game(2, 'w', 'e4 e5 Nf3 Nc6');
+    const review = lineContext(score, { kind: 'review', ply: 4 }, { others: [] });
+    const link = { ply: 1, label: '1.e4' };
+    for (const move of ['c5', '1...c5']) {
+      const claim = 'If I play ' + move + ' instead, c5 is occupied and c7 is empty.';
+      const linked = verifyText(claim, { ...review, reviewLinks: [link] });
+      assert.ok(linked.ok, JSON.stringify(linked.checked));
+      assert.deepEqual(linked.checked.filter(x => x.variation).map(x => x.variation.origin), [origin, origin]);
+      assert.equal(verifyText(claim, review).ok, false);
+    }
+    for (const choice of ['if you play c5', 'if I play 2...c5', 'if I play 1.c5', 'if I play c4', 'if I play something else']) {
+      for (const state of ['empty', 'occupied']) paired(c, [], [start + choice + ' instead, e7 is ' + state + '.']);
+    }
+  });
+  test(format + ' a time modifier on the play verb keeps the consequent on the proposed board', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, number, first, move, source] of [
+      ['e4', 'I', '1...', 'e5', 'e6', 'e7'], ['e4 c5', 'you', '2.', 'd4', 'd3', 'd2'],
+    ]) {
+      const current = game(2, 'w', score);
+      const c = lineContext(current, { kind: 'review', ply: current.moves.length }, { others });
+      const origin = c.history.at(-1).fenAfter;
+      const replay = new Chess(origin);
+      const push = replay.move(move);
+      const prior = 'Last game, you parried both threats after move one, but after ' + number + first + ', ' + first + ' is occupied, but ';
+      for (const condition of [actor + ' play ' + number + move + ' now, ', actor + ' play ' + move + ' right now, then ',
+        actor + ' now play ' + move + ', ', actor + ' play ' + move + ' here ', actor + ' play ' + move + ' now instead, ']) {
+        const lead = prior + 'if ' + condition;
+        const facts = [source, move, first].map(s => s + ' is ' + (replay.get(s) ? 'occupied' : 'empty'));
+        const text = lead + facts.join(' and ') + '.';
+        const result = verifyText(text, c);
+        assert.ok(result.ok, text + JSON.stringify(result.checked));
+        const assertions = result.checked.filter(x => x.variation);
+        assert.deepEqual(assertions.map(x => x.variation.moves), [[first], [move], [move], [move]]);
+        for (const proof of assertions.slice(1)) {
+          assert.equal(proof.ply, undefined);
+          assert.equal(text.slice(...proof.span), proof.token);
+          assert.deepEqual(proof.variation, { origin, moves: [push.san], fen: replay.fen() });
+        }
+        for (const fact of facts) {
+          const inverse = fact.replace(/occupied|empty/, x => x === 'empty' ? 'occupied' : 'empty');
+          assert.equal(verifyText(text.replace(fact, inverse), c).ok, false, inverse);
+        }
+      }
+      const lead = 'If ' + actor + ' play ' + move + ' now, ';
+      const responder = actor === 'I' ? 'you' : 'I';
+      const reply = actor === 'I' ? 'd4' : 'e5';
+      const from = actor === 'I' ? 'd2' : 'e7';
+      const owner = actor === 'I' ? 'your' : 'my';
+      const response = replay.move(reply);
+      const facts = from + ' is empty and ' + reply + ' is occupied by ' + owner + ' pawn.';
+      const count = 'Last game, you parried both threats after move one, but ';
+      for (const prefix of ['', count, prior, lead + move + ' is occupied, but ']) {
+        const line = prefix + lead + responder + ' can reply with ' + reply + ' and ';
+        const text = line + facts;
+        const result = verifyText(text, c);
+        assert.ok(result.ok, text + JSON.stringify(result.checked));
+        for (const square of [from, reply]) {
+          const claim = result.checked.find(x => x.token.startsWith(square + ' is '));
+          assert.equal(claim.ply, undefined);
+          assert.deepEqual(claim.variation, { origin, moves: [move, reply], fen: response.after });
+          assert.equal(text.slice(...claim.span), claim.token);
+        }
+        const action = line.lastIndexOf(move);
+        assert.ok(result.checked.some(x => x.origin === origin && x.span[0] === action && x.span[1] === action + move.length));
+        const offset = line.lastIndexOf(reply);
+        for (const index of [action, offset]) {
+          assert.equal(result.checked.filter(x => x.origin && x.span[0] === index).length, 1);
+        }
+        assert.ok(result.checked.some(x => x.origin === push.after && x.span[0] === offset && x.span[1] === offset + reply.length));
+        for (const bad of [reply + ' is empty.', from + ' is occupied.']) {
+          assert.equal(verifyText(line + bad, c).ok, false, line + bad);
+        }
+      }
+      for (const bad of [actor + ' can push ' + reply, responder + ' can try ' + reply,
+        responder + ' can play 9.' + reply, responder + ' can play ' + reply + '+']) {
+        for (const state of ['empty', 'occupied']) {
+          const text = lead + bad + ' and ' + reply + ' is ' + state + '.';
+          const result = verifyText(text, c);
+          assert.equal(result.ok, false, text);
+          assert.ok(result.checked.some(x => x.token === reply + ' is ' + state && !x.ok && !x.variation && !x.ply));
+        }
+      }
+      const start = lead + source + ' is empty, but ';
+      for (const verb of ['can push', 'can play', 'then push', 'can push the pawn to', 'can go',
+        'can follow with', 'can counter with', 'can reply with', 'can respond with', 'can answer with']) {
+        const line = start + responder + ' ' + verb + ' ' + reply + ' and ';
+        const text = line + facts;
+        const result = verifyText(text, c);
+        assert.ok(result.ok, text + JSON.stringify(result.checked));
+        const checks = result.checked.filter(x => x.variation);
+        assert.deepEqual(checks.map(x => x.variation.moves), [[move], [move, reply], [move, reply]]);
+        assert.equal(checks[0].variation.fen, push.after);
+        for (const claim of checks.slice(1)) {
+          assert.equal(claim.ply, undefined);
+          assert.equal(text.slice(...claim.span), claim.token);
+          assert.deepEqual(claim.variation, { origin, moves: [move, reply], fen: response.after });
+        }
+        assert.equal(verifyText(line + reply + ' is empty after that move.', c).ok, false);
+        assert.equal(verifyText(line + from + ' is occupied.', c).ok, false);
+      }
+      const numbered = (actor === 'I' ? '2.' : '2...') + reply;
+      const withCount = prior + start + responder + ' can play ' + numbered + ' and ';
+      paired(c, [withCount + facts, withCount + reply + ' is occupied, but right now, ' + reply + ' is empty.'],
+        [withCount + reply + ' is empty.', withCount + reply + ' is occupied by the knight.']);
+      for (const bad of [actor + ' can push ' + reply, responder + ' can push a1',
+        responder + ' can try ' + reply, responder + ' can play 9.' + reply, responder + ' can advance a pawn']) {
+        for (const state of ['empty', 'occupied']) {
+          const result = verifyText(start + bad + ' and ' + reply + ' is ' + state + '.', c);
+          assert.equal(result.ok, false, bad);
+          assert.ok(result.checked.some(x => x.variation?.fen === push.after && x.ok));
+          assert.ok(result.checked.some(x => x.token === reply + ' is ' + state && !x.ok && !x.variation));
+        }
+      }
+      for (const state of ['empty', 'occupied']) {
+        assert.equal(verifyText('If ' + responder + ' play ' + move + ' now, ' + source + ' is ' + state + '.', c).ok, false);
+      }
+      paired(c, [lead + source + ' is empty, but right now, ' + source + ' is occupied.'],
+        [lead + source + ' is occupied.', lead + move + ' is empty.', lead + source + ' is empty, but right now, ' + source + ' is empty.']);
+      for (const state of ['empty', 'occupied']) {
+        const unknown = 'if ' + actor + ' play something else now, ' + source + ' is ' + state + '.';
+        paired(c, [], [unknown, prior + unknown]);
+      }
+    }
+  });
+  test(format + ' numbered conditional options share a turn but a reply advances it', () => {
+    const g = defenseGame();
+    const prior = format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g;
+    for (const [score, actor, turn, first, source, choice, answerTurn, answer] of [
+      ['e4', 'I', '1...', 'e6', 'e7', 'c5', '2.', 'd4'],
+      ['e4 c5', 'you', '2.', 'd3', 'd2', 'c4', '2...', 'c4'],
+    ]) {
+      const gameNow = game(2, 'w', score);
+      const origin = gameNow.moves.at(-1).fenAfter;
+      const afterFirst = new Chess(origin).move(first).after;
+      const option = new Chess(origin).move(choice);
+      const reply = new Chess(afterFirst).move(answer);
+      const opponent = actor === 'I' ? 'you' : 'I';
+      if (choice === answer) assert.deepEqual([option.from, reply.from], ['c2', 'c5']);
+      for (const others of [[], [prior]]) {
+        const ctx = lineContext(gameNow, { kind: 'review', ply: gameNow.moves.length }, { others });
+        const prefix = others.length ? 'Last game, you parried both threats after move one, but ' : '';
+        const start = prefix + 'if ' + actor + ' play ' + turn + first + ', ' + source + ' is empty';
+        function check(join, who, move, state, expected) {
+          const lead = start + join + 'if ' + who + ' play ';
+          const fact = source + ' is ' + state;
+          const text = lead + move + ', ' + fact + '.';
+          const v = verifyText(text, ctx);
+          const at = v.checked.filter(c => c.span?.[0] === lead.length);
+          assert.equal(at.length, 1, text + JSON.stringify(v.checked));
+          assert.deepEqual(at[0].span, [lead.length, lead.length + move.length]);
+          assert.equal(at[0].ok, !!expected, text);
+          const assertion = v.checked.find(c => c.token === fact && c.span[0] > lead.length);
+          assert.deepEqual(assertion.variation, expected, text);
+          assert.equal(assertion.ply, undefined);
+          const trueFact = !!expected && !!new Chess(expected.fen).get(source) === (state === 'occupied');
+          assert.equal(assertion.ok, trueFact, text);
+          assert.equal(v.ok, trueFact, text);
+          if (expected) assert.equal(at[0].origin, expected.moves.length === 1 ? origin : afterFirst);
+          if (prefix) assert.ok(v.checked.some(c => c.token === 'parried both threats' && c.ok));
+        }
+        // The black pawn can also reach c4 after d3. Test the actual
+        // source squares in addition to the identical destination.
+        if (choice === answer) {
+          for (const [play, cleared, retained] of [['you play 2.c4', 'c2', 'c5'], ['I play 2...c4', 'c5', 'c2']]) {
+            const line = start + '; if ' + play + ', ' + cleared + ' is empty and ' + retained + ' is occupied.';
+            assert.ok(verifyText(line, ctx).ok, line);
+            for (const state of ['empty', 'occupied']) {
+              assert.equal(verifyText(line.replace('is ' + state, 'is not ' + state), ctx).ok, false);
+            }
+          }
+        }
+        for (const date of [answerTurn, '9.']) {
+          const line = prefix + 'if ' + actor + ' play ' + first + ' now, ' + opponent + ' can play ' +
+            date + answer + ', but right now ' + source + ' is occupied.';
+          const v = verifyText(line, ctx);
+          assert.equal(v.ok, date === answerTurn, line);
+          assert.deepEqual(v.checked.filter(c => c.token === first).map(c => c.origin), [origin]);
+          assert.deepEqual(v.checked.filter(c => c.token === date + answer).map(c => c.ok), [date === answerTurn]);
+        }
+        const pair = start + ', then if ' + opponent + ' play ' + answerTurn + answer + ', ' + answer + ' is occupied';
+        for (const join of [', and if ', ', then if ']) {
+          const line = pair + join + actor + ' play ' + turn + first + ', ' + source + ' is empty.';
+          const v = verifyText(line, ctx);
+          assert.equal(v.ok, false, line);
+          assert.deepEqual(v.checked.filter(c => c.token === turn + first).map(c => c.ok), [true, false]);
+        }
+        for (const state of ['occupied', 'empty']) {
+          for (const join of ['; ', ', and ', ', by contrast, ', ', whereas ', ', then back on the actual board, ']) {
+            check(join, actor, turn + choice, state, { origin, moves: [choice], fen: option.after });
+          }
+          for (const join of ['; ', ', then ']) {
+            check(join, opponent, answerTurn + answer, state, { origin, moves: [first, answer], fen: reply.after });
+          }
+          check(', then ', actor, turn + choice, state);
+          check('; ', opponent, turn + choice, state);
+          check('; ', actor, answerTurn + answer, state);
+          check('; ', actor, turn + 'a1', state);
+        }
+      }
+    }
+  });
+  test(format + ' a fresh conditional after a reply starts at the field board', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, move, reply, choice, source] of [
+      ['e4', 'I', 'e6', 'd4', 'c5', 'e7'], ['e4 c5', 'you', 'd3', 'e5', 'c4', 'd2'],
+    ]) {
+      const r = game(2, 'w', score);
+      const ctx = lineContext(r, { kind: 'review', ply: r.moves.length }, { others });
+      const origin = r.moves.at(-1).fenAfter;
+      const branch = new Chess(origin);
+      branch.move(move);
+      const answered = branch.move(reply).after;
+      assert.ok(branch.move(choice));
+      assert.equal(branch.get(source), undefined);
+      const fresh = new Chess(origin).move(choice).after;
+      const responder = actor === 'I' ? 'you' : 'I';
+      const line = 'if ' + actor + ' play ' + move + ' now, ' + responder + ' can play ' + reply +
+        ' and ' + reply + ' is occupied';
+      for (const prefix of ['', 'Last game, you parried both threats after move one, but ']) {
+        for (const modifier of [' now', ' instead', ' right now', '']) {
+          const start = prefix + line + ', but if ' + actor + ' play ' + choice + modifier + ', ';
+          const text = start + choice + ' is occupied and ' + source + ' is occupied.';
+          const v = verifyText(text, ctx);
+          assert.ok(v.ok, text + JSON.stringify(v.checked));
+          const alternative = { origin, moves: [choice], fen: fresh };
+          assert.deepEqual(v.checked.filter(x => x.variation).map(x => x.variation),
+            [{ origin, moves: [move, reply], fen: answered }, alternative, alternative]);
+          assert.equal(verifyText(start + source + ' is empty.', ctx).ok, false);
+          assert.equal(verifyText(start + choice + ' is empty.', ctx).ok, false);
+        }
+        for (const state of ['empty', 'occupied']) {
+          assert.equal(verifyText(prefix + line + ', and then ' + actor + ' can push ' + choice +
+            ' and ' + choice + ' is ' + state + '.', ctx).ok, false);
+        }
+      }
+    }
+  });
+  test(format + ' a sequential conditional cannot restart a completed line', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, first, reply, next, source, replySource] of [
+      ['e4', 'I', 'e6', 'd4', 'c5', 'e7', 'd2'], ['e4 c5', 'you', 'd3', 'e5', 'c4', 'd2', 'e7'],
+    ]) {
+      const r = game(2, 'w', score);
+      const ctx = lineContext(r, { kind: 'review', ply: r.moves.length }, { others });
+      const origin = r.moves.at(-1).fenAfter;
+      const board = new Chess(origin);
+      const boardAfterFirst = board.move(first).after;
+      const answered = board.move(reply).after;
+      board.move(next);
+      assert.ok(!board.get(source) && !board.get(replySource));
+      const respondent = actor === 'I' ? 'you' : 'I';
+      const lead = 'if ' + actor + ' play ' + first + ' now, ';
+      const line = lead + respondent + ' can reply with ' + reply + ' and ' + reply + ' is occupied, ';
+      const tally = 'Last game, you parried both threats after move one, but ';
+      for (const prefix of ['', tally]) {
+        const start = prefix + line;
+        for (const join of ['and then if ', 'then if ', 'after that reply, if ', 'only then, if ',
+          'at that point, if ', 'in that line, if ', 'and then ', 'and if ']) {
+          for (const state of ['empty', 'occupied']) {
+            const text = start + join + actor + ' play ' + next + ' now, ' + next + ' is occupied and ' + source + ' is ' + state + '.';
+            const v = verifyText(text, ctx);
+            assert.equal(v.ok, false, text);
+            const third = text.indexOf(next, start.length);
+            assert.ok(!v.checked.some(x => x.span?.[0] === third && x.ok), text);
+            if (prefix) assert.ok(v.checked.some(x => x.token === 'parried both threats' && x.ok));
+            assert.deepEqual(v.checked.find(x => x.token === reply + ' is occupied').variation,
+              { origin, moves: [first, reply], fen: answered });
+            for (const token of [next + ' is occupied', source + ' is ' + state]) {
+              const claim = v.checked.find(x => x.token === token);
+              assert.ok(!claim.ok && !claim.ply && !claim.variation, text);
+              assert.equal(text.slice(...claim.span), token);
+            }
+          }
+        }
+        const noSquare = prefix + lead + respondent + ' can reply with ' + reply;
+        for (const state of ['empty', 'occupied']) {
+          assert.equal(verifyText(noSquare + ' and then if ' + actor + ' play ' + next + ', ' +
+            source + ' is ' + state + '.', ctx).ok, false);
+        }
+        for (const prior of [noSquare, start.trimEnd().slice(0, -1)]) {
+          for (const join of ['as an alternative', 'as another option', 'in a different line',
+            'then back on the actual board', 'from there, but alternatively',
+            'back in the starting position', 'whereas']) {
+            const choice = prior + '; ' + join + ', if ' + actor + ' play ' + next + ', ';
+            const v = verifyText(choice + next + ' is occupied and ' + source + ' is occupied.', ctx);
+            assert.ok(v.ok, choice);
+            assert.deepEqual(v.checked.filter(x => x.token === source + ' is occupied').map(x => x.variation),
+              [{ origin, moves: [next], fen: new Chess(origin).move(next).after }]);
+            assert.equal(verifyText(choice + source + ' is empty.', ctx).ok, false);
+          }
+          for (const join of ['and then', 'and in that position', 'from there', 'but then', 'and']) {
+            for (const move of [first, next]) {
+              const text = prior + ', ' + join + ', if ' + actor + ' play ' + move + ', ' + source + ' is empty.';
+              const startAt = text.lastIndexOf(move);
+              const v = verifyText(text, ctx);
+              assert.equal(v.ok, false, text);
+              assert.deepEqual(v.checked.filter(x => x.span[0] === text.indexOf(first)).map(x => x.origin), [origin]);
+              assert.deepEqual(v.checked.filter(x => x.token === reply).map(x => x.origin), [boardAfterFirst]);
+              assert.deepEqual(v.checked.filter(x => x.span[0] === startAt).map(x => x.ok), [false], text);
+              const fact = v.checked.find(x => x.token === source + ' is empty');
+              assert.ok(!fact.ok && !fact.variation && !fact.ply, text);
+            }
+          }
+        }
+        const follow = actor === 'I' ? 'Nf3' : 'Nc6';
+        const pair = actor + ' play ' + next + ', ' + respondent + ' can reply with ' + follow +
+          ' and ' + follow.slice(1) + ' is occupied.';
+        assert.equal(verifyText(start + 'and then if ' + pair, ctx).ok, false);
+        assert.equal(verifyText(start + 'but if ' + pair, ctx).ok, true);
+        const conditionalReply = verifyText(prefix + lead + 'and then if ' + respondent + ' play ' +
+          reply + ', ' + replySource + ' is empty.', ctx);
+        assert.deepEqual(conditionalReply.checked.find(x => x.token === replySource + ' is empty').variation,
+          { origin, moves: [first, reply], fen: answered });
+        for (const action of [actor + ' play ' + first, respondent + ' play ' + next, actor + ' play a1']) {
+          assert.equal(verifyText(start + 'then if ' + action + ', ' + replySource + ' is occupied.', ctx).ok, false);
+        }
+        for (const join of ['but if ', 'or if ', 'back on the actual board, if ']) {
+          const v = verifyText(start + join + actor + ' play ' + next + ', ' + source + ' is occupied.', ctx);
+          assert.ok(v.ok);
+          assert.deepEqual(v.checked.find(x => x.token === source + ' is occupied').variation,
+            { origin, moves: [next], fen: new Chess(origin).move(next).after });
+        }
+        const reset = verifyText(start + 'but right now ' + replySource + ' is occupied.', ctx);
+        assert.ok(reset.ok && reset.checked.some(x => x.ply === r.moves.length && !x.variation));
+      }
+    }
+  });
+  test(format + ' a present placement after a reply uses the field board and still requires both moves', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, move, reply, from] of [['e4', 'I', 'e6', 'd4', 'd2'], ['e4 c5', 'you', 'd3', 'e5', 'e7']]) {
+      const r = game(2, 'w', score);
+      const ply = r.moves.length, responder = actor === 'I' ? 'you' : 'I';
+      const ctx = lineContext(r, { kind: 'review', ply }, { others });
+      const origin = r.moves.at(-1).fenAfter, board = new Chess(origin);
+      const push = board.move(move);
+      board.move(reply);
+      const lead = 'if ' + actor + ' play ' + move + ' now, ' + responder + ' can reply with ' + reply;
+      for (const prefix of ['', 'Last game, you parried both threats after move one, but ']) {
+        for (const between of ['', ' and ' + reply + ' is occupied']) {
+          for (const [cue, tail] of [['right now ', ''], ['right now, ', ''], ['on the actual board ', ''],
+            ['', ' right now'], ['', ', right now'], ['', ' on the current board']]) {
+            const start = prefix + lead + between + ', but ' + cue;
+            const text = start + from + ' is occupied' + tail + ' and ' + reply + ' is empty.';
+            const v = verifyText(text, ctx);
+            assert.ok(v.ok, text);
+            for (const [san, fen] of [[move, origin], [reply, push.after]]) {
+              const at = text.indexOf(san, prefix.length);
+              const moves = v.checked.filter(x => x.token === san && x.origin);
+              assert.deepEqual(moves.map(x => [x.origin, x.span]), [[fen, [at, at + san.length]]], text);
+            }
+            const facts = v.checked.filter(x => / is (empty|occupied)/.test(x.token));
+            assert.equal(facts.length, between ? 3 : 2);
+            if (between) assert.deepEqual(facts[0].variation, { origin, moves: [move, reply], fen: board.fen() });
+            for (const x of facts.slice(-2)) {
+              assert.equal(x.ply, ply);
+              assert.equal(x.variation, undefined);
+              assert.equal(text.slice(...x.span), x.token);
+            }
+            assert.equal(verifyText(start + from + ' is empty' + tail + '.', ctx).ok, false);
+            assert.equal(verifyText(start + reply + ' is occupied' + tail + '.', ctx).ok, false);
+          }
+        }
+      }
+      const extended = game(2, 'w', score + (actor === 'I' ? ' e5 d4' : ' e5 d6'));
+      const review = lineContext(extended, { kind: 'review', ply: extended.moves.length }, { others });
+      const link = { ply, label: r.moves.at(-1).label };
+      const original = { ...review, reviewTurn: review.history.at(ply - 1), reviewLinks: [link] };
+      const mixed = lead + ', but right now ' + reply + ' is empty.';
+      const v = verifyText(mixed, original);
+      assert.ok(v.ok, mixed + JSON.stringify(v.checked));
+      const claim = v.checked.find(x => x.token === 'right now ' + reply + ' is empty');
+      assert.equal(claim.ply, ply);
+      assert.equal(claim.variation, undefined);
+      assert.equal(verifyText(mixed, review).ok, false);
+      assert.equal(verifyText(mixed.replace('empty', 'occupied'), original).ok, false);
+      for (const bad of [lead.replace(responder + ' can', actor + ' can'), lead + '+',
+        lead.replace(reply, '9.' + reply), lead.replace(reply, 'a1')]) {
+        assert.equal(verifyText(bad + ', but right now ' + reply + ' is empty.', ctx).ok, false, bad);
+      }
+    }
+  });
+  test(format + ' explanations and emphasis retain the established square position', () => {
+    const c = ctx(defenseGame());
+    const prefix = 'Last game you played 2...a4, but if I play e6 instead, e7 is empty';
+    const origin = c.history.at(-1).fenAfter;
+    const fen = new Chess(origin).move('e6').after;
+    for (const join of [', which means ', ' and clearly ', ', and thus ', ', so in particular ',
+      ', and as you can see, ', ', which confirms that ', ', therefore, obviously, ']) {
+      const text = prefix + join + 'e6 is occupied.';
+      const result = verifyText(text, c);
+      assert.ok(result.ok, text + JSON.stringify(result.checked));
+      assert.ok(result.checked.some(x => x.record?.ply === 4));
+      const facts = result.checked.filter(x => x.variation);
+      assert.equal(facts.length, 2);
+      for (const fact of facts) {
+        assert.deepEqual(fact.variation, { origin, moves: ['e6'], fen });
+        assert.equal(text.slice(...fact.span), fact.token);
+      }
+      assert.equal(verifyText(prefix + join + 'e6 is empty.', c).ok, false);
+    }
+    for (const join of [', and previously ', ', so after another move ', ', and in game three ']) {
+      for (const state of ['empty', 'occupied']) {
+        assert.equal(verifyText(prefix + join + 'e6 is ' + state + '.', c).ok, false, join + state);
+      }
+    }
+    const reset = prefix + ', which means e6 is occupied, but right now, e6 is ';
+    paired(c, [reset + 'empty.'], [reset + 'occupied.']);
+  });
+  test(format + ' a dated square claim uses that occurrence or a legal next turn', () => {
+    const g = defenseGame(), others = [format === 'compact' ? compact(g) : g];
+    const rec = game(2, 'w', 'e4 e5 Nf3 Nf6 Ng5 Nc6 Nf3 Na5 Ng5');
+    const c = lineContext(rec, { kind: 'review', ply: 9 }, { others });
+    for (const [move, ply, square, state] of [['3.Ng5', 5, 'a5', 'empty'], ['5.Ng5', 9, 'a5', 'occupied'],
+      ['4.Nf3', 7, 'c6', 'occupied'], ['3.Ng5', 5, 'g5', 'occupied'], ['3.Ng5', 5, 'f3', 'empty']]) {
+      const lead = 'Last game, you parried both threats after move one, but after ' + move + ', ';
+      const yes = lead + square + ' is ' + state + '.';
+      const no = lead + square + ' is ' + (state === 'empty' ? 'occupied' : 'empty') + '.';
+      paired(c, [yes], [no]);
+      const proof = verifyText(yes, c).checked.find(x => x.kind === 'consequence');
+      assert.equal(proof.ply, ply);
+      assert.equal(proof.variation, undefined);
+      assert.equal(yes.slice(...proof.span), yes.slice(lead.indexOf('after ' + move), -1));
+    }
+    for (const [move, ply, state, wrong] of [['3.Ng5', 5, 'empty', 'occupied'], ['5.Ng5', 9, 'occupied', 'empty']]) {
+      for (const join of [', while ', ' whereas ', ', yet ']) {
+        const start = 'Last game, you parried both threats after move one, but after ' + move + ', g5 is occupied' + join;
+        const linked = { ...c, reviewLinks: [{ ply: ply === 5 ? 9 : 5 }] };
+        const text = start + 'a5 is ' + state + '.';
+        paired(linked, [text], [start + 'a5 is ' + wrong + '.']);
+        const checks = verifyText(text, linked).checked.filter(x => x.kind === 'consequence');
+        assert.deepEqual(checks.map(x => x.ply), [ply, ply]);
+        assert.equal(text.slice(...checks[1].span), 'a5 is ' + state);
+      }
+    }
+    const sentence = 'After 3.Ng5, g5 is occupied and f3 is empty.';
+    paired(c, [sentence], ['After 3.Ng5, g5 is occupied and f3 is occupied.', 'After 3...Ng5, f3 is empty.']);
+    const item = { summary: 'Last game, you played 2...a4. ' + sentence };
+    checkReview(item, c);
+    assert.equal(item.summary, 'Last game, you played 2...a4. ' + sentence);
+    for (const history of [c.history.filter(h => h.ply !== 5), c.history.map(h => h.ply === 5 ? { ...h, fenAfter: null } : h)]) {
+      for (const state of ['empty', 'occupied']) assert.equal(verifyText('After 3.Ng5, g5 is ' + state + '.', { ...c, history }).ok, false);
+    }
+    const short = ctx(g);
+    paired(short, ['After 1.e4, e4 is occupied.', 'After 1...e5, e5 is occupied and e7 is empty.'],
+      ['After 1.e4, e4 is empty.', 'After 1...e5, e5 is empty.', 'After 1.e5, e5 is occupied.',
+        'After 2...e5, e5 is occupied.', 'After 1...e3, e3 is empty.']);
+  });
+  test(format + ' after a proposal the square proof uses the legal continuation only', () => {
+    const g = defenseGame(), c = ctx(g);
+    for (const lead of ['', 'Last game, you played 2...a4, but ',
+      'Last game, you parried both threats after move one, but ',
+      'Last game, you parried both threats after move one, and you also stopped the first threat with a4, but ']) {
+      const after = lead + (lead ? 'after ' : 'After ');
+      paired(c, [after + 'e5, e5 is occupied by my pawn.', after + 'e5, e7 is empty.',
+        after + 'e5, e5 is not empty.', lead + 'e5 is empty now.'],
+      [after + 'e5, e5 is empty.', after + 'e5, e7 is occupied.', after + 'e5, e5 is occupied by your pawn.',
+        after + 'e5, e7 is not empty.', after + 'e3, e3 is empty.', after + 'e3, e3 is occupied.', lead + 'e5 is occupied now.']);
+      const text = after + 'e5, e5 is occupied.';
+      const proof = verifyText(text, c).checked.find(x => x.variation);
+      const board = new Chess(c.history[0].fenAfter);
+      const move = board.move('e5');
+      assert.deepEqual(proof?.variation, { origin: move.before, moves: ['e5'], fen: move.after });
+      assert.equal(proof.ply, undefined);
+      assert.deepEqual(proof.span, [lead.length, text.length - 1]);
+    }
+    paired(c, ['After e5, e5 is occupied, but e5 is empty now.'],
+      ['After e5, e5 is occupied, but e5 is occupied now.', 'After e5+, e5 is occupied.',
+        'Last game, you parried both threats after move two, but after e5, e7 is empty.']);
+    const current = game(2, 'b', 'e4 c5');
+    const review = lineContext(current, { kind: 'review', ply: 2 }, { others: [format === 'compact' ? compact(g) : g] });
+    paired(review, ['After d4, d4 is occupied by my pawn.', 'After d4, d2 is empty.'],
+      ['After d4, d4 is empty.', 'After d4, d2 is occupied.', 'After d4, d4 is occupied by your pawn.']);
+    const text = 'Last game, you parried both threats after move one, but after e5, e7 is empty.';
+    const item = { summary: text, strengths: [{ text, refs: [{ ply: 1, label: '1.e4' }] }] };
+    checkReview(item, review);
+    assert.equal(item.summary, '');
+    assert.equal(item.strengths[0]?.text, text);
+  });
+  test(format + ' present occupancy includes modifiers, owner and polarity after a dated stop', () => {
+    const c = ctx(defenseGame());
+    const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, but ';
+    for (const [yes, no] of [
+      ['a4 is empty', 'a4 is occupied'],
+      ['a4 is still empty', 'a4 is still occupied'],
+      ['a4 is now empty', 'a4 is now occupied'],
+      ['now a4 is empty', 'now a4 is occupied'],
+      ['a4 is still empty now', 'a4 is still occupied now'],
+      ['a4 is empty right now', 'a4 is occupied right now'],
+      ['a4 remains empty here', 'a4 remains occupied here'],
+      ['a4 is not occupied now', 'a4 is not empty now'],
+      ["a7 isn't empty now", "a7 isn't occupied now"],
+      ['a7 is occupied by my pawn now', 'a4 is occupied by my pawn now'],
+      ['a7 is now occupied by my pawn', 'a7 is now occupied by your pawn'],
+      ['a7 is not occupied by my rook here', 'a7 is not occupied by my pawn here'],
+      ['a7 is occupied by my pawn here', 'a7 is occupied by my bishop here'],
+    ]) {
+      for (const tail of [yes, no]) {
+        const v = verifyText(lead + tail + '.', c);
+        assert.equal(v.ok, tail === yes, tail + JSON.stringify(v.checked));
+        assert.ok(v.checked.some(x => x.record?.ply === 4 && x.ok));
+        const check = v.checked.find(x => x.span?.[0] === lead.length);
+        assert.deepEqual([check?.ok, check?.ply, check?.token, check?.span?.[1]],
+          [tail === yes, 1, tail, lead.length + tail.length], tail);
+      }
+    }
+    paired(c, ['Last game, you parried both threats after move one, but a7 is occupied by my pawn now.'],
+      ['Last game, you parried both threats after move one, but a7 is occupied by your pawn now.']);
+    paired(c, [lead + 'my pawn is now on a7.', lead + 'my pawn is not on a4 now.'],
+      [lead + 'my pawn is now on a4.', lead + 'my pawn is not on a7 now.']);
+  });
+  test(format + ' a live predicate has its own board after a historical reply', () => {
+    const c = ctx(defenseGame());
+    const lead = 'Last game, you parried both threats after move one, and you also stopped the first threat with a4, ';
+    paired(c, ['but a5 is legal here.', 'but a4 is empty now.', 'and now a4 is empty.', 'but my pawn is on a7 now.'].map(s => lead + s),
+      ['but a4 is legal here.', 'but a7 is empty now.', 'and now a4 is occupied.', 'but my pawn is on a4 now.',
+        'and the second with a4, but a5 is legal here.', 'and also, but a5 is legal here.'].map(s => lead + s));
+    const text = lead + 'but a4 is empty now.';
+    const checks = verifyText(text, c).checked;
+    assert.ok(checks.some(x => x.ok && x.span?.[0] === text.indexOf('a4') && x.record?.ply === 4), JSON.stringify(checks));
+    assert.ok(checks.some(x => x.ok && x.span?.[0] === text.lastIndexOf('a4') && x.ply === 1));
+  });
+  test(format + ' coordinated counts inherit only the game across modifiers', () => {
+    const older = defenseGame(), last = defenseGame();
+    Object.assign(last, { num: 2, id: 'game2', createdAt: new Date(2000).toISOString() });
+    last.humanMoves[2].tags = [];
+    const current = () => lineContext(game(3, 'w', 'e4'), { kind: 'review', ply: 1 },
+      { others: [older, last].map(g => format === 'compact' ? compact(g) : g) });
+    const lead = 'Last game, you parried one threat on move two, and you did well, but you also stopped the first threat with a4, ';
+    for (const adverb of ['', 'also ', 'still ']) {
+      const claim = lead + 'and you ' + adverb + 'stopped one on move ';
+      const check = () => paired(current(), [claim + '2.'], [claim + '3.', claim + '1.']);
+      check();
+      paired(current(), [claim + '3 in game one.'], [claim + '3 in game two.', lead + 'and I also stopped one on move 2.']);
+      const tags = older.humanMoves.map(m => m.tags);
+      older.humanMoves.forEach(m => { m.tags = []; });
+      check();
+      older.humanMoves.forEach((m, i) => { m.tags = tags[i]; });
+    }
+  });
+  test(format + ' named defense turns select only their members, unlike inclusive ranges', () => {
+    const g = defenseGame();
+    const on = (count, turns) => ['Last game, you parried ' + count + ' threats ' + turns + '.',
+      'Last game, ' + turns + ', you parried ' + count + ' threats.'];
+    paired(ctx(g), [
+      ...on('1 of 2', 'on moves 1 and 3'), ...on('1 of 2', 'on move three and move one'),
+      ...on('2 of 3', 'on moves 1, 2, and 3'), ...on('both', 'on moves 2 and 3'), ...on('2 of 3', 'between moves 1 and 3'),
+      ...on('2 of 3', 'from move 1 through move 3'), ...on('2 of 3', 'during moves 1–3'),
+    ], [
+      ...on('both', 'on moves 1 and 3'), ...on('2 of 3', 'on moves 1 and 3'),
+      ...on('1 of 2', 'from move one to move three'), ...on('2 of 3', 'before your first move'),
+      ...on('2 of 3', 'playing White'),
+    ]);
+    g.humanMoves[0].tags = [];
+    g.humanMoves[2].tags = [];
+    paired(ctx(g), on('1 of 1', 'from move 1 through move 3'), [
+      ...on('1 of 1', 'on moves 1 and 3'), ...on('2 of 3', 'on moves 1, 2, and 3'), ...on('both', 'on moves 2 and 3'),
+      'Last game, you did not parry any threats on moves 1 and 3.',
+    ]);
+    g.humanMoves[0].tagsUnknown = true;
+    paired(ctx(g), [], on('1 of 1', 'on moves 1 and 2'));
+  });
+
+  test(format + ' each named example must be a stop in the selected defense window', () => {
+    const g = defenseGame();
+    const rate = 'you parried both threats';
+    const cite = examples => [
+      'Last game, ' + rate + ' after move one, including ' + examples + '.',
+      'Last game, ' + rate + ', including ' + examples + ', after move one.',
+      'Last game, after move one, ' + rate + ', including ' + examples + '.',
+    ];
+    paired(ctx(g), [
+      ...cite('bxa5'), ...cite('gxh5'), ...cite('bxa5 and gxh5'),
+      ...cite('gxh5, bxa5'), ...cite('bxa5, and gxh5'),
+      'Last game, you parried one threat on move two as Black, including bxa5.',
+    ], [
+      ...cite('Qh4#'), ...cite('exd6+'), ...cite('bxa5 and Qh4#'),
+      ...cite('bxa5, exd6+'), ...cite('Qh4# and gxh5'), ...cite('bxa5, and Qh4#'),
+      'Last game, you parried one threat on move two, including gxh5.',
+      'Last game, you parried one threat as White, including bxa5, on move two.',
+      'Last game, you parried 2 of 3 threats including bxa5 and exd6+.',
+      'Last game, you parried 2 of 3 threats including bxa5, including Qh4#.',
+    ]);
+    g.humanMoves[1].tagsUnknown = true;
+    paired(ctx(g), [], cite('bxa5 and gxh5'));
+  });
+
+  test(format + ' coordinated threat examples require a complete list of distinct stops', () => {
+    const g = defenseGame();
+    const lead = 'Last game, you parried both threats after move one, including ';
+    const line = tail => lead + tail + '.';
+    const joins = [' and also ', ' and then ', ' as well as ', ', plus ', ' and, later, '];
+    paired(ctx(g), joins.map(join => line('bxa5' + join + 'gxh5')), [
+      ...joins.map(join => line('bxa5' + join + 'Qh4#')),
+      line('bxa5 and the other one'), line('bxa5 and also exd6+'), line('bxa5 and bxa5'),
+      line('bxa5 and'), line('gxh5 and then bxa5'),
+    ]);
+    const separate = (a, b) => 'Last game, you parried one threat on move two, including ' + a +
+      ', and you parried one threat on move three, including ' + b + '.';
+    paired(ctx(g), [separate('bxa5', 'gxh5')], [separate('gxh5', 'bxa5'), separate('bxa5', 'Qh4#')]);
+  });
+
+  test(format + ' a cited threat belongs to the attacker and the cited turn', () => {
+    const g = defenseGame();
+    const rate = 'Last game, you parried both threats';
+    const cite = words => [rate + ' after move one, including ' + words + '.',
+      rate + ', including ' + words + ', after move one.'];
+    paired(ctx(g), [
+      ...cite('my bxa5 and gxh5'), ...cite('both bxa5 and gxh5'), ...cite('the threat of bxa5'),
+      ...cite('bxa5 and the threat of gxh5'), ...cite('gxh5 and also my bxa5'),
+    ], [
+      ...cite('your bxa5 and gxh5'), ...cite('my bxa5 and your gxh5'), ...cite('both bxa5'),
+      ...cite('my bxa5 and Qh4#'), ...cite('bxa5 and the threat of exd6+'),
+      ...cite('my 3.bxa5 and 2.gxh5'), ...cite('my 2...bxa5 and 3...gxh5'),
+    ]);
+    g.humanMoves[1].tagsUnknown = true;
+    paired(ctx(g), [], cite('my bxa5 and gxh5'));
+  });
+
+  test(format + ' distributive explanations name actual defensive moves, not extra turns', () => {
+    const g = defenseGame();
+    const cite = words => 'Last game, you parried both threats after move one, ' + words + '.';
+    const good = [
+      'one with a4 and one with h4', 'first with a4 and then with h4',
+      'one by playing a4 and the other by playing h4', 'one with your h4 and one with your a4',
+      'one on move two and another on move three',
+    ].map(cite);
+    paired(ctx(g), good, [
+      'one with a4 and one with Kg6', 'one by playing Ke6 and the other by playing h4',
+      'one with a4 and another with a4', 'one with bxa5 and one with gxh5',
+      'first with h4 and then with a4', 'one with my a4 and one with my h4',
+      'one on move two and one on move two', 'one on move one and one on move three',
+      'one with a4 and one with that other move',
+    ].map(cite));
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], good);
+  });
+
+  test(format + ' ordinal replies and dates identify the same stops as their named threats', () => {
+    const g = defenseGame();
+    const claim = tail => 'Last game, you parried both threats after move one, ' + tail + '.';
+    const named = 'including my bxa5 and gxh5, ';
+    const reversed = 'including gxh5 and bxa5, ';
+    const yes = [
+      named + 'the first with a4 and the other with h4',
+      reversed + 'the first with h4 and the second with a4',
+      reversed + 'the second with a4',
+      named + 'one with h4 and the other with a4',
+      named + 'the first on move two and the second on move three',
+      'including bxa5 and then gxh5, the first with 2...a4 and the other with 3...h4',
+      'the first with a4 and the second with h4', 'one with h4 and the first with a4',
+      'one on move two with a4 and another on move three with h4',
+    ].map(claim);
+    paired(ctx(g), yes, [
+      named + 'the first with h4 and the other with a4',
+      named + 'the first with h4', reversed + 'the first with a4',
+      named + 'the first on move three and the other on move two',
+      'including bxa5 and then gxh5, the first with h4 and the other with a4',
+      named + 'the first with 2.a4', named + 'the first with 3...a4',
+      named + 'the first with a4 and the first with h4',
+      'the first with h4', 'one with a4 and the first with h4',
+      'one on move two with h4 and another on move three with a4',
+    ].map(claim));
+    g.humanMoves[1].tagsUnknown = true;
+    paired(ctx(g), [], yes);
+  });
+
+  test(format + ' outer window and seat survive a distributive explanation', () => {
+    const claim = tail => 'Last game, you parried both threats, ' + tail + '.';
+    const replies = 'one with a4 and one with h4';
+    paired(ctx(defenseGame()), [
+      replies + ', after move one', replies + ', as Black, after move one',
+      replies + ', in that order, after move one',
+      'one with a4 on move two and one with h4 on move three, after move one',
+      'first with a4 and then with h4, after move one',
+      'one by playing a4 and the other by playing h4, after move one',
+      'one on move two and another on move three, after move one',
+      'as Black, ' + replies + ', on moves two and three',
+    ].map(claim), [
+      replies + ', after move two', replies + ', as White, after move one',
+      'one with h4 and one with a4, in that order, after move one',
+      'one with a4 on move three and one with h4 on move two, after move one',
+      'first with h4 and then with a4, after move one',
+      'one with a4 and one with Ke6, after move one',
+      replies + ', on moves one and two',
+    ].map(claim));
+  });
+
+  test(format + ' a finite clause can follow a complete list but cannot complete a dangling join', () => {
+    const claim = end => 'Last game, you parried both threats after move one, including bxa5 and gxh5' + end + '.';
+    paired(ctx(defenseGame()), [
+      ', but the game went on', ', and that was impressive', ', which impressed me',
+      ', and you parried one threat on move two, including bxa5',
+      ', and you parried one on move two, including bxa5',
+    ].map(claim), [
+      ' and then', ' and also Qh4#', ', plus Qh4#', ' and the threat of Qh4#',
+      ', and you parried one threat on move two, including gxh5',
+      ', and you parried one on move two, including gxh5',
+    ].map(claim));
+  });
+
+  test(format + ' finite ordinal clauses retain the named threat and its reply', () => {
+    const g = defenseGame();
+    const claim = s => 'Last game, you parried both threats after move one, ' + s + '.';
+    const list = 'including my bxa5 and gxh5, ';
+    const reverse = 'including gxh5 and bxa5, ';
+    const yes = [
+      list + 'the first was with a4 and the second was with h4',
+      list + 'the first with a4 and the other was with your h4',
+      list + 'the first was stopped by 2...a4 and the second was stopped by 3...h4',
+      list + 'the second was on move three', list + 'the second came on move three',
+      list + 'the first came on move two with a4 and the other was with h4',
+      reverse + 'the first was with h4 and the second was with a4',
+      reverse + 'the second was with a4 and then the first was with h4',
+      list + 'one was with h4 and the other was with a4',
+      list + 'the first was with a4, but the game went on',
+      list + 'which was impressive', 'the first was with a4 and the other was with h4',
+    ].map(claim);
+    paired(ctx(g), yes, [
+      list + 'the first was with h4 and the second was with a4',
+      list + 'the first with a4 and the second was with a4',
+      list + 'the first was stopped by 2.a4', list + 'the second came on move two',
+      list + 'the first came on move three with a4', list + 'the second was on move two',
+      list + 'the second was with my h4', list + 'the other was with h4',
+      reverse + 'the first was with a4', reverse + 'the first was with h4 and then the other was with a4',
+      list + 'and the third was Qh4#', list + 'and the last was with Qh4#',
+      list + 'the second was with', list + 'the second was not with h4',
+      list + 'the first was with h4, but the game went on',
+      'the third was with a4', 'the first was with h4 and the second was with a4',
+    ].map(claim));
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], yes);
+  });
+
+  test(format + ' optional one preserves the ordinal of a stopped threat', () => {
+    const context = ctx(defenseGame());
+    const cite = detail => 'Last game, you parried both threats after move one, ' + detail + '.';
+    const named = 'including bxa5 and gxh5, ';
+    const reversed = 'including gxh5 and bxa5, ';
+    for (const noun of ['', ' one']) {
+      const first = 'the first' + noun, second = 'the second' + noun, third = 'the third' + noun;
+      paired(context, [
+        first + ' came on move two', second + ' was on move three',
+        second + ' was stopped by your h4', first + ' was with a4',
+        named + second + ' came on move three', reversed + second + ' came on move two',
+        reversed + first + ' was with h4 and the other' + noun + ' was with a4',
+        named + first + ' was with a4 and then ' + second + ' was with h4',
+        second + ' was with h4 on move three, but the game went on',
+      ].map(cite), [
+        first + ' came on move three', second + ' was on move two',
+        second + ' was stopped by your a4', second + ' was stopped by my h4',
+        first + ' was with h4', third + ' was with h4', third + ' came on move two',
+        named + second + ' came on move two', reversed + second + ' came on move three',
+        reversed + first + ' was with h4 and then ' + second + ' was with a4',
+        named + first + ' was with a4 and the other' + noun + ' was with a4',
+        second + ' was with h4 on move two, but the game went on',
+      ].map(cite));
+    }
+    paired(context, ['one came on move two', 'one came on move three', 'one was with h4 and one was with a4'].map(cite),
+      ['one came on move four', 'the 3rd one was with a4', 'the last one was with h4'].map(cite));
+  });
+
+  test(format + ' coordinated defenses retain their list and date each response separately', () => {
+    const g = defenseGame(), context = ctx(g);
+    const lead = 'Last game, you parried both threats after move one, ';
+    const named = 'including bxa5 and gxh5, ', reverse = 'including gxh5 and bxa5, ';
+    for (const noun of ['', ' one']) {
+      const first = 'the first' + noun + ' was with ', second = 'the second' + noun;
+      const a = lead + named + first + 'a4, ', b = lead + reverse + first + 'h4, ';
+      const stopped = 'you stopped ' + second + ' with ';
+      const dated = 'and you parried ' + second + ' on move ';
+      paired(context, [
+        a + 'and ' + stopped + 'your h4.', b + 'and ' + stopped + 'a4.',
+        lead + first + 'a4, but you stopped the other' + noun + ' with h4.',
+        a + 'and then ' + stopped + 'h4.', a + 'and you did well.',
+        a + 'and you then stopped ' + second + ' with h4.',
+        a + 'and you parried one on move three.', a + 'and ' + second + ' was stopped by h4.',
+      ], [
+        a + 'and ' + stopped + 'a4.', b + 'and ' + stopped + 'h4.',
+        a + 'but ' + stopped + 'my h4.', a + 'and I stopped ' + second + ' with h4.',
+        b + 'and then ' + stopped + 'a4.', a + 'and you stopped the third' + noun + ' with h4.',
+        b + 'and you then stopped ' + second + ' with a4.',
+        a + 'and you parried one on move four.', lead + reverse + 'and ' + stopped + 'h4.',
+      ]);
+      for (const [prefix, turn] of [[a, 3], [b, 2]]) for (const n of [2, 3, 4]) {
+        const text = prefix + dated + n + '.';
+        const checks = verifyText(text, context).checked;
+        for (const kind of ['count', 'earlier position']) {
+          const check = checks.find(c => c.kind === kind);
+          assert.equal(check?.ok, n === turn, text + ' ' + kind);
+          assert.equal(text.slice(...check.span), kind === 'count' ? 'parried both threats' : 'on move ' + n);
+        }
+      }
+    }
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], [lead + named + 'the first was with a4, and you stopped the second with h4.']);
+  });
+
+  test(format + ' a resumed historical defense needs its own distinct witness across an aside', () => {
+    const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
+    for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+      g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+    }
+    const context = ctx(g);
+    const lead = 'Last game, you parried both threats after move one, ';
+    const reversed = lead + 'including gxh5 and bxa5, the first one was with Nf6, ';
+    const normal = lead + 'including bxa5 and gxh5, the first one was with a4, ';
+    for (const aside of ['', 'and you did well, ', 'and you hesitated, ']) {
+      const second = aside + 'but you stopped the second one with ';
+      const other = aside + 'but you stopped the other one with ';
+      const passive = aside + 'but the second threat was stopped by ';
+      paired(context, [
+        lead + second + 'Nf6.', normal + other + 'your Nf6.', reversed + other + 'a4.',
+        normal + passive + 'Nf6.', reversed + passive + 'a4.',
+      ], [
+        lead + aside + 'but you stopped the third one with Nf6.',
+        reversed + other + 'Nf6.', normal + other + 'a4.', normal + second + 'my Nf6.',
+        normal + passive + 'a4.', reversed + passive + 'Nf6.',
+        reversed + second + 'Nf6.', lead + second + 'Nf3.',
+      ]);
+      for (const [prefix, ok] of [[normal, true], [reversed, false]]) {
+        const text = prefix + second + 'Nf6.';
+        const at = text.lastIndexOf('Nf6');
+        const checks = verifyText(text, context).checked;
+        const move = checks.find(c => c.kind === 'which game' && c.span[0] === at);
+        assert.equal(checks.find(c => c.kind === 'count').ok, ok);
+        assert.equal(!!move?.ok, ok);
+        if (ok) {
+          assert.deepEqual(move.span, [at, at + 3]);
+          assert.equal(move.record.ply, 6);
+        }
+      }
+    }
+    paired(context, [normal + 'and you did well.', lead + 'and you parried one on move two.'],
+      [lead + 'and you parried one on move four.']);
+    g.humanMoves[2].tagsUnknown = true;
+    const missing = normal + 'and you did well, but you stopped the other one with Nf6.';
+    paired(ctx(g), [], [missing]);
+    assert.ok(!verifyText(missing, ctx(g)).checked.some(c => c.kind === 'which game' && c.ok));
+  });
+
+  test(format + ' modified defenses must each use a distinct stop in the cited game', () => {
+    const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
+    for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+      g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+    }
+    const context = ctx(g);
+    const lead = 'Last game, you parried both threats after move one, ';
+    const normal = lead + 'including bxa5 and gxh5, the first one was with a4, ';
+    const reversed = lead + 'including gxh5 and bxa5, the first one was with Nf6, ';
+    for (const noun of ['one', 'threat']) {
+      const second = 'and you did well, but you also stopped the second ' + noun + ' with ';
+      const first = lead + second + 'Nf6, and you ';
+      paired(context, [
+        normal + second + 'Nf6.', reversed + second + 'a4.',
+        normal + second + 'Nf6 in game one.', reversed + second + 'a4 last game.',
+        first + 'also stopped the first with a4.', first + 'stopped another on move two.',
+        first + 'also stopped one with a4.', first + 'quickly stopped another threat with a4.',
+        normal + 'and you then stopped another with Nf6.', normal + 'and you later stopped the second with Nf6.',
+        first + 'stopped one on move three.',
+      ], [
+        reversed + second + 'Nf6.', normal + second + 'a4.',
+        normal + second + 'Nf6 in game two.', reversed + second + 'a4 this game.',
+        first + 'later stopped the first with a4.', first + 'then stopped another on move two.',
+        first + 'also stopped one with Nf6.', first + 'quickly stopped another threat with Nf6.',
+        first + 'stopped another on move three.', first + 'stopped another on move four.',
+        first + 'still stopped the third on move four.', first + 'also stopped the first with Nf3.',
+        first + 'also stopped the first with my a4.', normal + 'and I also stopped the second with Nf6.',
+      ]);
+      const line = first + 'also stopped the first with a4.';
+      for (const [san, ply] of [['Nf6', 6], ['a4', 4]]) {
+        const check = verifyText(line, context).checked.find(c => c.token === san && c.ok);
+        assert.equal(check?.record?.ply, ply);
+        assert.deepEqual(check.span, [line.indexOf(san), line.indexOf(san) + san.length]);
+      }
+      const duplicate = first + 'also stopped the first ' + noun + ' with Nf6.';
+      const checks = verifyText(duplicate, context).checked;
+      assert.ok(checks.some(c => c.kind === 'count' && !c.ok));
+      assert.ok(!checks.some(c => c.ok && c.span?.[0] === duplicate.lastIndexOf('Nf6')));
+    }
+    const after = lead + 'and you did well, but you stopped the second threat with Nf6';
+    paired(context, [after + ' last game.', after + ' in game one.', after + ' in game 1 as Black.'],
+      [after + ' this game.', after + ' in game two.', after + ' in game six.',
+        after + ' in game one as White.', after + ' last game in game two.']);
+    g.humanMoves[2].tagsUnknown = true;
+    paired(ctx(g), [], [after + ' in game one.', normal + 'and you also stopped another with Nf6.']);
+  });
+
+  test(format + ' the indexed threat names the same event as the indexed one', () => {
+    const context = ctx(defenseGame());
+    const lead = 'Last game, you parried both threats after move one, ';
+    for (const list of ['', 'including bxa5 and gxh5, ', 'including gxh5 and bxa5, ']) {
+      const [a, b, n] = list.startsWith('including g') ? ['h4', 'a4', 2] : ['a4', 'h4', 3];
+      const first = lead + list + 'the first threat was with ' + a + ', ';
+      for (const noun of ['one', 'threat']) {
+        const reply = first + 'and you stopped the second ' + noun;
+        paired(context, [
+          reply + ' with your ' + b + '.', reply + ' on move ' + n + '.',
+          first + 'and you took your time, but you stopped the other ' + noun + ' with ' + b + '.',
+        ], [
+          reply + ' with ' + a + '.', reply + ' on move ' + (5 - n) + '.',
+          reply + ' with my ' + b + '.', first + 'but you stopped the third ' + noun + ' with ' + b + '.',
+        ]);
+      }
+    }
+  });
+
+  test(format + ' dated piece replies use their own SAN instead of a previous pawn square', () => {
+    const g = game(1, 'b', 'e5 Ke6 exd6 a4 a3 Nf6', undefined, '8/4k3/3q4/p6n/1P2P1P1/8/P7/4K3 w - - 0 1');
+    for (const [i, san] of ['exd6+', 'bxa5', 'gxh5'].entries()) {
+      g.humanMoves[i].tags = [{ tag: 'parried_threat', detail: 'dealt with my threat of ' + san }];
+    }
+    const lead = 'Last game, you parried both threats after move one, ';
+    const contrast = lead + 'the first one was with a4, but you stopped the other one with ';
+    paired(ctx(g), [contrast + 'Nf6.'], [contrast + 'a4.', contrast + 'my Nf6.', contrast + 'Nf6 on move two.']);
+    const dated = lead + 'one with a4 and the other with Nf6 on move ';
+    const context = ctx(g);
+    for (const [n, ok] of [[2, false], [3, true]]) {
+      const text = dated + n + '.';
+      const checks = verifyText(text, context).checked;
+      for (const kind of ['count', 'earlier position']) {
+        const check = checks.find(c => c.kind === kind);
+        assert.equal(check?.ok, ok, kind + ' ' + text);
+        assert.equal(text.slice(...check.span), kind === 'count' ? 'parried both threats' : 'on move ' + n);
+      }
+    }
+    paired(context, [dated + '3.', lead + 'the first with a4 and the second was on move three.'],
+      [dated + '2.', lead + 'the first with a4 and the second was on move two.']);
+  });
+
+  const claim = n => 'Last game, you parried ' + n + ' serious threats.';
+  test(format + ' a played capture of the threatened queen still counts after check disappears', () => {
+    paired(ctx(defenseGame()), [claim('most of my'), claim('2 of 3')], [claim('all of my'), claim('3 of 3'), claim('2 of 2')]);
+  });
+}
+
+test('an explicit check defense and the underlying capture have different evidence', async () => {
+  const { boardEvidence, threatOutcome } = await import('../server/verify-consequences.js');
+  const [, turn, reply] = defenseGame().moves;
+  const verdict = (effect, named, san = 'exd6+') => threatOutcome(boardEvidence(), turn, san, 'w', effect, [], reply, named);
+  assert.equal(verdict(null, true).ok, true);
+  assert.equal(verdict(null, true, 'exd6').counterexample, true);
+  assert.equal(verdict('check').ok, true);
+  assert.equal(verdict(null).counterexample, true);
+});
+
+for (const format of ['full', 'compact']) {
+  test(format + ' incomplete defense grades cannot silently reduce the denominator', () => {
+    const past = defenseGame();
+    const ctx = () => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
+      { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(past))) : past] });
+    const row = past.humanMoves[0];
+    const all = 'Last game, you parried 2 of 2 serious threats.';
+    const none = 'Last game, you never parried my direct threats.';
+    for (const tags of [undefined, null, [{}]]) {
+      row.tags = tags;
+      paired(ctx(), [], [all, none]);
+    }
+    row.tags = [];
+    row.tagsUnknown = true;
+    paired(ctx(), [], [all, none]);
+    delete row.tagsUnknown;
+    paired(ctx(), [all], [none]);
+  });
+}
+
+test('a denied defense needs the reply on its own cited board', () => {
+  const summary = (moves, claim) => {
+    const g = game(1, 'w', moves);
+    const review = { summary: claim };
+    checkReview(review, lineContext(g, { kind: 'review', ply: g.moves.length }, { others: [] }));
+    return review.summary;
+  };
+  // The pawn was on e4 before the exchange. Qxd5 only became
+  // available after exd5, and was then actually played.
+  const allowed = '2.exd5 allowed 2...Qxd5.';
+  assert.equal(summary('e4 d5 exd5 Qxd5', allowed), allowed);
+  assert.equal(summary('e4 d5 exd5 Qxd5', allowed.replace('Qxd5', 'Qxd5+')), '');
+  assert.equal(summary('e4 d5 exd5 Qxd5', allowed.replace('allowed', 'never stopped')), '');
+  assert.equal(summary('e4 d5 exd5 Qxd5', '2.exd5 allowed Qxd5 by White.'), '');
+  assert.equal(summary('e4 d5 exd5 Qxd5', '2.exd5 allowed Qxd5, taking your rook.'), '');
+  for (const suffix of [' by Black', ', taking your pawn']) {
+    const line = '2.exd5 allowed Qxd5' + suffix + '.';
+    assert.equal(summary('e4 d5 exd5 Qxd5', line), line);
+  }
+  for (const verb of ['never stopped', 'allowed', 'did not stop', 'failed to stop']) {
+    const claim = '2.a3 ' + verb + ' dxe4.';
+    assert.equal(summary('e4 d5 a3 dxe4', claim), claim);
+    assert.equal(summary('e4 d5 e5', claim.replace('a3', 'e5')), '');
+    assert.equal(summary('e4 d5 a3 dxe4', claim.replace('dxe4', 'dxe3')), '');
+  }
+});
+
+test('compaction cannot shorten a score by dropping a final ungraded turn', () => {
+  const past = game(1, 'w', 'e4 d5 e5 c5 a3');
+  past.humanMoves[1].tags = [{ tag: 'parried_threat', detail: '2.e5 dealt with my threat of dxe4' }];
+  const ctx = prior => lineContext(game(2, 'b', 'e4 e5'), { kind: 'review', ply: 2 }, { others: [prior] });
+  const wire = prior => JSON.parse(JSON.stringify(compact(prior)));
+  const yes = 'Last game, you parried one of one threats.';
+  const no = 'Last game, you never parry my threats.';
+  const missing = wire(past);
+  missing.humanMoves.pop();
+  past.humanMoves.pop();
+  for (const prior of [past, missing, wire(past), wire(missing)]) paired(ctx(prior), [], [yes, no]);
+  past.moves.pop();
+  paired(ctx(wire(past)), [yes], [no]);
+});
+
+for (const format of ['full', 'compact']) {
+  test(format + ' seat, owner and interval constrain the same defense opportunities', () => {
+    const g = defenseGame();
+    const ctx = () => lineContext(game(2, 'w', 'e4'), { kind: 'review', ply: 1 },
+      { others: [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g] });
+    const claim = words => 'Last game, ' + words + '.';
+    const two = 'you parried 2 of 3 serious threats';
+    paired(ctx(), [
+      two, 'as Black, ' + two, two + ' as Black', two + ' before move four',
+      'you parried both threats in moves 2-3', 'you did not parry all my threats',
+      'as Black, you parried most of my threats', 'you parried all my threats after move one',
+      'you parried one of two threats before move three', 'you did not parry any threats on move one',
+      'you parried both threats from move two through move three', two + ', including bxa5',
+    ].map(claim), [
+      'as White, ' + two, two + ' as White', 'as White, you parried most of my threats',
+      'you parried 2 of 3 of your serious threats', two + ' before move one', two + ' before move three',
+      'before move two, ' + two, two + ' after move one', two + ', including exd6+',
+      two + ' and never missed one', two + ' and I parried all three', 'you parried both threats in moves 1-2',
+      'you did not parry any threats', 'you never parry my threats before move one',
+    ].map(claim));
+    g.humanMoves[0].tagsUnknown = true;
+    paired(ctx(), [], [two, 'you did not parry any threats on move one', 'you never parry my threats'].map(claim));
+  });
+}

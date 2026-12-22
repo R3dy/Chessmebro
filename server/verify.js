@@ -1,7 +1,7 @@
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank } from './verify-choices.js';
-import { phraseStreak, withResults } from './verify-comparisons.js';
+import { narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
 // every stated material balance must match the board (see verifyMaterial below), and every stated
@@ -9,10 +9,10 @@ import { phraseStreak, withResults } from './verify-comparisons.js';
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
-import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
+import { threatToken, reviewSubject, retainedTurn, INVALID_PROPOSAL, REPLY_LIMIT } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { recordedRank, verifyEngineClaims } from './verify-engine.js';
-import { verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
+import { callbackTallies, verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { pastMoves } from './verify-past-moves.js';
 import { familyChecks, alternativeMove, mentionsGainMove } from './verify-families.js';
 import { NW, OW, numOf } from './numwords.js';
@@ -34,7 +34,7 @@ export function buildHistory(rec) {
   const grades = new Map((rec.humanMoves || []).map(a => [a.ply, a]));
   return rec.moves.map((m) => ({ fenBefore: m.fenBefore, fenAfter: m.fenAfter, realThreat: grades.get(m.ply)?.aiThreatBefore?.real,
     bestReply: grades.get(m.ply)?.aiReply?.san, threat: grades.get(m.ply)?.aiThreatBefore?.san || threats.get(m.ply),
-    onlyMoveGap: grades.get(m.ply)?.onlyMoveGap, tags: grades.get(m.ply)?.tags,
+    onlyMoveGap: grades.get(m.ply)?.onlyMoveGap, tags: grades.get(m.ply)?.tags, ...(grades.get(m.ply)?.tagsUnknown && { tagsUnknown: true }),
     worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     // Keep an explicit check suffix for replay even though token matching ignores it.
     recordedSan: m.san, label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
@@ -108,7 +108,8 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
   const tokens = extractSanTokens(text);
-  const { scoped, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history);
+  const tallies = callbackTallies(text, past?.callbacks, history, replay);
+  const { scoped, priorBoards, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves);
   const unsupported = [];
   // A live option's rank or exclusivity must not be reinterpreted as
   // a verdict on the last recorded turn or on the preceding SAN.
@@ -145,18 +146,22 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
     }
   }
   const nominations = [];
-  const more = verifyClaims(remaining, { nominations, scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
+  const more = verifyClaims(remaining, { nominations, priorBoards, scoped, present, previous, fens, lines, history, past, voss, engine, review, subject: baseline, links: reviewLinks });
   // A named free capture has one board, actor and date for both the
   // move receipt and the material check. Other move tokens stay independent.
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
-  const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, replay, previous, history, past, voss, fens });
+  const callbacks = verifyCallbacks(text, { tallies, scoped, present, review, readResults, replay, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {
     const san = norm(t.token);
     const tokenStart = t.index + t.token.length - t.raw.length;
+    // A scoped proposal that fails on its selected board cannot earn
+    // an independent live receipt for the same occurrence.
+    if (more.checked.some(c => (c.why === REPLY_LIMIT || c.why === INVALID_PROPOSAL) &&
+        c.span[0] === tokenStart && c.token === t.raw)) continue;
     const earlier = scoped.get(tokenStart);
     // A plan for a later turn cannot be illustrated from the board
     // before the move just made. Leave it unverified until a reply exists.
@@ -229,6 +234,10 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
       continue;
     }
     if (live?.legalHere) {
+      // A conditional occupancy claim already checked this exact move
+      // and actor on the field's board. Keep separate qualifications.
+      if (!predicate && !live.hasReply && live.replyTo == null &&
+          more.checked.some(c => c.kind === 'consequence' && c.via === 'legal' && c.origin && c.span?.[0] === tokenStart && c.token === t.raw)) continue;
       const parent = continuations.get(live.replyTo);
       const origin = live.replyTo == null ? moveFens.at(-1) : parent?.fen;
       for (const predicate of live.predicates || [live.predicate]) {
@@ -464,13 +473,23 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   }
   const rel = verifyRelations(relations, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
+  // Occupancy can replay the very same two moves as the move verifier.
+  // Keep the move verifier's reply context, counting each legal step once.
+  // A failed reply or subsequent branch can leave no two-step
+  // variation on the square, even after both moves were checked.
+  const replayedReply = more.checked.some(c => c.variation?.moves?.length === 2 ||
+    c.why === INVALID_PROPOSAL || (c.via ?? c.why) === 'current square occupancy') ||
+    more.checked.filter(c => c.kind === 'consequence' && c.via === 'legal' && c.origin).length > 1;
+  const repeatedStep = c => replayedReply && c.kind === 'consequence' && c.via === 'legal' && c.origin && c.span &&
+    checked.some(m => m.ok && m.via === 'legal' && m.origin === c.origin && m.token === c.token &&
+      m.span?.[0] === c.span[0] && m.span[1] === c.span[1]);
   // The receipt illustrates the first eligible move. Prefer the option
   // with the verified rank position over another SAN in the same sentence
   // (for example, "d4, not Nh4"). Keep each check's original text span.
   const ranked = more.checked.find(c => c.kind === 'consequence' && c.origin);
-  if (ranked) checked.unshift(ranked);
+  if (ranked && !repeatedStep(ranked)) checked.unshift(ranked);
   for (const check of more.checked) {
-    if (check === ranked) continue;
+    if (check === ranked || repeatedStep(check)) continue;
     // Historical board replay and the callback can prove the same hanging
     // fact. Keep the dated proof only for an exact, successful occurrence.
     if (check.ok && check.via === 'positions of the earlier game on record' && check.span &&
@@ -659,7 +678,7 @@ export function sentenceVerifier(ctx) {
     } else verify.skip(raw);
     return { ...result, sentence };
   }
-  verify.prepare = raw => nameAfterCut(raw, cut);
+  verify.prepare = raw => narrowTarget(nameAfterCut(raw, cut), previous);
   verify.skip = raw => { previous = ''; cut = raw; };
   return verify;
 }

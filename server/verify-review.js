@@ -1,8 +1,8 @@
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects } from './verify-choices.js';
-import { mentionsTally } from './verify-tallies.js';
-import { mentionsResults, repeatedOffer, phraseStreak, withResults } from './verify-comparisons.js';
+import { defenseRate, mentionsTally } from './verify-tallies.js';
+import { mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
 // validate the prose attached to an arbitrary earlier ply of this game.
@@ -14,7 +14,7 @@ import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from '
 
 function mentionsHistory(text, past) {
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
-  return named || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
+  return named || /both times a king move (?:ignored|stopped)|moving the same piece|castled yet again|different pawn this time|game after game|souvenirs from you|that pawn left [a-h][1-8] on move/i.test(text) || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
 }
 
 // Walk the mapped fields once. Neither a current-game failure nor a
@@ -40,7 +40,7 @@ export function checkReview(review, ctx) {
       prior = undefined;
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
-      let named = nameAfterCut(raw, cut);
+      let named = narrowTarget(nameAfterCut(raw, cut), previous);
       cut = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
         const moves = links?.map(l => history.find(h => h.ply === l.ply));
@@ -83,9 +83,18 @@ export function checkReview(review, ctx) {
       const nominations = [];
       let replyStarts;
 
-      if (mentionsHistory(text, past)) {
+      // A frequency followed by worked examples has two scopes.
+      // Check the rate against all grades, and each reply against
+      // its own numbered board, just as for a standalone example.
+      const rate = defenseRate(text);
+      const examples = rate && text.indexOf(':', rate.index + rate[0].length);
+      const datedExamples = examples > 0 && resolved.refs.some(r => r.t.numbered);
+      if (datedExamples && (mentionsHistory(text.slice(examples + 1), past) ||
+          !verifyText(sentence.slice(0, examples), ctx).ok ||
+          resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
+      if (!datedExamples && mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: links });
+        const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: item.ply == null ? item.refs : links });
         if (!verdict.ok) continue;
         // Only replies already verified on a hypothetical continuation
         // must avoid a second legality check on the actual game board.

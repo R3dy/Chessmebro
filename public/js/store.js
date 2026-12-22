@@ -120,6 +120,9 @@ export function compact(rec) {
     // Legacy compact histories omitted empty tag lists. A missing list
     // in a newly compacted record instead means a grade was unavailable.
     explicitTags: !rec.compact || rec.explicitTags,
+    // The grade list can end early. Preserve the independent length
+    // of the played score, including a final move without a grade.
+    scorePlies: rec.compact ? rec.scorePlies : rec.moves?.length,
     moves: [],
     humanMoves: (rec.humanMoves || []).map(({ ply, at, label, san, uci, bestSan, cpLoss, tags, tagsUnknown, fenBefore, phase, classification, reply, isBest, refined, bestCpHuman, playedCpHuman }) => {
       const next = reply || byPly.get(ply + 1) || null;
