@@ -762,6 +762,9 @@ export function choiceTail(text) {
 function outcomeClaim(claim) {
   const subject = /^(?:it|that|this|which|the move|I|you|we)\s+/i;
   const effect = claim.replace(subject, '').replace(/^(?:also|still|just|even|now|therefore|somehow) /i, '');
+  // A material gain needs its own proof on the nominated board.
+  // Leave the complete comparison for the capture and price checks.
+  if (/^(?:wins?|won|loses?|lost)\s+[^,;.!?]*\b(?:pawn|knight|bishop|rook|queen|piece|material|exchange)s?\b/i.test(effect)) return false;
   return /^(?:it|that|this|which|the move|the game|the position|I|you|we)\b[^,;.!?]*\b(?:draw|drawn|win|victory|loss|defeat|equality|level|equal|checkmate)\b/i.test(claim) ||
     /^(?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|loses?|lost|draws?|drew|shuts?|forces?|forced|means?|keeps?|kept)\b/i.test(effect) ||
     /^(?:the )?(?:game|position|result) (?:is|was)\b/i.test(claim) ||
