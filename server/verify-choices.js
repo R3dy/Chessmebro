@@ -861,10 +861,16 @@ const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
 // Carry the rank verifier's decision across one sentence break. An
 // unresolved or rejected rank (null) must not become an undated claim
 // (undefined), which could legitimately refer to the complete game.
-export function rankPly(text, checks = []) {
-  if (!text) return;
-  const matches = [...text.matchAll(rank)];
-  if (!matches.length) return /\b(?:ranked first|was best)\b/i.test(text) ? null : undefined;
+export function rankPly(text, checks, priorPly) {
+  const matches = [...(text ?? '').matchAll(rank)];
+  if (!matches.length) {
+    if (/\b(?:ranked first|was best)\b/i.test(text)) return null;
+    // A withheld aside leaves the same rank visible. A surviving
+    // intervening sentence breaks that link without supplying a new rank.
+    if (!checks) return priorPly;
+    return priorPly === undefined ? undefined : null;
+  }
+  if (!checks) return null;
   const plies = new Set(matches.map(m => checks.find(c => c.ok && c.kind === 'consequence' &&
     c.span?.[0] === m.index && c.span[1] === m.index + m[0].length)?.ply));
   return plies.size === 1 ? [...plies][0] ?? null : null;

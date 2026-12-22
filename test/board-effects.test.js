@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import { buildHistory, scrubText, sentenceVerifier } from '../server/verify.js';
 import { checkReview } from '../server/verify-review.js';
+import { reverifyLine } from '../server/saved-lines.js';
 
 function play(fen, sans, voss = 'w') {
   const board = new Chess(fen);
@@ -763,5 +764,50 @@ test('a saved moment cannot display a defense on another turn or board', () => {
     assert.deepEqual(review.keyMoments.map(m => m.comment), expected);
     assert.deepEqual(review.strengths.map(s => s.text), expected);
     for (const item of review.keyMoments.filter(m => m.comment)) assert.equal(item.label, last.label);
+  }
+});
+
+test('hidden non-rank cuts preserve the visible rank date but cannot bridge a disputed rank', () => {
+  const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R w - - 0 1', 'Rb1 Kd7 Rg1', 'b'));
+  ctx.review = true;
+  const [first, , last] = ctx.history;
+  first.tags = last.tags = [{ tag: 'parried_threat' }];
+  first.threat = 'Rxa1+';
+  last.threat = 'Rxh1+';
+  first.bestCpHuman = first.playedCpHuman = 0;
+  ctx.engine.positions.push({ fen: first.fenBefore, top: [first.san], played: first.san });
+  const claim = 'You kept parrying threats in a lost position.';
+  const wrong = 'I played 1...Kf7.';
+  const disputed = "1.Rc1 was the engine's first choice.";
+  for (const move of [first, last]) {
+    const lead = move.label + " was the engine's first choice.";
+    for (const hidden of [[], [wrong], [wrong, 'You played 2.Rf1.'], [disputed, wrong]]) {
+      const text = [lead, ...hidden, claim].join(' ');
+      const expected = move === last && !hidden.includes(disputed) ? lead + ' ' + claim : lead;
+      const v = scrubText(text, ctx);
+      assert.equal(v.text, expected, text);
+      assert.deepEqual(v.checks.filter(c => c.ok && c.shownIndex === 1).map(c => c.ply),
+        expected === lead ? [] : [3, 3]);
+      const review = { headline: text, summary: text, keyMoments: [{ ply: move.ply, comment: text }],
+        strengths: [{ refs: [{ ply: move.ply }], text }] };
+      checkReview(review, ctx);
+      for (const field of [review.headline, review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
+        assert.equal(field, expected, text);
+      }
+      // Simulate a saved line that checked the continuation on the last
+      // board. Only its receipts still record the cuts between shown rows.
+      const prefix = scrubText([lead, ...hidden].join(' '), ctx);
+      const tail = scrubText(claim, ctx);
+      const verification = { ...prefix, checks: [...prefix.checks, ...tail.checks.map(c => ({ ...c, shownIndex: 1 }))] };
+      const old = { text: lead + ' ' + claim, verification };
+      const replay = reverifyLine(old, ctx) ?? old;
+      assert.equal(replay.text, expected, text);
+      assert.ok(!replay.verification.checks.some(c => c.ok && c.shownIndex === 1 && expected === lead));
+    }
+    const changed = lead + ' I played 1...Kd7. Well played.';
+    assert.equal(scrubText(changed + ' ' + claim, ctx).text, changed);
+    const review = { summary: changed + ' ' + claim };
+    checkReview(review, ctx);
+    assert.equal(review.summary, changed);
   }
 });

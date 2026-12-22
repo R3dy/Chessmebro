@@ -71,7 +71,7 @@ export function checkReview(review, ctx) {
     for (let raw of sentences) {
       // Only adjacent accepted sentences can supply an implied subject.
       const previous = prior, priorPly = rankTurn;
-      rankTurn = rankPly(raw);
+      rankTurn = rankPly(raw, undefined, priorPly);
       prior = undefined;
       // A narrowed or missing observation no longer supplies the
       // antecedent for a claim about a recurring pattern.
@@ -160,7 +160,7 @@ export function checkReview(review, ctx) {
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
       prior = sentence;
-      rankTurn = rankPly(current, checks);
+      rankTurn = rankPly(current, checks, priorPly);
       cut = undefined;
     }
     if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');

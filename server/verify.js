@@ -689,7 +689,7 @@ export function sentenceVerifier(ctx) {
     const result = verifyText(sentence, { ...current, previous, priorPly, reviewTurn, [reviewMoves]: current?.review ? moves : null });
     if (result.ok) {
       previous = sentence;
-      priorPly = rankPly(sentence, result.checked);
+      priorPly = rankPly(sentence, result.checked, priorPly);
       cut = undefined;
       if (current.review) reviewTurn = retainedTurn(currentClauses(sentence, current.past),
         current.history ?? [], reviewTurn, current.voss) ?? null;
@@ -700,7 +700,7 @@ export function sentenceVerifier(ctx) {
     const text = nameAfterCut(raw, cut);
     return parryDetail(text, current?.history ?? [], current?.voss, current?.reviewLinks, priorPly)?.narrow ?? text;
   };
-  verify.skip = raw => { previous = ''; priorPly = rankPly(raw); cut = raw; };
+  verify.skip = raw => { previous = ''; priorPly = rankPly(raw, undefined, priorPly); cut = raw; };
   return verify;
 }
 
