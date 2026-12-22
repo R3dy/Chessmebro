@@ -4216,3 +4216,45 @@ for (const format of ['full', 'compact']) test(format + ' a named current captur
     assert.equal(verifyText(text, { ...c, previous: previous.replace('my queen', wrong) }).ok, false);
   }
 });
+
+for (const format of ['full', 'compact']) {
+  const ctx = (now, ...games) => lineContext(now, { kind: 'reaction', ply: now.moves.length },
+    { others: format === 'compact' ? games.map(compact) : games });
+
+  test(format + ' count offers once, distinguish escape, and date both endpoints', () => {
+    const first = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const second = game(2, 'w', 'e4 d5 Bb5+ c6 Ba6 bxa6', 'Ba6');
+    const current = game(3, 'b', 'h3 d5 a3 Bg4', 'Bg4');
+    const c = ctx(current, first, second);
+    const line = 'Hanging pieces have appeared in every game, from the bishop on g5 two games ago to the bishop on a6 last game.';
+    const count = 'Three bishops now gifted across three games, after a6 last game and g5 two games ago.';
+    const offer = count.replace('gifted', 'offered');
+    assert.equal(verifyText(count, c).ok, false);
+    assert.equal(scrubText(count, c).text, offer);
+    paired(c, [line, offer], [line.replace('g5', 'b5'), line.replace('bishop', 'rook'),
+      line.replace('two games ago', 'last game'), offer.replace('Three', 'Two'), offer.replace('three games', 'two games')]);
+    const escaped = ctx(game(3, 'b', 'h3 d5 a3 Bg4 a4 Bf5', 'Bg4'), first, second);
+    assert.equal(verifyText(count, escaped).ok, false);
+    assert.equal(verifyText(offer, escaped).ok, true);
+    paired(ctx(current, second), [], [line, offer]);
+  });
+
+  test(format + ' an insufficient pawn defender still guards the landing square', () => {
+    const first = game(1, 'w', 'e4 e5 Nf3 h6 h4 a6 Ng5 hxg5');
+    const c = ctx(game(2, 'b', 'e4 c5'), first);
+    const line = "Last game's 4.Ng5, where that knight was defended by your h4 pawn.";
+    paired(c, [line], [line.replace('your', 'my'), line.replace('h4', 'a2'),
+      line.replace('defended by your h4 pawn', 'undefended')]);
+  });
+
+  test(format + ' rook file and castling loss have different witnesses', () => {
+    const score = (n, rook) => game(n, 'w', 'Ke2', undefined, 'k' + (rook ? '3r3' : '2r4') + '/8/8/8/8/4P3/8/4K2R w K - 0 1');
+    const now = score(2, true);
+    const line = "Straight onto my rook's file, castling gone, the same trick as 1.Ke2 in game one.";
+    const c = ctx(now, score(1, false));
+    assert.equal(verifyText(line, c).ok, false);
+    assert.equal(scrubText(line, c).text, line.replace('trick', 'loss of castling rights'));
+    assert.equal(scrubText(line, ctx(now, score(1, true))).text, line);
+    assert.equal(scrubText(line, ctx(score(2, false), score(1, true))).text, '');
+  });
+}

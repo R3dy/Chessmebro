@@ -8,6 +8,7 @@ import { other, VALUES } from './chess/board.js';
 import { Chess } from 'chess.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { NW, OW, numOf, COUNT_CAP } from './numwords.js';
+import { REF_RE, resolveRef } from './verify-game-refs.js';
 import { pieceOfSan } from './habit-kinds.js';
 
 const norm = s => s.replace(/[+#!?]/g, '');
@@ -532,14 +533,64 @@ function exampleMatches(text, victim, game, rows) {
   }));
 }
 
+const series = /\b(?:hung|hanging) pieces (?:have )?(?:shown up|appeared) (?:in|across) (every|each|many|all|no) (?:of our )?games?\b/i;
+const transfers = new RegExp(`\\b(${NW}) (knight|bishop|queen|rook)s? (?:now )?(gifted|offered|lost|taken) (?:across|in|over) (${NW}) games?\\b`, 'i');
+const breakdown = new RegExp(`\\bin every one of our (${NW}) games (?:you've|you have) left a piece (?:sitting )?en prise, (${NW}) of them (knight|bishop|rook|queen)s?\\b`, 'i');
+
+// Keep game, birth square, offer and fate together. Tags nominate turns,
+// but neither capture nor availability follows from the tag itself.
+function seriesChecks(text, match, group, records, valid, games) {
+  const total = transfers.exec(text), parts = breakdown.exec(text);
+  const every = parts || /^(every|all|each)$/i.test(match[1]);
+  const rows = group.flatMap(g => records.get(g) || []);
+  const covered = group.filter(g => records.get(g)?.length).length;
+  const piece = total?.[2] || parts?.[3];
+  const offered = total && /^offered$/i.test(total[3]);
+  const selected = rows.filter(r => (!piece || r.piece === piece.toLowerCase()) && (!total || offered || r.taken));
+  const expected = numOf(total?.[1] || parts?.[2]);
+  const size = numOf(total?.[4] || parts?.[1]);
+  const absent = /\b(?:never|no|didn't|not)\b/i.test(text);
+  let ok = valid && !absent && (total || (every ? covered === group.length : covered >= 3));
+  if (total || parts) ok &&= expected <= COUNT_CAP && size <= COUNT_CAP && size === group.length &&
+    selected.length === expected && group.every(g => !g.rec || g.rec.humanMoves?.every(h => Array.isArray(h.tags) && !h.tagsUnknown));
+  const check = receipt(match, ok, 'count');
+  if (check.ok) check.witnesses = rows.map(r => r.offers[0].witness);
+  const out = [check];
+  const examples = [...text.matchAll(/\b(?:(the|your|my) (knight|bishop|rook|queen) on )?([a-h][1-8]) (?:in )?(?:\w+ games? ago|last game|game \w+)\b/gi)];
+  for (const [i, x] of examples.entries()) {
+    const g = games[i];
+    const kind = x[2] || piece;
+    const event = records.get(g)?.filter(r => r.piece === kind?.toLowerCase() && (!total || offered || r.taken))
+      .flatMap(r => r.offers).find(o => o.sq === x[3]);
+    const c = receipt(x, valid && event && !/^my$/i.test(x[1]) && games.length === examples.length);
+    if (c.ok) c.witnesses = [event.witness];
+    out.push(c);
+  }
+  if (series.test(text) && /\bfrom (?:the|my|your)\b/i.test(text)) {
+    const range = text.slice(match.index + match[0].length).replace(/^[^,]*, from /i, '').replace(/[.!]$/, '');
+    // Only an exhaustive parse of the two endpoints owns this clause.
+    check.datedRange = match.index === 0 && examples.length === 2 && range === examples.map(x => x[0]).join(' to ');
+    if (!check.datedRange) out.push(receipt({ index: 0, 0: text }, false));
+  }
+  const example = /\blike (\d+\.+\S+) [^,]*?into (my|your) (knight|bishop|rook|queen|pawn)\b/i.exec(text);
+  if (parts && example) {
+    const event = games.length === 1 && records.get(games[0])?.flatMap(r => r.offers).find(o =>
+      o.witness.ply === games[0].moves.get(norm(example[1]))?.ply && o.capture &&
+      type(o.capture.m.piece) === example[3].toLowerCase() && o.capture.sq === o.sq);
+    out.push(receipt(example, valid && event && /^my$/i.test(example[2])));
+  }
+  return out;
+}
+
 function collectionChecks(text, facts, replay, games) {
+  const seriesClaim = series.exec(text) || transfers.exec(text) || breakdown.exec(text);
   const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\b(every|no) game\b/i.exec(text);
-  if (!all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
+  if (!seriesClaim && !all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
   const list = [...text.split(/, (?:so|but) /i)[0].matchAll(victimTypes)];
   const split = /\b(?:souvenirs|left a piece hanging)\b/i.test(text) && list.length > 0;
   const numbered = victimNumber.exec(text);
   const repeated = /\b(?:leaving pieces en prise|hanging a piece) [^.;]*game after game\b/i.exec(text);
-  if (!all && !split && !numbered && !repeated) return [];
+  if (!seriesClaim && !all && !split && !numbered && !repeated) return [];
   const prior = facts.games;
   const group = [...prior].reverse();
   if (!split && replay.current.length) group.push(facts.current);
@@ -569,13 +620,16 @@ function collectionChecks(text, facts, replay, games) {
         const next = events.slice(x.ply).find(e => e.from === id || e.victim === id);
         const capture = next?.victim === id ? next : null;
         const row = offers.get(id) || { piece: type(victim.type), offers: [] };
-        row.offers.push({ sq, number: Math.ceil(x.ply / 2), capture });
+        if (seriesClaim && !offeredAt(turn, sq, row.piece, null, board, captures)) continue;
+        row.offers.push({ sq, number: Math.ceil(x.ply / 2), capture,
+          witness: { ...witness(g, turn), square: sq, piece: row.piece, origin: id, capture: capture?.m.san } });
         row.taken ||= !!capture;
         offers.set(id, row);
       }
     }
     records.set(g, [...offers.values()]);
   }
+  if (seriesClaim) return seriesChecks(text, seriesClaim, group, records, valid, games);
   const rows = [...records.values()];
   const out = [];
   if (all || repeated) {
@@ -625,12 +679,12 @@ function collectionChecks(text, facts, replay, games) {
 // An attack, a profitable capture and a played capture are different facts.
 // Use the legal reply set for availability, even when a pawn recapture
 // would recover part of the price of a minor piece.
-function offeredAt(move, square, piece, attacker) {
+function offeredAt(move, square, piece, attacker, position, captures) {
   if (!move) return null;
-  const board = new Chess(move.after);
+  const board = position || new Chess(move.after);
   const victim = board.get(square);
   if (victim?.color !== move.color || type(victim.type) !== piece) return null;
-  return board.moves({ verbose: true }).find(take => {
+  return (captures || board.moves({ verbose: true })).find(take => {
     if (take.to !== square || !take.captured || (attacker && take.from !== attacker)) return false;
     return VALUES[take.piece] < VALUES[victim.type] ||
       !new Chess(take.after).moves({ verbose: true }).some(reply => reply.to === square && reply.captured);
@@ -640,6 +694,63 @@ function offeredAt(move, square, piece, attacker) {
 function witness(game, m) {
   return { game: game.num, ply: 2 * Number(m.before.split(' ')[5]) - Number(m.color === 'w'),
     human: game.humanColor, san: m.san, from: m.from, to: m.to };
+}
+
+const guard = /\b(?:with (?:nothing|no support) behind (?:it|him)|undefended|unprotected|into danger|defended by (?:the |your |my )?([a-h][1-8]) pawn)\b/i;
+const fileComparison = /\bonto (my|your) rook's file,? castling (?:gone|lost),? the same (trick|loss of castling rights) as\b/i;
+
+function gaveUpCastling(m) {
+  return m?.piece === 'k' && !m.san.startsWith('O') &&
+    (m.color === 'w' ? /[KQ]/ : /[kq]/).test(m.before.split(' ')[2]);
+}
+
+function rookFile(m) {
+  const position = new Chess(m.after);
+  return position.findPiece({ type: 'r', color: other(m.color) }).some(sq => sq[0] === m.to[0]);
+}
+
+// A speaker may name a defender, an intervening check and the later
+// capture. The check must not move or dispose of the named victim.
+function sequenceChecks(text, toks, games, replay, current) {
+  const file = fileComparison.exec(text);
+  const protection = guard.exec(text);
+  if (!file && !(protection && /\bwhere (?:that|the|your|my) (?:knight|bishop|rook|queen)\b/i.test(text))) return [];
+  if (games.length !== 1 || !toks.length) return [receipt(file || protection, false)];
+  const [game] = games;
+  const moves = replay.game(game);
+  const steps = toks.map(t => moves?.[game.moves.get(t.key)?.ply - 1]);
+  const first = steps[0];
+  const ok = first && first.color === game.humanColor && steps.every((m, i) =>
+    m && norm(m.san) === toks[i].san && m.color === toks[i].color &&
+    (!/[+#]$/.test(toks[i].raw) || toks[i].raw.endsWith(m.san)));
+  function check(match, passed, extra = []) {
+    const c = receipt(match, ok && passed);
+    if (c.ok) c.witnesses = [...steps.map(m => witness(game, m)), ...extra];
+    return c;
+  }
+  if (file) {
+    const here = replay.current.at(-1);
+    const valid = ok && here?.color === current?.humanColor && gaveUpCastling(here) && gaveUpCastling(first) &&
+      /^my$/i.test(file[1]) && rookFile(here) && (!/^trick$/i.test(file[2]) || rookFile(first));
+    return [check(file, valid, here ? [witness(current, here)] : [])];
+  }
+  if (!ok) return [check(protection, false)];
+  const defenders = new Chess(first.after).attackers(first.to, first.color);
+  const defended = protection[1] ? defenders.includes(protection[1]) &&
+    new Chess(first.after).get(protection[1])?.type === 'p' && !/by my/i.test(protection[0])
+    : /danger/i.test(protection[0]) ? offeredAt(first, first.to, type(first.piece)) : !defenders.length;
+  const noun = /\bwhere (that|the|your|my) (knight|bishop|rook|queen)\b/i.exec(text);
+  const out = [check(protection, defended && !/^my$/i.test(noun[1]) && type(first.piece) === noun[2].toLowerCase())];
+  const sequence = /\b(I|you) (?:checked|gave check).*?\b(?:collected|took|captured) it with \d+\.+\S+/i.exec(text);
+  if (sequence) {
+    const [, checkMove, capture] = steps;
+    const { events } = track(moves);
+    const start = moves.indexOf(first);
+    const end = events.slice(start + 1).find(e => e.from === events[start].from || e.victim === events[start].from);
+    out.push(check(sequence, /^I$/i.test(sequence[1]) && moves[start + 1] === checkMove && checkMove?.san.endsWith('+') &&
+      capture && capture.color !== first.color && end?.m === capture && end.victim === events[start].from));
+  }
+  return out;
 }
 
 function datedComparisons(text, toks, games, facts, replay) {
@@ -700,7 +811,7 @@ function datedComparisons(text, toks, games, facts, replay) {
 }
 
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
-  const out = [...datedComparisons(text, toks, games, facts, replay), ...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
+  const out = [...sequenceChecks(text, toks, games, replay, facts.current), ...datedComparisons(text, toks, games, facts, replay), ...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
@@ -1345,7 +1456,7 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine }) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay }) {
   text = narrowObservation(text, history, voss, engine);
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.
@@ -1360,6 +1471,27 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
         !diff('r') && !diff('q') && diff('p') >= -1) text = text.replace(minor[0], 'the extra piece');
   }
   text = narrowChoice(text);
+  const facts = past?.callbacks;
+  if (facts?.games && (transfers.test(text) || fileComparison.test(text) || /with (?:nothing|no support) behind it/i.test(text))) {
+    const refs = [...text.matchAll(REF_RE)].map(m => resolveRef(m[0], facts, text)).filter(r => r && !r.current);
+    const games = refs.flatMap(r => r.games);
+    const source = replay || evidence(facts, history);
+    // Preserve a true transfer count. A weaker offer count still has to
+    // pass the same quantity, game window and example checks on delivery.
+    if (transfers.test(text) && !collectionChecks(text, facts, source, games)[0]?.ok) {
+      text = text.replace(/\bgifted\b/i, 'offered');
+    }
+    const label = /\b\d+\.+[KQRBN]\w+/.exec(text);
+    const game = games.length === 1 && games[0];
+    const move = game && label && source.game(game)?.[game.moves.get(label[0])?.ply - 1];
+    if (move && fileComparison.test(text) && !rookFile(move)) {
+      text = text.replace(/same trick as/i, 'same loss of castling rights as');
+    }
+    if (move && /\bwhere (?:that|the|your) (?:knight|bishop|rook|queen)\b/i.test(text) &&
+        /\bcollected it with\b/i.test(text) && new Chess(move.after).isAttacked(move.to, move.color)) {
+      text = text.replace(/with (?:nothing|no support) behind it/i, 'into danger');
+    }
+  }
   const bare = bareRun.exec(text.replace(/’/g, "'"));
   const run = mateRun.exec(text);
   if (bare || run) {

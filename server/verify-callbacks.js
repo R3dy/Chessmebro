@@ -1,4 +1,4 @@
-import { REF_RE } from './verify-game-refs.js';
+import { REF_RE, resolveRef } from './verify-game-refs.js';
 import { pawnOrdinal } from './verify-pawn-offers.js';
 import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 // Checks of what Voss says about earlier games, against the callback facts (callbacks.js), which the verify context
@@ -24,34 +24,7 @@ const PIECE = { K: 'king', Q: 'queen', R: 'rook', B: 'bishop', N: 'knight' };
 const pieceOf = (san) => (/^O-O/.test(san) ? 'king' : PIECE[san[0]] || 'pawn');
 const PIECES = '(?:king|queen|rook|bishop|knight|pawn|piece|minor piece)';
 
-export { REF_RE };
-
-export function resolveRef(text, facts, sentence) {
-  const t = text.toLowerCase();
-  if (/\b(?:this|tonight's|today's)\s+game\b/.test(t)) return { current: true, games: [] };
-  const games = facts.games;
-  const byNum = (n) => games.filter((g) => g.num === n);
-  if (/\b(?:today|tonight)\b/.test(t)) {
-    const today = facts.current?.date || games[0]?.date;
-    return { current: true, games: games.filter((g) => today && g.date === today) };
-  }
-  let m;
-  if ((m = t.match(new RegExp(`(${NW})\\s+games?\\s+ago`)))) return { games: games.filter((g) => g.ago === numOf(m[1])) };
-  if (/game\s+before/.test(t)) {
-    if (/before\s+last/.test(t)) return { games: games.filter((g) => g.ago === 2) };
-    // "13.Bc5 last game, 6.Ba6 the game before": the one before last; alone it may also mean the game before this one
-    return { games: games.filter((g) => g.ago === 2 || (!/\b(?:last|previous|prior)\s+(?:game|time)\b/i.test(sentence) && g.ago === 1)) };
-  }
-  // "last time" may also mean earlier in this game
-  if (/\blast\s+time\b/.test(t)) return { current: true, games: games.filter((g) => g.ago === 1) };
-  if (/\b(?:last|previous|prior)\s+(?:game|time|round|match|outing)/.test(t)) return { games: games.filter((g) => g.ago === 1) };
-  // "Game four, and ...": the number of this game names this game
-  if ((m = t.match(new RegExp(`game\\s+(${NW})`))) || (m = t.match(new RegExp(`(${OW})\\s+game`)))) {
-    const n = numOf(m[1]);
-    return n === facts.current?.num ? { current: true, games: [] } : { games: byNum(n), num: n };
-  }
-  return null;
-}
+export { REF_RE, resolveRef };
 
 // The numbered moves of a sentence, each with the game the sentence puts it in.
 function attribute(text, facts, history) {
@@ -1737,7 +1710,10 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present, rep
   // one in those four games", one is a pronoun, not a second tally.
   const quantities = [...positions, ...offers, ...comparisons].filter(p => p.kind === 'count');
   out.push(...positions, ...offers);
-  const outcomes = scopedOutcomes(text, toks, facts, history, replay);
+  // A range of dated examples has one predicate but different games.
+  // The collection verifier binds each endpoint to its own event.
+  const outcomes = comparisons.some(c => c.datedRange)
+    ? [] : scopedOutcomes(text, toks, facts, history, replay);
   out.push(...historyChecks(text, toks, facts, scoped), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens, replay), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
   out.push(...attributionChecks(toks, facts, text, scoped), ...countChecks(text, toks, facts, facts.liveTags || [], history).filter(c =>
