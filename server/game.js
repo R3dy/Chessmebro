@@ -1,3 +1,4 @@
+import { checkedLesson } from './verify-lessons.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Game orchestration: the decision loop, persistent strategic intent, live speech.
 import { checkReview } from './verify-review.js';
@@ -905,7 +906,11 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
       emit({ type: 'speech_end', id: talk.id, kind: 'move', ply: m.ply, text: '', verification, meta: out?.meta });
     }
     await this.predCheck;
-    if (d?.lesson?.teach) r.transcript.push({ id: `t_${uid()}`, at: now(), speaker: 'system', kind: 'lesson', ply: m.ply, text: `${d.lesson.concept}: ${d.lesson.takeaway}`, category: d.lesson.category });
+    if (decision.lesson?.teach) {
+      const { concept, takeaway, category } = decision.lesson;
+      const entry = { id: `t_${uid()}`, at: now(), speaker: 'system', kind: 'lesson', ply: m.ply, text: `${concept}: ${takeaway}`, category };
+      r.transcript.push(checkedLesson(entry, r, listGames(), decision.lesson));
+    }
     this.save();
     emit({ type: 'decision', decision });
 

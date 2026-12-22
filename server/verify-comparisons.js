@@ -680,7 +680,7 @@ function collectionChecks(text, facts, replay, games) {
 // An attack, a profitable capture and a played capture are different facts.
 // Use the legal reply set for availability, even when a pawn recapture
 // would recover part of the price of a minor piece.
-function offeredAt(move, square, piece, attacker, position, captures) {
+export function offeredAt(move, square, piece, attacker, position, captures) {
   if (!move) return null;
   const board = position || new Chess(move.after);
   const victim = board.get(square);
@@ -692,7 +692,7 @@ function offeredAt(move, square, piece, attacker, position, captures) {
   });
 }
 
-function witness(game, m) {
+export function witness(game, m) {
   return { game: game.num, ply: 2 * Number(m.before.split(' ')[5]) - Number(m.color === 'w'),
     human: game.humanColor, san: m.san, from: m.from, to: m.to };
 }

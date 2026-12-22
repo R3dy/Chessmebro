@@ -4387,3 +4387,30 @@ for (const fmt of ['full', 'compact']) test(fmt + ' hanging comparisons use the 
     }
   }
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a lesson retains advice when its count or analogy loses evidence', async () => {
+  const { checkedLesson } = await import('../server/verify-lessons.js');
+  for (const [tail, altered] of [
+    ['Second time a piece was left hanging.', 'First time a piece was left hanging.'],
+    ['Repeat of 2.Bg5 last game.', 'Repeat of 2.Bf4 last game.'],
+    ['A repeat from last game: watch the diagonals.', 'A repeat from last game: watch the diagonals.'],
+  ]) for (const prior of [true, false]) {
+    const g = game(2, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const old = game(1, 'w', prior ? 'd4 h6 Bg5 hxg5' : 'e4 e5', 'Bg5');
+    const others = [fmt === 'compact' ? compact(old) : old];
+    const advice = 'Watch pawns: Check attacks.';
+    const text = advice + ' ' + tail;
+    const entry = { kind: 'lesson', speaker: 'system', ply: 4, text };
+    const live = checkedLesson({ ...entry }, g, others);
+    assert.equal(live.verification.checks[0].ok, prior, text);
+    assert.equal(live.text.includes(tail), prior);
+    assert.ok(live.text.startsWith(advice));
+    g.transcript = [entry];
+    reverifyRecord(g, { others });
+    assert.equal(entry.text, live.text);
+    assert.deepEqual(entry.verification, live.verification);
+    if (prior && altered !== tail) {
+      assert.equal(checkedLesson({ ...entry, text: advice + ' ' + altered }, g, others).text, advice);
+    }
+  }
+});

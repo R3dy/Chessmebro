@@ -1,3 +1,4 @@
+import { checkedLesson } from './verify-lessons.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Saved lines are re-checked with the current verifier when a game is loaded or resumed (issue #44).
 // A transcript line keeps the verification it was saved with, so a game saved before a verifier fix (#41: earlier-game
@@ -100,7 +101,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
         past: endPast(rec, () => others, over ? null : e.ply + 1), engine: reviewEngine(atEnd) };
     }
     default:
-      return null; // lessons and anything else are not fact-checked lines
+      return null; // lesson callbacks are checked separately from speech
   }
 }
 
@@ -183,6 +184,12 @@ export function reverifyRecord(rec, opts = {}) {
   if (!rec || rec.verifiedWith === VERIFIER_STAMP) return 0;
   let changed = 0;
   for (const e of rec.transcript || []) {
+    if (e.kind === 'lesson') {
+      const before = e.text;
+      checkedLesson(e, rec, opts.others || [], rec.decisions?.find(d => d.ply === e.ply)?.lesson);
+      if (before !== e.text) changed++;
+      continue;
+    }
     if (e.speaker !== 'ai' || !e.verification) continue;
     const ctx = lineContext(rec, e, opts);
     if (!ctx) continue;
