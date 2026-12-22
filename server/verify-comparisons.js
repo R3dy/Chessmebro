@@ -826,17 +826,28 @@ function datedComparisons(text, toks, games, facts, replay, link) {
     const sq = placement[3] || placement[4], piece = placement[2].toLowerCase();
     const human = !/^my$/i.test(placement[1]);
     const side = prior && (human ? prior.humanColor : other(prior.humanColor));
-    const inScope = placementScope(text.slice(0, placement.index), toks, prior);
+    // An introductory aside ends at the colon. Never trim a qualifier or
+    // include commentary in the span of a board receipt.
+    const prefix = text.slice(0, placement.index);
+    const aside = /^[^:;.!?0-9]+:\s+/.exec(prefix);
+    const start = aside && !/\b(?:move|game|white|black|after|before|not|never|no|as|turn|earlier|first|last)\b|n't\b/i.test(aside[0])
+      ? aside[0].length : 0;
+    const inScope = placementScope(prefix.slice(start), toks.map(t => ({
+      ...t, start: t.start - start, end: t.end - start,
+    })), prior);
     const negative = /\bnot\b|n't\b/i.test(placement[0]);
-    const locationOnly = !/hanging|hung|en prise/i.test(placement[0]);
     // An individual board cannot prove a universal denial.
     const universal = /\bnever\b/i.test(placement[0]);
+    let capture;
     const matches = m => {
       if (!m || m.color !== side || !inScope(m)) return false;
-      if (!locationOnly && !negative) return offeredAt(m, sq, piece);
+      if (!negative) {
+        capture = offeredAt(m, sq, piece);
+        return !!capture;
+      }
       const board = new Chess(m.after), victim = board.get(sq);
       return victim?.color === side && type(victim.type) === piece &&
-        (locationOnly || !offeredAt(m, sq, piece, null, board));
+        !offeredAt(m, sq, piece, null, board);
     };
     const score = inScope && !universal ? past() : null;
     let old = score?.find(matches);
@@ -857,16 +868,23 @@ function datedComparisons(text, toks, games, facts, replay, link) {
       add(placement, old, true, 'earlier position');
     } else {
       const now = /^[,;: —-]*(?:and |but )?(?:tonight|this time|now)[, ]+(?:(?:it's|it is) )?(?:(your|my) (bishop|knight|rook|queen|pawn) (?:hanging |en prise )?on )?([a-h][1-8])(?: joins the club)?[.!?]*$/i.exec(tail);
+      // A change of piece without a square identifies the latest landing.
+      const landing = !now && /^[,;: —-]*(?:tonight|this time|now)[, ]+(?:it's|it is) the (bishop|knight|rook|queen|pawn)[.!?]*$/i.exec(tail);
       const here = link === undefined ? live() : link && replay.current[link.ply - 1];
       const owner = now?.[1] ? /^your$/i.test(now[1]) : human;
       const explicitExposure = now && /hanging|en prise/i.test(now[0]);
-      const take = now && (!negative || explicitExposure) && here && (!link || here.after === link.fenAfter) &&
+      const target = landing ? here?.to : now?.[3];
+      const targetPiece = (landing?.[1] || now?.[2] || piece).toLowerCase();
+      const take = target && (!negative || explicitExposure) && here && (!link || here.after === link.fenAfter) &&
         here.color === (owner ? current.humanColor : other(current.humanColor)) &&
-        offeredAt(here, now[3], now[2]?.toLowerCase() || piece);
-      add({ index: 0, 0: assertion }, old, take, 'earlier position',
-        take && [{ ...witness(current, here), square: now[3], reply: take.san }]);
-      if (now && inScope) out.at(-1).pairedPlacement = true;
+        offeredAt(here, target, targetPiece);
+      add({ index: start, 0: assertion.slice(start) }, old, take, 'earlier position',
+        take && [{ ...witness(current, here), square: target, reply: take.san }]);
+      if ((now || landing) && inScope) out.at(-1).pairedPlacement = true;
     }
+    // The exposed piece can be stationary on another piece's turn.
+    const earlier = out.at(-1).witnesses?.[0];
+    if (earlier && capture) Object.assign(earlier, { square: sq, reply: capture.san });
   }
   const again = new RegExp('^([KQRBN]?[a-h][1-8]), the (?:exact )?same (' + OW + ') move (you|I) (?:tried|played)\\b', 'i').exec(text);
   if (again) {

@@ -4491,6 +4491,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a dated exposure and an advi
     const c = v.checked.find(c => c.witnesses);
     assert.deepEqual(c.span, [0, assertion.length]);
     assert.deepEqual(c.witnesses.map(w => [w.game, w.human, w.ply]), [[1, 'w', 3], [2, 'b', 4]]);
+    assert.deepEqual(c.witnesses.map(w => [w.square, w.reply]), [['g5', 'hxg5'], ['g4', 'hxg4']]);
     assert.equal(reverifyLine({ text }, ctx)?.text ?? text, text);
   }
   for (const lead of ['On move one in game one', 'In game one on move 1', 'As Black in game one',
@@ -4506,7 +4507,10 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a dated exposure and an advi
   paired(safeCtx, [denied], [denied.replace('not ', ''), denied.replace('two', 'one')]);
   const line = 'Last game ' + claim;
   const plain = "Last game it was the bishop on g5, this time it's g4";
-  paired(ctx, [plain + advice, line + advice], [
+  const named = "Last game it was the bishop on g5, now it's the bishop.";
+  const aside = 'Quite the gamble: last game your bishop sat hanging on g5 too.';
+  paired(ctx, [plain + advice, line + advice, named, aside], [
+    aside.replace('Quite the gamble', 'As Black'), named.replace('the bishop.', 'the queen.'),
     ...['was not hanging', "wasn't hanging", 'never hung', 'was never hanging'].map(s =>
       line.replace('was hanging', s) + advice),
     line.replace('your bishop', 'my bishop') + advice, line.replace('g4', 'f4') + advice,
