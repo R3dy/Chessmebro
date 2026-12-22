@@ -3322,6 +3322,8 @@ for (const format of ['full', 'compact']) {
             const text = start + join + actor + ' play ' + next + ' now, ' + next + ' is occupied and ' + source + ' is ' + state + '.';
             const v = verifyText(text, ctx);
             assert.equal(v.ok, false, text);
+            const third = text.indexOf(next, start.length);
+            assert.ok(!v.checked.some(x => x.span?.[0] === third && x.ok), text);
             if (prefix) assert.ok(v.checked.some(x => x.token === 'parried both threats' && x.ok));
             assert.deepEqual(v.checked.find(x => x.token === reply + ' is occupied').variation,
               { origin, moves: [first, reply], fen: answered });

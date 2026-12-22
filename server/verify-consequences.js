@@ -71,6 +71,8 @@ function moveAt(fen, san) {
   } catch { return null; }
 }
 
+export const REPLY_LIMIT = 'continuation beyond the verified reply';
+
 function occupancyBoard(lead, history, present, add, actor, previous, replies) {
   const token = extractSanTokens(lead[0])[0];
   if (!token) return { detail: 'unresolved move for square occupancy' };
@@ -83,8 +85,9 @@ function occupancyBoard(lead, history, present, add, actor, previous, replies) {
     return { turn: move, fen: move?.fenAfter, detail: 'square occupancy after recorded move' };
   }
   const origin = previous ? previous.fen : present?.fenAfter;
-  const move = moveAt(origin, token.token);
-  const legal = move && (!previous || previous.moves.length === 1) &&
+  const beyondReply = previous && previous.moves.length !== 1;
+  const move = !beyondReply && moveAt(origin, token.token);
+  const legal = move &&
     (!previous || !/^push/i.test(lead[2]) || move.piece === 'p' && !move.captured) &&
     (actor === undefined || actor === move.color) && (!/[+#]$/.test(token.token) || move.san === token.token) &&
     (!date || (ply === present?.ply + (previous ? 2 : 1) && +date[1] === +origin.split(' ')[5] &&
@@ -94,7 +97,8 @@ function occupancyBoard(lead, history, present, add, actor, previous, replies) {
     // containing the same SAN cannot establish the date or side.
     const end = lead.index + token.index + token.token.length;
     if (previous) replies.add(end - token.raw.length);
-    add(token.raw, null, { ...result(!!legal, 'legal'), ...(legal && { origin }), span: [end - token.raw.length, end] });
+    add(token.raw, null, { ...result(!!legal, beyondReply ? REPLY_LIMIT : 'legal'), ...(legal && { origin }),
+      span: [end - token.raw.length, end] });
   }
   // An invalid proposal still scopes its predicates. Neither sign may
   // fall back to the unchanged position.

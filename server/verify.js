@@ -9,7 +9,7 @@ import { narrowTarget, phraseStreak, withResults } from './verify-comparisons.js
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
-import { threatToken, reviewSubject, retainedTurn } from './verify-consequences.js';
+import { threatToken, reviewSubject, retainedTurn, REPLY_LIMIT } from './verify-consequences.js';
 import { verifyClaims, currentClauses } from './verify-claims.js';
 import { recordedRank, verifyEngineClaims } from './verify-engine.js';
 import { callbackTallies, verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
@@ -158,6 +158,9 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   for (const t of tokens) {
     const san = norm(t.token);
     const tokenStart = t.index + t.token.length - t.raw.length;
+    // A move beyond the replay bound cannot also earn a legal move
+    // receipt from the field board, even if the same SAN works there.
+    if (more.checked.some(c => c.why === REPLY_LIMIT && c.span[0] === tokenStart && c.token === t.raw)) continue;
     const earlier = scoped.get(tokenStart);
     // A plan for a later turn cannot be illustrated from the board
     // before the move just made. Leave it unverified until a reply exists.
