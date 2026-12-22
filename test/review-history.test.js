@@ -3185,6 +3185,38 @@ for (const format of ['full', 'compact']) {
       const owner = actor === 'I' ? 'your' : 'my';
       const response = replay.move(reply);
       const facts = from + ' is empty and ' + reply + ' is occupied by ' + owner + ' pawn.';
+      const count = 'Last game, you parried both threats after move one, but ';
+      for (const prefix of ['', count, prior, lead + move + ' is occupied, but ']) {
+        const line = prefix + lead + responder + ' can reply with ' + reply + ' and ';
+        const text = line + facts;
+        const result = verifyText(text, c);
+        assert.ok(result.ok, text + JSON.stringify(result.checked));
+        for (const square of [from, reply]) {
+          const claim = result.checked.find(x => x.token.startsWith(square + ' is '));
+          assert.equal(claim.ply, undefined);
+          assert.deepEqual(claim.variation, { origin, moves: [move, reply], fen: response.after });
+          assert.equal(text.slice(...claim.span), claim.token);
+        }
+        const action = line.lastIndexOf(move);
+        assert.ok(result.checked.some(x => x.origin === origin && x.span[0] === action && x.span[1] === action + move.length));
+        const offset = line.lastIndexOf(reply);
+        for (const index of [action, offset]) {
+          assert.equal(result.checked.filter(x => x.origin && x.span[0] === index).length, 1);
+        }
+        assert.ok(result.checked.some(x => x.origin === push.after && x.span[0] === offset && x.span[1] === offset + reply.length));
+        for (const bad of [reply + ' is empty.', from + ' is occupied.']) {
+          assert.equal(verifyText(line + bad, c).ok, false, line + bad);
+        }
+      }
+      for (const bad of [actor + ' can push ' + reply, responder + ' can try ' + reply,
+        responder + ' can play 9.' + reply, responder + ' can play ' + reply + '+']) {
+        for (const state of ['empty', 'occupied']) {
+          const text = lead + bad + ' and ' + reply + ' is ' + state + '.';
+          const result = verifyText(text, c);
+          assert.equal(result.ok, false, text);
+          assert.ok(result.checked.some(x => x.token === reply + ' is ' + state && !x.ok && !x.variation && !x.ply));
+        }
+      }
       const start = lead + source + ' is empty, but ';
       for (const verb of ['can push', 'can play', 'then push', 'can push the pawn to', 'can go',
         'can follow with', 'can counter with', 'can reply with', 'can respond with', 'can answer with']) {

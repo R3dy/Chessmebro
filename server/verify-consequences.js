@@ -86,7 +86,7 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
   const mover = who => /^(?:white|black)$/i.test(who) ? who[0].toLowerCase() : owner(/^i$/i.test(who) ? 'my' : 'your', voss);
   // A square may also name an earlier pawn push. Check the entire
   // predicate on this board before applying its local negation.
-  let scope, previousEnd;
+  let scope, previousEnd = 0;
   for (const m of squareText.matchAll(occupancy)) {
     const lead = squareText.slice(0, m.index);
     const proposal = afterMove.exec(lead);
@@ -94,15 +94,15 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
     const condition = [...gap.matchAll(conditionalMove)].at(-1);
     const rest = condition && condition.index + condition[0].length;
     const alternative = condition && samePosition.test(gap.slice(rest)) ? condition : null;
-    // A response may follow the first consequence, or both moves
-    // can precede the next square in a fresh conditional branch.
-    const first = scope && !alternative && condition;
+    // The first predicate can already describe the reply. Its lead
+    // starts at offset zero even if a historical count precedes it.
+    const first = alternative ? null : condition;
     const offset = first ? rest : 0;
     const response = (first || scope?.variation) && replyMove.exec(gap.slice(offset));
     // Before the first square, a cue can belong to an earlier verb
     // ("if I play now, you can reply ... and ..."). Only read the
     // clause introducing this predicate, keeping its punctuation.
-    const clause = previousEnd == null ? gap.split(/\b(?:and|but|while|whereas|yet|or)\b/i).at(-1) : gap;
+    const clause = previousEnd === 0 ? gap.split(/\b(?:and|but|while|whereas|yet|or)\b/i).at(-1) : gap;
     const cue = [...clause.matchAll(boardCue)].at(-1);
     const now = presentCue.test(m[0]) || (cue && presentCue.test(cue[0]));
     if (proposal) {
@@ -126,10 +126,10 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
     } else if (alternative) {
       // A conditional choice starts on this field's board. It neither
       // continues the previous variation nor cites a played turn.
-      alternative.index += previousEnd ?? 0;
+      alternative.index += previousEnd;
       const actor = mover(alternative[1]);
       scope = occupancyBoard(alternative, history, present, add, actor);
-    } else if (unresolvedPlay.test(gap) || (scope && extractSanTokens(gap).length &&
+    } else if (unresolvedPlay.test(gap) || ((first || (scope && extractSanTokens(gap).length)) &&
         !(now && condition && /^\s*,?\s*(?:but|and|yet)\b/i.test(gap.slice(rest))))) {
       scope = { detail: 'unresolved conditional move for square occupancy' };
     } else if (now) {

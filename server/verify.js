@@ -469,13 +469,19 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   }
   const rel = verifyRelations(relations, { fens: moveFens, lines, voss });
   checked.push(...rel.checked); bad.push(...rel.bad);
+  // Occupancy can replay the very same two moves as the move verifier.
+  // Keep the move verifier's reply context, counting each legal step once.
+  const replayedReply = more.checked.some(c => c.variation?.moves?.length === 2);
+  const repeatedStep = c => replayedReply && c.kind === 'consequence' && c.via === 'legal' && c.origin && c.span &&
+    checked.some(m => m.ok && m.via === 'legal' && m.origin === c.origin && m.token === c.token &&
+      m.span?.[0] === c.span[0] && m.span[1] === c.span[1]);
   // The receipt illustrates the first eligible move. Prefer the option
   // with the verified rank position over another SAN in the same sentence
   // (for example, "d4, not Nh4"). Keep each check's original text span.
   const ranked = more.checked.find(c => c.kind === 'consequence' && c.origin);
-  if (ranked) checked.unshift(ranked);
+  if (ranked && !repeatedStep(ranked)) checked.unshift(ranked);
   for (const check of more.checked) {
-    if (check === ranked) continue;
+    if (check === ranked || repeatedStep(check)) continue;
     // Historical board replay and the callback can prove the same hanging
     // fact. Keep the dated proof only for an exact, successful occurrence.
     if (check.ok && check.via === 'positions of the earlier game on record' && check.span &&
