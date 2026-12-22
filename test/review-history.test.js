@@ -4520,3 +4520,33 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a dated exposure and an advi
     plain.replace('g4', 'd5') + advice, plain.replace('g5', 'h6') + advice,
   ]);
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' concrete comparisons bind coordinated and implicit endpoints', () => {
+  const old = game(1, 'w', 'd4 h6 Bg5 hxg5');
+  const current = game(2, 'b', 'h3 d5 a3 Bg4 hxg4');
+  const opts = { others: [fmt === 'compact' ? compact(old) : old] };
+  const ctx = lineContext(current, { kind: 'reaction', ply: 4 }, opts);
+  const end = lineContext(current, { kind: 'review', ply: 5 }, opts);
+  const linked = { ...end, reviewLinks: [{ ply: 4, label: '2...Bg4' }] };
+  const plain = 'Last game it was the bishop on g5, ';
+  const dated = 'Back in game one on move two, your bishop was left hanging on g5, ';
+  for (const assertion of [plain + "tonight it's g4", plain + "and tonight it's on g4",
+    plain + "but now it's your bishop", plain + "this time it's the bishop on g4",
+    dated + "tonight it's your bishop on g4", plain + "tonight it's the bishop, gift-wrapped"]) {
+    const text = assertion + '; count the attackers.';
+    for (const field of [ctx, linked]) {
+      const v = verifyText(text, field);
+      assert.ok(v.ok, text + JSON.stringify(v.checked));
+      const check = v.checked.find(c => c.witnesses);
+      assert.deepEqual(check.span, [0, assertion.length]);
+      assert.deepEqual(check.witnesses.map(w => [w.game, w.ply, w.square]), [[1, 3, 'g5'], [2, 4, 'g4']]);
+    }
+    assert.equal(verifyText(text, end).ok, false);
+  }
+  for (const suffix of ["and tonight it's on h4", "but tonight it's g5", "now it's your rook",
+    "tonight it's my bishop", "tonight it's not g4", "tonight it's g4 and the queen on b2",
+    "tonight it's g4; count the attackers and your queen is on h4"]) {
+    for (const field of [ctx, linked]) assert.equal(verifyText(plain + suffix + '.', field).ok, false, suffix);
+  }
+  paired(ctx, [dated + "now it's g4."], [dated.replace('two', 'one') + "now it's g4."]);
+});

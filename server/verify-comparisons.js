@@ -797,7 +797,7 @@ function placementScope(prefix, toks, prior) {
       if (color[0].toLowerCase() !== prior.humanColor) valid = false;
       return ' ';
     });
-  if (!valid || !/^(?:[ ,:—-]|\bin\b)*(?:it was )?$/i.test(rest)) return null;
+  if (!valid || !/^(?:[ ,:—-]|\b(?:back )?in\b)*(?:it was )?$/i.test(rest)) return null;
   return m => {
     const turn = Number(m.before.split(' ')[5]);
     return dates.every(n => n === turn) && moves.every(t => t.num === turn && t.color === m.color &&
@@ -808,7 +808,9 @@ function placementScope(prefix, toks, prior) {
 // Advice has no board receipt. Only detach complete imperatives with no
 // additional assertion, leaving an unknown continuation inside the check.
 const adviceTail = new RegExp('[,;:]\\s*(?:so )?(?:' + [
-  /(?:watch|check|mind) (?:that|the|this) (?:diagonal|file|rank|square)/,
+  /(?:watch|check|mind) (?:that|the|this) (?:diagonal|file|rank|square)(?: before you move)?/,
+  /count (?:the|your|my) attackers/,
+  /watch out/,
   /(?:watch|check|consider) (?:what attacks|who covers) (?:a|the|that) square(?: before you (?:land|move) (?:on it|there))?/,
   /before (?:any |a |the )?(?:\w+ ){0,2}(?:push|move|capture), (?:ask|check) what (?:my|the) (?:last )?move threatens/,
 ].map(r => r.source).join('|') + ')[.!]?$', 'i');
@@ -824,12 +826,18 @@ function datedComparisons(text, toks, games, facts, replay, link) {
     if (c.ok) c.witnesses = [witness(prior, old), ...(detail || [])];
     out.push(c);
   };
-  const exposure = /\b(your|my) (knight|bishop|rook|queen) (?:(?:(?:(?:sat|was|stood) (?:not )?|wasn't |(?:was )?never )(?:hanging|en prise)|never hung) on ([a-h][1-8])|on ([a-h][1-8]) (?:was |wasn't )?(?:never |not )?left (?:hanging|en prise))\b/i.exec(text);
+  const exposure = /\b(your|my) (knight|bishop|rook|queen) (?:(?:(?:(?:sat|was|stood) (?:not )?|wasn't |(?:was )?never )(?:left |still )?(?:hanging|en prise)|(?:never )?hung) on ([a-h][1-8])|on ([a-h][1-8]) (?:was |wasn't )?(?:never |not )?left (?:hanging|en prise))\b/i.exec(text);
   // A plain location may also appear in a list or a figurative aside.
   // Require the earlier reference first and a concrete second endpoint.
-  const placement = exposure || /\b(your|my|the) (knight|bishop|rook|queen) on ([a-h][1-8])(?=[,;:]\s*(?:tonight|this time|now)\b[^;.!?]*(?:\b[a-h][1-8]\b|\bit(?:'s| is) the (?:bishop|knight|rook|queen|pawn)\b))/i.exec(text);
-  if (placement && games.length && (exposure ||
-      [...text.slice(0, placement.index).matchAll(REF_RE)].length)) {
+  const placement = exposure || /\b(your|my|the) (knight|bishop|rook|queen) on ([a-h][1-8])\b/i.exec(text);
+  const assertion = placement && text.replace(adviceTail, '');
+  const tail = placement && assertion.slice(placement.index + placement[0].length);
+  const transition = tail && /^[,;: —-]*(?:and |but )?(?:tonight|this time|now)[, ]+/i.exec(tail);
+  // Recognize the transition independently of the object grammar. A concrete
+  // but unparsed ending must not fall through to a location-only check.
+  if (placement && games.length && (exposure || (transition &&
+      /\b(?:bishop|knight|rook|queen|pawn|[a-h][1-8])\b/i.test(tail) &&
+      [...text.slice(0, placement.index).matchAll(REF_RE)].length))) {
     const sq = placement[3] || placement[4], piece = placement[2].toLowerCase();
     const human = !/^my$/i.test(placement[1]);
     const side = prior && (human ? prior.humanColor : other(prior.humanColor));
@@ -844,7 +852,7 @@ function datedComparisons(text, toks, games, facts, replay, link) {
     })), prior);
     const negative = /\bnot\b|n't\b/i.test(placement[0]);
     // An individual board cannot prove a universal denial.
-    const universal = /\bnever\b/i.test(placement[0]);
+    const universal = /\b(?:never|still)\b/i.test(placement[0]);
     let capture;
     const matches = m => {
       if (!m || m.color !== side || !inScope(m)) return false;
@@ -869,25 +877,22 @@ function datedComparisons(text, toks, games, facts, replay, link) {
         }
       }
     }
-    const assertion = text.replace(adviceTail, '');
-    const tail = assertion.slice(placement.index + placement[0].length);
     if (/^[,;: —-]*(?:too|again)?[.!?]*$/i.test(tail)) {
       add(placement, old, true, 'earlier position');
     } else {
-      const now = /^[,;: —-]*(?:and |but )?(?:tonight|this time|now)[, ]+(?:(?:it's|it is) )?(?:(your|my) (bishop|knight|rook|queen|pawn) (?:hanging |en prise )?on )?([a-h][1-8])(?: joins the club)?[.!?]*$/i.exec(tail);
-      // A change of piece without a square identifies the latest landing.
-      const landing = !now && /^[,;: —-]*(?:tonight|this time|now)[, ]+(?:it's|it is) the (bishop|knight|rook|queen|pawn)[.!?]*$/i.exec(tail);
+      const endpoint = transition && /^(?:(?:it's|it is) )?(?:(?:(your|my|the) )?(bishop|knight|rook|queen|pawn)(?: (hanging|en prise))?(?: on ([a-h][1-8]))?|(?:on )?([a-h][1-8]))(?: joins the club|, gift-wrapped)?[.!?]*$/i.exec(tail.slice(transition[0].length));
       const here = link === undefined ? live() : link && replay.current[link.ply - 1];
-      const owner = now?.[1] ? /^your$/i.test(now[1]) : human;
-      const explicitExposure = now && /hanging|en prise/i.test(now[0]);
-      const target = landing ? here?.to : now?.[3];
-      const targetPiece = (landing?.[1] || now?.[2] || piece).toLowerCase();
+      const [, possessive, named, explicitExposure, square, inherited] = endpoint || [];
+      const owner = /^(your|my)$/i.test(possessive) ? /^your$/i.test(possessive) : human;
+      // Only an explicitly named piece can imply the latest landing.
+      const target = square || inherited || (named && here?.to);
+      const targetPiece = (named || piece).toLowerCase();
       const take = target && (!negative || explicitExposure) && here && (!link || here.after === link.fenAfter) &&
         here.color === (owner ? current.humanColor : other(current.humanColor)) &&
         offeredAt(here, target, targetPiece);
       add({ index: start, 0: assertion.slice(start) }, old, take, 'earlier position',
         take && [{ ...witness(current, here), square: target, reply: take.san }]);
-      if ((now || landing) && inScope) out.at(-1).pairedPlacement = true;
+      if (endpoint && inScope) out.at(-1).pairedPlacement = true;
     }
     // The exposed piece can be stationary on another piece's turn.
     const earlier = out.at(-1).witnesses?.[0];
