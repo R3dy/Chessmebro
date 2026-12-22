@@ -765,25 +765,34 @@ export function choiceTail(text) {
   if (tail) return { end, claim: tail[2] };
 }
 
+// Simple postpositive rankings can be narrowed before general
+// verification. Do not guess the turn of an unlinked review fragment.
+export function rankedSubject(text, tail, history, review, links) {
+  const lead = text.slice(0, tail.end);
+  const ref = /(?:^|\s)((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?|that|this|it) was the engine['’]s top choice$/i.exec(lead)?.[1];
+  if (!ref) return;
+  const date = /^(\d+)\.(\.\.)?/.exec(ref);
+  const turn = date ? history.find(h => h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) :
+    links?.length === 1 ? history.find(h => h.ply === links[0].ply) : !review && history.at(-1);
+  if (!turn || links?.length && !links.some(l => l.ply === turn.ply)) return;
+  const token = /^(?:that|this|it)$/i.test(ref) ? turn.recordedSan ?? turn.san : ref.slice(date?.[0].length ?? 0);
+  return { turn, token, end: tail.end };
+}
+
 // A continuation about the position needs the grade of the played
 // move. Never borrow the review's final evaluation or the score of
 // the best alternative. Grades in history are in the human's frame.
-const activity = /^(?:you|I|we) (?:kept|keep) (?:fighting|defending|parrying threats)(?: well| in a position .+)?$/i;
+const activity = /^(?:you|I|we) (?:kept|keep) (?:fighting|defending|parrying threats)(?: well| (?:in|under|against|through) (?:(?!\b(?:and|but|so|yet)\b)[^,;])+)?$/i;
 const assessmentLead = /^(?:(?:it|this|that|the move|you|I|we) )?(?:kept|keeps?)\b|^(?:it|the game|the position) (?:is|was)\b/i;
 function rankAssessment(text, history, voss, review, links) {
   const tail = choiceTail(text);
   if (!tail) return;
   const claim = tail.claim.replace(/^(?:the |a )?follow[- ]up to \d+\.(?:\.\.)?\S+,? and /i, '');
   if (!assessmentLead.test(claim) || activity.test(claim)) return;
-  const lead = text.slice(0, tail.end);
-  const ref = /(?:^|\s)((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?|that|this|it) was the engine['’]s top choice$/i.exec(lead)?.[1];
-  const dated = /^\d/.test(ref);
-  const turn = dated ? history.find(h => h.label === ref) : !review ? history.at(-1) :
-    links?.length === 1 && history.find(h => h.ply === links[0].ply);
-  const fail = { claim, turn, ok: false };
-  if (!ref || !turn || !voss || turn.color === voss || links?.length && !links.some(l => l.ply === turn.ply) ||
-      !dated && !/^(?:this|it|that)$/i.test(ref) && ref !== turn.recordedSan ||
-      !Number.isFinite(turn.playedCpHuman) || turn.bestCpHuman !== turn.playedCpHuman) return fail;
+  const subject = rankedSubject(text, tail, history, review, links);
+  const turn = subject?.turn;
+  if (!turn || !voss || turn.color === voss || subject.token !== (turn.recordedSan ?? turn.san) ||
+      !Number.isFinite(turn.playedCpHuman) || turn.bestCpHuman !== turn.playedCpHuman) return { claim, turn, ok: false };
   const cp = turn.playedCpHuman;
   const state = claim.replace(/^(?:(?:it|this|that|the move) )?(?:kept|keeps?) |^(?:it|the game|the position) (?:is|was) /i, '');
   // Same level band as the only-move check, and the existing engine
@@ -796,23 +805,25 @@ function rankAssessment(text, history, voss, review, links) {
   return { claim, turn, ok };
 }
 
+// Match the direct object, not a material word in a dependent
+// explanation. Its presence only routes the claim to the gain verifier.
+export const materialGain = /^(?:(?:it|I|you|white|black) )?(?:(?:can|would|could|might) (?:have )?)?(?:wins?|won|gained|gains?) (?:me |you )?(?:an?|the) (free )?(pawn|knight|bishop|rook|queen|piece|exchange)(?: (?:on|at) [a-h][1-8])?(?: for (?:me|you|white|black))?$/i;
 function outcomeClaim(claim) {
-  const subject = /^(?:it|that|this|which|the move|I|you|we)\s+/i;
-  const effect = claim.replace(subject, '').replace(/^(?:also|still|just|even|now|therefore|somehow) /i, '');
-  // A material gain needs its own proof on the nominated board.
-  // Leave the complete comparison for the capture and price checks.
-  if (/^(?:wins?|won|loses?|lost)\s+[^,;.!?]*\b(?:pawn|knight|bishop|rook|queen|piece|material|exchange)s?\b/i.test(effect)) return false;
-  return assessmentLead.test(claim) && !activity.test(claim) ||
-    /^(?:it|that|this|which|the move|the game|the position|I|you|we)\b[^,;.!?]*\b(?:draw|drawn|win|victory|loss|defeat|equality|level|equal|checkmate)\b/i.test(claim) ||
-    /^(?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|loses?|lost|draws?|drew|shuts?|forces?|forced|means?)\b/i.test(effect) ||
-    /^(?:the )?(?:game|position|result) (?:is|was)\b/i.test(claim) ||
-    /^(?:it|that|this)(?:['’]s| is| was) (?:an? |the )?(?:won|lost|only move)\b/i.test(claim) ||
-    /^(?:we|you|I) (?:are|were|was) (?:now )?(?:equal|level|winning|losing)\b/i.test(claim);
+  if (activity.test(claim) || materialGain.test(claim)) return false;
+  // A rank alone cannot establish what the move achieved. Leave
+  // other dated actions and player commentary to their own checks.
+  return assessmentLead.test(claim) ||
+    /^(?:it|this|that|the move|the game|the position|the result)\b/i.test(claim) ||
+    /^(?:(?:I|you|we|white|black|which) )?(?:(?:would|could|can|might) (?:have )?)?(?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|loses?|lost|draws?|drew|forces?|forced|means?|gains?|gained)\b/i.test(claim);
 }
 
-function outcomeTail(claim) {
-  const next = /[,;:–—]\s*(?:(?:and|but|so|yet) )?(.+)$/i.exec(claim);
-  return next && outcomeClaim(next[1]) ? next : null;
+// Keep only a complete independently checkable prefix. A subsequent
+// conjunction need not have a comma. The retained text is reverified.
+function supportedPrefix(claim, praise) {
+  for (const m of claim.matchAll(/(?:\s*[,;:–—]\s*|\s+(?:and|but|so|yet|although|though|however)\s+)/gi)) {
+    const fact = claim.slice(0, m.index);
+    if (rankPredicate.test(fact) || materialGain.test(fact) || praise.test(fact)) return fact;
+  }
 }
 
 // In a losing position an only_move tag can mean practical resistance.
@@ -828,15 +839,14 @@ export function gradedChoice(text, history, engine, voss, review, links) {
     const assessment = rankAssessment(text, history, voss, review, links);
     if (assessment) return assessment.ok ? text : text.slice(0, saved.end) + '.';
     const claim = saved.claim;
-    if (outcomeClaim(claim)) return text.slice(0, saved.end) + '.';
-    // Keep a supported predicate ahead of a second, unproved result.
-    const next = outcomeTail(claim);
-    if (next) {
-      const fact = claim.slice(0, next.index);
-      if (rankPredicate.test(fact) || praise.test(fact)) {
-        return text.slice(0, text.lastIndexOf(claim) + next.index) + '.';
-      }
-      return text.slice(0, saved.end) + '.';
+    if (praise.test(claim)) return text;
+    const fact = supportedPrefix(claim, praise);
+    if (fact) return text.slice(0, text.lastIndexOf(claim)) + fact + '.';
+    if (outcomeClaim(claim)) {
+      // A contrast can introduce a complete, separately checkable
+      // board fact even when the first conclusion cannot be supported.
+      const contrast = /,? (?:but|yet) (.+)$/i.exec(claim);
+      return text.slice(0, saved.end) + (contrast && rankPredicate.test(contrast[1]) ? ', and ' + contrast[1] : '') + '.';
     }
   }
   if (!/\bthe only (?:good )?move\b/i.test(text) ||
@@ -853,10 +863,10 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   if (!grade?.only || grade.top?.length !== 1 || norm(grade.top[0]) !== turn.san || norm(grade.played) !== turn.san) return text;
   // Keep the original dated defence if the stronger existing
   // non-losing and runner-up checks can prove it directly.
-  if (san && /^\d/.test(san) && turn.playedCpHuman >= 0 &&
+  if (!continuation.test(rest) && san && /^\d/.test(san) && turn.playedCpHuman >= 0 &&
       winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150)) return text;
   if (/kept you level/i.test(phrase[0]) && Math.abs(turn.playedCpHuman) > 50) return text;
-  if (/ that | to (?:hold|save)| (?:held|kept|won|was forced)/i.test(rest.slice(0, 12))) return text;
+  if (/^ (?:that |to (?:hold|save)|held|kept|won|was forced)/i.test(rest)) return text;
   if (links?.length && !links.some(link => link.ply === turn.ply)) return text;
   if (/^ (?:I|you) (?:could|can|had to) play\b/i.test(rest)) return text;
   // Rank licenses a single proposition. Only carry a separate predicate
@@ -866,14 +876,12 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   const start = choiceLead.test(lead) ? lead : (san ?? 'That') + ' was ';
   const joined = continuation.exec(rest);
   const claim = joined?.[2];
-  const next = claim && outcomeTail(claim);
-  const tail = next ? claim.slice(0, next.index) : claim;
-  if (tail && (assessmentLead.test(tail) || activity.test(tail))) {
-    return gradedChoice(start + ranked + rest, history, engine, voss, review, links);
-  }
-  if (tail && praise.test(tail)) return start + ranked + ', and ' + tail + '.';
-  if (tail && turn.fenAfter && turn.uci && rankPredicate.test(tail)) {
-    return start + ranked + (next ? rest.slice(0, rest.lastIndexOf(claim) + next.index) + '.' : rest);
+  if (claim && praise.test(claim)) return start + ranked + ', and ' + claim + '.';
+  const tail = claim && (supportedPrefix(claim, praise) ?? claim);
+  if (tail && (assessmentLead.test(tail) || activity.test(tail) || materialGain.test(tail) ||
+      praise.test(tail) || turn.fenAfter && turn.uci && rankPredicate.test(tail))) {
+    const sentence = start + ranked + rest.slice(0, rest.lastIndexOf(claim)) + tail + '.';
+    return gradedChoice(sentence, history, engine, voss, review, links);
   }
   return start + ranked + '.';
 }

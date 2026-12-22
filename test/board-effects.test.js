@@ -454,10 +454,60 @@ test('ranked position assessments need the played score in the right perspective
         assert.equal(v.text, rank + (supported ? ', and ' + clause : '') + '.');
         assert.equal(v.checks.some(c => c.token === clause && c.ok), supported);
       }
+      const raw = h.label + ' was the only move, and it kept the position balanced.';
+      assert.equal(scrubText(raw, ctx).text, rank + (Math.abs(cp) <= 50 ? ', and it kept the position balanced.' : '.'));
       const effort = rank + ', and you kept fighting.';
       assert.equal(scrubText(effort, ctx).text, effort);
     }
     h.playedCpHuman = undefined;
     assert.equal(scrubText(rank + ', and it kept you ahead.', ctx).text, rank + '.');
+  }
+});
+
+test('a gain after a rank needs the nominated capture and price, even without “free”', () => {
+  for (const voice of ['w', 'b']) {
+    for (const [score, paid, played] of [
+      ['d4 c5 Qd3 Nc6 Qa3 cxd4', false, true],
+      ['e4 c5 Nf3 Nc6 d4 cxd4', true, true],
+      ['d4 c5 Qd3 Nc6 Qa3 g6', false, false],
+    ]) {
+      const ctx = graded(play(new Chess().fen(), score, voice));
+      ctx.engine.positions[0].top = ['cxd4'];
+      const rank = "3...cxd4 was the engine's top choice";
+      const player = voice === 'b' ? 'me' : 'you';
+      for (const [clause, supported] of [
+        ['it won a pawn', played && !paid], ['it won a rook', false],
+        ['it won a pawn on d4', played && !paid], ['it won a pawn on e4', false],
+        ['it won a pawn for ' + player, played && !paid],
+        ['it won a pawn for ' + (player === 'me' ? 'you' : 'me'), false],
+        ['it would win a pawn', !paid], ['it would win a free pawn', !paid],
+        ['it won the game by taking a rook', false], ['it won the game and a pawn', false],
+      ]) {
+        const text = rank + ', and ' + clause + '.';
+        const result = scrubText(text, ctx);
+        assert.equal(result.text, supported ? text : rank + '.', JSON.stringify(result));
+        assert.equal(result.checks.some(c => c.ok && c.kind === 'free material'), supported);
+        const review = { summary: text, keyMoments: [6, 4].map(ply => ({ ply, comment: text })) };
+        checkReview(review, { ...ctx, review: true });
+        assert.equal(review.summary, result.text);
+        assert.deepEqual(review.keyMoments.map(m => m.comment), [result.text, '']);
+      }
+      for (const end of [' and the game', ', so it guaranteed a draw', ' and it won the game']) {
+        const text = rank + ', and it won a pawn' + end + '.';
+        assert.equal(scrubText(text, ctx).text, rank + (played && !paid ? ', and it won a pawn.' : '.'));
+      }
+    }
+  }
+});
+
+test('an unpunctuated result adds no proof to a guard or a quiet move', () => {
+  const ctx = graded(play(new Chess().fen(), 'Nf3', 'b'));
+  const rank = "Nf3 was the engine's top choice";
+  for (const lead of [rank, 'Nf3 was the only move']) {
+    for (const result of ['it forced equality', 'it won a knight', 'it won the game despite the rook']) {
+      const fact = ', and your knight guards d4';
+      assert.equal(scrubText(lead + fact + ' and ' + result + '.', ctx).text, rank + fact + '.');
+      assert.equal(scrubText(lead + ', and ' + result + '.', ctx).text, rank + '.', lead + ' ' + result);
+    }
   }
 });

@@ -4,6 +4,7 @@ import { narrowEffect, recordedObservation } from './verify-effects.js';
 import { boardEvidence, moveReferences } from './verify-consequences.js';
 import { identityChecks } from './verify-identities.js';
 import { raceChecks, positionEvents, tradeEvents } from './verify-events.js';
+import { narrowRankedGain } from './verify-families.js';
 import { narrowChoice, gradedChoice } from './verify-choices.js';
 import { other } from './chess/board.js';
 import { Chess } from 'chess.js';
@@ -790,6 +791,7 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   }
   text = narrowChoice(text);
   text = gradedChoice(text, history, engine, voss, review, reviewLinks);
+  text = narrowRankedGain(text, { history, voss, review, links: reviewLinks });
   const lead = perfect.exec(text) || score.exec(text);
   if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;
   const [claim] = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));
