@@ -109,7 +109,7 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const checked = [], bad = [];
   const tokens = extractSanTokens(text);
   const tallies = callbackTallies(text, past?.callbacks, history, replay);
-  const { scoped, priorBoards, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves);
+  const { scoped, priorBoards, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves, replay?.game);
   const unsupported = [];
   // A live option's rank or exclusivity must not be reinterpreted as
   // a verdict on the last recorded turn or on the preceding SAN.

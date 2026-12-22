@@ -4293,3 +4293,26 @@ for (const format of ['full', 'compact']) {
     assert.equal(verifyText(line.replace('c3', 'g5'), c).ok, false);
   });
 }
+
+for (const format of ['full', 'compact']) test(format + ' pawn citations reuse a comparison replay only within the pass', async () => {
+  const { withResults } = await import('../server/verify-comparisons.js');
+  const g = game(1, 'w', 'e4 d5 exd5 c6 dxc6');
+  const ctx = lineContext(game(2, 'b', 'a4'), { kind: 'reaction', ply: 1 },
+    { others: [format === 'full' ? g : compact(g)] });
+  const earlier = ctx.past.callbacks.games[0];
+  const pass = withResults(ctx);
+  const score = pass.replay.game(earlier);
+  let calls = 0;
+  const replay = { ...pass.replay, game(record) {
+    calls++;
+    assert.equal(record, earlier);
+    return pass.replay.game(record);
+  } };
+  const line = 'Last game you played 3.dxc6.';
+  const result = verifyText(line, { ...pass, replay });
+  assert.ok(result.checked.some(c => c.record?.origin === 'e2'));
+  assert.ok(calls > 0);
+  assert.equal(pass.replay.game(earlier), score);
+  earlier.rec.humanMoves[0].san = 'a3';
+  assert.equal(withResults(ctx).replay.game(earlier), null);
+});
