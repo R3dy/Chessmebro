@@ -4431,3 +4431,16 @@ for (const format of ['full', 'compact']) test(format + ' an unbeaten run, a per
   games.pop();
   assert.ok(!verdict(seat));
 });
+
+for (const format of ['full', 'compact']) test(format + ' passive capture timing follows the cited mover', () => {
+  const current = game(2, 'w', 'e4 e5');
+  for (const [line, delayed] of [['hxg5', false], ['a5 a4 hxg5', true], ['a5 Bf4', false]]) {
+    const prior = game(1, 'w', 'd4 h6 Bg5 ' + line, 'Bg5');
+    const ctx = lineContext(current, { kind: 'intro', ply: 0 }, { others: [format === 'full' ? prior : compact(prior)] });
+    const text = 'Last game 2.Bg5 was eventually taken.';
+    const result = verifyText(text, ctx);
+    assert.equal(result.ok, delayed, JSON.stringify(result.checked));
+    assert.ok(result.checked.some(c => c.token === 'was eventually taken' && c.ok === delayed));
+    assert.equal(verifyText(text.replace('eventually ', ''), ctx).ok, line.includes('hxg5'));
+  }
+});

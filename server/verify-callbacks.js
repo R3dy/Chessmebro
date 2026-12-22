@@ -1372,7 +1372,7 @@ function historyChecks(text, toks, facts, scoped) {
 
 // Bind the actor and polarity before consulting the capture table. A bare
 // active verb with an unrecognized subject cannot default to the player.
-const MODIFIERS = "(?:(?:also|actually|really|finally|even|just|still|then|again|never|not|did|had|have|has|(?:did|had|have|has)n['’]t)\\s+)*";
+const MODIFIERS = "(?:(?:also|actually|really|finally|eventually|later|even|just|still|then|again|never|not|did|had|have|has|(?:did|had|have|has)n['’]t)\\s+)*";
 const ACTIVE_LOSS = new RegExp('\\b(?:(I|you)\\s+)?' + MODIFIERS + '(?:lost|lose|losing) (?:(your|my|a|the|that|' + NW + ') )?(knight|rook|bishop|queen|pawn)s?\\b', 'i');
 const VICTIM = new RegExp('\\b(my|your|the|a|that|' + NW + ') (knight|rook|bishop|queen|pawn)s?\\b', 'i');
 const TAKER = /\b(?:to|by|with) (?:(my|your|a|the) )?(knight|rook|bishop|queen|pawn|king)s?\b/i;
@@ -1456,7 +1456,7 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
     }
   }
   const inherited = shared?.inherited;
-  const loss = inherited || active || passive || /\b(?:(?:lost|losing) (?:your |the |a |my )?pieces?|(?:was |were |got )(?:taken|captured|lost|eaten|picked off|snapped up)|(?:bishop|rook|knight|queen|pawn)(?: on [a-h][1-8])? (?:fell|died|went down))\b/i.exec(text);
+  const loss = inherited || active || passive || /\b(?:(?:lost|losing) (?:your |the |a |my )?pieces?|(?:was |were |got )(?:(?:eventually|finally|later) )?(?:taken|captured|lost|eaten|picked off|snapped up)|(?:bishop|rook|knight|queen|pawn)(?: on [a-h][1-8])? (?:fell|died|went down))\b/i.exec(text);
   const exposed = /\b(?:hanging|hung|en prise|exposed)\b/i.exec(text);
   if ((!loss && !exposed) || (!current && !refs.length && !(loss && every))) return [];
   const anchors = toks.filter((t) => t.where && !t.where.current && t.game?.moves.get(t.key)?.human);
@@ -1538,6 +1538,7 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
     return [check(claim, ok, reason)];
   }
   const instances = facts.habits.filter((h) => h.tag === 'hung_piece' || (piece === 'pawn' && h.tag === 'dropped_pawn')).flatMap((h) => h.instances);
+  const delayed = /\b(?:eventually|finally|later)\b/i.test(predicate[0]);
   const opportunity = (g, anchor) => instances.some((x) => x.gameId === g.id && (!anchor || norm(x.label) === anchor.key)
     && verifiedMove(g, x, true)
     && x.squares.some((sq, i) => {
@@ -1546,7 +1547,7 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
       if (piece && x.pieces[i] !== piece) return false;
       if (!loss) return true;
       const capture = x.outcomes[i]?.capture;
-      return capture && verifiedCapture(g, capture, false, x.pieces[i]) && byTaker(capture);
+      return capture && (!delayed || capture.ply > x.ply + 1) && verifiedCapture(g, capture, false, x.pieces[i]) && byTaker(capture);
     }));
   // A bare loss can be an exchange, with no hanging tag. Never substitute
   // an unrelated later capture for the fate of a cited move or exposure.
@@ -1557,6 +1558,7 @@ function historicalOutcomeChecks(text, toks, facts, scope = null, shared = null,
     const start = anchor && g.moves.get(anchor.key);
     const square = location?.[3] || (start && destOf(start.san));
     const capture = start && hangingOutcome([...g.moves.values()], start.ply, square).capture;
+    if (delayed && !(capture?.ply > start?.ply + 1)) return false;
     return facts.captures.some((c) => matches(c, g.id) && (!square || c.square === square)
       && (!start || capture?.ply === c.move.ply) && verifiedCapture(g, c.move, c.human, c.victim));
   };
