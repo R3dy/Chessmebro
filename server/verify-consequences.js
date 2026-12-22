@@ -33,7 +33,13 @@ const presentCue = /\b(?:now|here|currently|at (?:present|the moment)|before tha
 const boardCue = new RegExp(presentCue.source + String.raw`|\b(?:after|following|before|if|when|unless|once|reply|replies|respond|responds)\b`, 'gi');
 // Share a board only across linking language. A new action needs its
 // own replay even when its verb isn't part of the supported grammar.
-const samePosition = /^(?:[\s,;:—–-]|\b(?:and|but|while|whereas|yet|or|so|then|also|meanwhile|simultaneously|still|surely|immediately|of course|naturally|however|that means|as a result|in that case|in that position|at the same time|after that move)\b)*$/i;
+// Explanations can introduce a subordinate fact and emphasis can
+// appear on either side of the connective. Consume only those roles:
+// a free-form adverb could instead change time ("previously").
+const connective = /and|but|while|whereas|yet|or|so|then|also|meanwhile|simultaneously|still|immediately|however|therefore|thus|hence|consequently|accordingly|as a result|in that case|in that position|at the same time|after that move/;
+const emphasis = /clearly|obviously|plainly|surely|certainly|naturally|evidently|necessarily|indeed|of course|in fact|in particular|as (?:you|we) can see/;
+const explanation = /(?:which|that|this|it) (?:means|implies|shows|proves|confirms|follows)(?: that)?/;
+const samePosition = new RegExp(String.raw`^(?:[\s,;:—–-]|\b(?:${connective.source}|${emphasis.source}|${explanation.source})\b)*$`, 'i');
 const replyMove = new RegExp(String.raw`^[\s,;:—–]*(?:(?:but|and|then|if)\s+)*(I|you|White|Black)\s+(?:can\s+)?(?:then\s+)?(play|push(?: the pawn to)?|go|(?:reply|respond|answer|counter|follow) with|(?:reply|respond) by playing)\s+${SAN_RE.source}(?=[\s,;:])`, 'i');
 const occupancy = /\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?(?: (?:right )?(?:now|here))?\b/gi;
 // The proposal introduces a square claim, not another example of

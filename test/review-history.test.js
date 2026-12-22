@@ -3259,6 +3259,33 @@ for (const format of ['full', 'compact']) {
       }
     }
   });
+  test(format + ' explanations and emphasis retain the established square position', () => {
+    const c = ctx(defenseGame());
+    const prefix = 'Last game you played 2...a4, but if I play e6 instead, e7 is empty';
+    const origin = c.history.at(-1).fenAfter;
+    const fen = new Chess(origin).move('e6').after;
+    for (const join of [', which means ', ' and clearly ', ', and thus ', ', so in particular ',
+      ', and as you can see, ', ', which confirms that ', ', therefore, obviously, ']) {
+      const text = prefix + join + 'e6 is occupied.';
+      const result = verifyText(text, c);
+      assert.ok(result.ok, text + JSON.stringify(result.checked));
+      assert.ok(result.checked.some(x => x.record?.ply === 4));
+      const facts = result.checked.filter(x => x.variation);
+      assert.equal(facts.length, 2);
+      for (const fact of facts) {
+        assert.deepEqual(fact.variation, { origin, moves: ['e6'], fen });
+        assert.equal(text.slice(...fact.span), fact.token);
+      }
+      assert.equal(verifyText(prefix + join + 'e6 is empty.', c).ok, false);
+    }
+    for (const join of [', and previously ', ', so after another move ', ', and in game three ']) {
+      for (const state of ['empty', 'occupied']) {
+        assert.equal(verifyText(prefix + join + 'e6 is ' + state + '.', c).ok, false, join + state);
+      }
+    }
+    const reset = prefix + ', which means e6 is occupied, but right now, e6 is ';
+    paired(c, [reset + 'empty.'], [reset + 'occupied.']);
+  });
   test(format + ' a dated square claim uses that occurrence or a legal next turn', () => {
     const g = defenseGame(), others = [format === 'compact' ? compact(g) : g];
     const rec = game(2, 'w', 'e4 e5 Nf3 Nf6 Ng5 Nc6 Nf3 Na5 Ng5');
