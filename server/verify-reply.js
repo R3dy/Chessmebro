@@ -442,6 +442,31 @@ function checkPlacement(claim, start, record, ctx, add) {
 
 export function recordedCaptures(text, ctx, add) {
   const { voss } = ctx;
+  const displayed = ctx.links?.length === 1 ? unique(ctx.history, ctx.links[0].ply) : !ctx.links?.length && ctx.history.at(-1);
+  // The grammatical subject can be the capturing piece. Its location
+  // belongs to the before board, the victim's location to the capture.
+  for (const m of text.matchAll(/\b(my|your) (pawn|bishop|knight|rook|queen|king) (?:on|from) ([a-h][1-8]) (?:took|captured) (my|your) (pawn|knight|bishop|queen|rook) on ([a-h][1-8])\b/gi)) {
+    const dates = exposureScope(text.slice(0, m.index), m.index).dates;
+    const record = reply(ctx, dates, !dates?.length, actorColor(m[1], voss));
+    const move = record?.move;
+    const ok = !!move && move.from === m[3] && move.piece === pieces[m[2].toLowerCase()] &&
+      move.color === actorColor(m[1], voss) && actorColor(m[4], voss) !== move.color &&
+      move.captured === pieces[m[5].toLowerCase()] && move.to === m[6];
+    add(m[0], record?.turn, { ok, span: [m.index, m.index + m[0].length], via: ok ? record.turn.label : null });
+  }
+  // A standalone immediate recapture is turn-sensitive. Conditional
+  // lines have their own boards and must not be tested as live moves.
+  const now = /^(my|your) (pawn|bishop|knight|rook|queen|king) can (no longer |not )?(?:recapture|take back) on ([a-h][1-8]) now[.!]?$/i.exec(text);
+  if (now) {
+    const last = played(displayed);
+    const color = actorColor(now[1], voss);
+    const available = move => move?.captured && move.to === now[4] && move.color !== color &&
+      new Chess(move.after).moves({ verbose: true }).some(m => m.to === move.to && m.captured && m.piece === pieces[now[2].toLowerCase()]);
+    const prior = last && played(unique(ctx.history, displayed.ply - 1));
+    const expired = !/^no longer/i.test(now[3]) || prior?.after === last?.before && available(prior);
+    const ok = !!last && !!color && !!expired && !!available(last) !== !!now[3];
+    add(text, displayed, { ok, captureFollowup: true, span: [0, text.length], via: ok ? 'legal replies after ' + displayed.label : null });
+  }
   for (const m of text.matchAll(capture)) {
     const start = m.index;
     const nounEnd = start + m[0].length;
@@ -462,8 +487,11 @@ export function recordedCaptures(text, ctx, add) {
     const { suffix } = details;
     const end = nounEnd + details.end;
     const dates = scope.dates && suffix.dates && scope.dates.concat(details.dates, suffix.dates);
-    if (!recapture && dates?.length === 0) continue;
-    const record = reply(ctx, dates, recapture, actorColor(m[1], voss));
+    // In an undated capture/reply pair both verbs belong to the
+    // displayed turn. Do not search backwards for a convenient capture.
+    const immediate = !dates?.length && following?.action && !/moved$/i.test(following.action[0]);
+    if (!recapture && !immediate && dates?.length === 0) continue;
+    const record = reply(ctx, dates, recapture || immediate, actorColor(m[1], voss));
     const match = record && voss && describesCapture(record, m, details, voss);
     const ok = typeof match === 'boolean' && match !== scope.denied;
     const from = scope.denied || scope.dates?.some(d => !d.label) ? start - lead.length + scope.index : start;

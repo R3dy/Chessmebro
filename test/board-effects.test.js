@@ -63,3 +63,18 @@ test('a checking piece may cost material elsewhere even without a direct recaptu
     expect(ctx, 'That knight is free.', free);
   }
 });
+
+test('undated recapture prices and sources use the same last move', () => {
+  const start = '7k/8/2p5/3B4/4P3/8/8/6K1 w - - 0 1';
+  for (const [fen, free] of [[start, true], [start.replace('7k', '3r3k'), false]]) {
+    const ctx = play(fen, 'Kh1 cxd5', 'b');
+    expect(ctx, 'I captured your bishop with a pawn, and your pawn can take back for free.', free);
+    expect(ctx, 'I captured your bishop with a pawn, and your pawn cannot take back for free.', !free);
+    expect(ctx, 'My pawn from c6 took your bishop on d5.', true);
+    expect(ctx, 'My pawn from e6 took your bishop on d5.', false);
+    expect(ctx, 'Your pawn can recapture on d5 now.', true);
+    const later = play(fen, 'Kh1 cxd5 Kg2', 'b');
+    expect(later, 'Your pawn can recapture on d5 now.', false);
+    expect(later, 'Your pawn can no longer recapture on d5 now.', true);
+  }
+});
