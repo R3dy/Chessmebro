@@ -754,9 +754,9 @@ function sequenceChecks(text, toks, games, replay, current) {
   return out;
 }
 
-function datedComparisons(text, toks, games, facts, replay) {
+function datedComparisons(text, toks, games, facts, replay, link) {
   const out = [], current = facts.current;
-  const prior = games.length === 1 ? games[0] : null;
+  const prior = games.length === 1 && !games[0].disputed ? games[0] : null;
   const whole = { index: 0, 0: text };
   const past = () => prior && replay.game(prior);
   const live = () => replay.current.at(-1);
@@ -783,10 +783,20 @@ function datedComparisons(text, toks, games, facts, replay) {
         }
       }
     }
-    const tonight = /\b(?:tonight (?:it's|it is)|now) ([a-h][1-8])\b/i.exec(text);
-    const here = tonight && live();
-    const ok = !tonight || here && here.color === current.humanColor && offeredAt(here, tonight[1], piece);
-    add(tonight ? whole : placement, old, ok, 'earlier position', here && [witness(current, here)]);
+    // A comparison inherits the role across a seat change, never the board.
+    // Match the whole continuation so a valid prefix cannot license a new fact.
+    const tail = text.slice(placement.index + placement[0].length);
+    if (/^[,;: —-]*(?:too|again)?[.!?]*$/i.test(tail)) {
+      add(placement, old, true, 'earlier position');
+    } else {
+      const now = /^[,;: —-]*(?:and |but )?(?:tonight|this time|now)[, ]+(?:(?:it's|it is) )?(?:(your|my) (bishop|knight|rook|queen|pawn) (?:hanging |en prise )?on )?([a-h][1-8])(?: joins the club)?[.!?]*$/i.exec(tail);
+      const here = link === undefined ? live() : link && replay.current[link.ply - 1];
+      const human = /^your$/i.test(now?.[1] || placement[1]);
+      const take = now && here && (!link || here.after === link.fenAfter) &&
+        here.color === (human ? current.humanColor : other(current.humanColor)) &&
+        offeredAt(here, now[3], now[2]?.toLowerCase() || piece);
+      add(whole, old, take, 'earlier position', take && [{ ...witness(current, here), square: now[3], reply: take.san }]);
+    }
   }
   const again = new RegExp('^([KQRBN]?[a-h][1-8]), the (?:exact )?same (' + OW + ') move (you|I) (?:tried|played)\\b', 'i').exec(text);
   if (again) {
@@ -890,8 +900,8 @@ function patternChecks(text, facts, replay, games) {
   return out;
 }
 
-export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
-  const out = [...patternChecks(text, facts, replay, games), ...sequenceChecks(text, toks, games, replay, facts.current), ...datedComparisons(text, toks, games, facts, replay), ...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
+export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history), link) {
+  const out = [...patternChecks(text, facts, replay, games), ...sequenceChecks(text, toks, games, replay, facts.current), ...datedComparisons(text, toks, games, facts, replay, link), ...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);

@@ -4353,3 +4353,37 @@ test('a legacy move window witnesses a placement only while its own row replays'
   old.humanMoves[0].fenBefore = new Chess().fen();
   assert.equal(verifyText(line, read()).ok, false);
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' hanging comparisons use the linked board and reject disputed scores', () => {
+  const first = game(1, 'w', 'd4 h6 Bg5 hxg5');
+  const now = game(2, 'b', 'h3 d5 a3 Bg4 hxg4');
+  const context = (...prior) => lineContext(now, { kind: 'review', ply: 5 },
+    { others: fmt === 'compact' ? prior.map(compact) : prior });
+  const link = { ply: 4, label: '2...Bg4' };
+  const ctx = context(first);
+  const linked = (text, refs) => {
+    const item = { text, refs };
+    checkReview({ strengths: [item] }, ctx);
+    return item.text;
+  };
+  const lead = 'Game one, your bishop stood en prise on g5; ';
+  for (const cue of ["now it's ", "tonight it's ", 'this time it is ', "tonight it's your bishop on "]) {
+    const text = lead + cue + 'g4.';
+    const verdict = verifyText(text, { ...ctx, reviewLinks: [link] });
+    assert.ok(verdict.ok, JSON.stringify(verdict.checked));
+    const proof = verdict.checked.find(c => c.witnesses);
+    assert.deepEqual(proof.span, [0, text.length]);
+    assert.deepEqual(proof.witnesses.map(w => w.ply), [3, 4]);
+    assert.equal(linked(text, [link]), text);
+    for (const refs of [[], [link, { ply: 5 }], [{ ...link, label: '2...Bh3' }], [{ ...link, id: 'foreign' }]]) {
+      assert.equal(linked(text, refs), '');
+    }
+    for (const bad of ['f4.', 'g4 and g2.', 'my rook on g4.', 'my bishop on g4.']) {
+      assert.equal(linked(lead + cue + bad, [link]), '');
+    }
+    const other = { ...game(1, 'w', 'd4 d5 Bg5'), id: 'conflict' };
+    for (const prior of [[other], [first, other], [other, first]]) {
+      assert.equal(verifyText(text, { ...context(...prior), reviewLinks: [link] }).ok, false);
+    }
+  }
+});

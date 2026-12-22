@@ -10,7 +10,7 @@ import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { threatToken, reviewSubject, retainedTurn, INVALID_PROPOSAL, REPLY_LIMIT } from './verify-consequences.js';
-import { verifyClaims, currentClauses } from './verify-claims.js';
+import { linkedTurn, verifyClaims, currentClauses } from './verify-claims.js';
 import { recordedRank, verifyEngineClaims } from './verify-engine.js';
 import { callbackTallies, verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { pastMoves } from './verify-past-moves.js';
@@ -152,7 +152,9 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   const offers = new Map();
   const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
-  const callbacks = verifyCallbacks(text, { tallies, scoped, present, review, readResults, replay, previous, history, past, voss, fens });
+  const callbacks = verifyCallbacks(text, {
+    link: review && reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined,
+    tallies, scoped, present, review, readResults, replay, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {

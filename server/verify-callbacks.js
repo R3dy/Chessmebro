@@ -899,7 +899,7 @@ export function callbackTallies(sentence, facts, history, replay) {
   return { checks, dated, moves };
 }
 
-export function verifyCallbacks(sentence, { tallies, scoped, present, review, readResults, replay, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
+export function verifyCallbacks(sentence, { link, tallies, scoped, present, review, readResults, replay, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
   const out = [...pieceChecks(text), ...overFiveChecks(text)];
   const facts = past?.callbacks;
@@ -915,7 +915,7 @@ export function verifyCallbacks(sentence, { tallies, scoped, present, review, re
   }
   const games = namedGames(facts, text, text) || [];
   const antecedent = /^different pawn this time/i.test(text) ? namedGames(facts, previous, previous) : null;
-  const comparisons = comparisonChecks(text, previous, attribute(text, facts, history), antecedent || games, facts, history, m => liveTurn(present, m), replay);
+  const comparisons = comparisonChecks(text, previous, attribute(text, facts, history), antecedent || games, facts, history, m => liveTurn(present, m), replay, link);
   out.push(...comparisons);
   const strength = /^that(?:'s| is) a strength\b.*\bacross our games\b/i.exec(text);
   if (strength) {

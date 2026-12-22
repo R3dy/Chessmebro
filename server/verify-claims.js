@@ -1131,7 +1131,7 @@ function enPriseCountChecks(text, voss, history, fens) {
 
 // A written field can point at one current-game turn. Its sentence
 // subject may instead be an earlier example or a retained antecedent.
-function linkedTurn(links, history, current) {
+export function linkedTurn(links, history, current) {
   if (links?.length !== 1) return;
   const [ref] = links;
   if (!ref?.ply || (ref.game != null && ref.game !== current?.recordedNum) ||
