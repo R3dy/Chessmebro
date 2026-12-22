@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import { buildHistory, scrubText, sentenceVerifier } from '../server/verify.js';
 import { checkReview } from '../server/verify-review.js';
-import { reverifyLine } from '../server/saved-lines.js';
+import { reverifyLine, reverifyRecord } from '../server/saved-lines.js';
 
 function play(fen, sans, voss = 'w') {
   const board = new Chess(fen);
@@ -802,6 +802,13 @@ test('hidden non-rank cuts preserve the visible rank date but cannot bridge a di
       const old = { text: lead + ' ' + claim, verification };
       const replay = reverifyLine(old, ctx) ?? old;
       assert.equal(replay.text, expected, text);
+      const rec = { aiColor: ctx.voss, humanColor: 'w', moves: ctx.history, decisions: [],
+        humanMoves: [first, last].map(m => ({ ...m, bestSan: m.san, aiThreatBefore: { san: m.threat } })),
+        review: { spoken: old.text }, transcript: [{ kind: 'review', speaker: 'ai', ply: 3, ...old }] };
+      reverifyRecord(rec);
+      assert.equal(rec.transcript[0].text, expected);
+      assert.equal(rec.review.spoken, expected);
+      assert.equal(reverifyRecord(rec), 0);
       assert.ok(!replay.verification.checks.some(c => c.ok && c.shownIndex === 1 && expected === lead));
     }
     const changed = lead + ' I played 1...Kd7. Well played.';

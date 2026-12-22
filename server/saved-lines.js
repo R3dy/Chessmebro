@@ -192,6 +192,12 @@ export function reverifyRecord(rec, opts = {}) {
     try { next = reverifyLine(e, ctx); } catch (err) { console.warn('[reverify]', rec.id, e.id, err.message); continue; }
     if (!next) continue;
     changed++;
+    // Only the transcript knows where hidden sentences occurred.
+    // Keep its matching spoken copy in sync before checking the fields
+    // independently. A different draft has no such provenance.
+    if (e.kind === 'review' && rec.review?.spoken && rec.review.spoken === e.text) {
+      rec.review.spoken = next.text;
+    }
     e.text = next.text;
     e.verification = next.verification;
     if (next.withheld) e.withheld = true; else delete e.withheld;
