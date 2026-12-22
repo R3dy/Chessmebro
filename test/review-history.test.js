@@ -3259,6 +3259,61 @@ for (const format of ['full', 'compact']) {
       }
     }
   });
+  test(format + ' a present placement after a reply uses the field board and still requires both moves', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, move, reply, from] of [['e4', 'I', 'e6', 'd4', 'd2'], ['e4 c5', 'you', 'd3', 'e5', 'e7']]) {
+      const r = game(2, 'w', score);
+      const ply = r.moves.length, responder = actor === 'I' ? 'you' : 'I';
+      const ctx = lineContext(r, { kind: 'review', ply }, { others });
+      const origin = r.moves.at(-1).fenAfter, board = new Chess(origin);
+      const push = board.move(move);
+      board.move(reply);
+      const lead = 'if ' + actor + ' play ' + move + ' now, ' + responder + ' can reply with ' + reply;
+      for (const prefix of ['', 'Last game, you parried both threats after move one, but ']) {
+        for (const between of ['', ' and ' + reply + ' is occupied']) {
+          for (const [cue, tail] of [['right now ', ''], ['right now, ', ''], ['on the actual board ', ''],
+            ['', ' right now'], ['', ', right now'], ['', ' on the current board']]) {
+            const start = prefix + lead + between + ', but ' + cue;
+            const text = start + from + ' is occupied' + tail + ' and ' + reply + ' is empty.';
+            const v = verifyText(text, ctx);
+            assert.ok(v.ok, text);
+            for (const [san, fen] of [[move, origin], [reply, push.after]]) {
+              const at = text.indexOf(san, prefix.length);
+              const moves = v.checked.filter(x => x.token === san && x.origin);
+              assert.deepEqual(moves.map(x => [x.origin, x.span]), [[fen, [at, at + san.length]]], text);
+            }
+            const facts = v.checked.filter(x => / is (empty|occupied)/.test(x.token));
+            assert.equal(facts.length, between ? 3 : 2);
+            if (between) assert.deepEqual(facts[0].variation, { origin, moves: [move, reply], fen: board.fen() });
+            for (const x of facts.slice(-2)) {
+              assert.equal(x.ply, ply);
+              assert.equal(x.variation, undefined);
+              assert.equal(text.slice(...x.span), x.token);
+            }
+            assert.equal(verifyText(start + from + ' is empty' + tail + '.', ctx).ok, false);
+            assert.equal(verifyText(start + reply + ' is occupied' + tail + '.', ctx).ok, false);
+          }
+        }
+      }
+      const extended = game(2, 'w', score + (actor === 'I' ? ' e5 d4' : ' e5 d6'));
+      const review = lineContext(extended, { kind: 'review', ply: extended.moves.length }, { others });
+      const link = { ply, label: r.moves.at(-1).label };
+      const original = { ...review, reviewTurn: review.history.at(ply - 1), reviewLinks: [link] };
+      const mixed = lead + ', but right now ' + reply + ' is empty.';
+      const v = verifyText(mixed, original);
+      assert.ok(v.ok, mixed + JSON.stringify(v.checked));
+      const claim = v.checked.find(x => x.token === 'right now ' + reply + ' is empty');
+      assert.equal(claim.ply, ply);
+      assert.equal(claim.variation, undefined);
+      assert.equal(verifyText(mixed, review).ok, false);
+      assert.equal(verifyText(mixed.replace('empty', 'occupied'), original).ok, false);
+      for (const bad of [lead.replace(responder + ' can', actor + ' can'), lead + '+',
+        lead.replace(reply, '9.' + reply), lead.replace(reply, 'a1')]) {
+        assert.equal(verifyText(bad + ', but right now ' + reply + ' is empty.', ctx).ok, false, bad);
+      }
+    }
+  });
   test(format + ' explanations and emphasis retain the established square position', () => {
     const c = ctx(defenseGame());
     const prefix = 'Last game you played 2...a4, but if I play e6 instead, e7 is empty';

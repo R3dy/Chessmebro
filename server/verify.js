@@ -471,7 +471,9 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   checked.push(...rel.checked); bad.push(...rel.bad);
   // Occupancy can replay the very same two moves as the move verifier.
   // Keep the move verifier's reply context, counting each legal step once.
-  const replayedReply = more.checked.some(c => c.variation?.moves?.length === 2);
+  // The square may describe the present again after both steps.
+  const replayedReply = more.checked.some(c => c.variation?.moves?.length === 2 ||
+    (c.via ?? c.why) === 'current square occupancy');
   const repeatedStep = c => replayedReply && c.kind === 'consequence' && c.via === 'legal' && c.origin && c.span &&
     checked.some(m => m.ok && m.via === 'legal' && m.origin === c.origin && m.token === c.token &&
       m.span?.[0] === c.span[0] && m.span[1] === c.span[1]);

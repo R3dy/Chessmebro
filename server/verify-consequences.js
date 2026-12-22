@@ -41,7 +41,23 @@ const emphasis = /clearly|obviously|plainly|surely|certainly|naturally|evidently
 const explanation = /(?:which|that|this|it) (?:means|implies|shows|proves|confirms|follows)(?: that)?/;
 const samePosition = new RegExp(String.raw`^(?:[\s,;:—–-]|\b(?:${connective.source}|${emphasis.source}|${explanation.source})\b)*$`, 'i');
 const replyMove = new RegExp(String.raw`^[\s,;:—–]*(?:(?:but|and|then|if)\s+)*(I|you|White|Black)\s+(?:can\s+)?(?:then\s+)?(play|push(?: the pawn to)?|go|(?:reply|respond|answer|counter|follow) with|(?:reply|respond) by playing)\s+${SAN_RE.source}(?=[\s,;:])`, 'i');
-const occupancy = /\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?(?: (?:right )?(?:now|here))?\b/gi;
+const placementTime = /(?:right )?(?:now|here)|currently|at (?:present|the moment)|(?:on|in) (?:this|the (?:current|actual|present)) (?:board|position)/;
+const occupancy = new RegExp(String.raw`\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?` +
+  String.raw`(?: (?:${placementTime.source})|, (?:${placementTime.source})(?=[.!?]|$| (?:and|but|while)\b))?\b`, 'gi');
+
+// Only cues in the consequent can reset its board. Ignore modifiers on
+// the conditional move itself and don't skip an intervening action.
+const presentLink = new RegExp(String.raw`\b(?:${placementTime.source}|before that)\b`, 'gi');
+function replyPlacement(tail, predicate) {
+  // A cue before the join ("play d4 now and ...") still modifies
+  // the action. Only remove cues introducing the square description.
+  const cue = tail.search(presentLink);
+  if (cue >= 0 && /\b(?:and|or|but|yet|while|whereas|then)\b/i.test(tail.slice(cue))) return;
+  const bridge = tail.replace(presentLink, '');
+  if (!samePosition.test(bridge)) return;
+  return bridge !== tail || presentCue.test(predicate) ? 'present' : 'reply';
+}
+
 // The proposal introduces a square claim, not another example of
 // an earlier defense. Consume it with its own predicate in both paths.
 export const joinedOccupancy = new RegExp(String.raw`,? (?:and|but|while|then) ${proposalLead}(?=${occupancy.source})`, 'i');
@@ -92,6 +108,7 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
   const mover = who => /^(?:white|black)$/i.test(who) ? who[0].toLowerCase() : owner(/^i$/i.test(who) ? 'my' : 'your', voss);
   // A square may also name an earlier pawn push. Check the entire
   // predicate on this board before applying its local negation.
+  const current = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
   let scope, previousEnd = 0;
   for (const m of squareText.matchAll(occupancy)) {
     const lead = squareText.slice(0, m.index);
@@ -109,6 +126,7 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
     const first = alternative ? null : condition;
     const offset = first ? rest : 0;
     const response = (first || scope?.variation) && replyMove.exec(gap.slice(offset));
+    const placement = response && replyPlacement(gap.slice(offset + response[0].length), m[0]);
     // Before the first square, a cue can belong to an earlier verb
     // ("if I play now, you can reply ... and ..."). Only read the
     // clause introducing this predicate, keeping its punctuation.
@@ -123,7 +141,7 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
       scope = prior || !text.startsWith(proposal[0], proposal.index)
         ? { ...prior, detail: 'square occupancy after earlier game move' }
         : occupancyBoard(proposal, history, present, add);
-    } else if (response && samePosition.test(gap.slice(offset + response[0].length)) &&
+    } else if (placement &&
         (!alternative || mover(response[1]) === scope.fen.split(' ')[1])) {
       if (first) {
         first.index += previousEnd;
@@ -132,6 +150,9 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
       response.index += previousEnd + offset;
       if (scope.variation) {
         scope = occupancyBoard(response, history, present, add, mover(response[1]), scope.variation, replies);
+        // Validate both actions even when the speaker immediately
+        // returns to the field's played position.
+        if (scope.variation && placement === 'present') scope = current;
       }
     } else if (alternative) {
       // A conditional choice starts on this field's board. It neither
@@ -143,7 +164,7 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
         !(now && condition && /^\s*,?\s*(?:but|and|yet)\b/i.test(gap.slice(rest))))) {
       scope = { detail: 'unresolved conditional move for square occupancy' };
     } else if (now) {
-      scope = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
+      scope = current;
     } else if (scope && !samePosition.test(gap)) {
       scope = { detail: 'unresolved position for square occupancy' };
     }
