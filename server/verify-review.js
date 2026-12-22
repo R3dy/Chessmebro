@@ -94,7 +94,9 @@ export function checkReview(review, ctx) {
           resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
       if (!datedExamples && mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: item.ply == null ? item.refs : links });
+        const reviewLinks = !item.refs?.length ? links : item.ply == null || item.refs.every(r => r.ply === item.ply)
+          ? item.refs : [...links, ...item.refs];
+        const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks });
         if (!verdict.ok) continue;
         // Only replies already verified on a hypothetical continuation
         // must avoid a second legality check on the actual game board.

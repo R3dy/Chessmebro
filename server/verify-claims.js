@@ -1137,7 +1137,8 @@ export function linkedTurn(links, history, current) {
   if (!ref?.ply || (ref.game != null && ref.game !== current?.recordedNum) ||
       (ref.id != null && ref.id !== current?.id)) return;
   return history.find(h => h.ply === ref.ply && h.fenAfter &&
-    (!ref.label || ref.label === h.label) && (!ref.fenBefore || ref.fenBefore === h.fenBefore));
+    (!ref.label || ref.label === h.label) && (!ref.fenBefore || ref.fenBefore === h.fenBefore) &&
+    (!ref.fenAfter || ref.fenAfter === h.fenAfter) && (!ref.uci || ref.uci === h.uci));
 }
 
 export function verifyClaims(sentence, { nominations, priorBoards, scoped, present, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {

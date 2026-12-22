@@ -4375,9 +4375,12 @@ for (const fmt of ['full', 'compact']) test(fmt + ' hanging comparisons use the 
     assert.deepEqual(proof.span, [0, text.length]);
     assert.deepEqual(proof.witnesses.map(w => w.ply), [3, 4]);
     assert.equal(linked(text, [link]), text);
-    for (const refs of [[], [link, { ply: 5 }], [{ ...link, label: '2...Bh3' }], [{ ...link, id: 'foreign' }]]) {
+    for (const refs of [[], [link, { ply: 5 }], [{ ...link, label: '2...Bh3' }], [{ ...link, id: 'foreign' }], [{ ...link, fenAfter: 'stale' }]]) {
       assert.equal(linked(text, refs), '');
     }
+    const conflict = { text, ply: 4, refs: [{ ply: 3 }] };
+    checkReview({ strengths: [conflict] }, ctx);
+    assert.equal(conflict.text, '');
     for (const bad of ['f4.', 'g4 and g2.', 'my rook on g4.', 'my bishop on g4.']) {
       assert.equal(linked(lead + cue + bad, [link]), '');
     }
