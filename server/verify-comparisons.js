@@ -769,7 +769,20 @@ function datedComparisons(text, toks, games, facts, replay) {
   if (placement && games.length) {
     const sq = placement[3] || placement[4], piece = placement[2].toLowerCase();
     const side = prior && (/^your$/i.test(placement[1]) ? prior.humanColor : other(prior.humanColor));
-    const old = past()?.find(m => m.color === side && offeredAt(m, sq, piece));
+    const score = past();
+    let old = score?.find(m => m.color === side && offeredAt(m, sq, piece));
+    // Older compact scores may retain only individual move windows.
+    // A replayable placement can prove existence, never a count or fate.
+    if (!score && prior?.rec?.status === 'over' && prior.rec.compact && prior.rec.scorePlies == null) {
+      for (const row of prior.moves.values()) {
+        if (row.human !== (side === prior.humanColor)) continue;
+        const m = verifiedMove(prior, row, row.human);
+        if (m?.color === side && offeredAt(m, sq, piece)) {
+          old = m;
+          break;
+        }
+      }
+    }
     const tonight = /\b(?:tonight (?:it's|it is)|now) ([a-h][1-8])\b/i.exec(text);
     const here = tonight && live();
     const ok = !tonight || here && here.color === current.humanColor && offeredAt(here, tonight[1], piece);

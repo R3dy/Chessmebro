@@ -4339,3 +4339,14 @@ for (const format of ['full', 'compact']) test(format + ' both seats, eventual c
   paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 hxg4')), [capture], [capture.replace('your', 'my')]);
   paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 a4 Bf5')), [], [capture]);
 });
+
+test('a legacy move window witnesses a placement only while its own row replays', () => {
+  const old = compact(game(1, 'w', 'd4 h6 Bg5 hxg5 e4 e5'));
+  delete old.scorePlies;
+  old.humanMoves.shift();
+  const read = () => lineContext(game(2, 'b', 'd4'), { kind: 'intro', ply: 0 }, { others: [old] });
+  const line = 'Last game your bishop was hanging on g5.';
+  assert.ok(verifyText(line, read()).checked.some(c => c.ok && c.witnesses?.[0].ply === 3));
+  old.humanMoves[0].fenBefore = new Chess().fen();
+  assert.equal(verifyText(line, read()).ok, false);
+});
