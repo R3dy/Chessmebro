@@ -4,7 +4,7 @@ import { boardEvidence, moveReferences } from './verify-consequences.js';
 import { identityChecks } from './verify-identities.js';
 import { raceChecks, positionEvents, tradeEvents } from './verify-events.js';
 import { narrowChoice } from './verify-choices.js';
-import { other } from './chess/board.js';
+import { other, VALUES } from './chess/board.js';
 import { Chess } from 'chess.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { NW, OW, numOf, COUNT_CAP } from './numwords.js';
@@ -102,7 +102,7 @@ const denial = /\b(?:(?:did not|didn't|never) (?:take|capture|eat|get|win|took|c
 const immediate = /\b(?:immediately|straight away|right away|in reply|next move)\b/i;
 const escape = /\b(?:escaped|got away|survived)\b/i;
 
-function comparison(text, previous, toks, games, liveTurn, replay) {
+function comparison(text, previous, toks, games, liveTurn, replay, current) {
   const follow = /^(?:this|that|it|the same thing)\b.*\b(?:earlier games|last game|previous game|games ago|game \d+)/i.test(text);
   // A list after a colon supplies examples, not a new subject. An
   // explicit comparison to exposure alone doesn't imply a later loss.
@@ -119,11 +119,24 @@ function comparison(text, previous, toks, games, liveTurn, replay) {
     return [receipt({ index: 0, 0: text }, false)];
   }
   if (!games.length || !(move || inherited)) return [];
+  const taker = /\b(my|your) (knight|bishop|rook|queen|pawn) (?:just )?(?:took|captured|ate) it\b/i.exec(subject);
+  // A named capturer belongs to the lead, not to the prior victim.
+  // Bind the analogy to the piece that actually moved in that lead.
+  const lead = follow && /^(\d+)\.(\.\.)?([KQRBN]\w+[+#]?)/.exec(subject);
+  const anchor = lead && replay.current[2 * Number(lead[1]) - (lead[2] ? 1 : 2)];
+  const reply = anchor && replay.current[replay.current.indexOf(anchor) + 1];
+  if (lead && (!anchor || norm(anchor.san) !== norm(lead[3]) || anchor.color !== current?.humanColor ||
+      (taker && (reply?.to !== anchor.to || reply.captured !== anchor.piece || type(reply.piece) !== taker[2] ||
+        !/^my$/i.test(taker[1]))) ||
+      (/\ben prise\b/i.test(subject) && !offeredAt(anchor, anchor.to, type(anchor.piece))))) {
+    return [receipt({ index: 0, 0: text }, false)];
+  }
   const ok = games.length && games.every(g => {
     const moves = replay.game(g);
     if (!moves) return false;
     const { events } = track(moves);
-    const owner = /\b(my|your) (?:piece|knight|bishop|rook|queen|pawn)\b/i.exec(subject)?.[1];
+    const owner = taker ? (/my/i.test(taker[1]) ? 'your' : 'my')
+      : /\b(my|your) (?:piece|knight|bishop|rook|queen|pawn)\b/i.exec(subject)?.[1];
     const takers = [...subject.matchAll(/\b(I|you) (?:(?:did not|didn['’]t|never|eventually|immediately|later) )*(?:take|capture|eat|get|win|took|captured|ate|got|won) it\b/gi)];
     const actor = owner ? /^your$/i.test(owner) : !/^you$/i.test(takers[0]?.[1]);
     if (!exposureOnly && takers.some(m => /^you$/i.test(m[1]) === actor)) return false;
@@ -132,11 +145,13 @@ function comparison(text, previous, toks, games, liveTurn, replay) {
       : toks.filter(t => !t.where || t.where.games.includes(g)).map(t => g.moves.get(t.key)?.ply - 1);
     return anchors.length && anchors.every(i => {
       const start = events[i];
-      const piece = move?.[1] || named?.[1];
+      const piece = move?.[1] || named?.[1] || (anchor && type(anchor.piece));
       if (!start || start.m.color !== side || (piece && type(start.m.piece) !== piece.toLowerCase())) return false;
       const square = start.m.to;
       const board = new Chess(start.m.after);
-      if ((exposureOnly || exposure.test(subject)) && (!board.isAttacked(square, board.turn()) || (!available && board.isAttacked(square, start.m.color)) || !board.moves({ verbose: true }).some(m => m.to === square && m.captured))) return false;
+      if (/\ben prise\b/i.test(subject) && !/undefended|unprotected|no defender/i.test(subject)) {
+        if (!offeredAt(start.m, square, type(start.m.piece))) return false;
+      } else if ((exposureOnly || exposure.test(subject)) && (!board.isAttacked(square, board.turn()) || (!available && board.isAttacked(square, start.m.color)) || !board.moves({ verbose: true }).some(m => m.to === square && m.captured))) return false;
       if (exposureOnly) return true;
       const rest = events.slice(i + 1);
       const next = rest.find(e => e.from === start.from || e.victim === start.from);
@@ -607,8 +622,85 @@ function collectionChecks(text, facts, replay, games) {
   return out;
 }
 
+// An attack, a profitable capture and a played capture are different facts.
+// Use the legal reply set for availability, even when a pawn recapture
+// would recover part of the price of a minor piece.
+function offeredAt(move, square, piece, attacker) {
+  if (!move) return null;
+  const board = new Chess(move.after);
+  const victim = board.get(square);
+  if (victim?.color !== move.color || type(victim.type) !== piece) return null;
+  return board.moves({ verbose: true }).find(take => {
+    if (take.to !== square || !take.captured || (attacker && take.from !== attacker)) return false;
+    return VALUES[take.piece] < VALUES[victim.type] ||
+      !new Chess(take.after).moves({ verbose: true }).some(reply => reply.to === square && reply.captured);
+  });
+}
+
+function witness(game, m) {
+  return { game: game.num, ply: 2 * Number(m.before.split(' ')[5]) - Number(m.color === 'w'),
+    human: game.humanColor, san: m.san, from: m.from, to: m.to };
+}
+
+function datedComparisons(text, toks, games, facts, replay) {
+  const out = [], current = facts.current;
+  const prior = games.length === 1 ? games[0] : null;
+  const whole = { index: 0, 0: text };
+  const past = () => prior && replay.game(prior);
+  const live = () => replay.current.at(-1);
+  const add = (m, old, ok, kind, detail) => {
+    const c = receipt(m, old && ok, kind);
+    if (c.ok) c.witnesses = [witness(prior, old), ...(detail || [])];
+    out.push(c);
+  };
+  const placement = /\b(your|my) (knight|bishop|rook|queen) (?:(?:sat|was|stood) (?:hanging|en prise) on ([a-h][1-8])|on ([a-h][1-8]) left (?:hanging|en prise))\b/i.exec(text);
+  if (placement && games.length) {
+    const sq = placement[3] || placement[4], piece = placement[2].toLowerCase();
+    const side = prior && (/^your$/i.test(placement[1]) ? prior.humanColor : other(prior.humanColor));
+    const old = past()?.find(m => m.color === side && offeredAt(m, sq, piece));
+    const tonight = /\b(?:tonight (?:it's|it is)|now) ([a-h][1-8])\b/i.exec(text);
+    const here = tonight && live();
+    const ok = !tonight || here && here.color === current.humanColor && offeredAt(here, tonight[1], piece);
+    add(tonight ? whole : placement, old, ok, 'earlier position', here && [witness(current, here)]);
+  }
+  const again = new RegExp('^([KQRBN]?[a-h][1-8]), the (?:exact )?same (' + OW + ') move (you|I) (?:tried|played)\\b', 'i').exec(text);
+  if (again) {
+    const here = live(), human = /^you$/i.test(again[3]);
+    const old = past()?.find(m => (m.color === prior.humanColor) === human &&
+      Number(m.before.split(' ')[5]) === numOf(again[2]));
+    add(whole, old, here && (here.color === current.humanColor) === human &&
+      here.before.split(' ')[5] === old?.before.split(' ')[5] && norm(here.san) === again[1] &&
+      norm(old?.san || '') === again[1] && old.from === here.from, 'repeat', here && [witness(current, here)]);
+  }
+  const parked = /^([KQRBN][a-h][1-8]) straight into (my|your) ([a-h][1-8]) (pawn|knight|bishop|rook|queen), the (?:exact |same )?square (you|I) parked that (knight|bishop|rook|queen) on\b/i.exec(text);
+  if (parked) {
+    const here = live(), piece = parked[6].toLowerCase();
+    const old = past()?.find(m => m.color === prior.humanColor && m.to === here?.to && type(m.piece) === piece);
+    const take = here && offeredAt(here, here.to, piece, parked[3]);
+    add(whole, old, take && type(take.piece) === parked[4].toLowerCase() &&
+      /^my$/i.test(parked[2]) && /^you$/i.test(parked[5]) && here.color === current.humanColor &&
+      norm(here.san) === parked[1], 'repeat', here && [witness(current, here)]);
+  }
+  const trips = /\b(knight|bishop|queen|rook) (?:hopping|moving|jumping) (twice|thrice) while (.+?) (?:sit|stay) at home\b/i.exec(text);
+  if (trips && toks.length && games.length) {
+    const t = toks[0], index = t.num * 2 - (t.color === 'w' ? 2 : 1);
+    const homes = trips[3].toLowerCase().split(/,? and |, /);
+    function agrees(moves, g) {
+      const m = moves?.[index];
+      if (!m || m.color !== g.humanColor || m.color !== t.color || t.san !== norm(m.san) ||
+          type(m.piece) !== trips[1].toLowerCase() || tripNumber(moves, index + 1) !== (/twice/i.test(trips[2]) ? 2 : 3)) return false;
+      const board = new Chess(m.after);
+      return homes.every(sq => /^[a-h][18]$/.test(sq) && board.get(sq)?.color === m.color &&
+        !moves.slice(0, index + 1).some(x => x.from === sq || x.to === sq));
+    }
+    add(trips, past()?.[index], agrees(past(), prior) && agrees(replay.current, current) &&
+      !/\bI played\b/i.test(text), 'count', replay.current[index] && [witness(current, replay.current[index])]);
+  }
+  return out;
+}
+
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history)) {
-  const out = [...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay)];
+  const out = [...datedComparisons(text, toks, games, facts, replay), ...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);

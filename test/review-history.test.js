@@ -4174,3 +4174,45 @@ for (const format of ['full', 'compact']) {
     paired(ctx(), [], [two, 'you did not parry any threats on move one', 'you never parry my threats'].map(claim));
   });
 }
+
+for (const format of ['full', 'compact']) {
+  const ctx = (now, ...games) => lineContext(now, { kind: 'reaction', ply: now.moves.length },
+    { others: format === 'compact' ? games.map(compact) : games });
+
+  test(format + ' a past placement follows its seat across a color change', () => {
+    const first = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const now = game(2, 'b', 'h3 d5 a3 Bg4', 'Bg4');
+    const c = ctx(now, first);
+    const line = 'Game one, your bishop sat hanging on g5; tonight it\'s g4.';
+    const past = 'Last game your bishop sat hanging on g5 too.';
+    paired(c, [line, past], [line.replace('g5', 'f4'), line.replace('g4', 'f5'),
+      past.replace('your', 'my'), past.replace('bishop', 'queen')]);
+    paired(ctx(now, game(1, 'w', 'd4 d5 Bg5')), [], [past]);
+  });
+
+  test(format + ' an exact opening compares the move and the individual journeys on both boards', () => {
+    const moves = 'e4 e5 Nf3 h6 Ng5';
+    const c = ctx(game(2, 'w', moves), game(1, 'w', moves));
+    const line = 'Last game you played this exact 3.Ng5 too, knight hopping twice while b1 and c1 sit at home.';
+    paired(c, [line], [line.replace('twice', 'thrice'), line.replace('b1', 'g1'), line.replace('you', 'I')]);
+    const push = 'a5, the exact same second move you tried last game.';
+    const black = game(2, 'b', 'e4 e5 d4 a5');
+    paired(ctx(black, game(1, 'b', 'd4 d5 e4 a5')), [push], [push.replace('second', 'first'), push.replace('you', 'I')]);
+    paired(ctx(black, game(1, 'w', 'd4 d5 e4 a5')), [], [push]);
+    const repeat = 'Bg4 straight into my h3 pawn, the exact square you parked that bishop on last game.';
+    const pos = game(2, 'b', 'h3 d5 a3 Bg4');
+    paired(ctx(pos, game(1, 'b', 'e4 d5 h3 Bg4')), [repeat], [repeat.replace('h3', 'a3'), repeat.replace('my', 'your')]);
+  });
+}
+
+for (const format of ['full', 'compact']) test(format + ' a named current capturer does not own the earlier victim', () => {
+  const prior = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+  const now = game(2, 'w', 'd4 d5 Bg5 Qd6 Bf4 Qxf4');
+  const c = lineContext(now, { kind: 'review', ply: 6 }, { others: [format === 'full' ? prior : compact(prior)] });
+  const text = 'This happened last game too: 2.Bg5 went the same way.';
+  const previous = '3.Bf4 put the bishop where my queen just took it.';
+  assert.equal(verifyText(text, { ...c, previous }).ok, true);
+  for (const wrong of ['your queen', 'my rook']) {
+    assert.equal(verifyText(text, { ...c, previous: previous.replace('my queen', wrong) }).ok, false);
+  }
+});

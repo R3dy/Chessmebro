@@ -678,10 +678,12 @@ function hangingChecks(text, voss, pos, fens, history, past, consequences) {
     // "two games ago, when 17.Nc5 left your rook on d1 hanging": a clause citing a move this game does not have is
     // about the earlier game named before it in the sentence (#78)
     if (!sentenceRef && c.past) {
+      const date = /^game \w+(?=, (?:it was )?(?:my|your) )/i.exec(text);
+      if (date && !/\b(?:now|tonight|this game)\b/i.test(text.slice(0, c.at))) sentenceRef = date[0];
       const cited = [...clause.matchAll(/\b(\d+)\.(\.\.)?\s?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)/g)];
       const notHere = cited.some((t) => !(history || []).some((h) => h.num === Number(t[1]) && h.color === (t[2] ? 'b' : 'w') && h.san === t[3]));
       const ref = notHere ? [...text.slice(0, c.at).matchAll(new RegExp(EARLIER_GAME.source, 'gi'))].at(-1) : null;
-      if (ref) sentenceRef = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, ref.index) + 1)), ref.index + ref[0].length);
+      if (ref && !sentenceRef) sentenceRef = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, ref.index) + 1)), ref.index + ref[0].length);
     }
     // "five bishops left hanging across our three games": a count over games (verify-callbacks.js checks it)
     if (!sentenceRef && /\b(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games\b/i.test(clause)) continue;

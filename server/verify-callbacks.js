@@ -854,10 +854,12 @@ function gameNumberChecks(text, facts) {
   const m = text.match(new RegExp(`^\\s*(?:game|round)\\s+(${NW})(?=\\s*(?:[,:;.!—–]|and\\b))`, 'i'));
   const label = m || new RegExp('(?:^|,\\s*)(?:game|round) (' + NW + ')(?=[.!]?$)', 'i').exec(text);
   if (!label || !facts.current?.num) return [];
-  const ok = numOf(label[1]) === facts.current.num;
+  // A fronted game number dates a past predicate, not the live game.
+  const past = /^, (?:it was )?(?:my|your) (?:bishop|knight|queen|rook) (?:sat|was|stood|on)\b/i.test(text.slice(label[0].length));
+  const ok = past ? facts.games.filter(g => g.num === numOf(label[1])).length === 1 : numOf(label[1]) === facts.current.num;
   const token = label[0].replace(/^,?\s*/, '');
   const end = label.index + label[0].length;
-  return [{ token, ok, via: ok ? 'number of this game' : null, span: [end - token.length, end], kind: 'which game' }];
+  return [{ token, ok, via: ok ? (past ? 'earlier game record' : 'number of this game') : null, span: [end - token.length, end], kind: 'which game' }];
 }
 
 // ---- any count above five (#84, N2): "Nine games uncastled", "in ten of our eleven games", "in seven straight games",
