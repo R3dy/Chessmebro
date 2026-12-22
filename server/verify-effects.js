@@ -126,15 +126,19 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   const clause = /\b(?:engine['’]s top choice|the check I (?:expected|predicted)),? (?:and|but) (.+?)[.!]?$/i.exec(text);
   const tail = clause?.[1] ?? text.replace(/[.!]$/, '');
   const predicate = rankPredicate.exec(tail);
-  // A separate capture sentence also needs its own witness.
-  if (predicate && (clause || predicate[4])) {
-    const [, who, piece, , victim, , modal, destination, defended] = predicate;
+  // A standalone capture with a destination already has an identity
+  // witness anywhere in the game. Only an attached predicate needs
+  // that capture to coincide with this particular prediction or rank.
+  const located = predicate?.groups.target && /^(?:rook|bishop|knight|queen)$/i.test(predicate[2]);
+  const [, who, piece, , victim, , modal, destination, defended] = predicate ?? [];
+  if (clause && predicate || victim && !located || defended) {
     predicate.index = text.lastIndexOf(predicate[0]);
     const color = actorColor(who, voss);
     const kind = type(piece);
     if (victim) {
       const ok = confirmsCapture(turn, predicate, voss);
-      put(predicate, ok && 'capture on ' + turn.label);
+      // Identity checks already emit the receipt for a named square.
+      if (!located || !ok) put(predicate, ok && 'capture on ' + turn.label);
     } else if (modal) {
       const sources = board().findPiece({ type: kind, color });
       const move = positions.legal(turn.fenAfter, kind).find(r => r.to === destination);

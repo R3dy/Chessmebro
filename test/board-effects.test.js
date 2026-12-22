@@ -330,7 +330,7 @@ test('a predicted capture and its continuation have separate evidence', () => {
       const line = start + ', but ' + tail + '.';
       const v = scrubText(line, ctx);
       assert.equal(v.text, fact + (tail.endsWith('e4') ? ', but ' + tail : '') + '.');
-      assert.equal(v.checks.some(c => c.ok && c.token === tail), tail.endsWith('e4'));
+      assert.equal(v.checks.filter(c => c.ok && c.token === tail).length, Number(tail.endsWith('e4')));
     }
   }
   assert.equal(scrubText('That was the check I never predicted.', ctx).text, '');
@@ -367,4 +367,20 @@ test('a shortened review keeps only recorded leaders and a proved linked defense
   checkReview(missing, ctx);
   assert.equal(missing.summary, "3...g6 was the engine's top choice.");
   assert.equal(missing.strengths[0].text, missing.summary);
+});
+
+test('standalone historical captures keep one witness and guards require a clear line', () => {
+  const ctx = play(undefined, 'e4 d5 exd5 Qxd5 Nc3', 'w');
+  const claim = 'Your queen took my pawn on d5.';
+  const review = { summary: claim, keyMoments: [
+    { ply: 4, comment: 'Your queen guards d4.' },
+    { ply: 4, comment: 'Your queen guards e3.' },
+  ] };
+  checkReview(review, { ...ctx, review: true });
+  assert.equal(review.summary, claim);
+  assert.deepEqual(review.keyMoments.map(m => m.comment), ['Your queen guards d4.', '']);
+  const result = scrubText(claim, { ...ctx, review: true });
+  assert.equal(result.text, claim);
+  assert.equal(result.checks.filter(c => c.ok && c.token.includes('took')).length, 1);
+  assert.equal(scrubText(claim.replace('pawn', 'rook'), { ...ctx, review: true }).text, '');
 });
