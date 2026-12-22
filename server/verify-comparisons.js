@@ -813,10 +813,10 @@ function datedComparisons(text, toks, games, facts, replay) {
 
 function patternChecks(text, facts, replay, games) {
   const out = [];
-  const group = [...facts.games, facts.current];
   const moves = g => g === facts.current ? replay.current : replay.game(g);
   const occurrence = new RegExp(`\\b(${OW}) game with (\\d+)\\.(\\.\\.)?([KQRBN]?[a-h][1-8])\\b`, 'i').exec(text);
   if (occurrence) {
+    const group = [...facts.games, facts.current];
     const n = numOf(occurrence[1]);
     const ply = 2 * Number(occurrence[2]) - Number(!occurrence[3]);
     const hits = [];
@@ -1556,7 +1556,8 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   }
   text = narrowChoice(text);
   const facts = past?.callbacks;
-  if (facts?.games && (transfers.test(text) || fileComparison.test(text) || /with (?:nothing|no support) behind it/i.test(text))) {
+  // End-of-game history is lazy. Look for a candidate before reading it.
+  if ((transfers.test(text) || fileComparison.test(text) || /with (?:nothing|no support) behind it/i.test(text)) && facts?.games) {
     const refs = [...text.matchAll(REF_RE)].map(m => resolveRef(m[0], facts, text)).filter(r => r && !r.current);
     const games = refs.flatMap(r => r.games);
     const source = replay || evidence(facts, history);
