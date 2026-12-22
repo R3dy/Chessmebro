@@ -125,7 +125,12 @@ function squareEvidence(squareText, { text, history, present, priorBoards, voss,
     // starts at offset zero even if a historical count precedes it.
     const first = alternative ? null : condition;
     const offset = first ? rest : 0;
-    const response = (first || scope?.variation) && replyMove.exec(gap.slice(offset));
+    // A conditional can supply the reply only to a single move. Once
+    // both sides have moved, the initial actor is on turn again, so
+    // side alone cannot distinguish a fresh choice from a continuation.
+    // Still check unconditional continuations to reject a third move.
+    const response = (first || (scope?.variation && (!alternative || scope.variation.moves.length === 1))) &&
+      replyMove.exec(gap.slice(offset));
     const placement = response && replyPlacement(gap.slice(offset + response[0].length), m[0]);
     // Before the first square, a cue can belong to an earlier verb
     // ("if I play now, you can reply ... and ..."). Only read the

@@ -3259,6 +3259,43 @@ for (const format of ['full', 'compact']) {
       }
     }
   });
+  test(format + ' a fresh conditional after a reply starts at the field board', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, move, reply, choice, source] of [
+      ['e4', 'I', 'e6', 'd4', 'c5', 'e7'], ['e4 c5', 'you', 'd3', 'e5', 'c4', 'd2'],
+    ]) {
+      const r = game(2, 'w', score);
+      const ctx = lineContext(r, { kind: 'review', ply: r.moves.length }, { others });
+      const origin = r.moves.at(-1).fenAfter;
+      const branch = new Chess(origin);
+      branch.move(move);
+      const answered = branch.move(reply).after;
+      assert.ok(branch.move(choice));
+      assert.equal(branch.get(source), undefined);
+      const fresh = new Chess(origin).move(choice).after;
+      const responder = actor === 'I' ? 'you' : 'I';
+      const line = 'if ' + actor + ' play ' + move + ' now, ' + responder + ' can play ' + reply +
+        ' and ' + reply + ' is occupied';
+      for (const prefix of ['', 'Last game, you parried both threats after move one, but ']) {
+        for (const modifier of [' now', ' instead', ' right now', '']) {
+          const start = prefix + line + ', but if ' + actor + ' play ' + choice + modifier + ', ';
+          const text = start + choice + ' is occupied and ' + source + ' is occupied.';
+          const v = verifyText(text, ctx);
+          assert.ok(v.ok, text + JSON.stringify(v.checked));
+          const alternative = { origin, moves: [choice], fen: fresh };
+          assert.deepEqual(v.checked.filter(x => x.variation).map(x => x.variation),
+            [{ origin, moves: [move, reply], fen: answered }, alternative, alternative]);
+          assert.equal(verifyText(start + source + ' is empty.', ctx).ok, false);
+          assert.equal(verifyText(start + choice + ' is empty.', ctx).ok, false);
+        }
+        for (const state of ['empty', 'occupied']) {
+          assert.equal(verifyText(prefix + line + ', and then ' + actor + ' can push ' + choice +
+            ' and ' + choice + ' is ' + state + '.', ctx).ok, false);
+        }
+      }
+    }
+  });
   test(format + ' a present placement after a reply uses the field board and still requires both moves', () => {
     const g = defenseGame();
     const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
