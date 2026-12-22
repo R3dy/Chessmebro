@@ -230,3 +230,9 @@ test('recorded worries must contain the named maneuver, and future review topics
   check(at(50), 'Our review will focus on b3.', false);
   assert.ok(verifyText('We can talk more in the review.', at(50)).ok);
 });
+
+test('vacating a capture square stops the capture even when a quiet move remains', () => {
+  for (const [last, stopped] of [['b5', true], ['h5', false]]) {
+    check(ctx(play('e4 d5 Bb5+ c6 Bc4 e6 Ba6 ' + last), 'w'), 'That stopped Bxb7.', stopped);
+  }
+});

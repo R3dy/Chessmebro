@@ -1,7 +1,7 @@
 import { effectChecks } from './verify-effects.js';
 import { recordedCaptures } from './verify-reply.js';
 import { evaluationEvents, positionEvents, tradeEvents, datedEvents } from './verify-events.js';
-import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
+import { hasPresentLocation, positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
 import { actorColor, historyChecks, boardClaims, positionDate, proposition } from './verify-history.js';
@@ -11,13 +11,57 @@ import { identityChecks } from './verify-identities.js';
 import { afterRankClause, choiceChecks } from './verify-choices.js';
 import { pathChecks } from './verify-paths.js';
 import { Chess } from 'chess.js';
-import { analyzeMove, extractSanTokens } from './chess/motifs.js';
+import { analyzeMove, extractSanTokens, SAN_RE } from './chess/motifs.js';
 import { idx, nullMoveFen, other, parseFen, see, VALUES } from './chess/board.js';
 
 const norm = s => s?.replace(/[+#!?]/g, '');
 const types = { knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k', pawn: 'p' };
 const owner = (word, voss) => !word || !voss || /^the$/i.test(word) ? null : /^your$/i.test(word) ? other(voss) : voss;
 const result = (ok, detail) => ok ? { ok, via: detail } : { ok, via: null, why: detail };
+const proposalLead = String.raw`\b[Aa]fter\s+${SAN_RE.source},?\s+`;
+const afterMove = new RegExp(proposalLead + '$');
+// A time or choice modifier inside the condition belongs to the play
+// verb. Only a complete move can establish the consequent's position.
+const playModifier = String.raw`(?:instead|(?:right\s+)?(?:now|here)|currently|at (?:present|the moment)|(?:on|in) (?:this|the current) (?:board|position))`;
+const playLead = String.raw`\b(?:if|when)\s+(?:${playModifier}\s+)*(I|you|White|Black)\s+(?:${playModifier}\s+)*plays?\s+(?:${playModifier}\s+)*`;
+const playMove = playLead + SAN_RE.source + String.raw`(?:\s+${playModifier})*`;
+const conditionalMove = new RegExp(playMove + '(?=[,;:\\s])', 'gi');
+const unresolvedPlay = new RegExp(playLead + String.raw`[^,;:]*(?:[,;:]\s*(?:then\s+)?)?$`, 'i');
+// A comma can put the cue outside the square's own receipt. Read
+// board changes in order between predicates, including the cue on
+// the new predicate itself. A connector alone never changes boards.
+const presentCue = /\b(?:now|here|currently|at (?:present|the moment)|before that|this game|(?:this|the (?:current|actual|present)) (?:board|position))\b/i;
+const boardCue = new RegExp(presentCue.source + String.raw`|\b(?:after|following|before|if|when|unless|once|reply|replies|respond|responds)\b`, 'gi');
+// Share a board only across linking language. A new action needs its
+// own replay even when its verb isn't part of the supported grammar.
+// Explanations can introduce a subordinate fact and emphasis can
+// appear on either side of the connective. Consume only those roles:
+// a free-form adverb could instead change time ("previously").
+const connective = /and|but|while|whereas|yet|or|so|then|also|meanwhile|simultaneously|still|immediately|however|therefore|thus|hence|consequently|accordingly|as a result|in that case|in that position|at the same time|after that move/;
+const emphasis = /clearly|obviously|plainly|surely|certainly|naturally|evidently|necessarily|indeed|of course|in fact|in particular|as (?:you|we) can see/;
+const explanation = /(?:which|that|this|it) (?:means|implies|shows|proves|confirms|follows)(?: that)?/;
+const samePosition = new RegExp(String.raw`^(?:[\s,;:—–-]|\b(?:${connective.source}|${emphasis.source}|${explanation.source})\b)*$`, 'i');
+const replyMove = new RegExp(String.raw`^[\s,;:—–]*(?:(?:but|and|then|if)\s+)*(I|you|White|Black)\s+(?:can\s+)?(?:then\s+)?(play|push(?: the pawn to)?|go|(?:reply|respond|answer|counter|follow) with|(?:reply|respond) by playing)\s+${SAN_RE.source}(?=[\s,;:])`, 'i');
+const placementTime = /(?:right )?(?:now|here)|currently|at (?:present|the moment)|(?:on|in) (?:this|the (?:current|actual|present)) (?:board|position)/;
+const occupancy = new RegExp(String.raw`\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?` +
+  String.raw`(?: (?:${placementTime.source})|, (?:${placementTime.source})(?=[.!?]|$| (?:and|but|while)\b))?\b`, 'gi');
+
+// Only cues in the consequent can reset its board. Ignore modifiers on
+// the conditional move itself and don't skip an intervening action.
+const presentLink = new RegExp(String.raw`\b(?:${placementTime.source}|before that)\b`, 'gi');
+function replyPlacement(tail, predicate) {
+  // A cue before the join ("play d4 now and ...") still modifies
+  // the action. Only remove cues introducing the square description.
+  const cue = tail.search(presentLink);
+  if (cue >= 0 && /\b(?:and|or|but|yet|while|whereas|then)\b/i.test(tail.slice(cue))) return;
+  const bridge = tail.replace(presentLink, '');
+  if (!samePosition.test(bridge)) return;
+  return bridge !== tail || presentCue.test(predicate) ? 'present' : 'reply';
+}
+
+// The proposal introduces a square claim, not another example of
+// an earlier defense. Consume it with its own predicate in both paths.
+export const joinedOccupancy = new RegExp(String.raw`,? (?:and|but|while|then) ${proposalLead}(?=${occupancy.source})`, 'i');
 const negated = lead => /(?:\bnot|\bnever|n't|\bwould|\bcould|\bmight)\s+(?:\w+\s+)?$/i.test(lead);
 
 function moveAt(fen, san) {
@@ -26,6 +70,176 @@ function moveAt(fen, san) {
     const move = new Chess(fen).move(norm(san));
     return norm(move.san) === norm(san) ? move : null;
   } catch { return null; }
+}
+
+export const INVALID_PROPOSAL = 'illegal proposal for the stated side or turn';
+export const REPLY_LIMIT = 'continuation beyond the verified reply';
+
+function occupancyBoard(lead, history, present, add, actor, previous, replies) {
+  const token = extractSanTokens(lead[0])[0];
+  if (!token) return { detail: 'unresolved move for square occupancy' };
+  const date = token.numbered && /^(\d+)\.(\.\.)?/.exec(token.raw);
+  const ply = date && 2 * +date[1] - (date[2] ? 0 : 1);
+  // A date already reached on this score cannot be tried again from
+  // the field's board, even when the recorded turn is missing or wrong.
+  if (actor === undefined && date && ply <= history.at(-1)?.ply) {
+    const { move } = resolveMove(token, history, { dates: [ply] });
+    return { turn: move, fen: move?.fenAfter, detail: 'square occupancy after recorded move' };
+  }
+  const origin = previous ? previous.fen : present?.fenAfter;
+  const beyondReply = previous && previous.moves.length !== 1;
+  const move = !beyondReply && moveAt(origin, token.token);
+  const legal = move &&
+    (!previous || !/^push/i.test(lead[2]) || move.piece === 'p' && !move.captured) &&
+    (actor === undefined || actor === move.color) && (!/[+#]$/.test(token.token) || move.san === token.token) &&
+    (!date || (ply === present?.ply + (previous ? 2 : 1) && +date[1] === +origin.split(' ')[5] &&
+      move.color === (date[2] ? 'b' : 'w')));
+  if (date || actor !== undefined) {
+    // Check this exact next turn directly. An unrelated analysis line
+    // containing the same SAN cannot establish the date or side.
+    const end = lead.index + token.index + token.token.length;
+    if (previous) replies.add(end - token.raw.length);
+    add(token.raw, null, { ...result(!!legal, legal ? 'legal' : beyondReply ? REPLY_LIMIT : INVALID_PROPOSAL), ...(legal && { origin }),
+      span: [end - token.raw.length, end] });
+  }
+  // An invalid proposal still scopes its predicates. Neither sign may
+  // fall back to the unchanged position.
+  const variation = legal && { origin: previous?.origin ?? origin, moves: [...(previous?.moves ?? []), move.san], fen: move.after };
+  return { variation, fen: variation?.fen, detail: 'square occupancy after proposed move' };
+}
+
+// Resolve instructions in reading order. A return to the board can
+// follow a sequencing adverb, just as "but then" can continue a line.
+// Time words inside the play verb modify the action, not its origin.
+const continuation = /\b(?:then|next|later|after(?:wards)?|subsequently|following|at that point|in (?:that|this) (?:line|variation)|in that position|from there|in (?:reply|response))\b/i;
+const choice = /\b(?:but|or|whereas|(?:by|in) contrast|on the other hand|alternatively|otherwise|instead|as (?:an?|another) (?:alternative|(?:separate |different )?option)|in (?:a (?:different|separate|new)|another) (?:line|variation))\b/i;
+const returnToOrigin = /\bback (?:in|on|to) (?:the |our )?(?:starting|original) (?:board|position)\b/;
+const instruction = new RegExp([continuation, choice, returnToOrigin, presentCue].map(re => re.source).join('|'), 'gi');
+
+function conditionOrigin(link, condition, variation, actor) {
+  if (!variation) return;
+  const last = [...link.matchAll(instruction)].at(-1);
+  if (last) return continuation.test(last[0]) ? variation : undefined;
+  if (/\binstead\b/i.test(condition[0])) return;
+  // Two conditions naming the field's next turn are sibling choices.
+  // The same SAN may be legal for the opponent too, from another square.
+  if (variation.moves.length === 1) {
+    const [, side, , , , number] = variation.origin.split(' ');
+    const token = extractSanTokens(condition[0])[0];
+    const turn = number + (side === 'w' ? '.' : '...');
+    if (actor === side && token?.numbered && token.raw.replace(/\s/g, '') === turn + token.token) return;
+  }
+  // Once the reply has been played the initial actor is on turn again.
+  // "And if" alone cannot establish a fresh option.
+  return variation;
+}
+
+function squareEvidence(squareText, { text, history, present, priorBoards, voss, positions, tally }) {
+  const squares = [], replies = new Set();
+  const add = (token, h, evidence) => squares.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
+  const mover = who => /^(?:white|black)$/i.test(who) ? who[0].toLowerCase() : owner(/^i$/i.test(who) ? 'my' : 'your', voss);
+  // A square may also name an earlier pawn push. Check the entire
+  // predicate on this board before applying its local negation.
+  const current = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
+  let scope, previousEnd = 0;
+  for (const m of squareText.matchAll(occupancy)) {
+    const lead = squareText.slice(0, m.index);
+    const proposal = afterMove.exec(lead);
+    // A route predicate describes a sibling option independently checked
+    // by the move verifier. Its source is not an intervening pawn move.
+    const between = lead.slice(previousEnd);
+    const gap = scope?.variation ? between.replace(/\bis (?:not )?(?:un)?available to (?:the |my |your )?(?:pawn|knight|bishop|rook|queen|king) (?:at|on|from) [a-h][1-8]\b/gi,
+      match => ' '.repeat(match.length)) : between;
+    const conditions = [...gap.matchAll(conditionalMove)];
+    // Walk the same actions even when the first square appears only
+    // after a later condition. Never select that condition in isolation
+    // or reuse the opening board to validate an unsupported third move.
+    const condition = conditions.at(-1);
+    let cursor = 0, previous;
+    for (const action of conditions) {
+      if (scope?.variation) {
+        const reply = replyMove.exec(gap.slice(cursor, action.index));
+        if (reply) {
+          reply.index += cursor + previousEnd;
+          scope = occupancyBoard(reply, history, present, add, mover(reply[1]), scope.variation, replies);
+          cursor = reply.index + reply[0].length - previousEnd;
+        }
+      }
+      const actor = mover(action[1]);
+      previous = conditionOrigin(gap.slice(cursor, action.index), action, scope?.variation, actor);
+      if (action === condition) break;
+      cursor = action.index + action[0].length;
+      action.index += previousEnd;
+      scope = occupancyBoard(action, history, present, add, actor, previous, replies);
+    }
+    const rest = condition && condition.index + condition[0].length;
+    const alternative = condition && samePosition.test(gap.slice(rest)) ? condition : null;
+    // The first predicate can already describe the reply. Its lead
+    // starts at offset zero even if a historical count precedes it.
+    const first = alternative ? null : condition;
+    const offset = first ? rest : 0;
+    const response = !alternative && (first || scope?.variation) && replyMove.exec(gap.slice(offset));
+    const placement = response && replyPlacement(gap.slice(offset + response[0].length), m[0]);
+    // Before the first square, a cue can belong to an earlier verb
+    // ("if I play now, you can reply ... and ..."). Only read the
+    // clause introducing this predicate, keeping its punctuation.
+    const clause = previousEnd === 0 ? gap.split(/\b(?:and|but|while|whereas|yet|or)\b/i).at(-1) : gap;
+    const cue = [...clause.matchAll(boardCue)].at(-1);
+    const now = presentCue.test(m[0]) || (cue && presentCue.test(cue[0]));
+    if (proposal) {
+      // Prior-game clauses are blanked from the live checks, with
+      // offsets preserved. Only a unique replay can supply their board.
+      const start = proposal.index + /^after\s+/i.exec(proposal[0])[0].length;
+      const prior = priorBoards?.get(start);
+      scope = prior || !text.startsWith(proposal[0], proposal.index)
+        ? { ...prior, detail: 'square occupancy after earlier game move' }
+        : occupancyBoard(proposal, history, present, add);
+    } else if (placement) {
+      if (first) {
+        first.index += previousEnd;
+        scope = occupancyBoard(first, history, present, add, mover(first[1]), previous, replies);
+      }
+      response.index += previousEnd + offset;
+      if (scope.variation) {
+        scope = occupancyBoard(response, history, present, add, mover(response[1]), scope.variation, replies);
+        // Validate both actions even when the speaker immediately
+        // returns to the field's played position.
+        if (scope.variation && placement === 'present') scope = current;
+      }
+    } else if (alternative) {
+      alternative.index += previousEnd;
+      scope = occupancyBoard(alternative, history, present, add, mover(alternative[1]), previous, replies);
+    } else if (unresolvedPlay.test(gap) || ((first || (scope && extractSanTokens(gap).length)) &&
+        !(now && condition && /^\s*,?\s*(?:but|and|yet)\b/i.test(gap.slice(rest))))) {
+      scope = { detail: 'unresolved conditional move for square occupancy' };
+    } else if (now) {
+      scope = current;
+    } else if (scope && !samePosition.test(gap)) {
+      scope = { detail: 'unresolved position for square occupancy' };
+    }
+    previousEnd = m.index + m[0].length;
+    if (!scope && !tally && !now) continue;
+    // An antecedent ("if e7 is empty") isn't an assertion. A
+    // conditional move followed by a predicate is its own assertion.
+    if (!alternative && /\b(?:if|when|unless|once)\s*$/i.test(gap)) continue;
+    const [, square, state, by, piece] = m;
+    const fen = scope ? scope.fen : present?.fenAfter;
+    const occupied = !!fen && positions.board(fen).get(square.toLowerCase());
+    const speaker = scope?.voss ?? voss;
+    const side = owner(by, speaker);
+    const negative = /\bnot\b|n't\b/i.test(m[0]);
+    const matches = /^empty$/i.test(state) ? !occupied : !!occupied &&
+      (!piece || types[piece.toLowerCase()] === occupied.type) && (!by || /^the$/i.test(by) || occupied.color === side);
+    const complete = !/^ by\b/i.test(squareText.slice(m.index + m[0].length)) && (!by || !/^empty$/i.test(state));
+    const ok = !!fen && complete && (!by || !!speaker) && matches !== negative;
+    const start = scope?.record ? m.index : proposal?.index ?? m.index, end = m.index + m[0].length;
+    add(squareText.slice(start, end), scope ? scope.turn : present, {
+      ...result(ok, scope?.detail ?? 'current square occupancy'),
+      ...(scope?.record && { record: scope.record }),
+      ...(scope?.variation && { variation: scope.variation }), span: [start, end],
+    });
+  }
+  return { squares, replies };
 }
 
 // Only credit a material refutation if a legal capture actually exists.
@@ -188,7 +402,7 @@ function counterplay(h, before, reply, lines) {
   }
 }
 
-function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
+function threatOutcome(positions, h, san, who, effect, lines, playedReply, named = false) {
   if (!h?.fenBefore || !h.fenAfter || !san) return result(false, 'missing move or threat evidence');
   const fen = nullMoveFen(h.fenBefore);
   const piece = /^O-O/.test(san) ? 'k' : /^[KQRBN]/.test(san) ? san[0].toLowerCase() : 'p';
@@ -201,11 +415,17 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   // Disambiguation and the check suffix can both change. Follow the
   // original piece even when SAN now needs a file or rank qualifier.
   const reply = positions.legal(h.fenAfter, piece).find(m =>
-    m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
+    !!m.captured === !!before.captured && m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
     (m.from === before.from || norm(m.san) === norm(san)));
-  if (!reply) return result(true, 'reply no longer legal');
+  if (!reply) return result(effect !== 'available', 'reply no longer legal');
+  if (effect === 'available') return result(works(reply), reply.san + ' after the cited move');
   if (effect === 'illegal') return result(false, reply.san + ' remains legal');
-  if (!works(reply)) return result(true, mate ? 'reply no longer mates' : 'reply no longer checks');
+  // Mate is a distinct terminal threat even when the same capture
+  // follows with check. For a checking capture, losing only the check
+  // does not refute the material threat against the same victim.
+  const sameVictim = before.captured && reply.captured === before.captured && h.uci?.slice(0, 2) !== before.to;
+  if (!works(reply) && (effect || mate || named || !sameVictim))
+    return result(true, mate ? 'reply no longer mates' : 'reply no longer checks');
   if (!effect && (norm(h.bestReply) === norm(reply.san) || playedReply?.uci === reply.lan &&
       playedReply.fenBefore === h.fenAfter && playedReply.fenAfter === reply.after))
     return { ...result(false, reply.san + ' remains the recorded continuation'), counterexample: true };
@@ -243,12 +463,20 @@ export function threatToken(text, t) {
 
 // In a move bubble the speaker can narrate the move just made. A future
 // reply (or a reaction to the other side's move) still needs the next turn.
-function replyEvidence(h, t, proposal, voss, anchored = false) {
-  const actor = proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
-  const color = /^the$/i.test(actor) ? null : owner(actor, voss);
-  const actual = !anchored && h.color === voss && PRESENT_REPLY.test(proposal[0]);
+function replyEvidence(h, t, proposal, voss, anchored = false, detail) {
+  const actor = !proposal ? null : proposal[1] || (/^I$/i.test(proposal[2]) ? 'my' : 'your');
+  const color = owner(actor, voss);
+  const actual = !!proposal && !anchored && h.color === voss && PRESENT_REPLY.test(proposal[0]);
   const move = moveAt(actual ? h.fenBefore : h.fenAfter, t.token);
   if (!move || (color && color !== move.color)) return result(false, 'unavailable to the stated side');
+  if (detail) {
+    const [, side, possessive, piece] = detail;
+    const victim = owner(possessive, voss);
+    if (side ? move.color !== side[0].toLowerCase()
+      : move.captured !== types[piece.toLowerCase()] || (possessive !== 'the' && victim !== other(move.color))) {
+      return result(false, 'wrong reply side or victim');
+    }
+  }
   if (t.numbered) {
     const date = /^(\d+)\.(\.\.)?/.exec(t.raw);
     if (!date || Number(date[1]) !== Number(move.before.split(' ')[5]) || (date[2] ? 'b' : 'w') !== move.color) {
@@ -417,7 +645,7 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, linked, engine, previous, links, written = false,
-  positions = boardEvidence(), resolved, nominations, present: proposals }) {
+  positions = boardEvidence(), resolved, nominations, tally, squareText = text, priorBoards, present: proposals }) {
   // Some older records supply the final board separately. Complete the
   // turn before resolving references so paths still find it in history.
   if (!written && history.length && !history.at(-1).fenAfter && fens.length >= 2) {
@@ -426,9 +654,12 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   resolved ??= moveReferences(text, history, voss);
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
+  const present = linked ?? history.at(-1);
+  const { squares, replies } = squareEvidence(squareText, { text, history, present, priorBoards, voss, positions, tally });
   recordedCaptures(text, { history, voss, links, fens }, add);
   const at = ply => history.find(h => h.ply === ply);
-  const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect, move === history.at(-1) ? lines : [], move && at(move.ply + 1));
+  const stopped = (move, san, who, effect, named) => threatOutcome(positions, move, san, who, effect,
+    move === history.at(-1) ? lines : [], move && at(move.ply + 1), named);
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
@@ -483,6 +714,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     if (move) add(pronoun[0], move, forcedReply(move, move.san));
   }
   for (const { t, start, lead, tail, end, proposal, hypothetical, ply, anchored, replyPly, move, invalid, position } of resolved.refs) {
+    // An explicit response to a proposal has its own legal origin.
+    if (replies.has(start)) continue;
     if (ply != null) h = at(ply);
     if (invalid) {
       add(t.raw, position, { ...result(false, 'the stated player, move and date do not match the game record'), span: [start, end] });
@@ -530,6 +763,26 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       const ok = norm(pick) === norm(t.token) && turn?.san !== norm(t.token) && turn?.playedCpHuman != null && turn.bestCpHuman != null &&
         turn.bestCpHuman - turn.playedCpHuman >= 100 && !(turn.playedCpHuman >= 300 || turn.bestCpHuman <= -300);
       add(t.raw, turn, result(ok, ok ? 'clear recorded improvement' : 'no reliable strength separation'));
+    }
+    // A negative worked example is an assertion too. Require a
+    // surviving reply at its own numbered turn, never just a failed
+    // positive check (which could mean missing evidence).
+    const allowed = /\b(?:never stopped|did not stop|didn't stop|failed to stop|allowed) $/i.exec(lead);
+    if (allowed && !proposal) {
+      const anchor = resolved.refs.findLast(r => r.t.numbered && r.end <= allowed.index &&
+        !lead.slice(r.end, allowed.index).trim());
+      if (anchor) {
+        // "Allowed" can introduce a new reply. Only a denial of a
+        // stop requires the same threat to have existed beforehand.
+        const introduced = /^allowed/i.test(allowed[0]);
+        const detail = introduced && /^,? (?:by (White|Black)|taking (my|your|the) (pawn|knight|bishop|rook|queen))\b/i.exec(tail);
+        const proof = introduced && anchor.move
+          ? replyEvidence(anchor.move, t, null, voss, false, detail)
+          : stopped(anchor.move, t.token, null, 'available');
+        const finish = end + (detail ? detail[0].length : 0);
+        add(text.slice(allowed.index, finish), anchor.move, { ...proof, span: [allowed.index, finish] });
+        continue;
+      }
     }
     const illegal = /^ (?:illegal|impossible)\b/i.test(tail) && MADE_ILLEGAL.exec(lead);
     const stop = proposal ? null : illegal || STOP.exec(lead);
@@ -580,7 +833,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       } else {
         // Phrase receipts deliberately overlap the SAN. The renderer
         // reserves standalone reply spans for the proposed move itself.
-        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect));
+        add((prefix?.[0] || '') + t.raw + (suffix?.[0] || ''), h, stopped(h, t.token, who, effect, true));
       }
       continue;
     }
@@ -616,12 +869,11 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add,
     recorded: token => resolveMove(token, history)?.move });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
-  // The inherited review subject can change after every sentence. The
-  // linked field's board remains the reference for "now" and "just".
-  const present = linked ?? history.at(-1);
+  // The linked field remains the reference for "now" and "just".
   const current = written && subject && !/\b(?:now|just)\b/i.test(text) ? subject : present;
   let anchor = written ? linked ?? h : current;
-  if (written && /\bjust played\b/i.test(text)) anchor = present;
+  if (written && (/\bjust played\b/i.test(text) || hasPresentLocation(text))) anchor = present;
+  checks.push(...squares);
   if (!anchor && written) {
     // A source square can identify an arrival even without a review link.
     const source = /\b(my|your) (queen|rook|bishop|knight|pawn|king) on ([a-h][1-8]) (?:guards|eyes|covers|attacks|defends)\b/i.exec(text);

@@ -227,7 +227,8 @@ function reference(text, refs, move, prev, next) {
     move.actor = conditional?.[1] || proposal?.[1] || /\b(my|your)\s+$/i.exec(left)?.[1];
     return null;
   }
-  if (live || after?.where?.current || (contrast && !/\b(?:played|took|collected|replied|answered|was|were)\b/i.test(left + ' ' + right))) {
+  if (live || after?.where?.current || (contrast && !/\b(?:played|took|collected|replied|answered|was|were)\b/i.test(left + ' ' + right) &&
+      !move.defense)) {
     move.current = !!before && !before.where?.current;
     return null;
   }
@@ -304,9 +305,10 @@ function variations(text, moves) {
   }
 }
 
-function occurrence(game, { t, who }, prior, within = 2) {
+function occurrence(game, { t, who, defense }, prior, within = 2) {
   if (!game || game.rec?.status !== 'over') return null;
   const matches = [...game.moves.values()].filter(m =>
+    (!defense || (defense.game === game && defense.ply === m.ply && m.human)) &&
     clean(t.numbered ? m.label : m.san) === clean(t.raw.replace(/\s/g, '')) &&
     (!who || m.human === /^you/i.test(who)) &&
     (!prior || (m.ply > prior.ply && m.ply <= prior.ply + within)));
@@ -558,8 +560,8 @@ function predicateClause(tail) {
     turns: turns.map(m => Number(m[1])), plies: plies.map(m => Number(m[1])), dated };
 }
 
-export function pastMoves(text, tokens, facts, history) {
-  const scoped = new Map(), present = new Map(), priorRanks = [], scopedPlays = [];
+export function pastMoves(text, tokens, facts, history, defenses) {
+  const scoped = new Map(), priorBoards = new Map(), present = new Map(), priorRanks = [], scopedPlays = [];
   if (!tokens.length) return { scoped, present };
   const refs = [...text.matchAll(REF_RE)].map(m => ({
     start: m.index, end: m.index + m[0].length, where: resolveRef(m[0], facts || { games: [] }, text),
@@ -614,7 +616,9 @@ export function pastMoves(text, tokens, facts, history) {
     const direct = predicate?.length && (nominationHere || response || predicate.availability ||
       /\b(?:here|now|in this position)\b/i.test(tail.split(boundary)[0]));
     cursor = end;
-    if (t.numbered || !t.bareSquare || choosing || direct) {
+    // A verified reply identifies a pawn push even when the SAN is just a square.
+    const reply = defenses?.get(start);
+    if (t.numbered || !t.bareSquare || choosing || direct || (reply?.game && reply.end === end)) {
       let claim = (choosing || direct) && predicate;
       if (proposal && !claim?.length) {
         const denied = /(?:not|never|n['’]t)\b/i.test(proposal[0]);
@@ -636,6 +640,8 @@ export function pastMoves(text, tokens, facts, history) {
   for (let i = moves.length - 1; i >= 0; i--) {
     const m = moves[i], next = moves[i + 1];
     const limit = prefixes.get(next?.t)?.start ?? next?.start ?? text.length;
+    const defense = defenses?.get(m.start);
+    if (defense?.end === m.end) m.defense = defense;
     m.ref = reference(text, refs, m, moves[i - 1]?.end || 0, limit);
     if (m.legalHere) continue;
     if (next?.ref && next.t.numbered && /^\s+after\s+$/i.test(text.slice(m.end, next.start))) {
@@ -733,6 +739,9 @@ export function pastMoves(text, tokens, facts, history) {
       continue;
     }
     result.record = citation(game, move);
+    // Keep the verified board private to this pass. The public move
+    // receipt alone cannot establish an assertion about another square.
+    priorBoards.set(start, { fen: move.played.after, voss: game.humanColor === 'w' ? 'b' : 'w', record: result.record });
     result.annotation = { token: text.slice(ref.start, ref.end), span: [ref.start, ref.end] };
     // Show the immediate capture as evidence only when it actually
     // took the named mover. This says nothing about the analogy or cause.
@@ -746,5 +755,5 @@ export function pastMoves(text, tokens, facts, history) {
       }
     }
   }
-  return { scoped, present, priorRanks, scopedPlays };
+  return { scoped, priorBoards, present, priorRanks, scopedPlays };
 }

@@ -73,6 +73,9 @@ export function verifiedGame(g, { unrelatedTo } = {}) {
       if (!move) return null;
       played.push(move);
     }
+    // Compare after reconstructing Black's omitted opening ply. Old
+    // compact records have no length witness, so never synthesize one.
+    if (g.rec.compact && g.rec.scorePlies !== undefined && g.rec.scorePlies !== played.length) return null;
     return played;
   } catch { return null; }
 }
