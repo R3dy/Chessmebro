@@ -281,7 +281,7 @@ function describesCapture(record, m, details, voss) {
 // Resolve that placement on the board produced by the recorded reply.
 const occupant = String.raw`\b(my|your|white['’]s|black['’]s)\s+(king|queen|rook|bishop|knight|pawn)\b`;
 const placementLead = new RegExp(
-  String.raw`^(?:(?:${positionDate.source}${dateQualifier.source}|(?:right )?now|currently),?\s+)+`, 'i');
+  String.raw`^(?:(?:${positionDate.source}(?: (?:by|as) (?:white|black|me|you))?${dateQualifier.source}|(?:right )?now|currently),?\s+)+`, 'i');
 const alternativeOccupant = new RegExp(String.raw`^\s+(?:instead of|rather than)\s+${occupant}`, 'i');
 const posture = String.raw`(?:(?:is|isn['’]t|does|doesn['’]t)\s+)?(?:(?:not|still|now|no longer)\s+)*(?:(?:sits?|stands?|remains?)\s+)?`;
 const safety = String.raw`(?:is|isn['’]t)\s+(?:(?:still|now)\s+)?(?:(?:not|no longer)\s+)?safe\b`;

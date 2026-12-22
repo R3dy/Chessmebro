@@ -2038,3 +2038,27 @@ test('a legal take-back can still lose an unequal exchange on the opened file', 
     }
   }
 });
+
+test('a side attached to a follow-up date must match the played turn', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4', voice);
+    const [take, them, white, black] = voice === 'b' ? ['I took your knight', 'your', 'you', 'me']
+      : ['you took my knight', 'my', 'me', 'you'];
+    const prefix = 'After 3.Ng5, ' + take + ' with a pawn, but ';
+    for (const [right, wrong] of [['White', 'Black'], [white, black]]) {
+      const date = 'at ply 7 by ' + right;
+      const action = them + ' d-pawn has moved';
+      for (const words of [action + ' ' + date, date + ', ' + action]) {
+        const text = prefix + words + '.';
+        paired(ctx, text, text.replace('by ' + right, 'by ' + wrong));
+        const check = verifyText(text, ctx).checked.find(c => c.captureFollowup);
+        assert.equal(check.ply, 7);
+        if (words.endsWith(date)) assert.equal(text.slice(...check.span), words);
+        for (const side of [right, wrong]) {
+          const denied = text.replace('by ' + right, 'by ' + side).replace('has moved', 'has not moved');
+          assert.equal(verifyText(denied, ctx).ok, false, denied);
+        }
+      }
+    }
+  }
+});
