@@ -1,5 +1,6 @@
 import { piecePath } from './verify-motion.js';
 import { Chess } from 'chess.js';
+import { VALUES } from './chess/board.js';
 import { actorColor, dateQualifier, positionDate } from './verify-history.js';
 import { NW, OW, numOf } from './numwords.js';
 
@@ -207,16 +208,49 @@ function captureDetails(rest, first, voss) {
   return details;
 }
 
-// A legal reply can still cost material. Check direct recaptures and
-// newly exposed victims that can be taken without an immediate reply.
-function captureCost(move) {
-  const before = new Chess(move.before);
-  for (const answer of new Chess(move.after).moves({ verbose: true })) {
-    if (!answer.captured) continue;
-    if (answer.to === move.to) return answer;
-    if (before.isAttacked(answer.to, answer.color)) continue;
-    if (!new Chess(answer.after).moves({ verbose: true }).some(m => m.to === answer.to && m.captured)) return answer;
+// Price the immediate exchange on one square. Either player can stop
+// trading. A line still contested at the search limit has no price.
+function exchange(move, remaining, budget) {
+  if (--budget.nodes < 0) return;
+  const gain = VALUES[move.captured] + (move.promotion ? VALUES[move.promotion] - VALUES.p : 0);
+  const board = new Chess(move.after);
+  const legal = board.moves({ verbose: true });
+  const replies = legal.filter(reply => reply.captured && reply.to === move.to);
+  const forced = replies.length && replies.length === legal.length;
+  let best = { gain: forced ? -Infinity : 0, line: [] };
+  for (const reply of replies) {
+    if (!remaining) return;
+    const response = exchange(reply, remaining - 1, budget);
+    if (!response) return;
+    if (response.gain > best.gain) best = response;
   }
+  return { gain: gain - best.gain, line: [move.san, ...best.line] };
+}
+
+// "For free" requires keeping the full gain. Charge direct recaptures
+// and newly opened captures, not an unrelated threat that already existed.
+function captureCost(move) {
+  // Evaluate the same opponent's options without carrying an en passant
+  // right from the mover or attempting a null move while in check.
+  const fen = move.before.split(' ');
+  fen[1] = move.color === 'w' ? 'b' : 'w';
+  fen[3] = '-';
+  const budget = { nodes: 32 };
+  let prior;
+  let cost = { gain: 0, line: [] };
+  const answers = new Chess(move.after).moves({ verbose: true }).filter(m => m.captured);
+  // Losing the capturing piece itself already fails the direct
+  // take-back criterion, even if a later move wins another piece.
+  const direct = answers.find(answer => answer.to === move.to);
+  if (direct) return { gain: VALUES[direct.captured], line: [direct.san] };
+  for (const answer of answers) {
+    prior ??= new Set(new Chess(fen.join(' ')).moves({ verbose: true }).filter(m => m.captured).map(m => m.lan));
+    if (prior.has(answer.lan)) continue;
+    const result = exchange(answer, 3, budget);
+    if (!result) return;
+    if (result.gain > cost.gain) cost = result;
+  }
+  return cost;
 }
 
 function describesCapture(record, m, details, voss) {
@@ -232,7 +266,11 @@ function describesCapture(record, m, details, voss) {
   }
   const square = move.isEnPassant() ? move.to[0] + move.from[1] : move.to;
   if (details.square && details.square !== square) return false;
-  if (details.free && captureCost(move)) return false;
+  if (details.free) {
+    const cost = captureCost(move);
+    if (!cost) return;
+    if (cost.gain) return false;
+  }
   const matches = ({ owner, source, file, piece }) => (!owner || owner === move.color) && (!piece || move.piece === piece) &&
     (!file || move.from[0] === file) && (!source || move.from === source);
   return matches(details) && !details.excluded.some(matches);
@@ -368,9 +406,15 @@ function checkFollowup(claim, start, record, ctx, add) {
     const replies = board.moves({ verbose: true }).filter(m => candidates.includes(m.from) &&
       m.to === record.move.to && m.captured && matches(m));
     const costs = details.free ? replies.map(captureCost) : [];
-    const reply = replies.find((_, i) => !costs[i]);
-    ok = !!reply !== denied;
-    via = reply?.san ?? (costs.length ? replies[0].san + ' allows ' + costs[0].san : 'no matching legal recapture');
+    const reply = replies.find((_, i) => !details.free || costs[i]?.gain === 0);
+    if (reply || costs.every(Boolean)) {
+      ok = !!reply !== denied;
+      if (reply) via = reply.san;
+      else if (costs.length) {
+        const best = costs.reduce((i, c, j) => c.gain < costs[i].gain ? j : i, 0);
+        via = replies[best].san + ' allows ' + costs[best].line.join(' ');
+      } else via = 'no matching legal recapture';
+    }
   }
   add(token, turn, { ok, span: [start + index, start + index + token.length], captureFollowup: true, pricedCapture: details.free,
     ...(ok ? { via } : { why: via || 'unsupported action after capture' }) });

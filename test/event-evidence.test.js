@@ -2001,3 +2001,40 @@ test('a priced recapture accounts for opened lines as well as taking back', () =
     }
   }
 });
+
+test('a legal take-back can still lose an unequal exchange on the opened file', () => {
+  const line = 'Nf3 Nc6 h4 h6 Ng5 hxg5';
+  for (const voice of ['b', 'w']) {
+    const [black, white, pawn] = voice === 'b'
+      ? ['I took your knight', 'you took my pawn', 'your pawn']
+      : ['you took my knight', 'I took your pawn', 'my pawn'];
+    const start = 'After 3.Ng5, ' + black + ' with a pawn, but ' + pawn;
+    for (const [rank, free] of [['RNB1KRNQ', false], ['RNBQKRNR', true]]) {
+      const fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/' + rank + ' w Qkq - 0 1';
+      const ctx = game(line, voice, fen);
+      for (const verb of ['recapture', 'take back on g5']) {
+        const s = start + ' can ' + verb + ' for free.';
+        const denied = s.replace('can ', 'cannot ');
+        paired(ctx, free ? s : denied, free ? denied : s);
+        const proof = verifyText(free ? s : denied, ctx).checked.find(c => c.pricedCapture);
+        assert.equal(proof.via, free ? 'hxg5' : 'hxg5 allows Rxh1 Rxh1');
+        assert.equal(verifyText(start + ' can ' + verb + '.', ctx).ok, true);
+      }
+      const recorded = game(line + ' hxg5', voice, fen);
+      const action = 'After 3...hxg5, ' + white + ' for free.';
+      const denial = 'It is false that ' + action;
+      paired(recorded, free ? action : denial, free ? denial : action);
+    }
+    // Only the f-pawn can take without uncovering the rook attack.
+    const two = game(line, voice, 'rnbqkbnr/pppppppp/8/8/5P2/8/PPPPP1PP/RNB1KRNQ w Qkq - 0 1');
+    const take = start + ' can recapture';
+    paired(two, take + ' for free.', take + ' from h4 for free.');
+    paired(two, take + ' from f4 for free.', take + ' from f5 for free.');
+    // Five competing recaptures exceed the bounded exchange proof.
+    const deep = game(line, voice, 'rnbqkbnr/pppppppp/8/3b4/8/8/PPPPPPbP/1K2RRNQ w - - 0 1');
+    assert.equal(verifyText(take + ' from h4.', deep).ok, true);
+    for (const modal of ['can', 'cannot']) {
+      assert.equal(verifyText(start + ' ' + modal + ' recapture from h4 for free.', deep).ok, false);
+    }
+  }
+});
