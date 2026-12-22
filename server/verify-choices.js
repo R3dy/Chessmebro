@@ -862,15 +862,29 @@ const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
 // start. A numbered move uses the FEN counter and a ply is local.
 const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]s)\s+)?(?:(${OW})\s+(move|ply)|(move|ply)\s+(${NW}))\b(?:\s+by\s+(you|me|white|black)\b)?`, 'gi');
 
-// A dated move names the event even when the requested position is
-// immediately before it. Keep that event for link and actor validation.
-const turnBoundary = /\b(before|prior to|after|following|(?:start|beginning|end) of)\b/gi;
+// Detached adverbs have no board as their object. Ignore only that
+// occurrence, since another clause may still switch the requested time.
+const turnBoundary = /\b(?:before|prior to|after|following|(?:start|beginning|end) of)\b/gi;
+function timeCues(text) {
+  return [...text.matchAll(turnBoundary)].filter(m => {
+    const rest = text.slice(m.index + m[0].length);
+    if (/^after$/i.test(m[0])) return !/^\s+all\b(?=\s*[,;:.!?…—])/i.test(rest);
+    if (!/^before$/i.test(m[0])) return true;
+    if (/^\s*[.!?…]/.test(rest)) return false;
+    return !(/^\s*[,;:—]/.test(rest) && /\bas\s+$/i.test(text.slice(0, m.index)));
+  });
+}
+
 const turnLead = /^(?:(you|I|white|black)\s+(?:made|played|make|play)\s+|(?:making|playing)\s+)?(?:the\s+)?$/i;
 
+const phaseShift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our |an? )?(?:very )?(?:opening|middlegame|endgame|earlier|previous|later|(?:start|beginning|end)(?! of ))\b/i;
+const returnToTurn = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit)\s+(?:[^,;.!?]*?\b(?:move|ply)\b|\d+\.|[KQRBN]?[a-h]?x?[a-h][1-8]\b)/i;
+
+// A dated move names the event even when the requested position is
+// immediately before it. Keep that event for link and actor validation.
 function defenseTurn(text, history, voss, anchor, refs) {
   let ply = anchor?.before ?? anchor;
-  const shift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our |an? )?(?:very )?(?:opening|middlegame|endgame|earlier|previous|later|(?:start|beginning|end)(?! of ))\b/i;
-  if (shift.test(text)) return null;
+  if (phaseShift.test(text)) return null;
   const dates = [...text.matchAll(defenseDate)];
   const events = [...dates, ...refs.map(r => ({ index: r.start, ref: r }))].sort((a, b) => a.index - b.index);
   let before, offset = 0;
@@ -878,7 +892,7 @@ function defenseTurn(text, history, voss, anchor, refs) {
   for (const date of events) {
     const lead = text.slice(offset, date.index);
     offset = date.index;
-    const times = [...lead.matchAll(turnBoundary)];
+    const times = timeCues(lead);
     if (times.length > 1) return null;
     const time = times[0];
     const clause = time && turnLead.exec(lead.slice(time.index + time[0].length).trimStart());
@@ -909,7 +923,7 @@ function defenseTurn(text, history, voss, anchor, refs) {
     if (ply == null && candidates.length === 1) ply = candidates[0].ply;
     if (!candidates.some(h => h.ply === ply)) return null;
   }
-  if (text.slice(offset).match(turnBoundary)) return null;
+  if (timeCues(text.slice(offset)).length) return null;
   if (before === undefined) return anchor ?? ply;
   return before && ply != null ? { before: ply } : ply;
 }
@@ -925,7 +939,7 @@ export function rankPly(text, checks, priorPly, context) {
     // repair a disputed rank. Only another proved rank can do that.
     // A rejected time instruction cannot safely leave the old board
     // in force. Unrelated hidden cuts still preserve the visible date.
-    if (!checks && text?.match(turnBoundary)) return null;
+    if (!checks && text && (phaseShift.test(text) || returnToTurn.test(text) || timeCues(text).length)) return null;
     if (!checks || priorPly === null || !context) return priorPly;
     const { history, voss, links, resolved } = context;
     // Without a rank a unique link or an independently resolved

@@ -1003,3 +1003,51 @@ test('restating an event preserves its requested board until a new time or rank'
     }
   }
 });
+
+test('a discarded aside changes the defense cutoff only with a time instruction', () => {
+  for (const [color, line, voss, row] of [
+    ['w', 'Rb1 Kd7 Rg1', 'b', '1'], ['b', 'Rb8 Kd2 Rg8', 'w', '8'],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 7', line, voss));
+    ctx.review = true;
+    const [first, , last] = ctx.history;
+    first.tags = last.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxa' + row + '+';
+    last.threat = 'Rxh' + row + '+';
+    const rank = last.label + " was the engine's first choice.";
+    const claim = 'You kept parrying threats in a lost position.';
+    const falseMove = 'I played 9.Nf6.';
+    const wrong = 'my bishop took your queen on c5';
+    for (const [keep, cuts] of [
+      [true, [falseMove, 'After all, ' + falseMove, 'After all, ' + wrong + '.',
+        'As before, ' + wrong + '.', 'I played 9.Nf6, after all.',
+        'Well played. After all, ' + falseMove + ' Well played.',
+        'After all, ' + falseMove + ' As before, ' + wrong + '.']],
+      [false, ['Before your first move, ' + wrong + '.', 'After all, before your first move, ' + wrong + '.',
+        'As before, after your first move, ' + wrong + '.', 'Before ' + last.label + ', ' + wrong + ', after all.',
+        'After all, back to your first move, ' + wrong + '.', 'Back to the opening, ' + wrong + '.',
+        'After all, before your second move, ' + falseMove]],
+    ]) {
+      for (const cut of cuts) {
+        const text = [rank, cut, claim].join(' ');
+        const out = scrubText(text, ctx);
+        assert.equal(out.text.endsWith(claim), keep, text + ' => ' + out.text);
+        assert.doesNotMatch(out.text, /Nf6|queen/);
+        assert.ok(out.removed.length);
+        assert.deepEqual(out.checks.filter(c => c.ok && claim.includes(c.token)).map(c => c.ply),
+          keep ? [3, 3] : [], text);
+        const review = { summary: text, keyMoments: [{ ply: last.ply, comment: text }],
+          strengths: [{ refs: [first, last], text }] };
+        checkReview(review, ctx);
+        for (const s of [review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
+          assert.equal(s, out.text, text);
+        }
+      }
+    }
+    const before = 'Before your second move. After all, ' + falseMove;
+    assert.ok(!scrubText(before + ' ' + claim, ctx).text.includes(claim));
+    for (const reset of [rank, 'After ' + last.label + '.']) {
+      assert.ok(scrubText([before, reset, claim].join(' '), ctx).text.endsWith(claim));
+    }
+  }
+});
