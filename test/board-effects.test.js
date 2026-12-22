@@ -222,6 +222,16 @@ test('a parry must agree with both the named move and the item link', () => {
   const ctx = play(undefined, 'e4 e5 Qh5 Nc6 Bc4 g6', 'w');
   Object.assign(ctx.history.at(-1), { threat: 'Qxf7#', tags: [{ tag: 'parried_threat' }] });
   const line = '3...g6 was resourceful, stopping my Qxf7 idea.';
+  for (const comma of ['', ',']) {
+    const draft = 'You played 3...g6' + comma + ' stopping my Qxf7 threat.';
+    for (const review of [false, true]) {
+      const verify = s => scrubText(s, { ...ctx, review }).text;
+      assert.equal(verify(draft), '3...g6 parried my threat of Qxf7#.');
+      assert.equal(verify(draft.replace('You', 'I')), '');
+      assert.equal(verify(draft.replace('Qxf7', 'Qxe5')), '');
+      assert.equal(verify(draft.replace('3...g6', '1...e5')), '');
+    }
+  }
   for (const ply of [2, 6]) {
     const r = { headline: line, summary: line.replace('3...g6', '1...e5'),
       keyMoments: [{ ply, comment: line }], strengths: [{ refs: [{ ply }], text: line }] };

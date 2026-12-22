@@ -83,7 +83,7 @@ function alignedKing(board, m, voss) {
   }
 }
 
-const parry = /\bstopping my ([KQRBN]x?[a-h][1-8]) (?:idea|threat)\b/i;
+const parry = /\bstopping my ([KQRBN]x?[a-h][1-8][+#]?) (?:idea|threat)\b/i;
 function predictedCheck(turn, voss) {
   return turn.recordedSan && turn.color !== voss && turn.worries?.includes(turn.san) &&
     new Chess(turn.fenAfter).isCheck();
@@ -415,6 +415,25 @@ export function recordedObservation(text, history, voss, review, links) {
       return move.recordedSan + ', ' + prediction[1][0].toLowerCase() + prediction[1].slice(1) + '.';
     }
   }
+  const idea = parry.exec(text);
+  if (idea) {
+    const prefix = text.slice(0, idea.index);
+    const named = /^(?:you played )?(\d+\.(?:\.\.)?(?:[KQRBN]?[a-h1-8]{0,2}x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)[+#]?)(?: was \w+)?[,]? $/i.exec(prefix);
+    // A unique parry cannot override an explicit subject or a field link.
+    const praise = !prefix || /\byou (?:were )?(?:defend|play)\w*[^,]*, and $/i.test(prefix) &&
+      !/\d|\b(?:failed|instead|hardly|never|not|opposite)\b/i.test(prefix);
+    const suffix = text.slice(idea.index + idea[0].length);
+    if ((named || praise) && /^(?: was (?:\w+ )?\w+)?[.!]?$/i.test(suffix) &&
+        !/\b(?:never|not|hardly|false|wrong|opposite)\b/i.test(suffix)) {
+      const turns = history.filter(h => (review || h === last) && linked(h) && (!named || h.label === named[1]) &&
+        h.color !== voss && (h.threat === idea[1] || h.threat?.replace(/[+#]$/, '') === idea[1]) &&
+        h.tags?.some(t => t.tag === 'parried_threat'));
+      if (turns.length === 1) {
+        const h = turns[0], fen = h.fenBefore && nullMoveFen(h.fenBefore);
+        if (fen && new Chess(fen).moves().includes(h.threat)) return h.label + ' parried my threat of ' + h.threat + '.';
+      }
+    }
+  }
   if (review) {
     const ending = /\bin (?:the|a) rook end(?:game|ing) (\d+\.(?:\.\.)?\w+[+#]?)/i.exec(text);
     if (ending) {
@@ -430,25 +449,6 @@ export function recordedObservation(text, history, voss, review, links) {
           t.pieces?.some(p => p.square === h.uci.slice(2, 4))) &&
           new Chess(h.fenAfter).moves({ verbose: true }).some(r => r.captured && r.to === h.uci.slice(2, 4)))) {
         return pair[1] + ' and ' + pair[2] + ' both left a piece en prise.';
-      }
-    }
-    const idea = parry.exec(text);
-    if (idea) {
-      const prefix = text.slice(0, idea.index);
-      const named = /^(?:you played )?(\d+\.(?:\.\.)?\S+)(?: was \w+)?[,]? $/i.exec(prefix);
-      // A unique parry cannot override an explicit subject or a field link.
-      const praise = !prefix || /\byou (?:were )?(?:defend|play)\w*[^,]*, and $/i.test(prefix) &&
-        !/\d|\b(?:failed|instead|hardly|never|not|opposite)\b/i.test(prefix);
-      const suffix = text.slice(idea.index + idea[0].length);
-      if ((named || praise) && /^(?: was (?:\w+ )?\w+)?[.!]?$/i.test(suffix) &&
-          !/\b(?:never|not|hardly|false|wrong|opposite)\b/i.test(suffix)) {
-        const turns = history.filter(h => linked(h) && (!named || h.label === named[1]) &&
-          h.color !== voss && h.threat?.replace(/[+#]$/, '') === idea[1] &&
-          h.tags?.some(t => t.tag === 'parried_threat'));
-        if (turns.length === 1) {
-          const h = turns[0], fen = h.fenBefore && nullMoveFen(h.fenBefore);
-          if (fen && new Chess(fen).moves().includes(h.threat)) return h.label + ' parried my threat of ' + h.threat + '.';
-        }
       }
     }
     const mate = /\b(knight|rook|bishop|queen|pawn) on ([a-h][1-8]) (?:deliver|give) mate, (?:which|a)\b/i.exec(text);
