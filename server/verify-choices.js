@@ -747,6 +747,10 @@ export const rankPredicate = /^(my|your) (pawn|bishop|knight|rook|queen|king) (?
 // In a losing position an only_move tag can mean practical resistance.
 // Preserve the recorded rank without asserting a draw or a forced reply.
 export function gradedChoice(text, history, engine, voss, review, links) {
+  // A saved line can already contain the recovered rank. It still
+  // carries no evidence about the eventual outcome of the game.
+  const outcome = /\bengine['’]s top choice(,? (?:and|so) (?:it|that) (?:saved|secured|guaranteed) (?:a|the) draw[.!]?)$/i.exec(text);
+  if (outcome) return text.slice(0, -outcome[1].length) + '.';
   if (!/\bthe only (?:good )?move\b/i.test(text) ||
       /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
   const phrase = /\bthe only (?:good )?move(?: that (?:kept you level|holds))?\b/i.exec(text);

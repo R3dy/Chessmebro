@@ -199,6 +199,10 @@ test('rank does not establish the capturer, outcome or legal replies', () => {
     }
     assert.equal(scrubText(raw + 'it guarantees a win.', ctx).text, rank + '.');
     assert.equal(scrubText(raw + 'it saved the draw.', ctx).text, rank + '.');
+    assert.equal(scrubText(rank + ', so it secured a draw.', ctx).text, rank + '.');
+    const guard = 'your bishop now guards e' + (voice === 'b' ? '5' : '4');
+    const defended = scrubText(raw + guard + '.', ctx);
+    assert.equal(defended.checks.filter(c => c.ok && c.token === guard).length, 1);
     const incomplete = structuredClone(ctx);
     delete incomplete.history.at(-1).fenAfter;
     assert.ok(!scrubText(raw + 'your pawn took my knight.', incomplete).text.includes('took'));
@@ -227,6 +231,9 @@ test('a parry must agree with both the named move and the item link', () => {
     assert.equal(r.summary, '');
     assert.equal(r.keyMoments[0].comment, ply === 6 ? fact : '');
     assert.equal(r.strengths[0].text, ply === 6 ? fact : '');
+    const saved = { strengths: [{ refs: [{ ply }], text: fact }] };
+    checkReview(saved, { ...ctx, review: true });
+    assert.equal(saved.strengths[0].text, ply === 6 ? fact : '');
   }
 });
 

@@ -93,15 +93,18 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const square = turn.uci.slice(2, 4);
   const board = () => positions.board(turn.fenAfter);
-  const put = (m, via) => {
+  const put = (m, via, coordinated = false) => {
     const { claim, denied } = proposition(text, m);
     // Missing evidence is not proof of a negation.
     const ok = !!via && !denied;
-    add(claim[0], turn, { ok, span: [claim.index, claim.index + claim[0].length],
+    add(claim[0], turn, { ok, ...(coordinated && { coordinated }), span: [claim.index, claim.index + claim[0].length],
       ...(ok ? { via } : { why: 'unsupported effect at ' + turn.label }) });
   };
   // A draft that could not be resolved to its own event must not pass
   // as an unchecked aside after its attempted rewrite.
+  const datedParry = /\b(\d+\.(?:\.\.)?\S+) parried my threat of \S+/i.exec(text);
+  if (datedParry && links?.length && !links.some(l =>
+    history.some(h => h.ply === l.ply && h.label === datedParry[1]))) put(datedParry, false);
   const unresolved = parry.exec(text);
   if (unresolved) put(unresolved, false);
   const prediction = /\bthe check I (?:expected|predicted)\b/i.exec(text);
@@ -127,7 +130,8 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
       put(predicate, ok && (move?.san ?? 'no legal move to ' + destination));
     } else {
       const from = board().attackers(defended, color).find(s => board().get(s).type === kind);
-      put(predicate, from && from + ' defends ' + defended);
+      // This dated relation already covers the generic attack span.
+      put(predicate, from && from + ' defends ' + defended, true);
     }
   }
   for (const m of text.matchAll(diagonal)) {
