@@ -275,6 +275,9 @@ test('a prospective recapture names either its board or its reply ply', () => {
     const subject = voice === 'b' ? 'My' : 'Your';
     expect(played, subject + ' queen recaptured on d5 at ply 4.', true);
     expect(played, subject + ' queen recaptured on d5 at ply 3.', false);
+    expect(played, subject + ' queen recaptured on d5 after ply 3 by White.', true);
+    expect(played, subject + ' queen recaptured on d5 after ply 3 as White.', false);
+    expect(played, subject + ' queen recaptured on d5 after ply 4.', false);
   }
 });
 

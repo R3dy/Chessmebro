@@ -107,7 +107,7 @@ function exchangeChecks(text, history, current, voss, boardAt, refs, check) {
     const startsPair = following && transition.test(text.slice(details.end, following.index));
     const base = connected ? prior.turn && history[history.indexOf(prior.turn) + 1]
       : startsPair ? history[history.indexOf(current) - 1] : current;
-    const date = eventDate(text, m.index, details.end, history, actor, base);
+    const date = eventDate(text, m.index, details.end, history, actor, base, role => actorColor(role, voss));
     const event = { index: m.index, 0: text.slice(m.index, date.end) };
     const verb = details.ref ? { index: m.index, 0: text.slice(m.index, details.ref.start - 6) } : event;
     const turn = eventTurn(text, verb, history, date.turn, local, 'recapture');
