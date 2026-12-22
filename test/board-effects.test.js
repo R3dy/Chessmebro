@@ -333,6 +333,16 @@ test('a predicted capture and its continuation have separate evidence', () => {
       assert.equal(v.checks.filter(c => c.ok && c.token === tail).length, Number(tail.endsWith('e4')));
     }
   }
+  for (const join of [', yet ', '; however, ', ', although ', ' but ']) {
+    const right = fact + join + 'your queen took my rook.';
+    const wrong = fact + join + 'your knight took my rook.';
+    assert.equal(scrubText(right, ctx).text, right);
+    assert.equal(scrubText(wrong, ctx).text, fact + '.');
+    const review = { summary: wrong, strengths: [{ refs: [{ ply: 1 }], text: right }] };
+    checkReview(review, { ...ctx, review: true });
+    assert.equal(review.summary, fact + '.');
+    assert.equal(review.strengths[0].text, right);
+  }
   assert.equal(scrubText('That was the check I never predicted.', ctx).text, '');
 });
 

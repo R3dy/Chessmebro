@@ -83,6 +83,9 @@ function alignedKing(board, m, voss) {
   }
 }
 
+const predictionJoin = /[,;]?\s+(?:and|but|yet|though|although|however),?\s+/i;
+const predictionForm = new RegExp(
+  String.raw`^(?:(?:that was|this was|exactly|just) |([KQRBN]?[a-h1-8]*x?[a-h][1-8][+#]), )?(the check I (?:expected|predicted))(?:(${predictionJoin.source})(.+?))?[.!]?$`, 'i');
 const parry = /\bstopping my ([KQRBN]x?[a-h][1-8][+#]?) (?:idea|threat)\b/i;
 function predictedCheck(turn, voss) {
   return turn.recordedSan && turn.color !== voss && turn.worries?.includes(turn.san) &&
@@ -123,7 +126,7 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
       !/\b(?:not|never|hardly)\b.*\b(?:expected|predicted|predict|expect)\b/i.test(text.slice(prediction.index + prediction[0].length));
     put(prediction, asserted && lead === turn.recordedSan + ', ' && predictedCheck(turn, voss) && 'recorded prediction');
   }
-  const clause = choiceTail(text)?.claim ?? /\bthe check I (?:expected|predicted),? (?:and|but) (.+?)[.!]?$/i.exec(text)?.[1];
+  const clause = choiceTail(text)?.claim ?? predictionForm.exec(text)?.[4];
   const tail = clause ?? text.replace(/[.!]$/, '');
   const predicate = rankPredicate.exec(tail);
   // A standalone capture with a destination already has an identity
@@ -424,7 +427,7 @@ export function recordedObservation(text, history, voss, review, links) {
   const linked = h => !links?.length || links.some(l => l.ply === h.ply);
   const last = history.at(-1);
   if (!last?.fenAfter || !last.uci || !voss || /\b(?:never|not|false|if|would|last game|previous game|game \d+)\b/i.test(text.split(',')[0])) return text;
-  const prediction = /^(?:(?:that was|this was|exactly|just) |([KQRBN]?[a-h1-8]*x?[a-h][1-8][+#]), )?(the check I (?:expected|predicted))(?:,? (and|but) (.+?))?[.!]?$/i.exec(text);
+  const prediction = predictionForm.exec(text);
   if (prediction) {
     const [, san, claim, join, tail] = prediction;
     if (tail && /\b(?:not|never|hardly)\b.*\b(?:expected|predicted|predict|expect)\b/i.test(tail)) return text;
@@ -434,7 +437,7 @@ export function recordedObservation(text, history, voss, review, links) {
     if (move?.fenAfter && (!san || san === move.recordedSan) && predictedCheck(move, voss)) {
       const fact = move.recordedSan + ', ' + claim[0].toLowerCase() + claim.slice(1);
       const keep = tail && confirmsCapture(move, rankPredicate.exec(tail), voss);
-      return fact + (keep ? ', ' + join + ' ' + tail : '') + '.';
+      return fact + (keep ? join + tail : '') + '.';
     }
   }
   const idea = parry.exec(text);
