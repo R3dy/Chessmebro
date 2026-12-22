@@ -862,16 +862,39 @@ const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
 // start. A numbered move uses the FEN counter and a ply is local.
 const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]s)\s+)?(?:(${OW})\s+(move|ply)|(move|ply)\s+(${NW}))\b(?:\s+by\s+(you|me|white|black)\b)?`, 'gi');
 
-function defenseTurn(text, history, voss, ply) {
-  // A switch to a phase or boundary has no single dated board.
-  const shift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our |an? )?(?:very )?(?:start|beginning|opening|middlegame|endgame|end|earlier|previous|later)\b/i;
+// A dated move names the event even when the requested position is
+// immediately before it. Keep that event for link and actor validation.
+const turnBoundary = /\b(before|prior to|after|following|(?:start|beginning|end) of)\b/gi;
+const turnLead = /^(?:(you|I|white|black)\s+(?:made|played|make|play)\s+|(?:making|playing)\s+)?(?:the\s+)?$/i;
+
+function defenseTurn(text, history, voss, anchor, refs) {
+  let ply = anchor?.before ?? anchor;
+  const shift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our |an? )?(?:very )?(?:opening|middlegame|endgame|earlier|previous|later|(?:start|beginning|end)(?! of ))\b/i;
   if (shift.test(text)) return null;
-  for (const date of text.matchAll(defenseDate)) {
+  const dates = [...text.matchAll(defenseDate)];
+  const events = [...dates, ...refs.map(r => ({ index: r.start, ref: r }))].sort((a, b) => a.index - b.index);
+  let before, offset = 0;
+  const seat = name => /^(white|black)/i.test(name) ? name[0].toLowerCase() : voss && side(name, voss);
+  for (const date of events) {
+    const lead = text.slice(offset, date.index);
+    offset = date.index;
+    const times = [...lead.matchAll(turnBoundary)];
+    if (times.length > 1) return null;
+    const time = times[0];
+    const clause = time && turnLead.exec(lead.slice(time.index + time[0].length).trimStart());
+    if (time && !clause) return null;
+    const prior = !!time && /^(before|prior to|start|beginning)/i.test(time[0]);
+    if (before != null && before !== prior) return null;
+    before = prior;
+    const speaker = clause?.[1];
+    if (date.ref) {
+      if (!date.ref.move || (speaker && seat(speaker) !== date.ref.move.color)) return null;
+      continue;
+    }
     const [, owner, ordinal, ordinalUnit, unit, number, by] = date;
-    if (/\b(?:before|prior to) (?:the )?$/i.test(text.slice(0, date.index))) return null;
-    const actor = owner ?? by;
-    const color = actor && (/^(white|black)/i.test(actor) ? actor[0].toLowerCase() : voss && side(actor, voss));
-    if ((actor && !color) || (owner && by)) return null;
+    const actor = owner ?? by ?? speaker;
+    const color = actor && seat(actor);
+    if ((actor && !color) || (owner && by) || (speaker && seat(speaker) !== color)) return null;
     const n = numOf(ordinal ?? number);
     const turns = color ? history.filter(h => h.color === color) : history;
     const local = /ply/i.test(ordinalUnit ?? unit);
@@ -882,7 +905,9 @@ function defenseTurn(text, history, voss, ply) {
     if (ply == null && candidates.length === 1) ply = candidates[0].ply;
     if (!candidates.some(h => h.ply === ply)) return null;
   }
-  return ply;
+  if (text.slice(offset).match(turnBoundary)) return null;
+  if (before === undefined) return anchor;
+  return before && ply != null ? { before: ply } : ply;
 }
 
 // Keep the rank verifier's decision through neutral asides. An
@@ -899,7 +924,8 @@ export function rankPly(text, checks, priorPly, context) {
     // Without a rank a unique link or an independently resolved
     // played move can still date the observation.
     const anchor = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
-    const ply = defenseTurn(text, history, voss, anchor);
+    const date = defenseTurn(text, history, voss, anchor, resolved.refs);
+    const ply = date?.before ?? date;
     if (ply == null) return ply;
     const turn = history.find(h => h.ply === ply);
     if (!turn) return null;
@@ -912,7 +938,7 @@ export function rankPly(text, checks, priorPly, context) {
       const color = /^(white|black)$/i.test(actor) ? actor[0].toLowerCase() : voss && side(actor, voss);
       if (/^we$/i.test(actor) || color !== turn.color) return null;
     }
-    return ply;
+    return date;
   }
   if (!checks) return null;
   const plies = new Set(matches.map(m => checks.find(c => c.ok && c.kind === 'consequence' &&
@@ -925,20 +951,25 @@ export function parryDetail(text, history, voss, links, priorPly) {
   if (priorPly === null) return {};
   const effort = activity.exec(text);
   const modifier = text.slice(effort[0].length).replace(/[.!]$/, '').trim();
-  let turn;
-  if (priorPly !== undefined) turn = history.find(h => h.ply === priorPly);
+  let turn, event;
+  if (priorPly?.before) {
+    event = history.find(h => h.ply === priorPly.before);
+    turn = history.find(h => h.ply === priorPly.before - 1);
+    if (!turn || !event || turn.fenAfter !== event.fenBefore) return {};
+  } else if (priorPly !== undefined) turn = history.find(h => h.ply === priorPly);
   else if (!links?.length) turn = history.at(-1);
   else if (links.length === 1) turn = history.find(h => h.ply === links[0].ply);
   if (!turn) return {};
-  if (!modifier || subjective.test(modifier)) return { turn };
+  if (!modifier || subjective.test(modifier)) return { turn, event };
   // Only detach a recognized assessment. Other endings may change
   // the event itself, for example by placing it in another game.
+  // Only a score on the cutoff board can support the modifier.
   const cp = turn.playedCpHuman;
   const holds = effortAssessment(modifier, effort[1], cp, turn.color);
   if (holds == null) return {};
   if (!holds || !voss || turn.color === voss || !Number.isFinite(cp)) return { narrow: effort[0] + '.' };
   const start = text.lastIndexOf(modifier);
-  return { turn, evaluation: { token: modifier, kind: 'consequence', ok: true, ply: turn.ply,
+  return { turn, event, evaluation: { token: modifier, kind: 'consequence', ok: true, ply: turn.ply,
     span: [start, start + modifier.length], via: turn.label + ', recorded evaluation ' + cp + ' cp for you' } };
 }
 
@@ -960,8 +991,9 @@ export function repeatedParries(text, history, voss, review, links, detail) {
     // turn and allow only corroborating witnesses alongside it.
     const matches = (link, h) => link.ply === h.ply && (!link.label || link.label === h.label) &&
       (!link.fenBefore || link.fenBefore === h.fenBefore);
-    const linked = !links?.length || (links.some(l => matches(l, turn)) &&
-      links.every(l => matches(l, turn) || defenses.some(h => matches(l, h))));
+    const event = detail?.event ?? turn;
+    const linked = !links?.length || (links.some(l => matches(l, event)) &&
+      links.every(l => matches(l, event) || defenses.some(h => matches(l, h))));
     if (linked && defenses.length >= 2) {
       const via = defenses.slice(-2).map(h => h.label + ' stopped ' + h.threat).join(', ');
       return { ...check, ok: true, via };

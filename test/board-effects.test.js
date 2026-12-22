@@ -914,3 +914,45 @@ test('defense dates distinguish player ordinals, board numbers and local plies',
     assert.ok(scrubText('After your first move. ' + lead + ' ' + tail, ctx).text.endsWith(tail));
   }
 });
+
+test('before a move stops at its starting board even when the played score flips', () => {
+  for (const [color, line, voss, row, start] of [
+    ['w', 'Rb1 Kd7 Rg1 Kc6 Rf1', 'b', '1', 1], ['b', 'Rb8 Kd2 Rg8 Kc3 Rf8', 'w', '8', 7],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 ' + start, line, voss));
+    ctx.review = true;
+    const [first, , second, , last] = ctx.history;
+    first.tags = second.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxa' + row + '+';
+    second.threat = 'Rxh' + row + '+';
+    last.bestCpHuman = 400;
+    const bare = 'You kept parrying threats.';
+    const tail = 'You kept parrying threats in a lost position.';
+    const who = color === 'w' ? 'White' : 'Black';
+    for (const date of ['your third move', 'your 3rd move', 'move ' + (start + 2) + ' by you',
+      'ply five', last.label]) {
+      for (const prefix of ['Before', 'Before you made', 'Before you played', 'Before playing',
+        'Prior to', 'Prior to playing', 'At the start of', 'After', 'After playing', 'After you made',
+        'After ' + who + ' played', 'Back to the end of', 'At the end of']) {
+        const before = /Before|Prior|start/.test(prefix);
+        const text = prefix + ' ' + date + '. ' + tail;
+        const out = scrubText(text, ctx);
+        assert.ok(out.text.endsWith(before ? bare : tail), text + ' => ' + out.text);
+        assert.deepEqual(out.checks.filter(c => c.ok && tail.includes(c.token)).map(c => c.ply),
+          before ? [4] : [5, 5], text);
+        const review = { keyMoments: [{ ply: 5, comment: text }], strengths: [{ refs: [first, last], text }] };
+        checkReview(review, ctx);
+        for (const s of [review.keyMoments[0].comment, review.strengths[0].text]) {
+          assert.ok(s.endsWith(before ? bare : tail), text + ' => ' + s);
+        }
+      }
+    }
+    const rank = last.label + " was the engine's first choice. ";
+    for (const phrase of ['Before you made your second move', 'Before I made your third move',
+      'Back to the endgame', 'Before or after your third move', 'Back to the end of your first move']) {
+      assert.ok(!scrubText(rank + phrase + '. ' + tail, ctx).text.includes('parrying'), phrase);
+    }
+    const end = 'Back to the end of your third move. ';
+    assert.equal(scrubText(rank + end + tail, ctx).text, rank + end + tail);
+  }
+});
