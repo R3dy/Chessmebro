@@ -750,8 +750,9 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   // A saved line can already contain the recovered rank. It still
   // carries no evidence about the eventual outcome of the game.
   const saved = /^((?:that|[KQRBN0-9][^ ]*) was the engine['’]s top choice),? (and|so|but) (.+?)[.!]?$/i.exec(text);
+  const praise = /^you found it(?:, (?:and I (?:respect|admire|appreciate) that(?: a lot)?|which (?:really |honestly )?(?:hurts|stings)))?$/i;
   if (saved && (!/^and$/i.test(saved[2]) ||
-      !/^(?:you|I) found it$/i.test(saved[3]) && !rankPredicate.test(saved[3]))) return saved[1] + '.';
+      !praise.test(saved[3]) && !/^I found it$/i.test(saved[3]) && !rankPredicate.test(saved[3]))) return saved[1] + '.';
   if (!/\bthe only (?:good )?move\b/i.test(text) ||
       /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
   const phrase = /\bthe only (?:good )?move(?: that (?:kept you level|holds))?\b/i.exec(text);
@@ -779,7 +780,7 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   const start = /^(?:(?:good|fine|well played|nice), )?(?:that|[KQRBN0-9][^ ]*) was $/i.test(lead)
     ? lead : (san ?? 'That') + ' was ';
   const tail = /^,? and (.+?)[.!]?$/i.exec(rest)?.[1];
-  if (tail && (/^you found it$/i.test(tail) ||
-      turn.fenAfter && turn.uci && rankPredicate.test(tail))) return start + ranked + rest;
+  if (tail && praise.test(tail)) return start + ranked + ', and ' + tail + '.';
+  if (tail && turn.fenAfter && turn.uci && rankPredicate.test(tail)) return start + ranked + rest;
   return start + ranked + '.';
 }

@@ -335,3 +335,29 @@ test('a predicted capture and its continuation have separate evidence', () => {
   }
   assert.equal(scrubText('That was the check I never predicted.', ctx).text, '');
 });
+
+test('a shortened review keeps only recorded leaders and a proved linked defense', () => {
+  const ctx = graded(play(undefined, 'e4 e5 Qh5 Nc6 Bc4 g6', 'w'));
+  ctx.review = true;
+  const h = ctx.history.at(-1);
+  Object.assign(h, { threat: 'Qxf7#', tags: [...h.tags, { tag: 'parried_threat' }] });
+  for (const ply of [2, 4]) {
+    const m = ctx.history[ply - 1];
+    ctx.engine.positions.push({ fen: m.fenBefore, played: m.san, top: ply === 2 ? ['c5', m.san] : [m.san] });
+  }
+  const review = { summary: 'You fought back with 1...e5, 2...Nc6 and the only move 3...g6.',
+    strengths: [{ refs: [{ ply: 4 }, { ply: 6 }],
+      text: 'You answered my threats, including the only move 3...g6. This is a pattern in our games.' }] };
+  const missing = structuredClone(review);
+  checkReview(review, ctx);
+  assert.equal(review.summary, "2...Nc6 and 3...g6 were the engine's first choices.");
+  assert.equal(review.strengths[0].text, '3...g6 parried my threat of Qxf7#.');
+  const saved = structuredClone(review);
+  checkReview(saved, ctx);
+  assert.deepEqual(saved, review);
+  delete h.threat;
+  ctx.engine.positions.pop();
+  checkReview(missing, ctx);
+  assert.equal(missing.summary, "3...g6 was the engine's top choice.");
+  assert.equal(missing.strengths[0].text, missing.summary);
+});

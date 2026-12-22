@@ -23,6 +23,34 @@ export function checkReview(review, ctx) {
   ctx = withResults(ctx);
   const { history, voss, past } = ctx;
   const positions = boardEvidence();
+  // A recovered single rank can be the remnant of a longer account.
+  // Rebuild only the details the author actually cited. The normal
+  // consequence checks below still have to prove the resulting sentence.
+  function reviewDetail(raw, sentence, links) {
+    const rank = /^(\d+\.+\S+) was the engine's top choice\.$/.exec(sentence);
+    if (!rank || sentence === raw) return sentence;
+    const move = history.find(h => h.label === rank[1]);
+    if (!move || move.color === voss) return sentence;
+    if (links?.some(l => l.ply === move.ply) && move.threat &&
+        /\b(?:parry|parried|answered|stopped) (?:my )?threats?\b/i.test(raw) &&
+        move.tags?.some(t => t.tag === 'parried_threat')) {
+      const detail = move.label + ' parried my threat of ' + move.threat + '.';
+      const proof = consequenceChecks(detail, { history, voss, links, written: true, positions, engine: ctx.engine });
+      if (proof.length && proof.every(c => c.ok)) return detail;
+    }
+    // Use only explicit dates in order. Near ties in the grade's top
+    // tier do not establish first place.
+    const labels = raw.match(/\b\d+\.+[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?/g) ?? [];
+    const group = [];
+    for (const label of labels.slice(0, labels.indexOf(move.label) + 1)) {
+      const h = history.find(t => t.label === label);
+      const grade = h && ctx.engine?.positions?.find(p => p.fen === h.fenBefore);
+      if (h && h.color === move.color && grade?.top?.[0]?.replace(/[+#]$/, '') === h.san &&
+          (!links?.length || links.some(l => l.ply === h.ply)) && h.ply > (group.at(-1)?.ply ?? 0)) group.push(h);
+    }
+    if (group.length < 2 || group.at(-1) !== move) return sentence;
+    return group.slice(0, -1).map(h => h.label).join(', ') + ' and ' + move.label + " were the engine's first choices.";
+  }
   function clean(item, key) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
@@ -38,6 +66,10 @@ export function checkReview(review, ctx) {
       // Only adjacent accepted sentences can supply an implied subject.
       const previous = prior;
       prior = undefined;
+      // A narrowed or missing observation no longer supplies the
+      // antecedent for a claim about a recurring pattern.
+      if ((!previous || /\b(?:top choice|first choices|parried my threat of)\b/i.test(previous)) &&
+          /^(?:that|this|it)(?: is|['’]s) (?:a |the )?(?:pattern|habit)\b.*\bgames\b/i.test(raw)) continue;
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
       let named = nameAfterCut(raw, cut);
@@ -57,6 +89,7 @@ export function checkReview(review, ctx) {
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
       let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links });
+      sentence = reviewDetail(raw, sentence, links);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
       if (/\b(?:each|both|all|never|neither)\b.*\bthreats?\b/i.test(sentence)) {
