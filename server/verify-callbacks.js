@@ -1225,7 +1225,7 @@ function outcomeChecks(text, toks, facts, games = namedGames(facts, text, text),
     && (!actorPiece || pieceOf(move.san) === actorPiece) && (!taker || pieceOf(move.san) === taker[2].toLowerCase());
   // A trade needn't be a mistake. Read the victim from the board before
   // the capture. A named lead-in move also pins down the original occupant.
-  if (took && !escape && (!delayed || anchor || (!delay && /\beventually\b/i.test(took[0])))) {
+  if (took && !escape && (!delayed || anchor)) {
     const captures = facts.captures.filter((c) => {
       if (!owners) return false;
       const g = games.find((game) => game.id === c.gameId);

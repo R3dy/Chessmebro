@@ -4336,7 +4336,10 @@ for (const format of ['full', 'compact']) test(format + ' both seats, eventual c
   }
   const capture = 'Last game I eventually bagged your bishop on g4.';
   const now = game(2, 'w', 'e4');
-  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 hxg4')), [capture], [capture.replace('your', 'my')]);
+  const immediate = capture.replace('eventually', 'immediately');
+  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 hxg4', 'Bg4')), [immediate], [capture]);
+  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 a4 a5 hxg4', 'Bg4')), [capture], [
+    immediate, capture.replace('your', 'my')]);
   paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 a4 Bf5')), [], [capture]);
 });
 
