@@ -168,3 +168,34 @@ test('a shared diagonal binds each owner and both locations', () => {
   assert.equal(scrubText(repeated, ctx).text, fact);
   assert.equal(scrubText(repeated.replace('my d3', 'your d3'), ctx).text, '');
 });
+
+function graded(ctx) {
+  const h = ctx.history.at(-1);
+  Object.assign(h, { tags: [{ tag: 'only_move' }], bestCpHuman: -410, playedCpHuman: -410, onlyMoveGap: 0.24 });
+  ctx.engine = { positions: [{ fen: h.fenBefore, top: [h.san], played: h.san, only: true }] };
+  return ctx;
+}
+
+test('rank does not establish the capturer, outcome or legal replies', () => {
+  for (const [fen, capture, voice, yes, no] of [
+    ['6k1/8/8/8/3n4/8/1B6/3Q2K1 w - - 0 1', 'Bxd4', 'b', 'f7', 'g8'],
+    ['3q2k1/1b6/8/3N4/8/8/8/6K1 b - - 0 1', 'Bxd5', 'w', 'f2', 'g1'],
+  ]) {
+    const ctx = graded(play(fen, capture, voice));
+    const raw = capture + ' was the only move, and ';
+    const rank = capture + " was the engine's top choice";
+    for (const [claim, ok] of [
+      ['your bishop took my knight', true], ['your pawn took my knight', false],
+      ['my king can move to ' + yes, true], ['my king cannot move to ' + no, true],
+      ['my king can move to ' + no, false],
+    ]) {
+      const v = scrubText(raw + claim + '.', ctx);
+      assert.equal(v.text, ok ? rank + ', and ' + claim + '.' : '');
+      if (ok) {
+        assert.ok(v.checks.some(c => c.token === claim && c.ok));
+        assert.equal(scrubText(v.text, ctx).text, v.text);
+      }
+    }
+    assert.equal(scrubText(raw + 'it guarantees a win.', ctx).text, rank + '.');
+  }
+});

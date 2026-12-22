@@ -742,9 +742,11 @@ export function choiceChecks(text, context) {
   }
 }
 
+export const rankPredicate = /^(my|your) (pawn|bishop|knight|rook|queen|king) (?:(?:took|captured) (my|your) (pawn|bishop|knight|rook|queen)|(can|cannot|can’t|can't) move to ([a-h][1-8])|(?:now )?(?:guards|defends) ([a-h][1-8]))$/i;
+
 // In a losing position an only_move tag can mean practical resistance.
 // Preserve the recorded rank without asserting a draw or a forced reply.
-export function gradedChoice(text, history, engine, voss, review) {
+export function gradedChoice(text, history, engine, voss, review, links) {
   if (!/\bthe only (?:good )?move\b/i.test(text) ||
       /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
   const phrase = /\bthe only (?:good )?move(?: that (?:kept you level|holds))?\b/i.exec(text);
@@ -763,5 +765,14 @@ export function gradedChoice(text, history, engine, voss, review) {
       winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150)) return text;
   if (/kept you level/i.test(phrase[0]) && Math.abs(turn.playedCpHuman) > 50) return text;
   if (/ that | to (?:hold|save)| (?:held|kept|won|was forced)/i.test(rest.slice(0, 12))) return text;
-  return lead + "the engine's top choice" + rest;
+  if (links?.length && !links.some(link => link.ply === turn.ply)) return text;
+  // Rank licenses a single proposition. Only carry a separate predicate
+  // when the board verifier understands the whole clause on recheck.
+  const ranked = "the engine's top choice";
+  if (san && rest.trimStart().startsWith(san)) return turn.label + ' was ' + ranked + '.';
+  const start = /^(?:(?:good|fine|well played|nice), )?(?:that|[KQRBN0-9][^ ]*) was $/i.test(lead)
+    ? lead : (san ?? 'That') + ' was ';
+  const tail = /^,? and (.+?)[.!]?$/i.exec(rest)?.[1];
+  if (tail && (/^you found it$/i.test(tail) || rankPredicate.test(tail))) return start + ranked + rest;
+  return start + ranked + '.';
 }

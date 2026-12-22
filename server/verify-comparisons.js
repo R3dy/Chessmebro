@@ -772,7 +772,7 @@ function narrowObservation(text, history, voss, engine) {
   return text;
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine }) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, reviewLinks }) {
   text = recordedObservation(text, history, voss, review);
   if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
@@ -789,7 +789,7 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
         !diff('r') && !diff('q') && diff('p') >= -1) text = text.replace(minor[0], 'the extra piece');
   }
   text = narrowChoice(text);
-  text = gradedChoice(text, history, engine, voss, review);
+  text = gradedChoice(text, history, engine, voss, review, reviewLinks);
   const lead = perfect.exec(text) || score.exec(text);
   if (!lead || numOf(lead[1] || lead[2]) <= COUNT_CAP) return text;
   const [claim] = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));

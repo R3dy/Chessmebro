@@ -1,3 +1,4 @@
+import { rankPredicate } from './verify-choices.js';
 import { Chess } from 'chess.js';
 // Claims about a move's effect need both positions. Keep the actor and
 // source fixed, including when the named piece did not make the move.
@@ -80,6 +81,27 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     add(claim[0], turn, { ok, span: [claim.index, claim.index + claim[0].length],
       ...(ok ? { via } : { why: 'unsupported effect at ' + turn.label }) });
   };
+  const clause = /\bengine['’]s top choice,? and (.+?)[.!]?$/i.exec(text);
+  const predicate = clause && rankPredicate.exec(clause[1]);
+  if (predicate) {
+    const [, who, piece, victimSide, victim, modal, destination, defended] = predicate;
+    predicate.index = clause.index + clause[0].indexOf(predicate[0]);
+    const color = actorColor(who, voss);
+    const kind = type(piece);
+    if (victim) {
+      const ok = turn.color === color && actorColor(victimSide, voss) === other(color) &&
+        moverType(turn) === kind && turn.captured === type(victim);
+      put(predicate, ok && 'capture on ' + turn.label);
+    } else if (modal) {
+      const sources = board().findPiece({ type: kind, color });
+      const move = positions.legal(turn.fenAfter, kind).find(r => r.to === destination);
+      const ok = board().turn() === color && sources.length === 1 && !!move === /^can$/i.test(modal);
+      put(predicate, ok && (move?.san ?? 'no legal move to ' + destination));
+    } else {
+      const from = board().attackers(defended, color).find(s => board().get(s).type === kind);
+      put(predicate, from && from + ' defends ' + defended);
+    }
+  }
   for (const m of text.matchAll(diagonal)) {
     const king = alignedKing(board(), m, voss);
     put(m, king && !/ again$/i.test(m[0]) && king + ' and ' + m[4] + ' share a diagonal');
