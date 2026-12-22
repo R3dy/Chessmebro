@@ -1,6 +1,6 @@
 import { piecePath } from './verify-motion.js';
 import { Chess } from 'chess.js';
-import { VALUES } from './chess/board.js';
+import { other, VALUES } from './chess/board.js';
 import { actorColor, dateQualifier, positionDate } from './verify-history.js';
 import { NW, OW, numOf } from './numwords.js';
 
@@ -307,6 +307,17 @@ function followupDetails(tail, action) {
     const join = /^(?:,?\s+(?:and\s+)?)/i.exec(rest);
     if (!join) break;
     const body = rest.slice(join[0].length);
+    // A possible reply is played one ply after the board on which
+    // the opportunity exists. Leave completed events and "at" alone.
+    const replyDate = action && !/moved$/i.test(action[0]) &&
+      /^(after|on) ply (\d+)(?: (?:by|as) (white|black|me|you))?(?=[,\s])/i.exec(body);
+    if (replyDate) {
+      const [, when, ply, actor] = replyDate;
+      const offset = /^on$/i.test(when) ? 1 : 0;
+      (details.replyDates ??= []).push({ boardPly: Number(ply) - offset, actor, offset });
+      details.length += join[0].length + replyDate[0].length;
+      continue;
+    }
     const date = placementLead.exec(body)?.[0];
     const detail = action && replyDetail.exec(body);
     if (date) {
@@ -385,7 +396,9 @@ function checkFollowup(claim, start, record, ctx, add) {
   const { index, token, action, details } = claim;
   const [, side, origin, name, square] = action;
   const turn = followingTurn(claim, record, ctx);
-  const board = turn && new Chess(turn.fenAfter);
+  const dated = turn && !details.replyDates?.some(({ boardPly, actor, offset }) =>
+    boardPly !== turn.ply || actor && actorColor(actor, ctx.voss) !== (offset ? other(turn.color) : turn.color));
+  const board = dated ? new Chess(turn.fenAfter) : null;
   const color = /^(?:my|your|white|black)/i.test(side) ? actorColor(side, ctx.voss) : board?.turn();
   const candidates = board?.findPiece({ color, type: pieces[name.toLowerCase()] })
     .filter(sq => (!origin || sq.startsWith(origin)) && (!square || sq === square));

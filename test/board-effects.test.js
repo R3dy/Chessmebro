@@ -239,3 +239,23 @@ test('planned routes use the legal proposal while present facts stay on the disp
     expect(opening, `If ${actor} play c4, ${side} f1 bishop can develop next.`, false);
   }
 });
+
+test('a prospective recapture names either its board or its reply ply', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = play(undefined, 'e4 d5 exd5', voice);
+    const action = voice === 'b' ? 'You took my pawn with a pawn, but my queen' : 'I took your pawn with a pawn, but your queen';
+    for (const start of ['', 'After 1...d5, ']) {
+      const prefix = start + action + ' can recapture ';
+      expect(ctx, prefix + 'after ply 3.', true);
+      expect(ctx, prefix + 'on ply 4.', true);
+      expect(ctx, prefix + 'on ply 3.', false);
+      expect(ctx, prefix + 'after ply 4.', false);
+      expect(ctx, prefix + 'on ply 4 by Black.', true);
+      expect(ctx, prefix + 'on ply 4 by White.', false);
+    }
+    const played = play(undefined, 'e4 d5 exd5 Qxd5', voice);
+    const subject = voice === 'b' ? 'My' : 'Your';
+    expect(played, subject + ' queen recaptured on d5 at ply 4.', true);
+    expect(played, subject + ' queen recaptured on d5 at ply 3.', false);
+  }
+});
