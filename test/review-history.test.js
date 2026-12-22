@@ -4414,3 +4414,20 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a lesson retains advice when
     }
   }
 });
+
+for (const format of ['full', 'compact']) test(format + ' an unbeaten run, a perfect record and a seat need separate support', () => {
+  const current = game(4, 'w', 'a4 h6');
+  const games = [1, 2, 3].map(n => game(n, 'w', 'e4 e5'));
+  const verdict = s => verifyText(s, lineContext(current, { kind: 'intro', ply: 0 },
+    { others: format === 'compact' ? games.map(compact) : games })).ok;
+  const seat = "I've got Black again, the streak is mine to lose.";
+  assert.ok(verdict(seat));
+  assert.ok(!verdict(seat.replace('Black', 'White')));
+  assert.ok(verdict('That perfect record looks good.'));
+  assert.ok(!verdict('Your perfect record looks good.'));
+  Object.assign(games[0], { result: '1-0', termination: 'resignation (AI)' });
+  assert.ok(!verdict('My perfect record looks good.'));
+  assert.ok(verdict(seat));
+  games.pop();
+  assert.ok(!verdict(seat));
+});

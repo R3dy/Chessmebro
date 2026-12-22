@@ -1082,11 +1082,13 @@ const score = new RegExp(String.raw`\b(?:(${NW}) games?(?:,? and|,)? )?(no|zero|
 const perfect = new RegExp('\\b(' + NW + ') for (' + NW + ')(?: for (me|you))?\\b', 'i');
 // A bare run following mate omits the word "wins". Only an actual
 // terminal result can supply its owner. A future mate is never a win.
+const recordRun = /\b(my|your|that|this|the) perfect record\b/i;
+const streakSeat = /\b(I|you)(?:'ve| have) got (White|Black)( again)?\b/i;
 const streakGoal = /\bI(?:'ve| have) got (White|Black) and a (?:winning )?streak I (?:\w+ )?intend to (?:stretch|extend) to (\w+)\b/i;
 const bareRun = new RegExp("^(?:that['’]s (?:check)?mate,? and )?(?:that['’]s )?(" + NW + ") (?:straight|in a row)(?=[,.!]|$)", 'i');
 const mateRun = new RegExp("\\b(" + NW + ") (?:straight|consecutive) games ending (?:with|in) (?:a )?(?:check)?mate you let in\\b", 'i');
 const mates = new RegExp('\\blast (time|' + NW + ') (?:games? )?(?:I finished you off|ended) (?:in|with) (checkmate|your king in a net)', 'i');
-const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
+const streak = /\b(?:my winning streak|your winning streak|the streak is still mine|the streak is mine to lose|I like this streak|if the streak breaks|a streak I'm|putting the streak on the line|keeping that streak alive)\b/i;
 const resultDate = /this game|(?:the )?game before last|(?:(?:our|the) )?(?:last|previous) (?:game|time)/;
 // "Drew in a piece" takes an object even when the particle comes first.
 const drawnObject = /(?:me|you|them|(?:my |your |our |the |an? |both )?(?:[a-z-]+ )?(?:pieces?|pawns?|knights?|bishops?|rooks?|queens?|kings?|opponents?|defenders?|attackers?))\b/;
@@ -1160,7 +1162,7 @@ const finishedMate = /\blast (?:time|game) I (?:didn't even need your resignatio
 const resigned = /\b(?:(?:last|previous) game,? (I|you) resigned|(I|you) resigned (?:last|previous) game)\b/i;
 
 export function mentionsResults(text) {
-  if (resigned.test(text) || recentMates.test(text) || scoreboard.test(text) || finishedMate.test(text)) return true;
+  if (recordRun.test(text) || resigned.test(text) || recentMates.test(text) || scoreboard.test(text) || finishedMate.test(text)) return true;
   return streakGoal.test(text) || bareRun.test(text) || mateRun.test(text) || perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
     || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
@@ -1372,6 +1374,21 @@ function resultClaims(text, snapshot) {
 export function resultChecks(text, facts, history, review, readResults) {
   if (!mentionsResults(text)) return [];
   const snapshot = readResults ? readResults() : results(facts, history, review), out = [];
+  const record = recordRun.exec(text);
+  if (record) {
+    const { list } = snapshot;
+    const human = /^your$/i.test(record[1]);
+    const c = receipt(record, list.length > 0 && list.every(r => r.human === human), 'count');
+    if (c.ok) c.witnesses = list.map(r => ({ game: facts.current.num - r.ago, humanWon: human }));
+    out.push(c);
+  }
+  const seat = streak.test(text) && streakSeat.exec(text);
+  if (seat) {
+    const human = /^you$/i.test(seat[1]), side = seat[2].toLowerCase()[0];
+    const matches = g => g?.humanColor === (human ? side : other(side));
+    out.push(receipt(seat, matches(facts?.current) && (!seat[3] ||
+      snapshot.list.some(r => r.ago && matches(facts.games[r.ago - 1]))), 'seat'));
+  }
   const board = scoreboard.exec(text);
   if (board) {
     const { list } = snapshot;
