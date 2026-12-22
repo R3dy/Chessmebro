@@ -41,17 +41,23 @@ export function checkReview(review, ctx) {
     // Use only explicit dates in order. Near ties in the grade's top
     // tier do not establish first place.
     const labels = raw.match(/\b\d+\.+[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?/g) ?? [];
+    return rankedGroup(labels.slice(0, labels.indexOf(move.label) + 1), move, links) ?? sentence;
+  }
+
+  function rankedGroup(labels, move, links) {
+    if (!move || move.color === voss) return;
     const group = [];
-    for (const label of labels.slice(0, labels.indexOf(move.label) + 1)) {
+    for (const label of labels) {
       const h = history.find(t => t.label === label);
       const grade = h && ctx.engine?.positions?.find(p => p.fen === h.fenBefore);
       if (h && h.color === move.color && grade?.top?.[0]?.replace(/[+#]$/, '') === h.san &&
           (!links?.length || links.some(l => l.ply === h.ply)) && h.ply > (group.at(-1)?.ply ?? 0)) group.push(h);
     }
-    if (group.length < 2 || group.at(-1) !== move) return sentence;
+    if (group.length < 2 || group.at(-1) !== move) return;
     return group.slice(0, -1).map(h => h.label).join(', ') + ' and ' + move.label + " were the engine's first choices.";
   }
-  function clean(item, key) {
+
+  function clean(item, key, strength = false) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
     const links = ply == null ? item.refs : [{ ply }];
@@ -62,14 +68,24 @@ export function checkReview(review, ctx) {
     const kept = [];
     let antecedents = [];
     let prior, cut;
-    for (const raw of sentences) {
+    for (let raw of sentences) {
       // Only adjacent accepted sentences can supply an implied subject.
       const previous = prior;
       prior = undefined;
       // A narrowed or missing observation no longer supplies the
       // antecedent for a claim about a recurring pattern.
       if ((!previous || /\b(?:top choice|first choices|parried my threat of)\b/i.test(previous)) &&
-          /^(?:that|this|it)(?: is|['’]s) (?:a |the )?(?:pattern|habit)\b.*\bgames\b/i.test(raw)) continue;
+          /^(?:that|this|it)(?: is|['’]s) (?:a |the )?(?:pattern|habit)\b.*\bgames\b/i.test(raw)) {
+        // A legacy strength may contain just the orphaned callback.
+        // Its own dated links can still substantiate a current-game
+        // observation. Never infer recurrence from those links.
+        if (!strength || sentences.length !== 1 || !(links?.length >= 2)) continue;
+        const moves = links.map(l => history.find(h => h.ply === l.ply &&
+          (!l.label || h.label === l.label) && (!l.fenBefore || h.fenBefore === l.fenBefore)));
+        if (moves.some(h => !h)) continue;
+        raw = rankedGroup(moves.map(h => h.label), moves.at(-1), links);
+        if (!raw) continue;
+      }
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
       let named = nameAfterCut(raw, cut);
@@ -142,7 +158,7 @@ export function checkReview(review, ctx) {
   clean(review, 'headline');
   clean(review, 'summary');
   for (const m of review.keyMoments || []) clean(m, 'comment');
-  for (const s of review.strengths || []) clean(s, 'text');
+  for (const s of review.strengths || []) clean(s, 'text', true);
   for (const i of review.improvements || []) {
     for (const key of ['focus', 'why', 'habit']) clean(i, key);
   }

@@ -355,6 +355,13 @@ test('a shortened review keeps only recorded leaders and a proved linked defense
   const saved = structuredClone(review);
   checkReview(saved, ctx);
   assert.deepEqual(saved, review);
+  const orphan = { strengths: [{ refs: [{ ply: 4 }, { ply: 6 }], text: 'This is a pattern in our games.' }] };
+  const wrong = structuredClone(orphan);
+  wrong.strengths[0].refs[0].label = '1...e5';
+  checkReview(orphan, ctx);
+  checkReview(wrong, ctx);
+  assert.equal(orphan.strengths[0].text, review.summary);
+  assert.equal(wrong.strengths[0].text, '');
   delete h.threat;
   ctx.engine.positions.pop();
   checkReview(missing, ctx);
