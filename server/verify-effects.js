@@ -1,8 +1,9 @@
+import { Chess } from 'chess.js';
 // Claims about a move's effect need both positions. Keep the actor and
 // source fixed, including when the named piece did not make the move.
-import { nullMoveFen, other } from './chess/board.js';
-import { motion, moverType } from './verify-motion.js';
-import { actorColor } from './verify-history.js';
+import { nullMoveFen, other, pinsAgainst, parseFen, VALUES } from './chess/board.js';
+import { motion, moverType, piecePath } from './verify-motion.js';
+import { actorColor, proposition } from './verify-history.js';
 import { captureCost } from './verify-reply.js';
 
 const types = { king: 'k', knight: 'n', pawn: 'p', queen: 'q', rook: 'r', bishop: 'b' };
@@ -46,12 +47,17 @@ const guard = /\b(my|your|the) (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|
 const exchange = /\b(?:(I|you) (?:traded|exchanged)|trading|exchanging) (?:a|my|your) (rook|bishop|knight|queen) for (?:a|my|your) (rook|bishop|knight|queen|pawn)\b/gi;
 const offered = /\b(that|your|my|the) (knight|bishop|rook|queen|pawn)(?: on ([a-h][1-8]))?(?:'s| is) (not )?(?:sitting there |there )?(?:for )?free\b/gi;
 
-export function effectChecks(text, { turn, history, positions, voss }, add) {
+export function effectChecks(text, { turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const square = turn.uci.slice(2, 4);
   const board = () => positions.board(turn.fenAfter);
-  const put = (m, via) => add(m[0], turn, { ok: !!via, span: [m.index, m.index + m[0].length],
-    ...(via ? { via } : { why: 'unsupported effect at ' + turn.label }) });
+  const put = (m, via) => {
+    const { claim, denied } = proposition(text, m);
+    // Missing evidence is not proof of a negation.
+    const ok = !!via && !denied;
+    add(claim[0], turn, { ok, span: [claim.index, claim.index + claim[0].length],
+      ...(ok ? { via } : { why: 'unsupported effect at ' + turn.label }) });
+  };
   for (const m of text.matchAll(gainKing)) {
     const move = gained(turn, positions, owner(m[1], voss, turn.color), 'k', m[2] ?? m[3]);
     put(m, move && 'new legal king move ' + move.san);
@@ -99,4 +105,161 @@ export function effectChecks(text, { turn, history, positions, voss }, add) {
     put(m, m[4] ? !free && moves.length && prices.every(Boolean) && moves[0].san + ' allows ' + prices[0].line.join(' ')
       : free?.san);
   }
+  // Preserve independent claims after a trailing explanation is removed.
+  for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:shields|protects|guards) the ([a-h][1-8]) (pawn|bishop|rook|queen|knight)\b/gi)) {
+    const target = board().get(m[2]);
+    const ok = m[1] === turn.san && target?.color === turn.color && target.type === type(m[3]) &&
+      board().attackers(m[2], turn.color).includes(square);
+    put(m, ok && square + ' defends ' + m[2]);
+  }
+  for (const m of text.matchAll(/\bputs (my|your) ([a-h][1-8]) (pawn|knight|rook|bishop|queen) (?:on the menu|under attack)\b/gi)) {
+    const target = board().get(m[2]);
+    const ok = target?.color === other(turn.color) && target.color === actorColor(m[1], voss) &&
+      target.type === type(m[3]) && board().attackers(m[2], turn.color).includes(square);
+    put(m, ok && square + ' attacks ' + m[2]);
+  }
+  for (const m of text.matchAll(/\bthe ([a-h][1-8]) (pawn|knight|rook|bishop|queen) gets a (?:bodyguard|defender)\b/gi)) {
+    const target = board().get(m[1]);
+    const ok = target?.color === turn.color && target.type === type(m[2]) &&
+      board().attackers(m[1], turn.color).includes(square) &&
+      !positions.board(turn.fenBefore).attackers(m[1], turn.color).includes(turn.uci.slice(0, 2));
+    put(m, ok && square + ' now guards ' + m[1]);
+  }
+  const before = () => positions.board(turn.fenBefore);
+  const prior = () => history.slice(0, history.indexOf(turn));
+  for (const m of text.matchAll(/(?:^|\b(?:(my|your) )?(king|knight|bishop|queen|rook)(?:'s| is| goes)? )back (?:to|on) ([a-h][1-8])\b/gi)) {
+    if (!m[2] && !/^[?!.,]/.test(text.slice(m[0].length))) continue;
+    const from = turn.uci.slice(0, 2);
+    const path = piecePath(prior(), from, turn.color);
+    const visit = path.find(p => motion(p.h, moverType(turn))?.from === square);
+    const ok = visit && m[3] === square && (!m[2] || type(m[2]) === moverType(turn)) &&
+      owner(m[1], voss, turn.color) === turn.color;
+    put(m, ok && 'same piece left ' + square + ' on ' + visit.h.label);
+  }
+  for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (bishop|rook|queen|knight) (?:gets to |can )?(?:develop|move|come out|stop sulking) next\b/gi)) {
+    const color = actorColor(m[1], voss);
+    const move = routes(turn.fenAfter, color, type(m[3]), positions)?.find(r => r.from === m[2]);
+    put(m, move?.san);
+  }
+  for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:backs up|defends|supports|guards) (my|your|the) ([a-h][1-8]) (passer|pawn|bishop|rook|queen|knight)\b/gi)) {
+    const target = board().get(m[3]);
+    const color = owner(m[2], voss, turn.color);
+    const ok = target?.color === color && target.type === (m[4] === 'passer' ? 'p' : type(m[4])) &&
+      m[1] === turn.san && board().attackers(m[3], color).includes(square);
+    put(m, ok && square + ' defends ' + m[3]);
+  }
+  for (const m of text.matchAll(/\b(my|your) (queen|rook|bishop|knight) (?:stops being a target|is no longer (?:attacked|a target))\b/gi)) {
+    const color = actorColor(m[1], voss);
+    const pieces = board().findPiece({ type: type(m[2]), color });
+    const at = pieces[0], from = at === square ? turn.uci.slice(0, 2) : at;
+    put(m, pieces.length === 1 && before().isAttacked(from, other(color)) && !board().isAttacked(at, other(color)) &&
+      'attack on ' + from + ' ended');
+  }
+  for (const m of text.matchAll(/\b(?:dodging|evading|escaped) (my|your) (bishop|knight|rook|queen) by (?:hitting|attacking) ([a-h][1-8])\b/gi)) {
+    const color = actorColor(m[1], voss);
+    const threat = routes(turn.fenBefore, color, type(m[2]), positions)?.filter(r => r.captured && VALUES[r.captured] >= VALUES[r.piece]);
+    const escaped = threat?.length && threat.every(r => !positions.legal(turn.fenAfter).some(a => a.lan === r.lan));
+    put(m, escaped && board().attackers(m[3], turn.color).includes(square) && 'capture avoided on ' + threat[0].to);
+  }
+  for (const m of text.matchAll(/\b(bishop|knight|rook|queen) to ([a-h][1-8]),? (?:aiming at|targeting) (my|your) (king|queen|rook)\b/gi)) {
+    const color = actorColor(m[3], voss);
+    const hit = board().findPiece({ color, type: type(m[4]) }).find(t => board().attackers(t, turn.color).includes(square));
+    put(m, color !== turn.color && type(m[1]) === moverType(turn) && m[2] === square && hit && square + ' attacks ' + hit);
+  }
+  for (const m of text.matchAll(/\b(?:the|my|your) ([a-h])-pawn(?:'s| is) (?:coming for|after) (my|your) (queen|rook|bishop|knight)\b/gi)) {
+    const target = actorColor(m[2], voss), color = owner(m[0].split(' ')[0], voss, other(target));
+    const move = routes(turn.fenAfter, color, 'p', positions)?.find(r => r.from[0] === m[1] && !r.captured &&
+      board().findPiece({ color: target, type: type(m[3]) }).some(s => positions.board(r.after).attackers(s, color).includes(r.to)));
+    put(m, color !== target && move?.san);
+  }
+  for (const m of text.matchAll(/\b(my|your) extra piece is back\b/gi)) {
+    const color = actorColor(m[1], voss);
+    const diff = t => board().findPiece({ color, type: t }).length - board().findPiece({ color: other(color), type: t }).length;
+    const lead = ['q', 'r', 'n', 'b'].reduce((v, t) => v + VALUES[t] * diff(t), 0);
+    put(m, lead >= VALUES.n && 'non-pawn material lead of ' + lead);
+  }
+  for (const m of text.matchAll(/\b(?:zero|no) pawns (?:left |remaining )?on the board\b/gi)) {
+    put(m, !board().board().flat().some(p => p?.type === 'p') && 'pawnless position');
+  }
+  for (const m of text.matchAll(/\b(?:it|(?:my|your|the) (?:rook|bishop|knight|queen)) (?:can't|cannot) (?:step|move) off (?:that|the) file\b/gi)) {
+    const pin = pinsAgainst(parseFen(turn.fenAfter).board, other(turn.color)).find(p => p.absolute && p.pinner === square);
+    if (pin) put(m, pin.pinned[0] === square[0] && 'file pin on ' + pin.pinned);
+  }
+  for (const m of text.matchAll(/\b(?:walked|stepped|moved) into a pin\b/gi)) {
+    const ref = refs.findLast(r => r.end <= m.index);
+    const h = ref ? ref.move : turn;
+    const pin = h?.fenAfter && pinsAgainst(parseFen(h.fenAfter).board, h.color)
+      .find(p => [p.pinned, p.to].includes(h.uci.slice(2, 4)));
+    add(m[0], h, { ok: !!pin, span: [m.index, m.index + m[0].length], via: pin ? pin.pinner + ' pins ' + pin.pinned : null });
+  }
+  for (const m of text.matchAll(/\b(?:in|during) (?:the|a) rook end(?:game|ing)\b/gi)) {
+    const h = refs.find(r => r.start >= m.index + m[0].length)?.move ?? turn;
+    const b = positions.board(h.fenBefore);
+    const ok = ['w', 'b'].every(color => b.findPiece({ color, type: 'r' }).length) &&
+      !b.board().flat().some(p => p && 'bnq'.includes(p.type));
+    add(m[0], h, { ok, span: [m.index, m.index + m[0].length], via: ok ? 'rook ending before ' + h.label : null });
+  }
+  for (const m of text.matchAll(/\b(rook|bishop|queen|knight|pawn) check (?:like|such as|with) (\d+\.([.]{2})?([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?))/gi)) {
+    const ply = parseInt(m[2]) * 2 - Number(!m[3]);
+    const h = history.find(t => t.ply === ply);
+    const move = h && (!links?.length || links.some(l => l.ply === ply)) && positions.legal(h.fenBefore, type(m[1])).find(r => /[+#]$/.test(r.san) && (r.san === m[4] || r.san.slice(0, -1) === m[4]));
+    const end = m.index + m[0].length;
+    if (move && h.san !== move.san.replace(/[+#]$/, '')) {
+      add(m[2], h, { ok: true, span: [end - m[2].length, end], origin: h.fenBefore, via: 'legal' });
+    }
+    add(m[0], h, { ok: !!move, span: [m.index, m.index + m[0].length], via: move?.san });
+  }
+  // A list of pieces claiming all the exits has to cover each legal
+  // destination geometrically, including captures that vacate the king's
+  // original square. Friendly occupants already prevent landing there.
+  for (const m of text.matchAll(/\b(my|your) ((?:(?:[a-h][1-8] )?(?:pawn|knight|rook|bishop|queen|king)(?:, | and |, and )?){1,8}) (?:seal|cover|block) (?:every|all) exits?\b/gi)) {
+    const color = actorColor(m[1], voss);
+    const [king] = board().findPiece({ type: 'k', color: other(color) });
+    const guards = [...m[2].matchAll(/(?:([a-h][1-8]) )?(pawn|knight|rook|bishop|queen|king)/gi)].map(g =>
+      board().findPiece({ color, type: type(g[2]) }).filter(sq => !g[1] || g[1] === sq));
+    const exits = [];
+    for (const file of 'abcdefgh') for (const rank of '12345678') {
+      const sq = file + rank;
+      if (Math.abs(file.charCodeAt(0) - king.charCodeAt(0)) <= 1 && Math.abs(rank - king[1]) <= 1 &&
+          board().get(sq)?.color !== other(color)) exits.push(sq);
+    }
+    const open = new Chess(turn.fenAfter);
+    open.remove(king);
+    const covered = guards.every(g => g.length === 1) &&
+      exits.every(s => open.attackers(s, color).some(from => guards.some(g => g.includes(from))));
+    put(m, covered && 'exits covered around ' + king);
+  }
+  for (const m of text.matchAll(/\b(my|your) (bishop|knight|rook|queen) (?:to )?choose between (?:dying|being taken) on ([a-h][1-8]) and (?:taking|capturing) (my|your) (knight|bishop|rook|queen|pawn)\b/gi)) {
+    const color = actorColor(m[1], voss);
+    const trigger = refs.findLast(r => r.end <= m.index)?.move ?? turn;
+    const faced = positions.board(trigger.fenAfter);
+    const piece = faced.get(m[3]);
+    const options = positions.legal(trigger.fenAfter).filter(r => r.from === m[3]);
+    const forced = piece?.color === color && piece.type === type(m[2]) && faced.isAttacked(m[3], other(color)) &&
+      actorColor(m[4], voss) === other(color) && options.length && options.every(r => r.captured === type(m[5]));
+    add(m[0], trigger, { ok: !!forced, span: [m.index, m.index + m[0].length], via: forced ? 'only departure is a capture' : null });
+  }
+}
+
+// Only cut a trailing clause with a failed board check.
+// The retained text goes through normal verification and receipt mapping.
+export function narrowEffect(text, history, voss, positions) {
+  const turn = history.at(-1);
+  if (!turn?.fenAfter || !turn.uci || /\b(?:last game|earlier game|game \d|if|would|could|false|not true)\b/i.test(text)) return text;
+  const join = /(?:, and |,? with | while |: |, )(?=[^,;:]*\b(?:guard|bodyguard|opens?|gets|stops|aiming|seal|cover)\b)/ig;
+  const splits = [...text.matchAll(join)];
+  if (!splits.length) return text;
+  let cut;
+  effectChecks(text, { turn, history, voss, positions, refs: [] }, (token, h, c) => {
+    if (c.ok || cut != null) return;
+    const split = splits.findLast(s => s.index < c.span[1] && s.index >= 5);
+    if (!split) return;
+    const prefix = text.slice(0, split.index);
+    if (/(?:\b(?:if|when|although|since|because|unless)\b|[,;:]$)/i.test(prefix)) return;
+    const piece = /\b(rook|knight|bishop|queen|king) to ([a-h][1-8])$/i.exec(prefix);
+    if (piece && (type(piece[1]) !== moverType(turn) || turn.uci.slice(2, 4) !== piece[2])) return;
+    if (c.span[0] < split.index && !piece) return;
+    cut = prefix + '.';
+  });
+  return cut ?? text;
 }

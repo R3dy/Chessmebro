@@ -78,3 +78,25 @@ test('undated recapture prices and sources use the same last move', () => {
     expect(later, 'Your pawn can no longer recapture on d5 now.', true);
   }
 });
+
+test('a defender behind a blocker and a first visit are not direct support or a return', () => {
+  for (const [rank, ok] of [['8', true], ['3B4', false]]) {
+    const ctx = play('7k/8/8/3P4/8/' + rank + '/8/R6K w - - 0 1', 'Rd1');
+    expect(ctx, 'Rd1 supports my d5 pawn.', ok);
+    expect(ctx, 'My rook is back on d1.', false);
+  }
+  expect(play(undefined, 'Nf3 d5 Ng1'), 'My knight is back on g1.', true);
+});
+
+test('a proposed check is tested from the pre-move board', () => {
+  const ctx = play('7k/8/8/8/8/8/8/R5K1 w - - 0 1', 'Ra2');
+  expect(ctx, 'Try a rook check such as 1.Ra8.', true);
+  expect(ctx, 'Try a rook check such as 1.Ra7.', false);
+});
+
+test('alignment with the king only becomes a pin with an attacking slider', () => {
+  for (const [rank, ok] of [['4r2k', true], ['3r3k', false]]) {
+    const ctx = play(rank + '/8/8/8/8/8/4B3/3K4 w - - 0 1', 'Ke1');
+    expect(ctx, '1.Ke1 walked into a pin.', ok);
+  }
+});

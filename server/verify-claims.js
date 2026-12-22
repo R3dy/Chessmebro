@@ -1132,9 +1132,9 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   }
   if (/\?\s*$/.test(text) && !/[.!]/.test(text)) {
     // A rhetorical question can presuppose a concrete free capture.
-    if (!/\b(?:had a free|breathing on)\b/i.test(text)) return { checked, bad };
+    if (!/\b(?:had a free|breathing on|back (?:to|on))\b/i.test(text)) return { checked, bad };
     const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject })
-      .filter(c => c.kind === 'free capture' || /breathing on/i.test(c.token));
+      .filter(c => c.kind === 'free capture' || /breathing on|back (?:to|on)/i.test(c.token));
     return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
   }
   const pos = positions({ fens, text });

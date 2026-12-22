@@ -435,7 +435,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   if (!written && firstPly == null && fens.length >= 2 && !h) {
     h = { fenBefore: fens[0], fenAfter: fens.at(-1) };
   }
-  effectChecks(text, { turn: linked ?? h ?? history.at(-1), history, positions, voss }, add);
+  effectChecks(text, { turn: linked ?? h ?? history.at(-1), history, positions, voss, refs: resolved.refs, links }, add);
   // No review has been generated at game over. A concrete promise about
   // its contents cannot be substantiated, even if the named move happened.
   for (const m of text.matchAll(/\b(?:the |our |my )?review (?:will|is going to) (?:cover|mention|discuss|focus on|have [^.;!?]{1,32} to say about) [^.;!?]{0,30}\b(?:[KQRBN]?x?[a-h][1-8]|queen|bishop|rook|knight|pawn)\b/gi)) {

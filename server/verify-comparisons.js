@@ -1,3 +1,4 @@
+import { narrowEffect } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
 import { boardEvidence, moveReferences } from './verify-consequences.js';
@@ -772,6 +773,7 @@ function narrowObservation(text, history, voss, engine) {
 }
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine }) {
+  if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.
