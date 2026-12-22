@@ -437,3 +437,27 @@ test('praise before a rank never proves the outcome or a move consequence', () =
     assert.deepEqual(review.keyMoments.map(m => m.comment), [dated + '.', '']);
   }
 });
+
+test('ranked position assessments need the played score in the right perspective', () => {
+  for (const [fen, san, voice] of [
+    ['6k1/8/8/8/3n4/8/1B6/3Q2K1 w - - 0 1', 'Bxd4', 'b'],
+    ['3q2k1/1b6/8/3N4/8/8/8/6K1 b - - 0 1', 'Bxd5', 'w'],
+  ]) {
+    const ctx = graded(play(fen, san, voice)), h = ctx.history[0];
+    const rank = h.label + " was the engine's top choice";
+    for (const cp of [-410, -20, 220]) {
+      h.bestCpHuman = h.playedCpHuman = cp;
+      for (const state of ['level', 'even', 'balanced', 'close', 'your advantage', 'you ahead', 'me ahead']) {
+        const clause = 'it kept ' + (state.includes(' ') ? '' : 'the game ') + state;
+        const supported = state === 'me ahead' ? cp < -50 : state.includes(' ') ? cp > 50 : Math.abs(cp) <= 50;
+        const v = scrubText(rank + ', and ' + clause + '.', ctx);
+        assert.equal(v.text, rank + (supported ? ', and ' + clause : '') + '.');
+        assert.equal(v.checks.some(c => c.token === clause && c.ok), supported);
+      }
+      const effort = rank + ', and you kept fighting.';
+      assert.equal(scrubText(effort, ctx).text, effort);
+    }
+    h.playedCpHuman = undefined;
+    assert.equal(scrubText(rank + ', and it kept you ahead.', ctx).text, rank + '.');
+  }
+});
