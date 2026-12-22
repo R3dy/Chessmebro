@@ -1102,3 +1102,963 @@ for (const voice of ['b', 'w']) {
     }
   });
 }
+
+for (const voice of ['b', 'w']) {
+  test('capture price, rank and owner follow the local subject as ' + voice, () => {
+    for (const [by, fen, start, defended, save, rank, wrong, dest, otherPawn] of [
+      ['b', '8/2bPk3/K3P1r1/8/6pP/6r1/6P1/8 w - - 2 48', 'Ka7',
+        '8/2bPk3/4P2p/8/6pP/6r1/6P1/7K w - - 2 48', 'Kh2', 'third', 'sixth', 'g2', 'e6'],
+      ['w', '8/6p1/6R1/6Pp/8/k3p1R1/2BpK3/8 b - - 2 48', 'Ka2',
+        '7k/6p1/6R1/6Pp/8/4p2P/2BpK3/8 b - - 2 48', 'Kh7', 'sixth', 'third', 'g7', 'e3'],
+    ]) {
+      const live = game(start, voice, fen);
+      const [mine, yours] = voice === by ? ['My', 'your'] : ['Your', 'my'];
+      const actor = mine + ' ' + rank + '-rank rook';
+      const take = ' can take ' + yours + ' ' + dest + ' pawn';
+      const paid = take + ' for free.';
+      paired(live, actor + paid, actor.replace(rank, wrong) + paid);
+      paired(live, actor + ', not ' + mine + ' king,' + paid, mine + ' king, not ' + actor + ',' + paid);
+      paired(live, actor + ' bearing down on ' + dest + paid,
+        actor.replace(rank, wrong) + ' bearing down on ' + dest + paid);
+      paired(live, actor + paid, actor.replace(mine, yours) + paid);
+      paired(live, actor + paid, actor + paid.replace(dest, otherPawn));
+      const first = actor + ' cannot take ' + yours + ' ' + otherPawn + ' pawn but ';
+      paired(live, first + 'it' + paid, first + mine + ' king' + paid);
+      paired(game(save, voice, defended), actor + take + '.', actor + paid);
+      const square = by === 'b' ? 'g3' : 'g6';
+      const rook = mine + ' rook at ' + square, king = mine + ' king at ' + (by === 'b' ? 'e7' : 'e2');
+      for (const price of ['.', ' for free.']) {
+        const end = take + price;
+        for (const comma of ['', ',']) {
+          const contrast = comma + ' rather than ';
+          paired(live, rook + contrast + king + comma + end, king + contrast + rook + comma + end);
+        }
+        for (const subject of [mine + ' rook down on ' + square, rook + ', for example,', rook + ', aiming at ' + dest + ',']) {
+          paired(live, subject + end, subject.replace(square, square.replace('g', 'h')) + end);
+        }
+        paired(live, first + 'it' + end, first + mine + ' king' + end);
+      }
+      const protectedBoard = game(save, voice, defended);
+      paired(protectedBoard, rook + ', for example,' + take + '.', rook + ', for example,' + paid);
+    }
+  });
+}
+
+test('a named pin uses the dated verdict once and keeps a separate pinner check', () => {
+  const fen = 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1';
+  for (const voice of ['w', 'b']) {
+    const owner = voice === 'w' ? 'your' : 'my';
+    for (const subject of [owner + ' pawn on e7', owner + ' e7 pawn']) {
+      for (const [line, date, pinned] of [['Kc2 Ra5', '1...Ra5', false], ['Kc2 Ra5 Bb4 Ra6', '2...Ra6', true]]) {
+        const ctx = game(line, voice, fen);
+        const fact = 'after ' + date + ', ' + subject + ' is pinned and hanging.';
+        const denial = "It's false that " + fact;
+        paired(ctx, pinned ? fact : denial, pinned ? denial : fact);
+        const checks = verifyText(pinned ? fact : denial, ctx).checked;
+        assert.equal(checks.filter(c => /pawn/.test(c.token)).length, 1);
+        if (pinned) {
+          assert.ok(checks.some(c => c.token === 'hanging' && c.ok));
+          assert.equal(verifyText(subject + ' is pinned by the queen.', ctx).ok, false);
+        }
+      }
+    }
+  }
+});
+
+test('a dated passive pin binds the source and target before negation', () => {
+  const fen = 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Kc2 Ra5 Bb4 Ra6', voice, fen);
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    const bishop = white + ' bishop on b4', rook = white + ' rook on e3';
+    for (const subject of ['e7', black + ' e7 pawn', 'the pawn on e7']) {
+      const date = 'After 2...Ra6, ';
+      const fact = subject + ' is pinned by ';
+      paired(ctx, date + fact + bishop + '.', date + fact + rook + '.');
+      for (const lead of ["It isn't true that after 2...Ra6, ", date + 'it’s false that ']) {
+        const yes = lead + fact + rook + '.';
+        paired(ctx, yes, lead + fact + bishop + '.');
+        const pins = verifyText(yes, ctx).checked.filter(c => /pinned/.test(c.token));
+        assert.equal(pins.length, 1);
+        assert.deepEqual(pins[0].span, [lead.startsWith(date) ? date.length : 0, yes.length - 1]);
+      }
+      paired(ctx, date + subject + ' wasn’t pinned by ' + rook + '.',
+        date + subject + " wasn't pinned by " + bishop + '.');
+    }
+    const pin = 'After 2...Ra6, e7 is pinned ';
+    const to = 'to ' + black + ' rook on f8';
+    for (const other of [black + ' bishop on b4', white + ' bishop on c3', white + ' rook on b4']) {
+      paired(ctx, pin + to + ' by ' + bishop + '.', pin + to + ' by ' + other + '.');
+    }
+    paired(ctx, pin + 'by ' + bishop + ' ' + to + '.', pin + 'by ' + bishop + ' to the king.');
+    paired(ctx, pin + 'by ' + bishop + ' and e7 is hanging.', pin + 'by ' + rook + ' and e7 is hanging.');
+  }
+});
+
+test('modifiers belong to the date inside a denial, including a colored pin relation', () => {
+  const fen = 'r4rk1/4p3/8/8/8/2B1R3/8/1K6 w - - 0 1';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Kc2 Ra5 Bb4 Ra6', voice, fen);
+    for (const lead of ["It isn't true that right after 2...Ra6, ", 'It’s false that immediately after 2...Ra6, ',
+      "It's false that even at ply 4, ", "Right after 2...Ra6, it isn’t true that "]) {
+      const claim = lead + 'the black pawn on e7 is ';
+      const yes = claim + 'pinned by the white rook on e3.';
+      paired(ctx, yes, claim + 'pinned by the white bishop on b4.');
+      paired(ctx, claim + 'no longer pinned.', claim + 'still pinned.');
+      const pins = verifyText(yes, ctx).checked.filter(c => /pinned/.test(c.token));
+      assert.equal(pins.length, 1);
+      assert.deepEqual(pins[0].span, [lead.toLowerCase().indexOf('it'), yes.length - 1]);
+    }
+    const after = "It's false that right after 2...Ra6, Black's pawn on e7 isn't pinned by ";
+    paired(ctx, after + 'the white bishop on b4.', after + 'the black bishop on b4.');
+    const two = 'After 1...Ra5, e7 is not pinned, but it’s false that even after 2...Ra6, e7 is pinned by ';
+    paired(ctx, two + 'the white rook on e3.', two + 'the white bishop on b4.');
+  }
+});
+
+test('a coordinated hanging predicate has its own subject, sign and board evidence', () => {
+  // Before castling the king can take back on e7. After Bxb4 the
+  // relative pin to f8 also leaves the pawn available for free.
+  const fen = '4k2r/4p3/8/r7/1p2R3/8/3B4/6K1 w k - 0 21';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, fen);
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    for (const [date, source, wins] of [['21.Re3', 'rook on e3', false], ['22...Ra6', 'bishop on b4', true]]) {
+      const lead = 'After ' + date + ', ' + black + ' e7 pawn is pinned by ' + white + ' ' + source;
+      for (const [positive, negative] of [
+        [' and hanging', ', but not hanging'], [' and is hanging', ' but isn’t hanging'],
+        [' and also hanging', ' and is not hanging'], [', and e7 is hanging', ", and e7 isn't hanging"],
+        [' and the pawn on e7 is hanging', ' and the black pawn on e7 is not hanging'],
+        [' and the pawn is hanging', ' but ' + black + ' pawn is not hanging'],
+      ]) {
+        const yes = lead + (wins ? positive : negative) + '.', no = lead + (wins ? negative : positive) + '.';
+        paired(ctx, yes, no);
+        paired(ctx, "It's false that " + no, "It's false that " + yes);
+        for (const s of [yes, no]) {
+          const checks = verifyText(s, ctx).checked.filter(c => /pinned|hanging/.test(c.token));
+          assert.deepEqual(checks.map(c => c.ok), [true, s === yes]);
+          for (const c of checks) assert.equal(s.slice(...c.span), c.token);
+        }
+      }
+    }
+    const line = 'After 22...Ra6, e7 is pinned by the white bishop on b4';
+    paired(ctx, line + ' but the rook on a6 is not hanging.', line + ' and the rook on a6 is hanging.');
+    paired(ctx, line + ' and the pawn is hanging.', line + ' and the queen is not hanging.');
+    paired(ctx, line + ' and not by the rook on e3.', line + ' and not by the bishop on b4.');
+  }
+});
+
+test('a dated hanging receipt establishes the whole victim before either sign', () => {
+  const fen = '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21';
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, fen);
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    const lead = 'After 22...Ra6, ';
+    for (const noun of [black + ' pawn on e7', 'the black pawn on e7', 'Black’s e7 pawn']) {
+      const fact = noun + ' is hanging';
+      paired(ctx, lead + fact + '.', lead + noun + " isn't hanging.");
+      const checks = verifyText(lead + fact + '.', ctx).checked.filter(c => /hanging/.test(c.token));
+      assert.equal(checks.length, 1);
+      assert.equal(checks[0].token, fact);
+      assert.deepEqual(checks[0].span, [lead.length, lead.length + fact.length]);
+    }
+    for (const noun of [white + ' pawn on e7', black + ' bishop on e7', 'the white pawn on e7', black + ' f7 pawn on e7',
+      'your knight on e7', 'the black pawn on d7']) {
+      for (const sign of [' is hanging.', ' isn’t hanging.']) {
+        paired(ctx, lead + 'e7 is hanging.', lead + noun + sign);
+      }
+    }
+    paired(ctx, 'After 21.Re3, the black pawn on e7 is not hanging.',
+      'After 21.Re3, the black pawn on e7 is hanging.');
+  }
+});
+
+test('a changed hanging subject needs its own unique victim on the cited board', () => {
+  for (const voice of ['w', 'b']) {
+    const [white, black] = voice === 'w' ? ['my', 'your'] : ['your', 'my'];
+    for (const [rank, unique] of [['4p1b1', true], ['1b2p1b1', false]]) {
+      const ctx = game('Re3 O-O Bxb4 Ra6', voice, '4k2r/' + rank + '/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+      for (const [date, source, wins] of [['21.Re3', 'rook on e3', false], ['22...Ra6', 'bishop on b4', true]]) {
+        const pin = 'After ' + date + ', ' + black + ' e7 pawn is pinned by ' + white + ' ' + source;
+        const bishop = pin + ', but ' + black + ' bishop';
+        const denial = bishop + " isn't hanging.";
+        const named = bishop + " on g7 isn't hanging.";
+        paired(ctx, named, bishop + ' is hanging.');
+        paired(ctx, unique ? denial : named, unique ? bishop + ' on e7 isn’t hanging.' : denial);
+        const dateLead = 'After ' + date + ', ' + black + ' bishop';
+        paired(ctx, dateLead + (unique ? " isn't hanging." : " on g7 isn't hanging."),
+          dateLead + (unique ? ' is hanging.' : " isn't hanging."));
+        const checks = verifyText(unique ? denial : named, ctx).checked.filter(c => c.span);
+        assert.equal(checks.length, 2);
+        assert.match(checks[1].via, /g7/);
+        assert.equal((unique ? denial : named).slice(...checks[1].span), checks[1].token);
+        paired(ctx, pin + (wins ? ' and is now hanging.' : " but it isn't hanging."),
+          pin + (wins ? ' and is hanging on f7.' : ' and is now hanging.'));
+        const absent = { ...ctx, history: ctx.history.filter(h => !h.label.startsWith(date)) };
+        for (const end of [" isn't hanging.", ' is hanging.']) {
+          assert.equal(verifyText(bishop + end, absent).ok, false);
+        }
+      }
+    }
+  }
+});
+
+test('a matching named taker subsumes only the same successful hanging occurrence', () => {
+  const ctx = game('Re3 O-O Bxb4 Ra6', 'w', '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+  const victim = 'Your e7 pawn is hanging';
+  const full = victim + ' to my b4 bishop';
+  const good = verifyText(full + '.', ctx);
+  assert.deepEqual(good.checked.filter(c => /hanging/.test(c.token)).map(c => c.token), [full]);
+  assert.ok(good.ok);
+  const wrong = verifyText(victim + ' to my d2 bishop.', ctx);
+  assert.equal(wrong.ok, false);
+  assert.ok(wrong.checked.some(c => c.ok && c.token === victim));
+});
+
+test('a forced exposure needs a legal recapture and an unprotected victim on the resulting board', () => {
+  const fen = 'r1bqkbnr/ppppppp1/2n4p/6N1/7P/8/PPPPPPP1/RNBQKB1R b KQkq - 1 3';
+  for (const voice of ['w', 'b']) {
+    const side = voice === 'w' ? 'my' : 'your';
+    const line = `Now ${side} h4 pawn can’t take back without leaving ${side} rook on h1 exposed.`;
+    function capture(before) {
+      const ctx = game('hxg5', voice, before);
+      ctx.history[0].ply = 6; // the fixture starts on Black's third move
+      return ctx;
+    }
+    const ctx = capture(fen);
+    const denied = "It's false that " + line.toLowerCase();
+    const blocked = capture(fen.replace('ppppppp1', 'pppppppp'));
+    const defended = capture(fen.replace('KB1R', 'KBRR'));
+    const choice = capture(fen.replace('7P', '5P1P').replace('PPPPPPP1', 'PPPPP1P1'));
+    for (const lead of ["It's false", "It isn't true", "It isn’t true", "It is not true", "It is false"]) {
+      const text = lead + ' that ' + line.toLowerCase().replace('’', "'");
+      for (const [c, ok] of [[ctx, false], [choice, false], [blocked, true], [defended, true]]) {
+        const v = verifyText(text, c);
+        assert.equal(v.ok, ok, text);
+        assert.deepEqual(v.checked[0].span, [0, text.length - 1]);
+        if (ok) assert.match(v.checked[0].via, /hxg5 keeps h1 safe/);
+      }
+    }
+    const generic = denied.replace('h4 ', '');
+    assert.match(verifyText(generic, choice).checked[0].via, /fxg5 keeps h1 safe/);
+    assert.equal(verifyText(line.replace('h4 ', ''), choice).ok, false);
+    assert.equal(scrubText('Nice try. ' + denied + ' ' + line, ctx).text, 'Nice try. ' + line);
+    const [last] = ctx.history;
+    for (const suspect of [
+      { history: [] }, { history: [last, last] }, { history: [{ ...last, ply: 2 }] },
+      { history: [{ ...last, uci: 'a1a2' }] }, { history: [{ ...last, color: 'w' }] },
+      { fens: [last.fenAfter, last.fenAfter] }, { fens: [last.fenBefore] },
+    ]) {
+      for (const text of [line, denied]) assert.equal(verifyText(text, { ...ctx, ...suspect }).ok, false);
+    }
+    for (const text of [denied.replace('h4', 'a2'), denied.replace('rook', 'bishop'),
+      denied.replace(side + ' rook', (side === 'my' ? 'your' : 'my') + ' rook')]) {
+      assert.equal(verifyText(text, ctx).ok, false);
+    }
+    const result = verifyText(line, ctx);
+    assert.equal(result.ok, true);
+    assert.equal(result.checked[0].via, 'hxg5 allows Rxh1');
+    assert.deepEqual(result.checked[0].span, [0, line.length - 1]);
+    for (const [c, text] of [
+      [ctx, line.replace('h4', 'a2')],
+      [ctx, line.replace('rook', 'bishop')],
+      [ctx, line.replace('h1', 'a1')],
+      [ctx, 'Black’s rook on h8 can take the rook on h1 for free.'],
+      [blocked, line],
+      [defended, line],
+      [{ ...ctx, history: [] }, line],
+    ]) assert.equal(verifyText(text, c).ok, false, text);
+  }
+});
+
+test('truth and temporal modifiers scope over the whole recapture warning', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const warning = `${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed`;
+    for (const [lead, denied] of [
+      ["It's false that after 3...hxg5 in our game,", true],
+      ['It’s false that after 3...hxg5, however,', true],
+      ['It is false that right after 3...hxg5 in the game, now', true],
+      ['It isn’t true that after 3...hxg5 in this position,', true],
+      ["It's false that right now in this position", true],
+      ["It's false that here and now", true], ["It's false that as of now", true],
+      ["It's false that just now", true], ["It's false that at this moment", true],
+      ['Right now', false], ["It isn't true that right now", true],
+      ['It isn’t true that at the moment', true], ['It is not true that after 3...hxg5, right now', true],
+      ["It's false that, right after 3...hxg5,", true], ["It's not the case that", true],
+      ["It's false that it's true that", true], ["It's false that it's false that", false],
+      ["It isn't false that currently", false], ["Right now, it's incorrect that", true],
+    ]) {
+      for (const sq of ['h1', 'a1']) {
+        const claim = lead + ' ' + warning.replace('h1', sq);
+        const expected = (sq === 'h1') !== denied;
+        const v = verifyText(claim + '.', ctx);
+        assert.equal(v.ok, expected, claim);
+        const check = v.checked.find(c => c.kind === 'legal capture');
+        assert.deepEqual(check.span, [0, claim.length], claim);
+        assert.equal(check.token, claim);
+        if (expected) assert.equal(check.via, sq === 'h1' ? 'hxg5 allows Rxh1' : 'hxg5 keeps a1 safe');
+      }
+    }
+    const independent = 'right now ' + warning;
+    const text = "It's false that I was worried, but " + independent;
+    const proof = verifyText(text + '.', ctx).checked.find(c => c.kind === 'legal capture');
+    assert.ok(proof.ok);
+    assert.equal(proof.token, independent);
+    for (const lead of ["It's false that right now", "It isn't true that it's false that now"]) {
+      for (const stale of [{ history: [] }, { fens: ctx.fens.slice().reverse() }]) {
+        assert.equal(verifyText(lead + ' ' + warning + '.', { ...ctx, ...stale }).ok, false);
+      }
+    }
+  }
+});
+
+test('a named taker and victim must match on the same cited position', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+    const white = voice === 'w' ? 'my' : 'your', black = voice === 'w' ? 'your' : 'my';
+    for (const [date, bishop, rook] of [
+      ['21.Re3', false, false], ['21...O-O', false, true], ['22.Bxb4', true, true], ['22...Ra6', true, true],
+    ]) {
+      for (const [actor, ok] of [
+        [white + ' b4 bishop', bishop], [white + ' bishop on b4', bishop],
+        [white + ' rook on e3', rook], [white + ' e3 rook', rook],
+        [black + ' b4 bishop', false], [white + ' d2 bishop', false], [white + ' b4 rook', false],
+      ]) {
+        const text = `After ${date}, ${black} pawn on e7 is hanging to ${actor}.`;
+        const verdict = verifyText(text, ctx);
+        assert.equal(verdict.ok, ok, text);
+        const claim = verdict.checked.find(c => c.token.endsWith(actor));
+        assert.equal(claim?.ok, ok, text);
+        assert.equal(text.slice(...claim.span), claim.token);
+        const review = { summary: text, headline: text, keyMoments: [{ ply: 4, comment: text }],
+          strengths: [{ refs: [{ ply: 4 }], text }] };
+        checkReview(review, ctx);
+        for (const value of [review.summary, review.headline, review.keyMoments[0].comment, review.strengths[0].text]) {
+          assert.equal(value, ok ? text : '', text);
+        }
+      }
+    }
+  }
+});
+
+test('a location modifier stays in the named capture proof and cannot hide an absent source', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Re3 O-O Bxb4 Ra6', voice, '4k2r/4p1b1/8/r7/1p2R3/8/3B4/6K1 w k - 0 21');
+    const white = voice === 'w' ? 'my' : 'your', black = voice === 'w' ? 'your' : 'my';
+    for (const modifier of ['over on', 'sitting on', 'still sitting right on']) {
+      for (const [date, actor, wins] of [
+        ['21...O-O', 'bishop ' + modifier + ' d2', false],
+        ['21...O-O', 'rook ' + modifier + ' e3', true],
+        ['22...Ra6', 'bishop ' + modifier + ' b4', true],
+        ['22...Ra6', 'bishop ' + modifier + ' d2', null],
+        ['22...Ra6', 'b4 bishop ' + modifier + ' d2', null],
+      ]) {
+        for (const denied of [false, true]) {
+          const claim = `${black} pawn on e7 ${denied ? "isn't" : 'is'} hanging to ${white} ${actor}`;
+          const text = `After ${date}, ${claim}.`;
+          const ok = wins != null && wins !== denied;
+          const v = verifyText(text, ctx);
+          assert.equal(v.ok, ok, text);
+          const receipt = v.checked.find(c => c.token === claim);
+          assert.equal(receipt?.ok, ok, text);
+          assert.equal(text.slice(...receipt.span), claim);
+          const r = { summary: text, keyMoments: [{ ply: 4, comment: text }] };
+          checkReview(r, ctx);
+          assert.equal(r.summary, ok ? text : '', text);
+          assert.equal(r.keyMoments[0].comment, r.summary);
+        }
+      }
+    }
+  }
+});
+
+test('a profitable pawn capture cannot cover a losing queen capture of the same rook', () => {
+  const ctx = game('Kh8', 'w', '6k1/5p2/4r3/3P4/8/4Q3/8/7K b - - 0 1');
+  const claim = 'After 1...Kh8, your e6 rook is hanging to my ';
+  paired(ctx, claim + 'd5 pawn.', claim + 'e3 queen.');
+});
+
+test('each explicit date must identify the recapture trigger on the linked or live turn', () => {
+  for (const voice of ['w', 'b']) {
+    const score = 'Nf3 Nc6 h4 h6 Ng5 hxg5';
+    const ctx = game(score, voice);
+    const later = game(score + ' d4', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    for (const [date, matches] of [
+      ['at ply 5', false], ['at ply 6', true], ['on ply 7', false],
+      ['at move 2', false], ['on move 3', true], ['at move 4', false],
+      ['after 3...hxg5, at ply 5', false], ['after 3...hxg5, at ply 6', true],
+      ['at ply', false], ['at ply 6.5', false], ['at ply 6 or later', false],
+      ['at ply 6 - 7', false], ['at ply six to seven', false], ['at ply 6 and 7', false],
+      ['at ply 6-7', false], ['at ply 6–7', false], ['at ply 6x', false],
+      ['at ply 5 and at move three', false], ['at move three and at ply 5', false],
+      ['at ply six and at move 3', true], ['at move three and at ply 6', true],
+      ["at Black’s third move", true], ["at White's third move", false],
+      ['on move 3 by White', false], ['on move 3 by Black', true],
+      ['at ply 5 and now', false], ['at ply 6 and now', true], ['at ply 6, and now', true],
+      ['after 3...hxg5 in this game', true], ['at ply 5, in our game', false],
+      ['at ply six', true], ['at ply five', false], ['on ply unknown', false],
+      ["at Black’s move three", true], ["at White's move 3", false],
+      ['after 3.hxg5', false], ['after 3.Ng5', false],
+    ]) {
+      for (const [intro, sq] of [['', 'h1'], ["It's false that ", 'a1']]) {
+        const text = `${intro}${date}, right now ${side} h4 pawn can’t take back without leaving ${side} rook on ${sq} exposed.`;
+        const verdict = verifyText(text, ctx);
+        assert.equal(verdict.ok, matches, text);
+        const proof = verdict.checked.find(c => c.kind === 'legal capture');
+        assert.deepEqual(proof.span, [0, text.length - 1], text);
+        assert.equal(proof.ok, matches, text);
+        const written = { keyMoments: [5, 6, 7].map(ply => ({ ply, comment: text })) };
+        checkReview(written, { ...later, past: {} });
+        assert.deepEqual(written.keyMoments.map(m => m.comment), ['', matches ? text : '', ''], text);
+      }
+    }
+    const last = ctx.history.at(-1);
+    for (const change of [{ num: 4 }, { label: '3.hxg5' }, { color: 'w' }, { ply: 5 }]) {
+      for (const [intro, sq] of [['', 'h1'], ['It is false that ', 'a1']]) {
+        const text = `${intro}at ply 6, ${side} h4 pawn cannot take back without leaving ${side} rook on ${sq} exposed.`;
+        const history = [...ctx.history.slice(0, -1), { ...last, ...change }];
+        assert.equal(verifyText(text, { ...ctx, history }).ok, false);
+      }
+    }
+  }
+});
+
+test('a completed capture here and a recapture now have separate anchors', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const action = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const warning = `${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed`;
+    for (const tail of [' here', ' here,', '']) {
+      const opening = 'After 3.Ng5, ' + action + tail + ' and ';
+      for (const denial of ['', 'it’s false that ']) {
+        const now = 'now ' + denial + warning;
+        const yes = denial ? now.replace('h1', 'a1') : now;
+        const no = denial ? now : now.replace('h1', 'a1');
+        paired(ctx, opening + yes + '.', opening + no + '.');
+        const { checked } = verifyText(opening + yes + '.', ctx);
+        assert.ok(checked.some(c => c.ok && c.token === '3.Ng5'));
+        if (voice === 'b') assert.deepEqual(checked.find(c => c.token === action)?.span, [13, 31]);
+        const proof = checked.find(c => c.kind === 'legal capture');
+        assert.deepEqual(proof.span, [opening.length, opening.length + yes.length]);
+        assert.equal(proof.via, denial ? 'hxg5 keeps a1 safe' : 'hxg5 allows Rxh1');
+      }
+    }
+    for (const start of ['It’s false that here and now ', 'It’s false that after 3...hxg5, here and now ']) {
+      const text = start + warning;
+      paired(ctx, text.replace('h1', 'a1') + '.', text + '.');
+      assert.deepEqual(verifyText(text + '.', ctx).checked.at(-1).span, [0, text.length]);
+    }
+  }
+});
+
+test('an action can end with its own date before a present consequence', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const action = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const warning = `${side} h4 pawn cannot take back without leaving ${side} rook on h1 exposed.`;
+    for (const join of [' and now ', ', and now ', ' but now ', ' and just now ', ' and as of now ', ', so now ', ', now ']) {
+      for (const [date, wrong] of [['on move three', 'on move four'], ['at ply 6', 'at ply 5']]) {
+        const lead = `After 3.Ng5, ${action} ${date}${join}`;
+        for (const end of [warning, 'it is false that ' + warning.replace('h1', 'a1')]) {
+          paired(ctx, lead + end, lead.replace(date, wrong) + end);
+          const proof = verifyText(lead + end, ctx).checked.find(c => c.kind === 'legal capture');
+          assert.equal(proof.token, join.split(/and |but |, (?:so )?/).at(-1) + end.slice(0, -1));
+        }
+      }
+    }
+    for (const time of ['just now', 'as of now', 'here and now']) {
+      paired(ctx, 'At ply 6 and ' + time + ' ' + warning, 'At ply 5 and ' + time + ' ' + warning);
+    }
+  }
+});
+
+test('both speakers must name the victim of the recorded reply', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const action = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const intro = 'After 3.Ng5, ' + action;
+    const warning = ` here and now ${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed.`;
+    for (const wrong of ['bishop', 'queen', 'rook', 'pawn']) {
+      const falseIntro = intro.replace('knight', wrong);
+      for (const ending of ['.', warning]) paired(ctx, intro + ending, falseIntro + ending);
+      const { checked } = verifyText(falseIntro + warning, ctx);
+      assert.equal(checked.filter(c => c.span?.[0] === 13 && !c.ok).length, 1);
+      assert.ok(checked.some(c => c.ok && c.via === 'hxg5 allows Rxh1'));
+    }
+    const verdict = verifyText(intro + warning, ctx);
+    assert.deepEqual(verdict.checked.filter(c => c.token === action).map(c => c.span), [[13, 31]]);
+    paired(ctx, intro + warning, intro.replace(side, voice === 'w' ? 'your' : 'my') + warning);
+    paired(ctx, intro + warning, intro.replace('3.Ng5', '1.Nf3') + warning);
+  }
+});
+
+test('a denial needs a recorded reply that contradicts the capture', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const action = voice === 'w' ? 'you took my ' : 'I took your ';
+    for (const lead of ['It is false that ', "It isn't true that ", 'It’s not true that ']) {
+      const prefix = lead + 'after 3.Ng5, ' + action;
+      const yes = prefix + 'bishop.';
+      paired(ctx, yes, prefix + 'knight.');
+      const proof = verifyText(yes, ctx).checked.filter(c => c.token.includes('took'));
+      assert.deepEqual(proof.map(c => c.span), [[0, yes.length - 1]]);
+      for (const index of [4, 5]) {
+        for (const patch of [{ uci: 'a2a3' }, { color: '?' }, { fenBefore: ctx.fens[1] }]) {
+          const history = ctx.history.with(index, { ...ctx.history[index], ...patch });
+          assert.equal(verifyText(yes, { ...ctx, history }).ok, false);
+        }
+        assert.equal(verifyText(yes, { ...ctx, history: ctx.history.filter((_, i) => i !== index) }).ok, false);
+      }
+    }
+    paired(ctx, 'It is true that after 3.Ng5, ' + action + 'knight.', 'It is true that after 3.Ng5, ' + action + 'bishop.');
+  }
+});
+
+test('the victim, instrument and dates describe one reply before a new warning', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const take = voice === 'w' ? 'you took my' : 'I took your';
+    const action = 'After 3.Ng5, ' + take + ' ';
+    const warn = ` and now ${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed.`;
+    for (const [yes, no] of [
+      ['knight on g5', 'knight on f3'], ['g5 knight', 'g5 bishop'], ['g5 knight', 'f3 knight'],
+      ['knight with the h-pawn', 'knight with the g-pawn'], ['knight with a pawn', 'knight with a bishop'],
+      ['knight with the pawn from h6', 'knight with the pawn from h4'],
+      ['knight on move three with a pawn', 'knight on move three with a rook'],
+      ['knight on move three on g5', 'knight on move three on f3'],
+    ]) {
+      for (const suffix of ['.', ' on move three' + warn]) {
+        paired(ctx, action + yes + suffix, action + no + suffix);
+      }
+      paired(ctx, 'It is false that ' + action + no + '.', 'It is false that ' + action + yes + '.');
+    }
+    for (const [yes, no] of [['At ply 6', 'At ply 5'], ['On move three', 'On move two'],
+      ['On Black’s third move', 'On White’s third move']]) {
+      for (const date of [' at ply 6', ' on move three', ' here']) {
+        const suffix = ', ' + take + ' knight' + date + warn;
+        paired(ctx, yes + suffix, no + suffix);
+      }
+    }
+    for (const join of [' while now ', ' so now ', ' and now ']) {
+      const text = action + 'knight at ply 6 and on move 3' + warn.replace(' and now ', join);
+      paired(ctx, text, text.replace('move 3', 'move 2'));
+      assert.ok(verifyText(text, ctx).checked.find(c => c.kind === 'legal capture').token.startsWith('now '));
+    }
+    paired(ctx, action + 'knight' + warn, action + 'knight for free' + warn);
+  }
+});
+
+test('successive captures on one square keep their own legal replies', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = game('e4 e5 Nf3 Nc6 Nxe5 Nxe5', voice);
+    const white = voice === 'w' ? 'I took your' : 'you took my';
+    const black = voice === 'b' ? 'I took your' : 'you took my';
+    const first = 'after 2...Nc6, ' + white + ' pawn on e5';
+    const next = 'after 3.Nxe5, ' + black + ' knight on e5';
+    for (const [yes, no] of [[first, first.replace('pawn', 'knight')], [next, next.replace('knight', 'pawn')]]) {
+      paired(ctx, yes + '.', no + '.');
+      paired(ctx, 'It is false that ' + no + '.', 'It is false that ' + yes + '.');
+    }
+  }
+});
+
+test('the recapture can introduce its own date after a dated action', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const side = voice === 'w' ? 'my' : 'your';
+    const take = voice === 'w' ? 'you took my' : 'I took your';
+    for (const [first, second] of [['at ply 6', 'at move three'], ['on move three', 'at ply 6']]) {
+      const warning = `${second}, ${side} h4 pawn can't take back without leaving ${side} rook on h1 exposed`;
+      const yes = `After 3.Ng5, ${take} knight ${first} and ${warning}.`;
+      for (const no of [yes.replace('ply 6', 'ply 5'), yes.replace('three', 'two')]) paired(ctx, yes, no);
+      const { checked } = verifyText(yes, ctx);
+      assert.equal(checked.find(c => c.kind === 'capture date').token, first);
+      assert.equal(checked.find(c => c.kind === 'legal capture').token, warning);
+    }
+  }
+});
+
+test('dated captures check both locations and the instrument before applying a denial', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, actor, victim] = voice === 'b' ? ['I took your', 'my', 'your'] : ['you took my', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ' knight ';
+    const deny = 'It is false that ';
+    const warning = ' and now ' + victim + " h4 pawn can't take back without leaving " + victim + ' rook on h1 exposed.';
+    for (const [detail, wrong] of [
+      ['on move three on g5 with the pawn', 'on move three on g5 with the queen'],
+      ['at ply 6 on g5 with the h-pawn', 'at ply 6 on g5 with the g-pawn'],
+      ['on move 3 with a pawn from h6 on g5', 'on move 3 with a pawn from h6 on f3'],
+      ['there on g5', 'there on f3'], ['using a pawn', 'using a bishop'],
+      ['using a pawn at ply 6 on g5', 'using a bishop at ply 6 on g5'],
+      ['on g5 on move three with ' + actor + ' pawn', 'on g5 on move three with ' + victim + ' pawn'],
+      ['with the h-pawn there on h6', 'with the h-pawn there on h5'],
+      ['on g5 with the pawn from h6 at ply 6', 'on g5 with the pawn from h5 at ply 6'],
+    ]) {
+      paired(ctx, lead + detail + warning, lead + wrong + warning);
+      paired(ctx, deny + lead + wrong + '.', deny + lead + detail + '.');
+      const signed = deny + lead + wrong;
+      const checks = verifyText(signed + warning, ctx).checked;
+      assert.deepEqual(checks.filter(c => c.token.includes('took')).map(c => c.span), [[0, signed.length]]);
+      assert.ok(checks.some(c => c.ok && c.via === 'hxg5 allows Rxh1'));
+    }
+    const duplicate = lead + 'on g5 on move three on g5 with a pawn from h6';
+    paired(ctx, duplicate + '.', duplicate.replace('on g5 with', 'on f3 with') + '.');
+    for (const conflict of ['on g5 on f3', 'using a pawn with a queen', 'at ply 5 on g5 using a pawn']) {
+      for (const sign of ['', deny]) assert.equal(verifyText(sign + lead + conflict + '.', ctx).ok, false);
+    }
+    for (const history of [ctx.history.slice(0, 5), ctx.history.with(5, { ...ctx.history[5], uci: 'd8g5' })]) {
+      for (const sign of ['', deny]) {
+        assert.equal(verifyText(sign + lead + 'on move three on g5 using a pawn.', { ...ctx, history }).ok, false);
+      }
+    }
+  }
+});
+
+test('a new subject after a capture has its own square on the resulting board', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, black, white] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take;
+    const warning = ' and now ' + white + " h4 pawn can't take back without leaving " + white + ' rook on h1 exposed.';
+    for (const [clause, square, bad] of [
+      [', and on d8 sits ' + black + ' queen', 'd8', 'd7'],
+      [', and on d8 now sits ' + black + ' queen', 'd8', 'e8'],
+      [', and ' + black + ' queen is still on d8', 'd8', 'd7'],
+      [', and on h1 ' + white + ' rook is still there', 'h1', 'h2'],
+      [', leaving ' + white + ' rook on h1', 'h1', 'h2'],
+      [', with ' + black + ' queen still on d8', 'd8', 'g5'],
+      [', and on g5 now sits ' + black + ' pawn', 'g5', 'h6'],
+    ]) {
+      const sentence = lead + clause + '.';
+      paired(ctx, sentence, 'It is false that ' + sentence);
+      paired(ctx, lead + ' on g5' + clause + warning, lead + ' on g5' + clause.replace(square, bad) + warning);
+      const proof = verifyText(sentence, ctx).checked;
+      assert.deepEqual(proof.filter(c => c.captureSpan).map(c => c.token), [take]);
+      const [position] = proof.filter(c => c.capturePosition);
+      assert.equal(position.ply, 6);
+      assert.equal(position.token, sentence.slice(...position.span));
+      assert.ok(position.span[0] > lead.length);
+    }
+    paired(ctx, lead + ', and on d8 sits ' + black + ' queen.', lead + ', and on d8 sits ' + white + ' queen.');
+    paired(ctx, lead + ' on g5, on move three, with a pawn.', lead + ' on g5, on move three, with a bishop.');
+    paired(ctx, lead + ' on g5 and with a pawn.', lead + ' on g5 and with a queen.');
+  }
+});
+
+test('a capture excludes the named alternative without losing the actual instrument', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const take = voice === 'w' ? 'you took my knight' : 'I took your knight';
+    const lead = 'After 3.Ng5, ' + take + ' on g5 with the ';
+    const deny = 'It is false that ';
+    for (const join of [' rather than ', ' instead of ', ', not ']) {
+      for (const repeat of ['', 'with ']) {
+        const sep = join + repeat + 'the ';
+        const yes = lead + 'pawn' + sep + 'queen.';
+        const no = lead + 'queen' + sep + 'pawn.';
+        paired(ctx, yes, no);
+        paired(ctx, deny + no, deny + yes);
+        for (const s of [yes, deny + no]) {
+          const proof = verifyText(s, ctx).checked.filter(c => c.captureSpan);
+          assert.deepEqual(proof.map(c => c.span), [[s === yes ? 13 : 0, s.length - 1]]);
+          assert.equal(verifyText(s, { ...ctx, history: ctx.history.slice(0, 5) }).ok, false);
+        }
+      }
+    }
+    paired(ctx, lead + 'pawn rather than the pawn from h5.', lead + 'pawn rather than the pawn from h6.');
+    for (const tail of ['pawn and with a rook.', 'h-pawn from h6 and from h5.']) {
+      for (const sign of ['', deny]) assert.equal(verifyText(sign + lead + tail, ctx).ok, false);
+    }
+  }
+});
+
+test('following placements have their own dated, displayed or immediate board', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4', voice);
+    const [take, owner] = voice === 'b' ? ['I took your knight', 'your'] : ['you took my knight', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ', ';
+    const pawn = owner + ' pawn is on ';
+    for (const time of ['but after 4.d4, ', 'and after 4.d4 ', 'but at ply 7, ', 'but now ']) {
+      const text = lead + time + pawn + 'd4.';
+      paired(ctx, text, lead + time + pawn + 'd2.');
+      const receipts = verifyText(text, ctx).checked.filter(c => c.capturePosition || c.captureSpan);
+      assert.deepEqual(receipts.map(c => [c.ply, text.slice(...c.span)]), [[6, take], [7, pawn + 'd4']]);
+    }
+    paired(ctx, lead + 'and ' + pawn + 'd2.', lead + 'and ' + pawn + 'd4.');
+    paired(ctx, lead + 'and ' + pawn + 'd4 after 4.d4.', lead + 'and ' + pawn + 'd2 after 4.d4.');
+    const current = lead + 'but now ' + pawn + 'd2.';
+    const review = { summary: current, keyMoments: [6, 7].map(ply => ({ ply, comment: current })) };
+    checkReview(review, ctx);
+    assert.deepEqual([review.summary, ...review.keyMoments.map(x => x.comment)], ['', current, '']);
+    for (const date of ['after 4.e4', 'at ply 8', 'after 4.d4 at ply 6']) {
+      for (const sign of ['is', 'is not']) {
+        const s = lead + 'but ' + date + ', ' + owner + ' pawn ' + sign + ' on d2.';
+        assert.equal(verifyText(s, ctx).ok, false, s);
+      }
+    }
+  }
+});
+
+test('a fronted location needs the whole signed predicate, even after a valid capture', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ', and ';
+    for (const suffix of ['is no longer there', 'does not sit', 'is missing', "doesn't stand", 'isn’t there']) {
+      const clause = 'on d8 ' + us + ' queen ' + suffix;
+      const s = lead + clause + '.';
+      paired(ctx, s.replace('d8', 'e8'), s);
+      paired(ctx, s.replace(us + ' queen', them + ' queen'), s);
+      const check = verifyText(s, ctx).checked.find(c => c.capturePosition);
+      assert.deepEqual([s.slice(...check.span), check.ok], [clause, false]);
+    }
+    for (const suffix of ['is no longer on', 'does not sit on', 'is not on', 'doesn’t stand on']) {
+      const s = lead + us + ' queen ' + suffix + ' d8.';
+      paired(ctx, s.replace('d8', 'e8'), s);
+    }
+    const s = lead + 'on d8 sits ' + us + ' queen instead of ';
+    paired(ctx, s + them + ' queen.', s + us + ' queen.');
+  }
+});
+
+test('an excluded instrument before but cannot stand in for the affirmative capture', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const lead = 'After 3.Ng5, ' + take + ' on g5 not with the queen';
+    for (const join of [' but with ', ', but using ', ' but ']) {
+      const yes = lead + join + us + ' pawn from h6.';
+      for (const tool of ['the bishop', 'the pawn from g6', them + ' pawn', 'the queen']) {
+        const no = lead + join + tool + '.';
+        paired(ctx, yes, no);
+        paired(ctx, 'It is false that ' + no, 'It is false that ' + yes);
+        for (const s of [yes, no, 'It is false that ' + no]) {
+          const proof = verifyText(s, ctx).checked.filter(c => c.captureSpan);
+          assert.deepEqual(proof.map(c => c.span), [[s.startsWith('After') ? 13 : 0, s.length - 1]]);
+        }
+      }
+      const ending = ', and on d8 sits ' + us + ' queen.';
+      paired(ctx, yes.slice(0, -1) + ending, yes.slice(0, -1) + ending.replace('d8', 'd7'));
+    }
+    for (const sign of ['', 'It is false that ']) {
+      const s = sign + lead + ' but with the pawn.';
+      assert.equal(verifyText(s, { ...ctx, history: ctx.history.slice(0, 5) }).ok, false);
+    }
+  }
+});
+
+test('safety after a capture keeps the named occupant under either sign', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const prefix = 'After 3.Ng5, ' + take + ', and ';
+    for (const phrase of [
+      (p, sq, sign) => 'on ' + sq + ' ' + p + ' ' + sign,
+      (p, sq, sign) => p + ' on ' + sq + ' ' + sign,
+      (p, sq, sign) => p + ' ' + sign + ' on ' + sq,
+    ]) {
+      for (const [piece, sq, attacked] of [
+        [us + ' pawn', 'g5', true], [us + ' queen', 'd8', false], [us + ' king', 'e8', false],
+        [us + ' pawn', 'd8'], [them + ' pawn', 'd8'], [us + ' queen', 'e8'], [them + ' pawn', 'g5'], [us + ' pawn', 'h6'],
+      ]) {
+        for (const sign of ['is safe', 'is not safe', 'isn’t safe']) {
+          const token = phrase(piece, sq, sign);
+          const s = prefix + token + '.';
+          const expected = attacked === (sign !== 'is safe');
+          const v = verifyText(s, ctx);
+          assert.equal(v.ok, expected, s);
+          const receipt = v.checked.find(c => c.capturePosition);
+          assert.deepEqual([s.slice(...receipt.span), receipt.ply, receipt.ok], [token, 6, expected]);
+          const written = { keyMoments: [{ ply: 6, comment: s }] };
+          checkReview(written, ctx);
+          assert.equal(written.keyMoments[0].comment, expected ? s : '');
+        }
+      }
+    }
+  }
+});
+
+test('a subject with its own verb after an exclusion gets an independent reply check', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const capture = take + ' with a pawn, not a queen';
+    for (const join of [', but ', ', and ']) {
+      const start = 'After 3.Ng5, ' + capture + join;
+      for (const [yes, no] of [
+        [them + ' pawn can take back', them + ' pawn cannot take back'],
+        [them + ' h-pawn can take back', them + ' g-pawn can take back'],
+        [them + ' pawn on h4 can take back', them + ' pawn on g2 can take back'],
+        [them + ' pawn can recapture', us + ' pawn can recapture'],
+        [them + " g-pawn can't recapture", them + " h-pawn can't recapture"],
+        [us + ' queen has not moved', us + ' queen has moved'],
+        [us + ' queen hasn’t moved', us + ' queen moved'],
+        [them + ' rook has not moved', them + ' rook has moved'],
+      ]) {
+        paired(ctx, start + yes + '.', start + no + '.');
+        for (const tail of [yes, no]) {
+          const s = start + tail + '.';
+          const checks = verifyText(s, ctx).checked.filter(c => c.captureSpan || c.captureFollowup);
+          assert.deepEqual(checks.map(c => [s.slice(...c.span), c.ok, c.ply]), [[capture, true, 6], [tail, tail === yes, 6]]);
+        }
+      }
+      const s = start + us + ' queen has not moved.';
+      assert.equal(verifyText(s, { ...ctx, history: ctx.history.slice(1) }).ok, false);
+    }
+    const later = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4 d5', voice);
+    const s = 'After 3.Ng5, ' + capture + ', but ' + them + ' pawn can take back.';
+    const proof = verifyText(s, later).checked.find(c => c.captureFollowup);
+    assert.deepEqual([proof.ok, proof.ply, proof.via], [true, 6, 'hxg5']);
+  }
+});
+
+test('a follow-up resolves its own time across the whole predicate', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4', voice);
+    const [take, owner] = voice === 'b' ? ['I took your knight', 'your'] : ['you took my knight', 'my'];
+    const prefix = 'After 3.Ng5, ' + take + ' with a pawn, not a queen, but ';
+    for (const time of ['now', 'after 4.d4', 'at ply 7']) {
+      for (const [lead, tail] of [[time + ', ', ''], ['', ' ' + time]]) {
+        const s = prefix + lead + owner + ' d-pawn has moved' + tail + '.';
+        paired(ctx, s, s.replace('has moved', 'has not moved'));
+        const proof = verifyText(s, ctx).checked.find(c => c.captureFollowup);
+        assert.deepEqual([proof.ply, s.slice(...proof.span)], [7, owner + ' d-pawn has moved' + tail]);
+      }
+    }
+    const text = prefix + owner + ' pawn is now on d4.';
+    paired(ctx, text, text.replace('d4', 'd2'));
+    const review = { keyMoments: [{ ply: 6, comment: text }, { ply: 6, comment: text.replace('d4', 'd2') }] };
+    checkReview(review, ctx);
+    assert.deepEqual(review.keyMoments.map(m => m.comment), ['', text.replace('d4', 'd2')]);
+    paired(ctx, prefix + owner + ' d-pawn has now moved.', prefix + owner + ' d-pawn has not moved now.');
+    for (const suffix of ['at ply 8', 'after 4.e4', 'at ply 7 at ply 6', 'at ply 6-7', 'now at ply 6']) {
+      for (const sign of ['', 'not ']) {
+        const s = prefix + owner + ' d-pawn has ' + sign + 'moved ' + suffix + '.';
+        assert.equal(verifyText(s, ctx).ok, false, s);
+      }
+    }
+  }
+});
+
+test('recapture details share one reply and stop at another predicate', () => {
+  for (const voice of ['b', 'w']) {
+    const [take, us, them] = voice === 'b' ? ['I took your knight', 'my', 'your'] : ['you took my knight', 'your', 'my'];
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5', voice);
+    for (const contrast of ['', ', not a queen']) {
+      const lead = 'After 3.Ng5, ' + take + ' with a pawn' + contrast + ', but ';
+      for (const [good, bad] of [
+        ['on g5', 'on f3'], ['from h4', 'from h3'], ['without check', 'with check'],
+        ['on g5 from h4', 'on f3 from h4'], ['from h4 on g5', 'from h4 on f3'],
+        ['from h4 at ply 6 without check', 'from h4 at ply 6 with check'],
+      ]) {
+        for (const sign of ['can', 'cannot']) {
+          const base = them + ' pawn ' + sign + ' take back ';
+          const [yes, no] = sign === 'can' ? [good, bad] : [bad, good];
+          paired(ctx, lead + base + yes + '.', lead + base + no + '.');
+          const proof = verifyText(lead + base + yes + '.', ctx).checked.filter(c => c.captureFollowup);
+          assert.deepEqual(proof.map(c => c.token), [base + yes]);
+        }
+      }
+      const start = lead + them + ' pawn can recapture and ' + us + ' queen has ';
+      paired(ctx, start + 'not moved.', start + 'moved.');
+      for (const sign of ['can', 'cannot']) {
+        for (const tail of ['after 4.d4', 'at ply 7', 'from h4 from h3']) {
+          const s = lead + them + ' pawn ' + sign + ' recapture ' + tail + '.';
+          assert.equal(verifyText(s, ctx).ok, false, s);
+        }
+      }
+    }
+  }
+});
+
+test('a priced recapture accounts for opened lines as well as taking back', () => {
+  for (const voice of ['b', 'w']) {
+    const moves = 'Nf3 Nc6 h4 h6 Ng5 hxg5';
+    const ctx = game(moves, voice);
+    const safe = game(moves, voice, 'rnbqkbn1/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQq - 0 1');
+    const [take, them] = voice === 'b' ? ['I took your knight', 'your'] : ['you took my knight', 'my'];
+    const action = 'After 3.Ng5, ' + take;
+    for (const price of [' for free', ' and for free', ' for nothing']) {
+      const claim = action + ' on move three' + price + '.';
+      paired(ctx, 'It is false that ' + claim, claim);
+      for (const contrast of ['', ', not a queen']) {
+        const lead = action + ' with a pawn' + contrast + ', but ' + them + ' pawn ';
+        const yes = lead + 'can recapture' + price + '.';
+        const no = lead + 'cannot recapture' + price + '.';
+        paired(ctx, no, yes);
+        paired(safe, yes, no);
+        const proof = verifyText(no, ctx).checked.filter(c => c.pricedCapture || c.kind === 'free material');
+        assert.deepEqual(proof.map(c => [c.token, c.via]), [[them + ' pawn cannot recapture' + price, 'hxg5 allows Rxh1']]);
+      }
+    }
+  }
+});
+
+test('a legal take-back can still lose an unequal exchange on the opened file', () => {
+  const line = 'Nf3 Nc6 h4 h6 Ng5 hxg5';
+  for (const voice of ['b', 'w']) {
+    const [black, white, pawn] = voice === 'b'
+      ? ['I took your knight', 'you took my pawn', 'your pawn']
+      : ['you took my knight', 'I took your pawn', 'my pawn'];
+    const start = 'After 3.Ng5, ' + black + ' with a pawn, but ' + pawn;
+    for (const [rank, free] of [['RNB1KRNQ', false], ['RNBQKRNR', true]]) {
+      const fen = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/' + rank + ' w Qkq - 0 1';
+      const ctx = game(line, voice, fen);
+      for (const verb of ['recapture', 'take back on g5']) {
+        const s = start + ' can ' + verb + ' for free.';
+        const denied = s.replace('can ', 'cannot ');
+        paired(ctx, free ? s : denied, free ? denied : s);
+        const proof = verifyText(free ? s : denied, ctx).checked.find(c => c.pricedCapture);
+        assert.equal(proof.via, free ? 'hxg5' : 'hxg5 allows Rxh1 Rxh1');
+        assert.equal(verifyText(start + ' can ' + verb + '.', ctx).ok, true);
+      }
+      const recorded = game(line + ' hxg5', voice, fen);
+      const action = 'After 3...hxg5, ' + white + ' for free.';
+      const denial = 'It is false that ' + action;
+      paired(recorded, free ? action : denial, free ? denial : action);
+    }
+    // Only the f-pawn can take without uncovering the rook attack.
+    const two = game(line, voice, 'rnbqkbnr/pppppppp/8/8/5P2/8/PPPPP1PP/RNB1KRNQ w Qkq - 0 1');
+    const take = start + ' can recapture';
+    paired(two, take + ' for free.', take + ' from h4 for free.');
+    paired(two, take + ' from f4 for free.', take + ' from f5 for free.');
+    // Five competing recaptures exceed the bounded exchange proof.
+    const deep = game(line, voice, 'rnbqkbnr/pppppppp/8/3b4/8/8/PPPPPPbP/1K2RRNQ w - - 0 1');
+    assert.equal(verifyText(take + ' from h4.', deep).ok, true);
+    for (const modal of ['can', 'cannot']) {
+      assert.equal(verifyText(start + ' ' + modal + ' recapture from h4 for free.', deep).ok, false);
+    }
+  }
+});
+
+test('a side attached to a follow-up date must match the played turn', () => {
+  for (const voice of ['b', 'w']) {
+    const ctx = game('Nf3 Nc6 h4 h6 Ng5 hxg5 d4', voice);
+    const [take, them, white, black] = voice === 'b' ? ['I took your knight', 'your', 'you', 'me']
+      : ['you took my knight', 'my', 'me', 'you'];
+    const prefix = 'After 3.Ng5, ' + take + ' with a pawn, but ';
+    for (const [right, wrong] of [['White', 'Black'], [white, black]]) {
+      const date = 'at ply 7 by ' + right;
+      const action = them + ' d-pawn has moved';
+      for (const words of [action + ' ' + date, date + ', ' + action]) {
+        const text = prefix + words + '.';
+        paired(ctx, text, text.replace('by ' + right, 'by ' + wrong));
+        const check = verifyText(text, ctx).checked.find(c => c.captureFollowup);
+        assert.equal(check.ply, 7);
+        if (words.endsWith(date)) assert.equal(text.slice(...check.span), words);
+        for (const side of [right, wrong]) {
+          const denied = text.replace('by ' + right, 'by ' + side).replace('has moved', 'has not moved');
+          assert.equal(verifyText(denied, ctx).ok, false, denied);
+        }
+      }
+    }
+  }
+});

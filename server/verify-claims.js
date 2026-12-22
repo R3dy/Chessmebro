@@ -104,7 +104,7 @@ function pinHolds(board, x, y, z) {
   const p1 = walk([x0, x1], y.sq), p2 = walk([y0, y1], z.sq);
   return !!p1 && !!p2 && p1.every((s) => !board[s]) && p2.every((s) => !board[s]);
 }
-function pinChecks(text, voss, boards, before) {
+function pinChecks(text, voss, boards, before, consequences) {
   const out = [];
   const nps = nounPhrases(text, voss);
   // active: "X pins Y to Z"
@@ -126,7 +126,11 @@ function pinChecks(text, voss, boards, before) {
     if (toM) { z = npAt(nps, pos + toM[0].length); pos = z ? z.end : pos; }
     const byM = /^\s+by\s+/i.exec(text.slice(pos));
     if (byM) x = npAt(nps, pos + byM[0].length);
-    out.push({ phrase: text.slice(y.at, (x || z || y).end + (x || z ? 0 : 0)), x, y, z });
+    // A scoped pin verdict already covers this occurrence, including its
+    // polarity and date. Keep any complements outside that span.
+    if (consequences.some(c => c.span && c.span[0] <= y.at &&
+      c.span[1] >= (x?.end ?? pos) && /\bpinned\b/i.test(c.token))) continue;
+    out.push({ phrase: text.slice(y.at, (x || z || y).end), x, y, z });
   }
   return out.map((c) => {
     const ok = (c.past && before ? [boardOf(before)] : boards).some((b) => {
@@ -146,12 +150,13 @@ function pieceMoves(history, sq, color) {
 }
 
 const WORDNUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
-function historyChecks(text, voss, history, board) {
+function historyChecks(text, voss, history, board, consequences) {
   const out = [];
   if (!history?.length) return out;
   const nps = nounPhrases(text, voss);
   const RE = /\b(?:since\s+(?:move\s+(one|two|three|\d+)|the\s+(?:start|opening|beginning|first\s+move)|move\s+1\b)|(?:has|have|had)\s*(?:n't|\s+not|\s+never)\s+(?:moved|budged|left\s+(?:home|its\s+square))|\bnever\s+(?:moved|budged)|\bnot\s+(?:yet\s+)?moved|\bstill\s+(?:at\s+home|on\s+its\s+(?:home|starting|original)\s+square)|\byet\s+to\s+move)/gi;
   for (const m of text.matchAll(RE)) {
+    if (consequences.some(c => c.captureFollowup && c.span[0] <= m.index && c.span[1] >= m.index + m[0].length)) continue;
     const np = npBefore(nps, m.index);
     if (!np?.type) continue;
     // A dated stay before this turn's departure is checked against the
@@ -222,6 +227,11 @@ function tradeChecks(text, history, voss, pos, fens, add) {
     } else {
       const to = last.uci.slice(2, 4), first = history.at(-2);
       const recaptured = first?.captured && first.uci?.slice(2, 4) === to;
+      // Mutual queen captures may be on different squares.
+      if (x === 'q' && y === x && first?.captured === x && last.captured === y && first.ply + 1 === last.ply && first.color !== last.color) {
+        add(m, true);
+        continue;
+      }
       ok = last.captured && (recaptured ? completed(last, history.length - 1)
         : matches(pos.after[to]?.type, last.captured, last.color) && new Chess(fens.at(-1))
           .moves({ verbose: true }).some(reply => reply.color !== last.color && reply.to === to && reply.captured));
@@ -294,11 +304,16 @@ function elapsedChecks(text, previous, history, voss, board, add) {
   }
 }
 
-function turnChecks(text, voss, history, pos, fens, previous) {
+function turnChecks(text, voss, history, pos, fens, previous, consequences) {
   const out = [];
   const add = (m, ok) => out.push({ token: m[0], span: [m.index, m.index + m[0].length], ok: !!ok, via: ok ? 'game record' : null });
   const last = history.at(-1);
   for (const m of text.matchAll(/\b(?:(my|your|our|the)\s+)?(pawn|knight|bishop|rook|queen|king)(?:'s|\s+is)?\s+(?:still\s+(?:(?:sitting|standing|parked|camped)\s+)?|(?:sitting|standing|parked|camped)\s+)(?:on|at)\s+([a-h][1-8])\b/gi)) {
+    if (consequences.some(c => c.capturePosition && c.span[0] === m.index && c.span[1] >= m.index + m[0].length)) continue;
+    // An embedded taker location is already tested on the capture's
+    // cited board. A later snapshot may contain a different occupant.
+    if (consequences.some(c => c.span?.[1] === m.index + m[0].length && c.span[0] < m.index &&
+        /\bhanging to\b/i.test(c.token))) continue;
     const p = pos.after[m[3].toLowerCase()], color = ownerColor(m[1], voss);
     add(m, p?.type === PIECE[m[2].toLowerCase()] && (!color || p.color === color));
   }
@@ -625,14 +640,22 @@ function earlierPositions(past, clause, sentence) {
 // the piece can be taken there: the other side is to move
 const toMove = (fen) => String(fen).split(' ')[1];
 const EARLIER_GAME = /\b(?:games?\s+ago|(?:last|previous|prior|other)\s+(?:game|round|match)|(?:in\s+)?game\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)|(?:the\s+)?game\s+before)\b/i;
-function hangingChecks(text, voss, pos, fens, history, past) {
-  const out = [];
+function hangingChecks(text, voss, pos, fens, history, past, consequences) {
+  const out = [], covered = new Set();
   const nps = nounPhrases(text, voss);
   const RE = /\b(?:(?:is|are|'s|was|were|left|stays|remains)\s+(?:now\s+|still\s+|just\s+|completely\s+)*(hanging|en\s+prise)|(?:(?:still|now|just|simply|already)\s+)*(hangs|hang)(?!\s+(?:on|in|around|out|back|together|tough|over|onto|by)\b))\b/gi;
   const claims = [];
   for (const m of text.matchAll(RE)) {
     if (/\b(?:not|n't|never|no\s+longer)\b/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
-    claims.push({ at: m.index, end: m.index + m[0].length, np: subjectBefore(text, nps, m.index), past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
+    // A square-only result cannot settle the owner's or piece's identity.
+    const np = subjectBefore(text, nps, m.index);
+    const end = m.index + m[0].length;
+    // A named taker resolved on the explicitly cited board must not be
+    // rechecked against the live turn. A shorter victim check cannot cover it.
+    const named = /^\s+to\s+/i.test(text.slice(end));
+    if (np && consequences.some(c => c.span && c.span[0] <= np.at &&
+      (named ? c.span[1] > end : c.span[1] >= end) && /\bhanging\b/i.test(c.token))) continue;
+    claims.push({ at: m.index, end, np, past: /^(?:was|were|left)\b/i.test(m[0]), hangs: !!m[2] });
   }
   // "you left your bishop hanging (on h6)": the piece is the object of "left"
   for (const m of text.matchAll(/\bleft\s+((?:(?!\b(?:hanging|en\s+prise)\b)[^,;:.!?])+?)\s+(hanging|en\s+prise)\b/gi)) {
@@ -673,7 +696,18 @@ function hangingChecks(text, voss, pos, fens, history, past) {
       if (!ps) { out.push({ token, ok: false, via: null }); continue; }
       boards = ps;
     } else if (c.past) boards = gamePositions(history, fens);
-    else { out.push({ token, ...presentHangs(pos, np, taker, fens) }); continue; }
+    else {
+      const verdict = presentHangs(pos, np, taker, fens);
+      out.push({ token, ...verdict });
+      // Keep the fuller named-attacker proof only if both checks passed
+      // for this occurrence on the same board, outside any variation.
+      if (taker && verdict.ok) {
+        const short = consequences.find(x => x.ok && x.span?.[0] === np.at && x.span[1] === c.end &&
+          history?.find(h => h.ply === x.ply)?.fenAfter === fens.at(-1));
+        if (short && presentHangs({ current: [pos.after] }, np, taker, fens).ok) covered.add(short);
+      }
+      continue;
+    }
     // Possessives follow the players across a change of sides. Explicit
     // colours and unowned pieces keep their usual meanings.
     const inGame = (n, speaker) => speaker && n ? { ...n, color: ownerColor(n.text.split(/\s/)[0], speaker) } : n;
@@ -688,7 +722,7 @@ function hangingChecks(text, voss, pos, fens, history, past) {
     }
     out.push({ token, ok, ...(sentenceRef && { span: [np.at, np.at + token.length] }), via: ok ? (sentenceRef ? 'positions of the earlier game on record' : 'attacks and defenders in a position of this game') : null });
   }
-  return out;
+  return { checks: out, covered };
 }
 function presentHangs(pos, np, taker, fens) {
   const fen = fens[fens.length - 1];
@@ -814,11 +848,13 @@ function captureChecks(text, voss, history, past, pos) {
         const sq = history[i].uci.slice(2, 4);
         for (const h of history.slice(i + 1)) {
           if (!h.uci) return null;
-          if (h.color !== human && h.uci.slice(2, 4) === sq) return true; // taken where it stood
+          if (h.color !== human && h.uci.slice(2, 4) === sq) {
+            return capType ? h.captured === capType : type !== 'piece' || (h.captured && h.captured !== 'p');
+          }
           if (h.color === human && h.uci.slice(0, 2) === sq) return false; // it moved away first
         }
         // not answered yet ("16.Qd1 hands me your queen" right after it): true while I attack it there
-        return pos.current.some((b) => b[sq]?.color === human && attackersOf(b, sq, voss).length > 0);
+        return pos.current.some((b) => b[sq]?.color === human && (!capType || b[sq].type === capType) && attackersOf(b, sq, voss).length > 0);
       }).filter((v) => v !== null);
       if (traced.length) ok = traced.every(Boolean);
       else if (!labels.length && type && type !== 'exchange') {
@@ -1089,7 +1125,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   const text = String(sentence).replace(/[’]/g, "'");
   if (!fens.length) {
     if (/\b(?:only|engine|computer|stockfish)\b/i.test(text)) {
-      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links, nominations });
+      const claims = consequenceChecks(currentClauses(text, past), { history, voss, written: review, subject, engine, links, nominations, present });
       return { checked: claims, bad: claims.filter(c => !c.ok).map(c => c.token) };
     }
     return { checked, bad };
@@ -1103,7 +1139,7 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
   }
   const pos = positions({ fens, text });
   const current = currentClauses(text, past);
-  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous, nominations });
+  const consequences = consequenceChecks(current, { history, lines, fens, voss, written: review, subject, engine, links, previous, nominations, present });
   // Keep typographic apostrophes in receipt tokens. The normalised text
   // has identical offsets, but the browser locates the original wording.
   if (sentence.includes('’')) for (const c of consequences) {
@@ -1111,19 +1147,20 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
     const original = sentence.slice(...c.span);
     if (original.replace(/’/g, "'") === c.token) c.token = original;
   }
-  const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past));
+  const turns = turnChecks(current, voss, history, pos, fens, previous && currentClauses(previous, past), consequences);
+  const hanging = hangingChecks(text, voss, pos, fens, history, past, consequences);
   const results = [
-    ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
-    ...historyChecks(text, voss, history, pos.after),
+    ...pinChecks(text, voss, pos.current, fens.length > 1 && fens[0], consequences),
+    ...historyChecks(text, voss, history, pos.after, consequences),
     ...turns,
     ...castleChecks(text, voss, history),
     ...doubledChecks(text, voss, pos.current, fens.length > 1 && fens[0]),
     ...defenderChecks(text, voss, pos, history, fens, current),
     ...attackerChecks(text, voss, pos),
-    ...hangingChecks(text, voss, pos, fens, history, past),
+    ...hanging.checks,
     // Keep the record check when occupancy independently confirms the
     // same occurrence on the same board. Never hide conflicting checks.
-    ...consequences.filter(c => !(c.ok && c.via?.startsWith('occupant of ') &&
+    ...consequences.filter(c => !hanging.covered.has(c) && !(c.ok && c.via?.startsWith('occupant of ') &&
       history.find(h => h.ply === c.ply)?.fenAfter === fens.at(-1) &&
       turns.some(t => t.ok && t.token === c.token && t.span[0] === c.span[0] && t.span[1] === c.span[1])))
     // A reply in an explicit variation is checked on the proposed
@@ -1139,7 +1176,8 @@ export function verifyClaims(sentence, { nominations, scoped, present, engine, l
       c.span[0] >= r.captureSpan[0] && c.span[1] <= r.captureSpan[1])),
     ...frozenChecks(text, voss, pos, fens),
     ...passedChecks(text, voss, pos),
-    ...recaptureChecks(text, voss, fens, history),
+    ...recaptureChecks(text, voss, fens, history).filter(c => !consequences.some(r => r.captureFollowup &&
+      r.span[0] === c.span[0] && r.span[1] >= c.span[1])),
     ...runChecks(text, voss, history),
     ...escapedPinChecks(text, voss, pos),
     ...purposeGuardChecks(text, voss, pos),

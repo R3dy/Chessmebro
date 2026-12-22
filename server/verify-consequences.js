@@ -1,7 +1,9 @@
+import { recordedCaptures } from './verify-reply.js';
+import { evaluationEvents, positionEvents, tradeEvents, datedEvents } from './verify-events.js';
 import { positionFacts, needsAdjacencyBoard } from './verify-position.js';
 // Immediate consequences of a played move. A SAN receipt anywhere in the
 // game is not evidence that a reply works (or has stopped working) here.
-import { actorColor, historyChecks, boardClaims } from './verify-history.js';
+import { actorColor, historyChecks, boardClaims, positionDate, proposition } from './verify-history.js';
 import { squarePredicate } from './verify-past-moves.js';
 import { movementChecks } from './verify-motion.js';
 import { identityChecks } from './verify-identities.js';
@@ -110,6 +112,12 @@ function counterplay(h, before, reply, lines) {
   const moved = h.uci.slice(2, 4);
   const board = new Chess(reply.after);
   const answers = board.moves({ verbose: true });
+  // A pawn push can still be legal but concede a newly attacked piece.
+  if (reply.piece === 'p' && !reply.captured && board.isAttacked(moved, reply.color) &&
+      board.attackers(moved, reply.color).includes(reply.to)) {
+    const gain = answers.find(m => m.from === moved && VALUES[m.captured] >= 3 && !losesMaterial(m) && !allowsMate(m));
+    if (gain) return reply.san + ' allows ' + gain.san;
+  }
   const ep = answers.find(m => m.isEnPassant() && m.from === moved && !losesMaterial(m));
   if (ep && !allowsMate(ep)) return ep.san + ' removes the advancing pawn en passant';
 
@@ -186,6 +194,7 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply) {
   const before = fen && positions.legal(fen, piece).find(m => norm(m.san) === norm(san));
   const mate = /#/.test(san) || effect === 'mate';
   const check = mate || /\+/.test(san) || effect === 'check';
+  if (before && /\+$/.test(san) && /#$/.test(before.san)) return result(false, 'the threat was mate, not a non-mating check');
   const works = m => mate ? /#/.test(m.san) : !check || /[+#]/.test(m.san);
   if (!before || (who && who !== before.color) || !works(before)) return result(false, 'no such threat before the move');
   // Disambiguation and the check suffix can both change. Follow the
@@ -407,7 +416,7 @@ export function retainedTurn(text, history, fallback, voss, resolved = moveRefer
 // Numbered moves are local anchors, including separate anchors within a
 // single list. A field's sole linked ply supplies the subject of "It ...".
 export function consequenceChecks(text, { history = [], lines = [], fens = [], voss, subject, linked, engine, previous, links, written = false,
-  positions = boardEvidence(), resolved, nominations }) {
+  positions = boardEvidence(), resolved, nominations, present: proposals }) {
   // Some older records supply the final board separately. Complete the
   // turn before resolving references so paths still find it in history.
   if (!written && history.length && !history.at(-1).fenAfter && fens.length >= 2) {
@@ -416,6 +425,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   resolved ??= moveReferences(text, history, voss);
   const checks = [];
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
+  recordedCaptures(text, { history, voss, links, fens }, add);
   const at = ply => history.find(h => h.ply === ply);
   const stopped = (move, san, who, effect) => threatOutcome(positions, move, san, who, effect, move === history.at(-1) ? lines : [], move && at(move.ply + 1));
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
@@ -440,7 +450,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     add(m[0], turn, { ...result(ok, ok ? 'entry prevented' : 'no verified prevention on ' + m[3]),
       span: [m.index, m.index + m[0].length] });
   }
-  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|top move|best move|worst move|unlike|in contrast to)\b/i.test(text)) {
+  if (/\b(?:only|queen|she|uncovered|engine|computer|stockfish|choices|first|second|top choice|top move|best move|ranked last|worst move|unlike|in contrast to)\b/i.test(text)) {
     choiceChecks(text, { history, nominations, refs: resolved.refs, subject: written ? linked ?? h : history.at(-1), linked, links, engine, written, voss, positions, add });
   }
   for (const m of text.matchAll(/\b(?:shut|shuts|shutting) (my|your) (knight|bishop|rook|king|queen|pawn) out of ([a-h][1-8])\b/gi)) {
@@ -600,6 +610,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   // An earlier citation can explain how we got here. An explicit return
   // to the present belongs to the current turn, not that earlier move.
   if (!written && /\b(?:so|but|and) now\b/i.test(text) && history.length) h = history.at(-1);
+  evaluationEvents(text, { engine, history, refs: resolved.refs, voss, add });
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add,
     recorded: token => resolveMove(token, history)?.move });
   if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
@@ -618,7 +629,53 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       if (arrivals.length === 1) anchor = arrivals[0];
     }
   }
-  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous);
+  datedEvents(text, history, resolved.refs, voss, positions, add, anchor ?? subject);
+  tradeEvents(text, anchor ?? subject, history, resolved.refs, voss, positions, add);
+  // A field link is a default. An explicit board within that field has
+  // its own scope, including in speech and when multiple dates are cited.
+  // Past-tense hanging claims have a separate history check. Only date
+  // the present-tense square predicate handled by positionEvents here.
+  const dated = /\b(?:pinned|is(?:n['’]t)? (?:(?:now|also|still|not) )*hanging|attacks [a-h][1-8] from|can play \S+ (?:right )?now)\b/i.test(text);
+  const dates = dated ? [...text.matchAll(positionDate)] : [];
+  const fallback = written && /\bcan play \S+ (?:right )?now\b/i.test(text) ? present : anchor ?? subject;
+  if (!dates.length) {
+    if (!fallback && /\b(?:still|stays|remains|no longer) (?:not )?(?:(?:absolutely|relatively) )?pinned\b/i.test(text)) {
+      add(text, null, { ok: false, why: 'no transition for persistent pin' });
+    }
+    positionEvents(text, fallback, voss, positions, add, proposals, history);
+  } else {
+    // A denial immediately introducing the date belongs to that clause.
+    // Preserve its source offset without importing a previous predicate.
+    const starts = dates.map(date => proposition(text, date).claim.index);
+    const prefix = text.slice(0, starts[0]);
+    if (prefix.trim()) positionEvents(prefix, fallback, voss, positions, add, proposals, history);
+    for (const [i, date] of dates.entries()) {
+      const [, san, unit, number] = date;
+      const candidates = history.filter(t => san ? (t.label === san || norm(t.label) === san)
+        : /^ply$/i.test(unit) ? t.ply === +number : t.num === +number);
+      const turn = candidates.length === 1 ? candidates[0] : candidates.find(t => t === fallback);
+      const clause = ' '.repeat(starts[i]) + text.slice(starts[i], starts[i + 1]);
+      if (turn?.fenAfter) {
+        positionEvents(clause, turn, voss, positions, add, undefined, history, true);
+        continue;
+      }
+      // An unqualified move number covers both halves. Unless a link
+      // disambiguates, only certify predicates supported on both boards.
+      if (candidates.length === 2 && candidates.every(h => h.fenAfter) && /^move$/i.test(unit)) {
+        const views = candidates.map(t => {
+          const results = [];
+          positionEvents(clause, t, voss, positions, (token, _, proof) => results.push({ token, proof }), undefined, history, true);
+          return results;
+        });
+        if (views[0].length && views.every(view => view.every(c => c.proof.ok))) {
+          for (const { token, proof } of views[0]) add(token, null, { ...proof, via: 'both positions on move ' + number });
+          continue;
+        }
+      }
+      add(date[0], null, { ok: false, span: [date.index, date.index + date[0].length], why: 'missing or ambiguous board' });
+    }
+  }
+  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous, checks);
   // A linked or dated board is needed for these present-tense facts.
   // A different position somewhere in the game cannot prove "just".
   const lost = /\bjust lost its (?:last|only) (?:friend|defender|guard|protector)\b/i.exec(text);
@@ -627,24 +684,27 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   }
   if (!anchor && needsAdjacencyBoard(text)) {
     add(text, null, { ok: false, why: 'no board for the referenced piece' });
-  } else if (!anchor && written && history.length && /\b(?:occupies|stands on|sits on|is (?:on|at)|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
+  } else if (!dates.length && !fallback && written && history.length && /\b(?:pinned|hanging|occupies|stands on|sits on|now sits on|is (?:on|at)|only escapes|defended by|attacks [a-h][1-8] from|cannot take|can play \S+ (?:right )?now|ahead by \d+ points|doubled|right next to|last pawn beside|up for a pawn|lost (?:its (?:last|only)|every|all)|(?:block|meet) (?:the|my|your) check with)\b/i.test(text)) {
     // Undated summaries have no unique board. Reject a relation that
     // never existed, but don't present an arbitrary turn as evidence.
-    const possible = new Map();
+    let failed;
     for (const turn of history) {
-      positionFacts(text, turn, voss, positions, (token, _, check) => {
-        if (!possible.get(token)?.ok) possible.set(token, check);
+      if (!turn.fenAfter) continue;
+      const failures = [];
+      for (const inspect of [positionEvents, positionFacts]) inspect(text, turn, voss, positions, (token, _, check) => {
+        if (!check.ok) failures.push({ token, check });
       });
-      if (possible.size && [...possible.values()].every(c => c.ok)) break;
-      if (!possible.size) break;
+      failed = failures;
+      if (!failed.length) break;
     }
-    for (const [token, check] of possible) if (!check.ok) add(token, null, { ...check, why: 'no matching position in the game' });
+    // Possibility is not proof. No success receipt without a known board.
+    for (const { token, check } of failed || []) add(token, null, { ...check, why: 'no common matching position in the game' });
   }
   movementChecks(text, history, current, voss, resolved.refs, add);
   identityChecks(text, history, h, voss, add, positions.board, resolved.refs, written && !linked && /\bretire[sd] with\b/i.test(text) ? undefined : linked ?? current, previous);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {
-    positionChecks(text, h, voss, add, history, positions.board);
+    positionChecks(text, h, voss, add, history, positions.board, h === history.at(-1) ? lines : []);
     balanceChecks(text, h, voss, add);
   }
   return checks;
@@ -668,7 +728,23 @@ function balanceChecks(text, h, voss, add) {
   }
 }
 
-function positionChecks(text, h, voss, add, history, boardAt) {
+// A king can be boxed in even with one legal step if the recorded
+// continuation forces that step and immediately mates. Never search for it.
+function forcedMate(fen, lines) {
+  return lines.some(line => {
+    if (!line?.[2]?.endsWith('#')) return false;
+    try {
+      const board = new Chess(fen);
+      board.move(line[0]);
+      if (!board.inCheck() || board.moves().length !== 1) return false;
+      board.move(line[1]);
+      board.move(line[2]);
+      return board.isCheckmate();
+    } catch { return false; }
+  });
+}
+
+function positionChecks(text, h, voss, add, history, boardAt, lines) {
   const to = h.uci?.slice(2, 4);
   for (const m of text.matchAll(/\b(you|I) had a free (?:bite|shot|capture) (?:at|on) (my|your|the) cent(?:er|re)\b/gi)) {
     if (!h.fenBefore) continue;
@@ -735,6 +811,11 @@ function positionChecks(text, h, voss, add, history, boardAt) {
     const sq = m[3], p = board.get(sq);
     const fen = p && board.turn() !== p.color ? nullMoveFen(h.fenAfter) : h.fenAfter;
     if (!fen) continue;
+    if (p?.type === 'k' && p.color !== board.turn() && /boxed in/i.test(m[0]) &&
+        piece(sq, m[2], owner(m[1], voss)) && forcedMate(h.fenAfter, lines)) {
+      add(m[0], h, { ok: true, via: 'forced mate on the recorded line', forcedMate: true, span: [m.index, m.index + m[0].length] });
+      continue;
+    }
     const escape = boardAt(fen).moves({ square: sq, verbose: true }).find(m => !losesMaterial(m));
     add(m[0], h, result(piece(sq, m[2], owner(m[1], voss)) && !escape, escape ? escape.san + ' is available' : 'no safe legal exit'));
   }
