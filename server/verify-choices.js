@@ -808,8 +808,11 @@ function rankAssessment(text, history, voss, review, links) {
 // Match the direct object, not a material word in a dependent
 // explanation. Its presence only routes the claim to the gain verifier.
 export const materialGain = /^(?:(?:it|I|you|white|black) )?(?:(?:can|would|could|might) (?:have )?)?(?:wins?|won|gained|gains?) (?:me |you )?(?:an?|the) (free )?(pawn|knight|bishop|rook|queen|piece|exchange)(?: (?:on|at) [a-h][1-8])?(?: for (?:me|you|white|black))?$/i;
+// A named parry already has a board check. Pass through the whole
+// predicate, without extending that exception to a subsequent claim.
+const defense = /^it (?:dealt with|answered|stopped|parried) (?:my )?(?:threat of )?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?(?: threat)?$/i;
 function outcomeClaim(claim) {
-  if (activity.test(claim) || materialGain.test(claim)) return false;
+  if (activity.test(claim) || defense.test(claim) || materialGain.test(claim)) return false;
   // A rank alone cannot establish what the move achieved. Leave
   // other dated actions and player commentary to their own checks.
   return assessmentLead.test(claim) ||
@@ -863,7 +866,10 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   if (!grade?.only || grade.top?.length !== 1 || norm(grade.top[0]) !== turn.san || norm(grade.played) !== turn.san) return text;
   // Keep the original dated defence if the stronger existing
   // non-losing and runner-up checks can prove it directly.
-  if (!continuation.test(rest) && san && /^\d/.test(san) && turn.playedCpHuman >= 0 &&
+  const claim = continuation.exec(rest)?.[2];
+  const separate = claim && (outcomeClaim(claim) || materialGain.test(claim) ||
+    rankPredicate.test(claim) || supportedPrefix(claim, praise));
+  if (!separate && san && /^\d/.test(san) && turn.playedCpHuman >= 0 &&
       winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150)) return text;
   if (/kept you level/i.test(phrase[0]) && Math.abs(turn.playedCpHuman) > 50) return text;
   if (/^ (?:that |to (?:hold|save)|held|kept|won|was forced)/i.test(rest)) return text;
@@ -874,8 +880,6 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   const ranked = "the engine's top choice";
   if (san && rest.trimStart().startsWith(san)) return turn.label + ' was ' + ranked + '.';
   const start = choiceLead.test(lead) ? lead : (san ?? 'That') + ' was ';
-  const joined = continuation.exec(rest);
-  const claim = joined?.[2];
   if (claim && praise.test(claim)) return start + ranked + ', and ' + claim + '.';
   const tail = claim && (supportedPrefix(claim, praise) ?? claim);
   if (tail && (assessmentLead.test(tail) || activity.test(tail) || materialGain.test(tail) ||

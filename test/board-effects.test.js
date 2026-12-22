@@ -511,3 +511,13 @@ test('an unpunctuated result adds no proof to a guard or a quiet move', () => {
     }
   }
 });
+
+test('a dated nomination after only move stays distinct from a joined outcome', () => {
+  const ctx = graded(play(undefined, 'd4 Nf6', 'w'));
+  const h = ctx.history.at(-1);
+  h.playedCpHuman = h.bestCpHuman = 35;
+  h.onlyMoveGap = 0.5;
+  const draft = 'You found the only move 1...Nf6.';
+  assert.equal(scrubText(draft, ctx).text, draft);
+  assert.equal(scrubText(draft.replace('Nf6', 'Nc6'), ctx).text, '');
+});
