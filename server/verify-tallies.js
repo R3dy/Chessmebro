@@ -18,7 +18,7 @@ const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|(
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
 const continuedDefense = new RegExp(String.raw`\b(?:${defense.source}) (one)(?= on move\b)`, 'i');
 const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
-const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|defuse|defused|find (?:a sound|the) answer)(?: (it|(?:my |your )?(?:(?:serious|direct) )?threats?))?\b/i;
+const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|spot|defuse|defused|find (?:a sound|the) answer)(?: (it|(?:my |your )?(?:(?:serious|direct) )?threats?))?\b/i;
 const negativeRate = /\b(I|you) (?:did not|didn't) (?:parry|stop|handle|defuse) (any|all)(?: of)? (?:the |my |your )?(?:(?:direct|serious) )?threats?\b/gi;
 function* defenseRates(text) {
   yield* text.matchAll(negativeRate);

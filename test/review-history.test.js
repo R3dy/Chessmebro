@@ -2958,7 +2958,7 @@ for (const format of ['compact', 'full']) {
       'You fended off most of my threats.', 'You parried over half of my direct threats.',
       'More often than not, you stopped my threats.', 'You handled most of my serious threats.', 'You stopped the majority of my serious threats.',
       'You managed to parry most of my serious threats.', 'Most of my serious threats were successfully parried by you.',
-      'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
+      'You usually spot my threats.', 'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
     const zero = 'You never parried my serious threats.';
     paired(context(0), [zero], rates);
     paired(context(3), ['You parried most of my serious threats as White.'],
@@ -4443,4 +4443,27 @@ for (const format of ['full', 'compact']) test(format + ' passive capture timing
     assert.ok(result.checked.some(c => c.token === 'was eventually taken' && c.ok === delayed));
     assert.equal(verifyText(text.replace('eventually ', ''), ctx).ok, line.includes('hxg5'));
   }
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a list of offered pieces binds the last type to this move', () => {
+  const bishop = n => game(n, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+  const knight = game(3, 'w', 'Nf3 e5 Ng5 Qxg5', 'Ng5');
+  const current = game(4, 'w', 'e4 e5 Qh5 g6 Qxg6', 'Qxg6');
+  for (const [g, type] of [[knight, 'knight'], [current, 'queen']]) {
+    const tag = g.humanMoves.at(-1).tags[0];
+    tag.detail = tag.detail.replace('bishop', type);
+  }
+  const prior = [bishop(1), bishop(2), knight];
+  const at = ply => lineContext(current, { kind: ply ? 'reaction' : 'intro', ply },
+    { others: fmt === 'full' ? prior : prior.map(compact) });
+  const text = 'Bishops, a knight, and now the queen joins the club.';
+  const claim = 'Your bishops are the most generous donors.';
+  for (const [ctx, yes, no] of [[at(0), claim, claim.replace('bishops', 'knights')],
+    [at(5), text, text.replace('queen', 'rook')]]) {
+    const v = verifyText(yes, ctx);
+    assert.ok(v.ok && v.checked.some(c => c.witnesses?.length >= 3), JSON.stringify(v.checked));
+    assert.equal(verifyText(no, ctx).ok, false);
+  }
+  prior[2] = bishop(3);
+  assert.equal(verifyText(text, at(5)).ok, false);
 });

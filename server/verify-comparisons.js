@@ -586,12 +586,14 @@ function seriesChecks(text, match, group, records, valid, games) {
 function collectionChecks(text, facts, replay, games) {
   const seriesClaim = series.exec(text) || transfers.exec(text) || breakdown.exec(text);
   const all = /\b(?:leaving pieces en prise|hanging a piece)\b[^.;]*?\b(every|no) game\b/i.exec(text);
-  if (!seriesClaim && !all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
+  const club = /\b(knight|bishop|rook|queen)s,? (?:a|the) (knight|bishop|rook|queen),? and now (?:the|your) (knight|bishop|rook|queen) joins the club\b/i.exec(text);
+  const most = /\byour (bishop|knight|queen|rook)s (?:have been|are) the most (?:charitable |generous )?donors\b/i.exec(text);
+  if (!club && !most && !seriesClaim && !all && !/\b(?:souvenirs|left a piece hanging|number|game after game)\b/i.test(text)) return [];
   const list = [...text.split(/, (?:so|but) /i)[0].matchAll(victimTypes)];
   const split = /\b(?:souvenirs|left a piece hanging)\b/i.test(text) && list.length > 0;
   const numbered = victimNumber.exec(text);
   const repeated = /\b(?:leaving pieces en prise|hanging a piece) [^.;]*game after game\b/i.exec(text);
-  if (!seriesClaim && !all && !split && !numbered && !repeated) return [];
+  if (!club && !most && !seriesClaim && !all && !split && !numbered && !repeated) return [];
   const prior = facts.games;
   const group = [...prior].reverse();
   if (!split && replay.current.length) group.push(facts.current);
@@ -633,6 +635,20 @@ function collectionChecks(text, facts, replay, games) {
   if (seriesClaim) return seriesChecks(text, seriesClaim, group, records, valid, games);
   const rows = [...records.values()];
   const out = [];
+  if (club || most) {
+    // Count different pieces, even when the same opportunity recurs.
+    const offers = rows.flat();
+    const total = name => offers.filter(r => r.piece === name.toLowerCase()).length;
+    const latest = o => o.witness.game === facts.current.num && o.witness.ply === replay.current.length;
+    const support = club ? total(club[1]) >= 2 && total(club[2]) > 0 &&
+      new Set(club.slice(1).map(s => s.toLowerCase())).size === 3 &&
+      offers.some(r => r.piece === club[3].toLowerCase() && r.offers.some(latest))
+      : total(most[1]) > 0 && offers.every(r => r.piece === most[1].toLowerCase() || total(r.piece) < total(most[1]));
+    const c = receipt(club || most, valid && support && (!most || prior.every(g =>
+      g.rec.humanMoves.every(h => Array.isArray(h.tags) && !h.tagsUnknown))), 'count');
+    if (c.ok) c.witnesses = offers.map(r => (r.offers.find(latest) || r.offers[0]).witness);
+    out.push(c);
+  }
   if (all || repeated) {
     const example = /\bincluding\b([^.;]*)/i.exec(text);
     const victim = example && /\b(?:the|your) (rook|queen|bishop|knight) on ([a-h][1-8])\b/i.exec(example[1]);
