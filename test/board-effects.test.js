@@ -952,6 +952,24 @@ test('before a move stops at its starting board even when the played score flips
       'Back to the endgame', 'Before or after your third move', 'Back to the end of your first move']) {
       assert.ok(!scrubText(rank + phrase + '. ' + tail, ctx).text.includes('parrying'), phrase);
     }
+    for (const request of ['Consider the board one ply before.', 'Look at the position immediately before.',
+      'Go back to the board a half-move before.', 'As before, consider the position 1 ply before.']) {
+      const text = 'You played ' + last.label + '. ' + request + ' ' + tail;
+      const out = scrubText(text, ctx);
+      assert.ok(out.text.endsWith(bare), out.text);
+      assert.deepEqual(out.checks.filter(c => c.ok && tail.includes(c.token)).map(c => c.ply), [4]);
+      const review = { summary: text, keyMoments: [{ ply: 5, comment: request + ' ' + tail }] };
+      checkReview(review, ctx);
+      assert.equal(review.summary, out.text);
+      assert.ok(review.keyMoments[0].comment.endsWith(bare));
+      for (const lead of ['', 'After ' + second.label + '. ']) {
+        assert.doesNotMatch(scrubText(lead + request + ' ' + tail, ctx).text, /parrying/);
+      }
+    }
+    for (const offset of ['two plies before', 'one move before', 'a ply after', 'before or after']) {
+      assert.doesNotMatch(scrubText(rank + 'Consider the board ' + offset + '. ' + tail, ctx).text, /parrying/);
+    }
+    assert.ok(scrubText(rank + 'Look at the position immediately after. ' + tail, ctx).text.endsWith(tail));
     const end = 'Back to the end of your third move. ';
     assert.equal(scrubText(rank + end + tail, ctx).text, rank + end + tail);
   }
@@ -1021,11 +1039,13 @@ test('a discarded aside changes the defense cutoff only with a time instruction'
     for (const [keep, cuts] of [
       [true, [falseMove, 'After all, ' + falseMove, 'After all, ' + wrong + '.',
         'As before, ' + wrong + '.', 'I played 9.Nf6, after all.',
+        wrong + ' before.', wrong + ' as I saw this position before.', wrong + ' and pushed your king back to d2.', wrong + ', then went back to b6.',
         'Well played. After all, ' + falseMove + ' Well played.',
         'After all, ' + falseMove + ' As before, ' + wrong + '.']],
       [false, ['Before your first move, ' + wrong + '.', 'After all, before your first move, ' + wrong + '.',
         'As before, after your first move, ' + wrong + '.', 'Before ' + last.label + ', ' + wrong + ', after all.',
         'After all, back to your first move, ' + wrong + '.', 'Back to the opening, ' + wrong + '.',
+        'After all, go back to d2, ' + wrong + '.', 'After all, back to the endgame, ' + wrong + '.',
         'After all, before your second move, ' + falseMove]],
     ]) {
       for (const cut of cuts) {

@@ -870,7 +870,13 @@ function timeCues(text) {
     const rest = text.slice(m.index + m[0].length);
     if (/^after$/i.test(m[0])) return !/^\s+all\b(?=\s*[,;:.!?…—])/i.test(rest);
     if (!/^before$/i.test(m[0])) return true;
-    if (/^\s*[.!?…]/.test(rest)) return false;
+    if (!rest || /^\s*[.!?…]/.test(rest)) {
+      // "I saw it before" has no object, but a board request or
+      // distance still selects a time even without a repeated SAN.
+      const lead = text.slice(0, m.index).trim();
+      return /\b(?:plies|ply|moves?|immediately|right|just)$/i.test(lead) ||
+        /(?:^|\b(?:look at|consider|focus on|show|review|to) )(?:the )?(?:board|position)\b[^,;.!?]*$/i.test(lead);
+    }
     return !(/^\s*[,;:—]/.test(rest) && /\bas\s+$/i.test(text.slice(0, m.index)));
   });
 }
@@ -878,7 +884,10 @@ function timeCues(text) {
 const turnLead = /^(?:(you|I|white|black)\s+(?:made|played|make|play)\s+|(?:making|playing)\s+)?(?:the\s+)?$/i;
 
 const phaseShift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our |an? )?(?:very )?(?:opening|middlegame|endgame|earlier|previous|later|(?:start|beginning|end)(?! of ))\b/i;
-const returnToTurn = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit)\s+(?:[^,;.!?]*?\b(?:move|ply)\b|\d+\.|[KQRBN]?[a-h]?x?[a-h][1-8]\b)/i;
+const returnToTurn = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit)\s+(?:[^,;.!?]*?\b(?:move|ply)\b|\d+\.)/i;
+// A bare square can name a move in a review instruction. Inside a
+// discarded account of piece motion it is only a destination.
+const revisitSquare = /(?:(?:^|[,;:—])\s*(?:now |please )?back to |\b(?:(?:go|look) back to|rewind to|return(?:ing)? to|revisit) )[KQRBN]?[a-h]?x?[a-h][1-8]\b/i;
 
 // A dated move names the event even when the requested position is
 // immediately before it. Keep that event for link and actor validation.
@@ -923,7 +932,19 @@ function defenseTurn(text, history, voss, anchor, refs) {
     if (ply == null && candidates.length === 1) ply = candidates[0].ply;
     if (!candidates.some(h => h.ply === ply)) return null;
   }
-  if (timeCues(text.slice(offset)).length) return null;
+  const rest = text.slice(offset);
+  const cues = timeCues(rest);
+  if (cues.length) {
+    // A relative instruction needs a known event. Only its two
+    // adjacent boards are supported. Never round a longer offset.
+    if (cues.length !== 1 || ply == null || before !== undefined) return null;
+    const cue = cues[0];
+    if (!/^(?:before|after)$/i.test(cue[0]) || !/^\s*[.!?…]*$/.test(rest.slice(cue.index + cue[0].length))) return null;
+    const lead = rest.slice(0, cue.index).trim();
+    before = /^before$/i.test(cue[0]);
+    if (!/\b(?:board|position)(?: (?:immediately|just|right))?$/i.test(lead) &&
+        !(before && /(?:^|\b(?:board|position) )(?:one|1|a) (?:ply|half[- ]move)$/i.test(lead))) return null;
+  }
   if (before === undefined) return anchor ?? ply;
   return before && ply != null ? { before: ply } : ply;
 }
@@ -939,7 +960,7 @@ export function rankPly(text, checks, priorPly, context) {
     // repair a disputed rank. Only another proved rank can do that.
     // A rejected time instruction cannot safely leave the old board
     // in force. Unrelated hidden cuts still preserve the visible date.
-    if (!checks && text && (phaseShift.test(text) || returnToTurn.test(text) || timeCues(text).length)) return null;
+    if (!checks && text && (phaseShift.test(text) || returnToTurn.test(text) || revisitSquare.test(text) || timeCues(text).length)) return null;
     if (!checks || priorPly === null || !context) return priorPly;
     const { history, voss, links, resolved } = context;
     // Without a rank a unique link or an independently resolved
