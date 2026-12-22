@@ -765,8 +765,11 @@ function outcomeClaim(claim) {
   // A material gain needs its own proof on the nominated board.
   // Leave the complete comparison for the capture and price checks.
   if (/^(?:wins?|won|loses?|lost)\s+[^,;.!?]*\b(?:pawn|knight|bishop|rook|queen|piece|material|exchange)s?\b/i.test(effect)) return false;
-  return /^(?:it|that|this|which|the move|the game|the position|I|you|we)\b[^,;.!?]*\b(?:draw|drawn|win|victory|loss|defeat|equality|level|equal|checkmate)\b/i.test(claim) ||
-    /^(?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|loses?|lost|draws?|drew|shuts?|forces?|forced|means?|keeps?|kept)\b/i.test(effect) ||
+  // Keeping up an activity does not assert a result. Look for
+  // an actual outcome (for instance, keeping the position level).
+  return /^(?:keeps?|kept)\b[^,;.!?]*\b(?:winning|losing|level|equal|drawn|draw|win|equality)\b/i.test(effect) ||
+    /^(?:it|that|this|which|the move|the game|the position|I|you|we)\b[^,;.!?]*\b(?:draw|drawn|win|victory|loss|defeat|equality|level|equal|checkmate)\b/i.test(claim) ||
+    /^(?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|loses?|lost|draws?|drew|shuts?|forces?|forced|means?)\b/i.test(effect) ||
     /^(?:the )?(?:game|position|result) (?:is|was)\b/i.test(claim) ||
     /^(?:it|that|this)(?:['’]s| is| was) (?:an? |the )?(?:won|lost|only move)\b/i.test(claim) ||
     /^(?:we|you|I) (?:are|were|was) (?:now )?(?:equal|level|winning|losing)\b/i.test(claim);

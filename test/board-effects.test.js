@@ -425,6 +425,10 @@ test('praise before a rank never proves the outcome or a move consequence', () =
         assert.equal(scrubText(line + 'it led to a draw.', ctx).text, rank + '.');
       }
     }
+    const rated = san + " was the engine's top choice";
+    const effort = rated + ', and you kept fighting.';
+    assert.equal(scrubText(effort, ctx).text, effort);
+    assert.equal(scrubText(rated + ', and it kept you level.', ctx).text, rated + '.');
     const dated = 'Nice, ' + turn.label + " was the engine’s top choice";
     const claim = dated + ', and it forced a draw.';
     const review = { summary: claim, keyMoments: [turn.ply, turn.ply + 1].map(ply => ({ ply, comment: claim })) };
