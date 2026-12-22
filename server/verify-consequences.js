@@ -17,12 +17,18 @@ const owner = (word, voss) => !word || !voss || /^the$/i.test(word) ? null : /^y
 const result = (ok, detail) => ok ? { ok, via: detail } : { ok, via: null, why: detail };
 const proposalLead = String.raw`\b[Aa]fter\s+${SAN_RE.source},?\s+`;
 const afterMove = new RegExp(proposalLead + '$');
-const alternativeMove = new RegExp(String.raw`\b(?:if|when)\s+(?:instead\s+)?(I|you|White|Black)\s+(?:instead\s+)?plays?\s+${SAN_RE.source}(?:\s+instead)?\s*,?\s+(?:then\s+)?$`, 'i');
+// A time or choice modifier inside the condition belongs to the play
+// verb. Only a complete move can establish the consequent's position.
+const playModifier = String.raw`(?:instead|(?:right\s+)?(?:now|here)|currently|at (?:present|the moment)|(?:on|in) (?:this|the current) (?:board|position))`;
+const playLead = String.raw`\b(?:if|when)\s+(?:${playModifier}\s+)*(I|you|White|Black)\s+(?:${playModifier}\s+)*plays?\s+(?:${playModifier}\s+)*`;
+const conditionEnd = String.raw`(?:\s*[,;:])?\s+(?:then\s+)?$`;
+const alternativeMove = new RegExp(playLead + SAN_RE.source + String.raw`(?:\s+${playModifier})*` + conditionEnd, 'i');
+const unresolvedPlay = new RegExp(playLead + String.raw`[^,;:]*(?:[,;:]\s*(?:then\s+)?)?$`, 'i');
 // A comma can put the cue outside the square's own receipt. Read
 // board changes in order between predicates, including the cue on
 // the new predicate itself. A connector alone never changes boards.
 const presentCue = /\b(?:now|here|currently|at (?:present|the moment)|before that|this game|(?:this|the (?:current|actual|present)) (?:board|position))\b/i;
-const boardCue = new RegExp(presentCue.source + String.raw`|\b(?:after|following|before|if|when|unless|once)\b`, 'gi');
+const boardCue = new RegExp(presentCue.source + String.raw`|\b(?:after|following|before|if|when|unless|once|reply|replies|respond|responds)\b`, 'gi');
 const occupancy = /\b(?:(?:right )?now |here )?([a-h][1-8]) (?:is(?:n't)?|remains) (?:(?:not|still|(?:right )?now|here|completely) )*(empty|occupied)(?: by (my|your|the) (king|queen|rook|bishop|knight|pawn))?(?: (?:right )?(?:now|here))?\b/gi;
 // The proposal introduces a square claim, not another example of
 // an earlier defense. Consume it with its own predicate in both paths.
@@ -714,6 +720,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       const who = alternative[1].toLowerCase();
       const actor = who === 'white' || who === 'black' ? who[0] : owner(who === 'i' ? 'my' : 'your', voss);
       scope = occupancyBoard(alternative, history, present, add, actor);
+    } else if (unresolvedPlay.test(gap)) {
+      scope = { detail: 'unresolved conditional move for square occupancy' };
     } else if (now) {
       scope = { turn: present, fen: present?.fenAfter, detail: 'current square occupancy' };
     } else if (scope && cue) {

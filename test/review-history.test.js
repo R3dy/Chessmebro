@@ -3147,6 +3147,55 @@ for (const format of ['full', 'compact']) {
       for (const state of ['empty', 'occupied']) paired(c, [], [start + choice + ' instead, e7 is ' + state + '.']);
     }
   });
+  test(format + ' a time modifier on the play verb keeps the consequent on the proposed board', () => {
+    const g = defenseGame();
+    const others = [format === 'compact' ? JSON.parse(JSON.stringify(compact(g))) : g];
+    for (const [score, actor, number, first, move, source] of [
+      ['e4', 'I', '1...', 'e5', 'e6', 'e7'], ['e4 c5', 'you', '2.', 'd4', 'd3', 'd2'],
+    ]) {
+      const current = game(2, 'w', score);
+      const c = lineContext(current, { kind: 'review', ply: current.moves.length }, { others });
+      const origin = c.history.at(-1).fenAfter;
+      const replay = new Chess(origin);
+      const push = replay.move(move);
+      const prior = 'Last game, you parried both threats after move one, but after ' + number + first + ', ' + first + ' is occupied, but ';
+      for (const condition of [actor + ' play ' + number + move + ' now, ', actor + ' play ' + move + ' right now, then ',
+        actor + ' now play ' + move + ', ', actor + ' play ' + move + ' here ', actor + ' play ' + move + ' now instead, ']) {
+        const lead = prior + 'if ' + condition;
+        const facts = [source, move, first].map(s => s + ' is ' + (replay.get(s) ? 'occupied' : 'empty'));
+        const text = lead + facts.join(' and ') + '.';
+        const result = verifyText(text, c);
+        assert.ok(result.ok, text + JSON.stringify(result.checked));
+        const assertions = result.checked.filter(x => x.variation);
+        assert.deepEqual(assertions.map(x => x.variation.moves), [[first], [move], [move], [move]]);
+        for (const proof of assertions.slice(1)) {
+          assert.equal(proof.ply, undefined);
+          assert.equal(text.slice(...proof.span), proof.token);
+          assert.deepEqual(proof.variation, { origin, moves: [push.san], fen: replay.fen() });
+        }
+        for (const fact of facts) {
+          const inverse = fact.replace(/occupied|empty/, x => x === 'empty' ? 'occupied' : 'empty');
+          assert.equal(verifyText(text.replace(fact, inverse), c).ok, false, inverse);
+        }
+      }
+      const lead = 'If ' + actor + ' play ' + move + ' now, ';
+      const wrong = actor === 'I' ? 'you' : 'I';
+      const reply = actor === 'I' ? 'd4' : 'e5';
+      for (const state of ['empty', 'occupied']) {
+        const unsupported = lead + source + ' is empty, but ' + wrong + ' can reply with ' + reply + ' and ' + reply + ' is ' + state + '.';
+        const reviewed = verifyText(unsupported, c);
+        assert.equal(reviewed.ok, false);
+        assert.ok(reviewed.checked.some(x => x.token === reply + ' is ' + state && !x.ok && !x.variation));
+        assert.equal(verifyText('If ' + wrong + ' play ' + move + ' now, ' + source + ' is ' + state + '.', c).ok, false);
+      }
+      paired(c, [lead + source + ' is empty, but right now, ' + source + ' is occupied.'],
+        [lead + source + ' is occupied.', lead + move + ' is empty.', lead + source + ' is empty, but right now, ' + source + ' is empty.']);
+      for (const state of ['empty', 'occupied']) {
+        const unknown = 'if ' + actor + ' play something else now, ' + source + ' is ' + state + '.';
+        paired(c, [], [unknown, prior + unknown]);
+      }
+    }
+  });
   test(format + ' a dated square claim uses that occurrence or a legal next turn', () => {
     const g = defenseGame(), others = [format === 'compact' ? compact(g) : g];
     const rec = game(2, 'w', 'e4 e5 Nf3 Nf6 Ng5 Nc6 Nf3 Na5 Ng5');
