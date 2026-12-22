@@ -4475,3 +4475,42 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a list of offered pieces bin
   prior[2] = bishop(3);
   assert.equal(verifyText(text, at(5)).ok, false);
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a dated exposure and an advised comparison share no board', () => {
+  const old = game(1, 'w', 'd4 h6 Bg5 hxg5');
+  const live = game(2, 'b', 'h3 d5 a3 Bg4');
+  const ctx = lineContext(live, { kind: 'reaction', ply: 4 }, { others: [fmt === 'full' ? old : compact(old)] });
+  const claim = "your bishop was hanging on g5; now it's your bishop on g4";
+  const advice = ', so mind the diagonal.';
+  for (const lead of ['On move two in game one', 'In game 1 on move 2', 'As White in game one',
+    'Last game after 2.Bg5', 'In game one, after 2.Bg5']) {
+    const assertion = lead + ', ' + claim;
+    const text = assertion + advice;
+    const v = verifyText(text, ctx);
+    assert.ok(v.ok, text + JSON.stringify(v.checked));
+    const c = v.checked.find(c => c.witnesses);
+    assert.deepEqual(c.span, [0, assertion.length]);
+    assert.deepEqual(c.witnesses.map(w => [w.game, w.human, w.ply]), [[1, 'w', 3], [2, 'b', 4]]);
+    assert.equal(reverifyLine({ text }, ctx)?.text ?? text, text);
+  }
+  for (const lead of ['On move one in game one', 'In game one on move 1', 'As Black in game one',
+    'As White in game one as Black', 'In game one, after 1.d4', 'Last game after 2.Bh6',
+    'On move one in game one after 2.Bg5']) {
+    const v = verifyText(lead + ', ' + claim + advice, ctx);
+    assert.equal(v.ok, false, lead);
+    assert.ok(!v.checked.some(c => c.ok && c.witnesses), lead);
+  }
+  const safe = game(1, 'w', 'd4 d5 Bg5');
+  const safeCtx = lineContext(live, { kind: 'reaction', ply: 4 }, { others: [fmt === 'full' ? safe : compact(safe)] });
+  const denied = 'On move two last game your bishop was not hanging on g5.';
+  paired(safeCtx, [denied], [denied.replace('not ', ''), denied.replace('two', 'one')]);
+  const line = 'Last game ' + claim;
+  const plain = "Last game it was the bishop on g5, this time it's g4";
+  paired(ctx, [plain + advice, line + advice], [
+    ...['was not hanging', "wasn't hanging", 'never hung', 'was never hanging'].map(s =>
+      line.replace('was hanging', s) + advice),
+    line.replace('your bishop', 'my bishop') + advice, line.replace('g4', 'f4') + advice,
+    line + ', so mind the diagonal and your queen is on e4.',
+    plain.replace('g4', 'd5') + advice, plain.replace('g5', 'h6') + advice,
+  ]);
+});

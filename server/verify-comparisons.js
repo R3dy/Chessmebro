@@ -777,6 +777,38 @@ function sequenceChecks(text, toks, games, replay, current) {
   return out;
 }
 
+// A named turn limits the board search, even if the same piece was exposed
+// elsewhere in the game. A seat describes the human, not necessarily the owner.
+const moveDate = new RegExp('\\b(?:on )?move (' + NW + ')\\b', 'gi');
+function placementScope(prefix, toks, prior) {
+  if (!prior) return null;
+  const dates = [], moves = [];
+  let valid = true;
+  for (const t of toks.filter(t => t.end <= prefix.length).reverse()) {
+    const lead = prefix.slice(0, t.start);
+    if (!/\bafter\s+$/i.test(lead)) return null;
+    prefix = lead.replace(/\bafter\s+$/i, '') + prefix.slice(t.end);
+    moves.push(t);
+  }
+  if ([...prefix.matchAll(REF_RE)].length !== 1) return null;
+  const rest = prefix.replace(REF_RE, ' ')
+    .replace(moveDate, (_, n) => { dates.push(numOf(n)); return ' '; })
+    .replace(/\bas (white|black)\b/gi, (_, color) => {
+      if (color[0].toLowerCase() !== prior.humanColor) valid = false;
+      return ' ';
+    });
+  if (!valid || !/^(?:[ ,:—-]|\bin\b)*(?:it was )?$/i.test(rest)) return null;
+  return m => {
+    const turn = Number(m.before.split(' ')[5]);
+    return dates.every(n => n === turn) && moves.every(t => t.num === turn && t.color === m.color &&
+      t.san === norm(m.san) && (!/[+#]$/.test(t.raw) || t.raw.endsWith(m.san)));
+  };
+}
+
+// Advice has no board receipt. Only detach complete imperatives with no
+// additional assertion, leaving an unknown continuation inside the check.
+const adviceTail = /[,;:]\s*(?:so )?(?:(?:watch|check|mind) (?:that|the|this) (?:diagonal|file|rank|square)|(?:watch|check|consider) (?:what attacks|who covers) (?:a|the|that) square(?: before you (?:land|move) (?:on it|there))?)[.!]?$/i;
+
 function datedComparisons(text, toks, games, facts, replay, link) {
   const out = [], current = facts.current;
   const prior = games.length === 1 && !games[0].disputed ? games[0] : null;
@@ -788,37 +820,52 @@ function datedComparisons(text, toks, games, facts, replay, link) {
     if (c.ok) c.witnesses = [witness(prior, old), ...(detail || [])];
     out.push(c);
   };
-  const placement = /\b(your|my) (knight|bishop|rook|queen) (?:(?:sat|was|stood) (?:hanging|en prise) on ([a-h][1-8])|on ([a-h][1-8]) left (?:hanging|en prise))\b/i.exec(text);
+  const placement = /\b(your|my) (knight|bishop|rook|queen) (?:(?:(?:(?:sat|was|stood) (?:not )?|wasn't |(?:was )?never )(?:hanging|en prise)|never hung) on ([a-h][1-8])|on ([a-h][1-8]) (?:was |wasn't )?(?:never |not )?left (?:hanging|en prise))\b/i.exec(text)
+    || /\b(your|my|the) (knight|bishop|rook|queen) on ([a-h][1-8])(?=[,;:]\s*(?:tonight|this time|now)\b)/i.exec(text);
   if (placement && games.length) {
     const sq = placement[3] || placement[4], piece = placement[2].toLowerCase();
-    const side = prior && (/^your$/i.test(placement[1]) ? prior.humanColor : other(prior.humanColor));
-    const score = past();
-    let old = score?.find(m => m.color === side && offeredAt(m, sq, piece));
+    const human = !/^my$/i.test(placement[1]);
+    const side = prior && (human ? prior.humanColor : other(prior.humanColor));
+    const inScope = placementScope(text.slice(0, placement.index), toks, prior);
+    const negative = /\bnot\b|n't\b/i.test(placement[0]);
+    const locationOnly = !/hanging|hung|en prise/i.test(placement[0]);
+    // An individual board cannot prove a universal denial.
+    const universal = /\bnever\b/i.test(placement[0]);
+    const matches = m => {
+      if (!m || m.color !== side || !inScope(m)) return false;
+      if (!locationOnly && !negative) return offeredAt(m, sq, piece);
+      const board = new Chess(m.after), victim = board.get(sq);
+      return victim?.color === side && type(victim.type) === piece &&
+        (locationOnly || !offeredAt(m, sq, piece, null, board));
+    };
+    const score = inScope && !universal ? past() : null;
+    let old = score?.find(matches);
     // Older compact scores may retain only individual move windows.
-    // A replayable placement can prove existence, never a count or fate.
-    if (!score && prior?.rec?.status === 'over' && prior.rec.compact && prior.rec.scorePlies == null) {
+    if (inScope && !universal && !score && prior.rec?.status === 'over' && prior.rec.compact && prior.rec.scorePlies == null) {
       for (const row of prior.moves.values()) {
-        if (row.human !== (side === prior.humanColor)) continue;
+        if (row.human !== human) continue;
         const m = verifiedMove(prior, row, row.human);
-        if (m?.color === side && offeredAt(m, sq, piece)) {
+        if (matches(m)) {
           old = m;
           break;
         }
       }
     }
-    // A comparison inherits the role across a seat change, never the board.
-    // Match the whole continuation so a valid prefix cannot license a new fact.
-    const tail = text.slice(placement.index + placement[0].length);
+    const assertion = text.replace(adviceTail, '');
+    const tail = assertion.slice(placement.index + placement[0].length);
     if (/^[,;: —-]*(?:too|again)?[.!?]*$/i.test(tail)) {
       add(placement, old, true, 'earlier position');
     } else {
       const now = /^[,;: —-]*(?:and |but )?(?:tonight|this time|now)[, ]+(?:(?:it's|it is) )?(?:(your|my) (bishop|knight|rook|queen|pawn) (?:hanging |en prise )?on )?([a-h][1-8])(?: joins the club)?[.!?]*$/i.exec(tail);
       const here = link === undefined ? live() : link && replay.current[link.ply - 1];
-      const human = /^your$/i.test(now?.[1] || placement[1]);
-      const take = now && here && (!link || here.after === link.fenAfter) &&
-        here.color === (human ? current.humanColor : other(current.humanColor)) &&
+      const owner = now?.[1] ? /^your$/i.test(now[1]) : human;
+      const explicitExposure = now && /hanging|en prise/i.test(now[0]);
+      const take = now && (!negative || explicitExposure) && here && (!link || here.after === link.fenAfter) &&
+        here.color === (owner ? current.humanColor : other(current.humanColor)) &&
         offeredAt(here, now[3], now[2]?.toLowerCase() || piece);
-      add(whole, old, take, 'earlier position', take && [{ ...witness(current, here), square: now[3], reply: take.san }]);
+      add({ index: 0, 0: assertion }, old, take, 'earlier position',
+        take && [{ ...witness(current, here), square: now[3], reply: take.san }]);
+      if (now && inScope) out.at(-1).pairedPlacement = true;
     }
   }
   const again = new RegExp('^([KQRBN]?[a-h][1-8]), the (?:exact )?same (' + OW + ') move (you|I) (?:tried|played)\\b', 'i').exec(text);

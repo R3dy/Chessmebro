@@ -1716,7 +1716,8 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present, rep
   out.push(...positions, ...offers);
   // A range of dated examples has one predicate but different games.
   // The collection verifier binds each endpoint to its own event.
-  const outcomes = comparisons.some(c => c.datedRange)
+  // A paired placement also binds its second location to a different board.
+  const outcomes = comparisons.some(c => c.datedRange || c.pairedPlacement)
     ? [] : scopedOutcomes(text, toks, facts, history, replay);
   out.push(...historyChecks(text, toks, facts, scoped), ...outcomes, ...placementChecks(text, toks, facts));
   out.push(...lastGamesChecks(text, toks, facts), ...repeatChecks(text, toks, facts, history, fens, replay), ...pawnFileChecks(text, facts), ...likeRefChecks(text, toks, facts), ...sameSquareLiveChecks(text, facts, history));
