@@ -632,3 +632,26 @@ test('opening rank survives unsupported repeated defenses by either side', () =>
     }
   }
 });
+
+test('a checking capture that becomes a noncapture can still give the same check or mate', () => {
+  for (const [fen, suffix] of [
+    ['8/k7/8/8/3n4/1P6/2P5/K7 w - - 0 1', '+'],
+    ['8/k7/8/8/3n4/1P6/NPP5/KR6 w - - 0 1', '#'],
+  ]) {
+    const ctx = play(fen, 'c4 Ka8 b4', 'b');
+    for (const [turn, target] of [[ctx.history[0], 'c2'], [ctx.history[2], 'b3']]) {
+      turn.tags = [{ tag: 'parried_threat' }];
+      turn.threat = 'Nx' + target + suffix;
+      const before = new Chess(turn.fenBefore.replace(' w ', ' b '));
+      assert.equal(before.move(turn.threat).san, turn.threat);
+      assert.equal(new Chess(turn.fenAfter).move('N' + target).san, 'N' + target + suffix);
+    }
+    const text = 'You kept parrying threats.';
+    const v = scrubText(text, ctx);
+    assert.equal(v.text, '');
+    assert.ok(v.checks.some(c => !c.ok && c.token === text.slice(0, -1)));
+    const review = { summary: text, headline: text, keyMoments: [{ ply: 3, comment: text }] };
+    checkReview(review, { ...ctx, review: true });
+    assert.deepEqual([review.summary, review.headline, review.keyMoments[0].comment], ['', '', '']);
+  }
+});

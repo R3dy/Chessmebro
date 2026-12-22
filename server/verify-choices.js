@@ -805,9 +805,11 @@ function preventedThreat(h, board) {
     // the same destination can stay legal without the threatened capture.
     const replies = board.moves({ verbose: true, piece: idea.piece })
       .filter(m => m.to === idea.to && (m.from === idea.from || norm(m.san) === norm(idea.san)));
-    if (idea.captured) return !replies.some(m => m.captured);
+    // Moving the victim can remove the capture marker while leaving
+    // the original mate or check intact. Test the forcing effect first.
     if (idea.san.endsWith('#')) return !replies.some(m => m.san.endsWith('#'));
     if (idea.san.endsWith('+')) return !replies.some(m => /[+#]$/.test(m.san));
+    if (idea.captured) return !replies.some(m => m.captured);
   } catch { /* incomplete or inconsistent history */ }
   return false;
 }
