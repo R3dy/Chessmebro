@@ -1,12 +1,14 @@
 // Engine rank belongs to one position. A score gap between sampled moves
 // is never a certificate about all legal alternatives.
+import { winChances } from './engine.js';
+import { NW, numOf } from './numwords.js';
 import { other } from './chess/board.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
 export function namesEngineRank(phrase) {
   return /\b(?:engine|computer|stockfish)\b/i.test(phrase) && new RegExp(rank.source, 'i').test(phrase);
 }
-const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|best move|worst move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
+const rank = /\b(?:(?:first|top|last) choices|top (?:move|choice)|ranked last|best move|worst move|first choice|(?:engine|computer|stockfish)(?:['’]s (?:first|top|last) (?:choices?|move|pick)| (?:wanted|preferred|recommended)))\b/gi;
 const norm = s => s?.replace(/[+#!?]/g, '');
 const side = (word, voss) => /^you/i.test(word) ? other(voss) : voss;
 
@@ -26,7 +28,7 @@ const boundary = /;|\b(?:but|then|and|while|whereas|although|(?:even )?though|wh
 const negative = /\b(?:not|never|\w+n['’]t)\b/i;
 const action = /\b(I|you|white|black) ((?:[\w']+ ){0,4}?)(played|play|found|find|missed|miss|chose|choose)\b/i;
 const exclusion = /^[\s,:()—–]*(?:instead of|rather than|not)[\s,:()—–]+(?:(?:your|my|white's|black's)\s+)?$/i;
-const rankDate = /\b(?:(?:at|on)\s+)?(ply|move)\s+(\d+)\b/gi;
+const rankDate = new RegExp(String.raw`\b(?:(?:at|on)\s+)?(ply|move)\s+(${NW})\b`, 'gi');
 const relativeAction = new RegExp(String.raw`,?\s*\b(?:which|that) ${action.source}`, 'gi');
 
 // Recover a dependent "when you played X" on either side of the rank.
@@ -82,7 +84,7 @@ function adjacentActions(source, refs, start, stop) {
 function datedTurn(h, dates, t) {
   const date = t?.numbered && /^(\d+)\.(\.\.)?/.exec(t.raw);
   return (!date || h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) &&
-    dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === +d[2]);
+    dates.every(d => (/ply/i.test(d[1]) ? h.ply : h.num) === numOf(d[2]));
 }
 
 // Check and mate may be omitted, but an explicit suffix must agree
@@ -156,7 +158,7 @@ function rankParts(m, source, refs) {
   if (before && after && exclusion.test(gap)) {
     ref = before;
     contrast = after;
-  } else if (after && !/\b(?:which|who|played|playing|with|missed|after|before|because|if)\b/i.test(gap)) {
+  } else if (after && !/\b(?:which|who|played|playing|with|missed|after|before|because|if|parrying|stopping|answering)\b/i.test(gap)) {
     ref = after;
     if (following[1] && exclusion.test(between(after, following[1]))) contrast = following[1];
     const relation = before && syntax(before.end, m.index).replace(/the $/i, '');
@@ -684,7 +686,7 @@ export function choiceChecks(text, context) {
       }
       if (/\b(?:not|never|isn't|wasn't) (?:the |your |my )?$/i.test(lead)) continue;
       const before = refs.findLast(r => r.end <= m.index && !/[,;]|\b(?:but|then)\b/i.test(lead.slice(r.end)));
-      const after = refs.find(r => r.start >= m.index && /^\s*(?:(?:is|was)\s+|[:—-]\s*)$/i.test(text.slice(m.index + m[0].length, r.start)));
+      const after = refs.find(r => r.start >= m.index && /^\s*(?:(?:is|was|with|at)\s+|[:—-]\s*)?$/i.test(text.slice(m.index + m[0].length, r.start)));
       const ref = after ?? before;
       const turn = ref?.move ?? subject;
       const clause = lead.split(/[,;]|\b(?:but|then)\b/i).at(-1) + text.slice(m.index).split(/[,;]|\b(?:but|then)\b/i)[0];
@@ -698,8 +700,22 @@ export function choiceChecks(text, context) {
       const sole = moves?.length === 1 && norm(moves[0]) === norm(turn.san);
       const evaluation = /\b(?:good|winning|safe|saving|viable|decent|reasonable|playable|strong|sensible|way to)\b/i.test(m[0]) ||
         /^ (?:that|which|to) (?:kept|keeps?|held|holds?|save[ds]?|wins?|won)\b/i.test(text.slice(m.index + m[0].length));
-      const ok = sole && (!evaluation || /#$/.test(moves[0]));
-      put(m, turn, ok, ok ? 'sole legal move' : 'alternatives or outcome not ruled out at this turn');
+      // A unique graded defence and a sole legal reply are different claims.
+      // Use the same separation as the grade, tied to the played first choice.
+      const grade = matches && context.engine?.positions?.find(p => p.fen === turn.fenBefore);
+      const holds = ref?.t.numbered && grade?.only && grade.top?.length === 1 && norm(grade.top[0]) === turn.san &&
+        norm(grade.played) === turn.san && moves.some(s => norm(s) === turn.san) &&
+        turn.onlyMoveGap >= 0.15 && turn.bestCpHuman === turn.playedCpHuman &&
+        // A relative lead among sampled replies does not certify that
+        // any of them holds. Require a recorded non-losing score.
+        Number.isFinite(turn.playedCpHuman) && turn.playedCpHuman >= 0 &&
+        // The runner-up must actually lose the balance. Account for
+        // rounding in the saved three-decimal win-chance gap.
+        winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150) &&
+        !/legal|possible|winning/i.test(m[0]) &&
+        !/^ (?:that|which|to) (?:kept|keeps?|wins?|won|save[ds]?|held (?:my|your|the) (?:advantage|edge))/i.test(text.slice(m.index + m[0].length));
+      const ok = holds || sole && (!evaluation || /#$/.test(moves[0]));
+      put(m, turn, ok, holds ? 'only good move in the recorded grade' : ok ? 'sole legal move' : 'alternatives or outcome not ruled out at this turn');
     }
   }
 

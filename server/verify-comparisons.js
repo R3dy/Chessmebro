@@ -1,5 +1,8 @@
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
+import { boardEvidence, moveReferences } from './verify-consequences.js';
+import { identityChecks } from './verify-identities.js';
+import { raceChecks, positionEvents, tradeEvents } from './verify-events.js';
 import { narrowChoice } from './verify-choices.js';
 import { other } from './chess/board.js';
 import { Chess } from 'chess.js';
@@ -1156,6 +1159,41 @@ export function resultChecks(text, facts, history, review, readResults) {
 function narrowObservation(text, history, voss, engine) {
   const move = history.at(-1);
   if (!move?.fenAfter || !voss) return text;
+  // Keep an independently dated observation only when its own event
+  // survives replay. The normal verifier will check the reduced text again.
+  if (/\b(?:ate|took|captured) [a-h][1-8],/i.test(text)) {
+    const rest = /, and ((?:honestly, )?(\d+\.(?:\.\.)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?) was .+)$/i.exec(text);
+    if (rest && history.some(h => h.label === rest[2])) {
+      let failed = false;
+      identityChecks(text.slice(0, rest.index), history, move, voss, (_, __, c) => { if (!c.ok) failed = true; },
+        fen => new Chess(fen), [], move);
+      if (failed) return rest[1][0].toUpperCase() + rest[1].slice(1);
+    }
+  }
+  if (/\bdropped (?:my|your) (?:queen|rook|bishop|knight)\b/i.test(text)) {
+    const finish = /, and (?:from there )?(it was a [^.;!?]+ that ended with (\d+\.(?:\.\.)?\S+#))[.!]?$/i.exec(text);
+    if (finish && norm(finish[2]) === norm(move.label) && new Chess(move.fenAfter).isCheckmate()) {
+      const refs = moveReferences(text, history, voss).refs;
+      let failed = false;
+      tradeEvents(text, move, history, refs, voss, boardEvidence(), (_, __, c) => { if (!c.ok) failed = true; });
+      if (failed) return 'I' + finish[1].slice(1) + '.';
+    }
+  }
+  if (/\bcreated an isolated pawn\b/i.test(text)) {
+    const preference = /; (the engine preferred \d+\.(?:\.\.)?\S+)$/i.exec(text);
+    const cited = history.find(h => text.startsWith(h.label + ' '));
+    if (preference && cited?.fenAfter) {
+      let failed = false;
+      positionEvents(text.slice(0, preference.index), cited, voss, boardEvidence(), (_, __, c) => { if (!c.ok) failed = true; });
+      if (failed) return 'T' + preference[1].slice(1);
+    }
+  }
+  // A plan can stand alone when a concrete claim about the race
+  // cannot. Reverify the retained words as usual, with fresh offsets.
+  if (/there first|(?:danger|threat).*?-pawn/i.test(text) && raceChecks(text, new Chess(move.fenAfter), voss)) {
+    const intent = /^(.+?\b(?:wants|heads for) [^,;]+), (?:and|because) /i.exec(text);
+    if (intent) return intent[1] + '.';
+  }
   // A played continuation or a recorded first reply refutes prevention.
   const stopped = /\b([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?) (?:snuffed out|stopped|killed|shut down) (my|your) ([KQRBN][a-h1-8]?x?[a-h][1-8][+#]?) (?:idea|plan) and now (my|your) (\w+)'s poking at ([a-h][1-8])/i.exec(text);
   if (stopped && norm(stopped[1]) === move.san && move.bestReply && norm(move.bestReply) === norm(stopped[3])) {
