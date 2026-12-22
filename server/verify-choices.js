@@ -751,8 +751,11 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   // carries no evidence about the eventual outcome of the game.
   const saved = /^((?:that|[KQRBN0-9][^ ]*) was the engine['’]s top choice),? (and|so|but) (.+?)[.!]?$/i.exec(text);
   const praise = /^you found it(?:, (?:and I (?:respect|admire|appreciate) that(?: a lot)?|which (?:really |honestly )?(?:hurts|stings)))?$/i;
-  if (saved && (!/^and$/i.test(saved[2]) ||
-      !praise.test(saved[3]) && !/^I found it$/i.test(saved[3]) && !rankPredicate.test(saved[3]))) return saved[1] + '.';
+  // Other dated moves and separately verifiable defenses have their
+  // own checks. Narrow only unsupported conclusions about this choice.
+  if (saved && /^(?:(?:it|that|this) (?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|shuts?|forces?|forced|means?|keeps?|kept)|(?:the )?(?:game|position) (?:is|was)|(?:it|that|this)['’]s (?:a|the) draw)\b/i.test(saved[3])) {
+    return saved[1] + '.';
+  }
   if (!/\bthe only (?:good )?move\b/i.test(text) ||
       /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
   const phrase = /\bthe only (?:good )?move(?: that (?:kept you level|holds))?\b/i.exec(text);
