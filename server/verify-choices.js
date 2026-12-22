@@ -644,8 +644,10 @@ export function choiceChecks(text, context) {
   const assessment = rankAssessment(text, context.history, voss, context.written, links);
   if (assessment) {
     const { claim, turn, ok } = assessment;
-    put({ 0: claim, index: text.lastIndexOf(claim) }, turn, ok,
-      ok ? turn.label + ', recorded evaluation ' + turn.playedCpHuman + ' cp for you' : 'no matching recorded evaluation');
+    const index = text.lastIndexOf(claim);
+    add(claim, turn, { ok, span: [index, index + claim.length],
+      ...(ok ? { datedEvaluation: true, via: turn.label + ', recorded evaluation ' + turn.playedCpHuman + ' cp for you' }
+        : { why: 'no matching recorded evaluation' }) });
   }
   const covered = /\b(?:unlike|in contrast to|first|second|top|best move)\b/i.test(text) && checkContrasts(text, context, put);
   for (const re of [exclusive, rank]) {
@@ -782,18 +784,46 @@ export function rankedSubject(text, tail, history, review, links) {
 // A continuation about the position needs the grade of the played
 // move. Never borrow the review's final evaluation or the score of
 // the best alternative. Grades in history are in the human's frame.
-const activity = /^(?:you|I|we) (?:kept|keep) (?:fighting|defending|parrying threats)(?: well| (?:in|under|against|through) (?:(?!\b(?:and|but|so|yet)\b)[^,;])+)?$/i;
+// The activity verifier covers the effort only. Separate any modifier
+// before deciding whether it describes this position or a different fact.
+const activity = /^(you|I|we|white|black) (?:kept|keep) (?:fighting|defending|parrying threats)\b(?: well\b)?(?: under pressure\b)?/i;
+// Hypothetical reactions by other players are commentary, not a
+// statement about the game's evaluation or result. Require a complete idiom.
+const subjective = /^in a position (?:most|many|some) (?:people|players) (?:would|might)(?:['’]ve| have) (?:resigned|given up|abandoned|thrown (?:away|out the window))$/i;
+
+// Use the same bands for dated assessments and current engine claims.
+export function evaluationHolds(word, cp) {
+  return { winning: cp >= 150, better: cp >= 40, losing: cp <= -150, lost: cp <= -300, worse: cp <= -40 }[word];
+}
+
+function effortAssessment(modifier, actor, cp, human) {
+  const implied = /^in (?:an? )?(winning|losing|lost|better|worse|equal|level|even|balanced|close) (?:position|game)(?: for (you|me|white|black))?$/i.exec(modifier);
+  const named = /^in (?:a |the )?position where (white|black|you|I) (?:was|were|am|is|are) (winning|losing|lost|better|worse|ahead)$/i.exec(modifier);
+  if (!implied && !named) return false;
+  const state = (implied?.[1] ?? named[2]).toLowerCase();
+  if (/^(?:equal|level|even|balanced|close)$/.test(state)) return Math.abs(cp) <= 50;
+  const owner = (implied?.[2] ?? named?.[1] ?? actor).toLowerCase();
+  if (owner === 'we') return false;
+  const forHuman = owner === 'you' || owner === (human === 'w' ? 'white' : 'black');
+  return evaluationHolds(state === 'ahead' ? 'better' : state, forHuman ? cp : -cp);
+}
+
 const assessmentLead = /^(?:(?:it|this|that|the move|you|I|we) )?(?:kept|keeps?)\b|^(?:it|the game|the position) (?:is|was)\b/i;
 function rankAssessment(text, history, voss, review, links) {
   const tail = choiceTail(text);
   if (!tail) return;
-  const claim = tail.claim.replace(/^(?:the |a )?follow[- ]up to \d+\.(?:\.\.)?\S+,? and /i, '');
-  if (!assessmentLead.test(claim) || activity.test(claim)) return;
+  let claim = tail.claim.replace(/^(?:the |a )?follow[- ]up to \d+\.(?:\.\.)?\S+,? and /i, '');
+  const effort = activity.exec(claim);
+  if (effort) {
+    claim = claim.slice(effort[0].length).trimStart();
+    if (!claim || subjective.test(claim)) return;
+  } else if (!assessmentLead.test(claim)) return;
   const subject = rankedSubject(text, tail, history, review, links);
   const turn = subject?.turn;
   if (!turn || !voss || turn.color === voss || subject.token !== (turn.recordedSan ?? turn.san) ||
       !Number.isFinite(turn.playedCpHuman) || turn.bestCpHuman !== turn.playedCpHuman) return { claim, turn, ok: false };
   const cp = turn.playedCpHuman;
+  if (effort) return { claim, turn, ok: effortAssessment(claim, effort[1], cp, turn.color) };
   const state = claim.replace(/^(?:(?:it|this|that|the move) )?(?:kept|keeps?) |^(?:it|the game|the position) (?:is|was) /i, '');
   // Same level band as the only-move check, and the existing engine
   // "better" criterion for an explicitly identified beneficiary.
@@ -840,7 +870,11 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   // own checks. Narrow only unsupported conclusions about this choice.
   if (saved) {
     const assessment = rankAssessment(text, history, voss, review, links);
-    if (assessment) return assessment.ok ? text : text.slice(0, saved.end) + '.';
+    if (assessment) {
+      if (assessment.ok) return text;
+      const effort = activity.exec(saved.claim);
+      return effort ? text.slice(0, text.lastIndexOf(saved.claim)) + effort[0] + '.' : text.slice(0, saved.end) + '.';
+    }
     const claim = saved.claim;
     if (praise.test(claim)) return text;
     const fact = supportedPrefix(claim, praise);
@@ -867,7 +901,7 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   // Keep the original dated defence if the stronger existing
   // non-losing and runner-up checks can prove it directly.
   const claim = continuation.exec(rest)?.[2];
-  const separate = claim && (outcomeClaim(claim) || materialGain.test(claim) ||
+  const separate = claim && (activity.test(claim) || outcomeClaim(claim) || materialGain.test(claim) ||
     rankPredicate.test(claim) || supportedPrefix(claim, praise));
   if (!separate && san && /^\d/.test(san) && turn.playedCpHuman >= 0 &&
       winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150)) return text;

@@ -164,7 +164,17 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
   // A named free capture has one board, actor and date for both the
   // move receipt and the material check. Other move tokens stay independent.
   const offers = new Map();
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
+  // The current score and material count do not describe a dated
+  // assessment. Mask only its verified span, leaving other offsets intact.
+  let familyText = text;
+  for (const c of more.checked) {
+    if (!c.datedEvaluation || !c.ok) continue;
+    const [a, b] = c.span;
+    const gap = ' '.repeat(b - a);
+    familyText = familyText.slice(0, a) + gap + familyText.slice(b);
+    remaining = remaining.slice(0, a) + gap + remaining.slice(b);
+  }
+  const fam = familyChecks(familyText, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
   const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, replay, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();

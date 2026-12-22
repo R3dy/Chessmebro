@@ -521,3 +521,53 @@ test('a dated nomination after only move stays distinct from a joined outcome', 
   assert.equal(scrubText(draft, ctx).text, draft);
   assert.equal(scrubText(draft.replace('Nf6', 'Nc6'), ctx).text, '');
 });
+
+test('effort does not prove a position, result, threat or trade', () => {
+  for (const [fen, san, voice, human, opponent] of [
+    ['6k1/8/8/8/3n4/8/1B6/3Q2K1 w - - 0 1', 'Bxd4', 'b', 'White', 'Black'],
+    ['3q2k1/1b6/8/3N4/8/8/8/6K1 b - - 0 1', 'Bxd5', 'w', 'Black', 'White'],
+  ]) {
+    const ctx = graded(play(fen, san, voice)), h = ctx.history[0];
+    const rank = h.label + " was the engine's top choice";
+    for (const cp of [-300, -299, -150, 0, 149, 150]) {
+      h.bestCpHuman = h.playedCpHuman = cp;
+      for (const [actor, modifier, ok] of [
+        ['you', 'in a lost position', cp <= -300],
+        ['you', 'in a winning position', cp >= 150],
+        ['you', 'in an even position', cp === 0],
+        ['you', 'in a position where I was winning', cp <= -150],
+        ['you', 'in a position where you were winning', cp >= 150],
+        ['you', 'in a position where ' + human + ' was winning', cp >= 150],
+        ['you', 'in a position where ' + opponent + ' was winning', cp <= -150],
+        ['I', 'in a losing position', cp >= 150],
+        ['we', 'in a winning position', false],
+      ]) {
+        const prefix = rank + ', and ' + actor + ' kept defending';
+        const sentence = prefix + ' ' + modifier + '.';
+        const v = scrubText(sentence, ctx);
+        assert.equal(v.text, ok ? sentence : prefix + '.', JSON.stringify(v));
+        if (ok) assert.deepEqual(v.checks.find(c => c.token === modifier && c.ok)?.span,
+          [prefix.length + 1, sentence.length - 1]);
+      }
+    }
+    const base = rank + ', and you kept fighting';
+    for (const adjunct of ['in a game you won', 'through a rook trade', 'against forced mate',
+      'in a position where I was not winning', 'in a winning position after taking my queen']) {
+      assert.equal(scrubText(base + ' ' + adjunct + '.', ctx).text, base + '.');
+    }
+    for (const effort of ['under pressure', 'in a position many players would have abandoned']) {
+      const line = base + ' ' + effort + '.';
+      assert.equal(scrubText(line, ctx).text, line);
+    }
+    const line = base + ' in a winning position.';
+    const raw = san + ' was the only move, and you kept fighting in a lost position.';
+    assert.equal(scrubText(raw, ctx).text, san + " was the engine's top choice, and you kept fighting.");
+    ctx.engine.evalVoss = 500;
+    assert.equal(scrubText(line.replace('in a winning position', 'in a position where you are winning'), ctx).text,
+      base + ' in a position where you are winning.');
+    assert.equal(scrubText(line.replace(h.label, '2.' + san), ctx).text, '');
+    const review = { summary: line, keyMoments: [h.ply, h.ply + 1].map(ply => ({ ply, comment: line })) };
+    checkReview(review, { ...ctx, review: true });
+    assert.deepEqual(review.keyMoments.map(m => m.comment), [line, '']);
+  }
+});
