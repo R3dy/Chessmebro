@@ -57,6 +57,18 @@ const guard = /\b(my|your|the) (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|
 const exchange = /\b(?:(I|you) (?:traded|exchanged)|trading|exchanging) (?:a|my|your) (rook|bishop|knight|queen) for (?:a|my|your) (rook|bishop|knight|queen|pawn)\b/gi;
 const offered = /\b(that|your|my|the) (knight|bishop|rook|queen|pawn)(?: on ([a-h][1-8]))?(?:'s| is) (not )?(?:sitting there |there )?(?:for )?free\b/gi;
 
+const diagonal = /\b(my|your) king(?: on ([a-h][1-8]))? and (my|your) ([a-h][1-8]) (rook|queen|bishop|knight) (?:share a diagonal|(?:are|stand) (?:\w+ )?(?:on )?(?:one|the same) diagonal(?: again)?)\b/gi;
+
+function alignedKing(board, m, voss) {
+  const [, side, named, whose, sq, piece] = m;
+  const [king] = board.findPiece({ type: 'k', color: actorColor(side, voss) });
+  const p = board.get(sq);
+  if (king && (!named || named === king) && p?.color === actorColor(whose, voss) &&
+      p.type === type(piece) && Math.abs(king.charCodeAt(0) - sq.charCodeAt(0)) === Math.abs(king[1] - sq[1])) {
+    return king;
+  }
+}
+
 export function effectChecks(text, { turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const square = turn.uci.slice(2, 4);
@@ -68,6 +80,10 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     add(claim[0], turn, { ok, span: [claim.index, claim.index + claim[0].length],
       ...(ok ? { via } : { why: 'unsupported effect at ' + turn.label }) });
   };
+  for (const m of text.matchAll(diagonal)) {
+    const king = alignedKing(board(), m, voss);
+    put(m, king && !/ again$/i.test(m[0]) && king + ' and ' + m[4] + ' share a diagonal');
+  }
   for (const m of text.matchAll(gainKing)) {
     const move = gained(turn, positions, owner(m[1], voss, turn.color), 'k', m[2] ?? m[3]);
     put(m, move && 'new legal king move ' + move.san);
@@ -357,15 +373,10 @@ export function recordedObservation(text, history, voss, review) {
   } else {
     // A repeat of this position is not necessarily a cross-game
     // habit. Retain just the current alignment, with an explicit king.
-    const line = /\b(my|your) king and (my|your) ([a-h][1-8]) (rook|queen|bishop|knight) (?:are|stand) (?:\w+ )?(?:on )?(?:one|the same) diagonal again\b/i.exec(text);
-    if (line && line[1].toLowerCase() === line[2].toLowerCase()) {
-      const color = actorColor(line[1], voss), board = new Chess(last.fenAfter);
-      const [king] = board.findPiece({ type: 'k', color });
-      const sq = line[3], p = board.get(sq);
-      if (p?.color === color && p.type === type(line[4]) &&
-          Math.abs(king.charCodeAt(0) - sq.charCodeAt(0)) === Math.abs(king[1] - sq[1])) {
-        return line[1] + ' king on ' + king + ' and ' + line[2] + ' ' + sq + ' ' + line[4] + ' share a diagonal.';
-      }
+    const [line] = text.matchAll(diagonal);
+    if (line?.index === 0 && / again$/i.test(line[0])) {
+      const king = alignedKing(new Chess(last.fenAfter), line, voss);
+      if (king) return line[1] + ' king on ' + king + ' and ' + line[3] + ' ' + line[4] + ' ' + line[5] + ' share a diagonal.';
     }
     const grab = /\b(my|your) (bishop|knight|queen|rook)(?:'s| is) gone, but (?:that|the) (bishop|knight|queen|rook) on ([a-h][1-8]) is (?:stranded|trapped|stuck)\b/i.exec(text);
     if (grab && last.captured === type(grab[2]) && last.color !== actorColor(grab[1], voss) &&

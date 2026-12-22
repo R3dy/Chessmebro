@@ -157,3 +157,14 @@ test('a coordinated list of defenders uses the named target even after a differe
     expect(ctx, 'The e4 pawn has b3, d3 and my rook guarding it.', false);
   }
 });
+
+test('a shared diagonal binds each owner and both locations', () => {
+  const ctx = play('7k/8/8/8/8/8/3R4/1K6 w - - 0 1', 'Rd3');
+  const fact = 'My king on b1 and my d3 rook share a diagonal.';
+  expect(ctx, fact, true);
+  expect(ctx, fact.replace('b1', 'a1'), false);
+  expect(ctx, fact.replace('my d3', 'your d3'), false);
+  const repeated = 'My king and my d3 rook stand on the same diagonal again.';
+  assert.equal(scrubText(repeated, ctx).text, fact);
+  assert.equal(scrubText(repeated.replace('my d3', 'your d3'), ctx).text, '');
+});
