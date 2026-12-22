@@ -183,7 +183,18 @@ export function completeHistory(facts) {
 
 // A repeated opening habit belongs to the human in each game. A piece
 // that went out and came back no longer counts as undeveloped.
+// A move introducing opening advice describes the score. The imperative
+// carries no factual claim about whether the player will follow it.
+const openingAdvice = /^[a-h][34](?=, (?:and |but )?this time (?:get|develop|bring|move|castle|watch|keep)\b)/i;
+
 function openingChecks(text, facts, replay) {
+  const lead = openingAdvice.exec(text);
+  if (lead) {
+    const first = replay.current[0];
+    const ok = first?.color === 'w' && first.before.split(' ')[5] === '1' && first.san === lead[0];
+    return [{ token: lead[0], span: [0, lead[0].length], kind: 'opening', ok,
+      via: ok ? 'game record' : null, ...(ok && { witnesses: [witness(facts.current, first)] }) }];
+  }
   const trips = /\bmoving the same piece (twice|\w+ times) while others (?:sit|stay) at home\b/i.exec(text);
   const deadline = /\b(?:by|at|reached)(?: as (?:White|Black))? move (\w+)\b/i.exec(text);
   const dormant = deadline && /\b(?:familiar habit|old story|again)\b/i.test(text) && /\b(?:minors still asleep|still haven't moved|stayed home)\b/i.exec(text);
@@ -192,7 +203,7 @@ function openingChecks(text, facts, replay) {
   const limit = deadline ? numOf(deadline[1]) : 10;
   const named = [...text.matchAll(/\b(knight|bishop) on ([a-h][1-8])\b/gi)];
   const number = /\b(\w+) minors still asleep\b/i.exec(text);
-  function witness(moves, side, current) {
+  function openingPattern(moves, side, current) {
     if (!moves?.length || !limit) return false;
     const end = 2 * limit - Number(side === 'w');
     const opening = moves.slice(0, end);
@@ -226,8 +237,8 @@ function openingChecks(text, facts, replay) {
   const ok = (!seat || namedSide(seat[1]) === facts.current?.humanColor) &&
     !(deadline && /\b(?:I|we|they|he|she|never|not) (?:also )?reached move\b/i.test(text)) &&
     !/\b(?:never|not|rarely|my habit of|I (?:keep|kept)) moving\b|\bmy (?:knight|bishop)\b/i.test(text) &&
-    witness(replay.current, facts.current?.humanColor, true) &&
-    facts.games.some(g => witness(replay.game(g), g.humanColor, false));
+    openingPattern(replay.current, facts.current?.humanColor, true) &&
+    facts.games.some(g => openingPattern(replay.game(g), g.humanColor, false));
   return [receipt(trips || castle || dormant, ok, 'development')];
 }
 
@@ -1682,6 +1693,10 @@ export function narrowTarget(text, previous) {
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay }) {
   text = narrowObservation(text, history, voss, engine);
+  const opening = openingAdvice.exec(text);
+  if (opening && opening[0] !== history[0]?.san) {
+    text = text.replace(/^[a-h][34], (?:and |but )?this time /i, 'This time ');
+  }
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.
   const minor = /\bthe extra (knight|bishop)\b/i.exec(text);

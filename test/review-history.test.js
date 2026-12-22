@@ -4550,3 +4550,17 @@ for (const fmt of ['full', 'compact']) test(fmt + ' concrete comparisons bind co
   }
   paired(ctx, [dated + "now it's g4."], [dated.replace('two', 'one') + "now it's g4."]);
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' advice does not establish the stated opening', () => {
+  const old = game(1, 'w', 'e4 c5');
+  const current = game(2, 'b', 'c4 e5');
+  const ctx = lineContext(current, { kind: 'move', ply: 1 }, { others: [fmt === 'full' ? old : compact(old)] });
+  const advice = ', but this time develop your knights.';
+  const v = verifyText('c4' + advice, ctx);
+  assert.ok(v.ok);
+  const c = v.checked.find(x => x.kind === 'opening');
+  assert.deepEqual(c.span, [0, 2]);
+  assert.deepEqual(c.witnesses.map(w => [w.game, w.ply, w.san]), [[2, 1, 'c4']]);
+  assert.equal(verifyText('e4' + advice, ctx).ok, false);
+  assert.equal(reverifyLine({ text: 'e4' + advice }, ctx)?.text, 'This time develop your knights.');
+});
