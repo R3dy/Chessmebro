@@ -3355,8 +3355,8 @@ for (const format of ['full', 'compact']) {
               const startAt = text.lastIndexOf(move);
               const v = verifyText(text, ctx);
               assert.equal(v.ok, false, text);
-              assert.ok(v.checked.some(x => x.token === first && x.ok && x.span[0] === text.indexOf(first)));
-              assert.ok(v.checked.some(x => x.token === reply && x.ok && x.origin === boardAfterFirst));
+              assert.deepEqual(v.checked.filter(x => x.span[0] === text.indexOf(first)).map(x => x.origin), [origin]);
+              assert.deepEqual(v.checked.filter(x => x.token === reply).map(x => x.origin), [boardAfterFirst]);
               assert.deepEqual(v.checked.filter(x => x.span[0] === startAt).map(x => x.ok), [false], text);
               const fact = v.checked.find(x => x.token === source + ' is empty');
               assert.ok(!fact.ok && !fact.variation && !fact.ply, text);
