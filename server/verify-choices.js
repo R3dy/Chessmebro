@@ -1,7 +1,7 @@
 // Engine rank belongs to one position. A score gap between sampled moves
 // is never a certificate about all legal alternatives.
 import { winChances } from './engine.js';
-import { NW, numOf } from './numwords.js';
+import { NW, OW, numOf } from './numwords.js';
 import { nullMoveFen, other, VALUES } from './chess/board.js';
 import { Chess } from 'chess.js';
 
@@ -858,6 +858,33 @@ function defensesThrough(history, turn, actor) {
 
 const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
 
+// A player's nth move counts that seat's actual turns from the game
+// start. A numbered move uses the FEN counter and a ply is local.
+const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]s)\s+)?(?:(${OW})\s+(move|ply)|(move|ply)\s+(${NW}))\b(?:\s+by\s+(you|me|white|black)\b)?`, 'gi');
+
+function defenseTurn(text, history, voss, ply) {
+  // A switch to a phase or boundary has no single dated board.
+  const shift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our |an? )?(?:very )?(?:start|beginning|opening|middlegame|endgame|end|earlier|previous|later)\b/i;
+  if (shift.test(text)) return null;
+  for (const date of text.matchAll(defenseDate)) {
+    const [, owner, ordinal, ordinalUnit, unit, number, by] = date;
+    if (/\b(?:before|prior to) (?:the )?$/i.test(text.slice(0, date.index))) return null;
+    const actor = owner ?? by;
+    const color = actor && (/^(white|black)/i.test(actor) ? actor[0].toLowerCase() : voss && side(actor, voss));
+    if ((actor && !color) || (owner && by)) return null;
+    const n = numOf(ordinal ?? number);
+    const turns = color ? history.filter(h => h.color === color) : history;
+    const local = /ply/i.test(ordinalUnit ?? unit);
+    const candidates = ordinal && color && !local ? turns.slice(n - 1, n)
+      : turns.filter(h => (local ? h.ply : h.num) === n);
+    // An unqualified move number can denote either half of a turn.
+    // Never use the terminal position to settle that ambiguity.
+    if (ply == null && candidates.length === 1) ply = candidates[0].ply;
+    if (!candidates.some(h => h.ply === ply)) return null;
+  }
+  return ply;
+}
+
 // Keep the rank verifier's decision through neutral asides. An
 // unresolved or rejected rank (null) must not become an undated claim
 // (undefined), which could legitimately refer to the complete game.
@@ -871,10 +898,11 @@ export function rankPly(text, checks, priorPly, context) {
     const { history, voss, links, resolved } = context;
     // Without a rank a unique link or an independently resolved
     // played move can still date the observation.
-    const ply = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
-    if (ply == null) return;
+    const anchor = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
+    const ply = defenseTurn(text, history, voss, anchor);
+    if (ply == null) return ply;
     const turn = history.find(h => h.ply === ply);
-    if (!turn || !datedTurn(turn, [...text.matchAll(rankDate)])) return null;
+    if (!turn) return null;
     // A restatement must resolve to the same played move, not just
     // share its destination or finish a list on the same date.
     if (resolved.refs.some(r => !r.cited || r.invalid || r.move?.ply !== ply) ||

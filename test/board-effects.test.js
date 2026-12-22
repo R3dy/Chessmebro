@@ -870,3 +870,47 @@ test('defense dates survive neutral speech and corroboration but not a new subje
     assert.ok(scrubText(restored, ctx).text.endsWith(claim));
   }
 });
+
+test('defense dates distinguish player ordinals, board numbers and local plies', () => {
+  for (const [color, line, voss, row, start] of [
+    ['w', 'Rb1 Kd7 Rg1', 'b', '1', 1], ['b', 'Rb8 Kd2 Rg8', 'w', '8', 7],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 ' + start, line, voss));
+    ctx.review = true;
+    const [first, reply, last] = ctx.history;
+    first.tags = last.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxa' + row + '+';
+    last.threat = 'Rxh' + row + '+';
+    const lead = last.label + " was the engine's first choice.";
+    const tail = 'You kept parrying threats in a lost position.';
+    const who = color === 'w' ? 'White' : 'Black';
+    const them = color === 'w' ? 'Black' : 'White';
+    for (const [same, dates] of [
+      [true, ['your second move', 'your 2nd move', who + '’s second move',
+        'move ' + (start + 1), 'move ' + (start + 1) + ' by you', 'the third ply']],
+      [false, ['your first move', 'your 1st move', 'my second move', them + "'s second move",
+        'the first ply', 'move ' + start, 'move ' + (start + 1) + ' by me',
+        'your second move and your first move', 'the opening', 'the very beginning of the game']],
+    ]) {
+      for (const date of dates) {
+        const aside = 'Well played. Back to ' + date + '.';
+        const text = [lead, aside, tail].join(' ');
+        const v = scrubText(text, ctx);
+        assert.ok(v.text.startsWith(lead), date);
+        assert.equal(v.text.includes(tail), same, text);
+        assert.deepEqual(v.checks.filter(c => c.ok && c.kind === 'consequence' && tail.includes(c.token))
+          .map(c => c.ply), same ? [3, 3] : [], date);
+        const review = { summary: text, keyMoments: [{ ply: 3, comment: aside + ' ' + tail }],
+          strengths: [[first, last], [reply, last]].map(refs => ({ refs, text })) };
+        checkReview(review, ctx);
+        for (const s of [review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
+          assert.equal(s.includes(tail), same, s);
+        }
+        assert.ok(!review.strengths[1].text.includes(tail));
+      }
+    }
+    assert.ok(!scrubText(lead + ' Before your second move. ' + tail, ctx).text.includes(tail));
+    assert.ok(!scrubText('After your first move. ' + tail, ctx).text.includes(tail));
+    assert.ok(scrubText('After your first move. ' + lead + ' ' + tail, ctx).text.endsWith(tail));
+  }
+});
