@@ -401,11 +401,24 @@ function counterplay(h, before, reply, lines) {
   }
 }
 
+// A capture threat can only originate on an attacking square. Keep
+// ordinary move generation for quiet moves and disambiguated captures.
+function threatMoves(positions, fen, piece, san) {
+  const target = /x([a-h][1-8])/.exec(san)?.[1];
+  if (target) {
+    const board = positions.board(fen);
+    const from = board.attackers(target, board.turn()).filter(sq => board.get(sq).type === piece);
+    if (!from.length) return [];
+    if (from.length === 1) return board.moves({ verbose: true, square: from[0] });
+  }
+  return positions.legal(fen, piece);
+}
+
 function threatOutcome(positions, h, san, who, effect, lines, playedReply, named = false) {
   if (!h?.fenBefore || !h.fenAfter || !san) return result(false, 'missing move or threat evidence');
   const fen = nullMoveFen(h.fenBefore);
   const piece = /^O-O/.test(san) ? 'k' : /^[KQRBN]/.test(san) ? san[0].toLowerCase() : 'p';
-  const before = fen && positions.legal(fen, piece).find(m => norm(m.san) === norm(san));
+  const before = fen && threatMoves(positions, fen, piece, san).find(m => norm(m.san) === norm(san));
   const mate = /#/.test(san) || effect === 'mate';
   const check = mate || /\+/.test(san) || effect === 'check';
   if (before && /\+$/.test(san) && /#$/.test(before.san)) return result(false, 'the threat was mate, not a non-mating check');
@@ -413,7 +426,7 @@ function threatOutcome(positions, h, san, who, effect, lines, playedReply, named
   if (!before || (who && who !== before.color) || !works(before)) return result(false, 'no such threat before the move');
   // Disambiguation and the check suffix can both change. Follow the
   // original piece even when SAN now needs a file or rank qualifier.
-  const reply = positions.legal(h.fenAfter, piece).find(m =>
+  const reply = threatMoves(positions, h.fenAfter, piece, san).find(m =>
     !!m.captured === !!before.captured && m.to === before.to && m.piece === before.piece && m.promotion === before.promotion &&
     (m.from === before.from || norm(m.san) === norm(san)));
   if (!reply) return result(effect !== 'available', 'reply no longer legal');

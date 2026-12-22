@@ -612,9 +612,9 @@ function collectionChecks(text, facts, replay, games) {
       const turn = moves[x.ply - 1];
       if (turn?.color !== g.humanColor || norm(turn.san) !== norm(x.san)) { valid = false; continue; }
       const board = new Chess(turn.after);
-      const captures = board.moves({ verbose: true }).filter(m => m.captured);
       for (const [i, sq] of x.squares.entries()) {
         const victim = board.get(sq);
+        const captures = capturesAt(board, sq);
         if (victim?.color !== g.humanColor || type(victim.type) !== x.pieces[i] ||
             !captures.some(m => m.to === sq)) { valid = false; continue; }
         // Castling places a second piece without a separate SAN.
@@ -693,6 +693,13 @@ function collectionChecks(text, facts, replay, games) {
   return out;
 }
 
+// Generate verbose legal replies only for origins attacking the target.
+// Geometric reach alone cannot rule out a pin or an unresolved check.
+function capturesAt(board, square) {
+  return board.attackers(square, board.turn()).flatMap(from =>
+    board.moves({ square: from, verbose: true }).filter(m => m.captured && m.to === square));
+}
+
 // An attack, a profitable capture and a played capture are different facts.
 // Use the legal reply set for availability, even when a pawn recapture
 // would recover part of the price of a minor piece.
@@ -701,10 +708,10 @@ export function offeredAt(move, square, piece, attacker, position, captures) {
   const board = position || new Chess(move.after);
   const victim = board.get(square);
   if (victim?.color !== move.color || type(victim.type) !== piece) return null;
-  return (captures || board.moves({ verbose: true })).find(take => {
+  return (captures || capturesAt(board, square)).find(take => {
     if (take.to !== square || !take.captured || (attacker && take.from !== attacker)) return false;
     return VALUES[take.piece] < VALUES[victim.type] ||
-      !new Chess(take.after).moves({ verbose: true }).some(reply => reply.to === square && reply.captured);
+      !capturesAt(new Chess(take.after), square).length;
   });
 }
 
