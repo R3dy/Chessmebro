@@ -121,7 +121,10 @@ function rankParts(m, source, refs) {
   const clauseStart = m.index - afterPremise(text.slice(0, m.index)).split(boundary).at(-1).length;
   // Dates and locations in a trailing gain qualify the capture,
   // not the engine verdict or a forward nomination.
-  const right = text.slice(end).split(boundary)[0]
+  // A destination inside the independent board predicate is not
+  // another nomination for first place.
+  const follow = continuation.exec(source.slice(end));
+  const right = follow && rankPredicate.test(follow[2]) ? '' : text.slice(end).split(boundary)[0]
     .split(/,\s*(?:which\s+)?(?:\w+ly\s+)*(?:(?:would|could|might) (?:have )?)?(?:won|wins?|winning|gains?|gaining|gained)\b/i)[0];
   const stop = end + right.length;
   const when = whenPlayed(text, refs, clauseStart, stop, m.index);
@@ -744,17 +747,54 @@ export function choiceChecks(text, context) {
 
 export const rankPredicate = /^(my|your) (pawn|bishop|knight|rook|queen|king) (?:(?:took|captured) (my|your) (pawn|bishop|knight|rook|queen)(?: on (?<target>[a-h][1-8]))?|(can|cannot|can’t|can't) move to ([a-h][1-8])(?: now)?|(?:now )?(?:guards|defends) ([a-h][1-8]))$/i;
 
+// Parse a continuation from the end of the rank itself. Introductory
+// praise, the subject and any dates remain intact for the rank verifier.
+const choiceLead = /^(?:(?:good|fine|well played|nice)[,:!–—]?\s+)?(?:that|this|it|[KQRBN0-9][^ ]*) was $/i;
+const continuation = /^(?:\s*[,;:–—-]\s*|\s+)(?:(and|but|yet|so|though|however|although)\b,?\s+)?(.+?)[.!]?$/i;
+export function choiceTail(text) {
+  const rank = /\bengine['’]s top choice\b/i.exec(text);
+  if (!rank) return;
+  const end = rank.index + rank[0].length;
+  const tail = continuation.exec(text.slice(end));
+  if (tail) return { end, claim: tail[2] };
+}
+
+function outcomeClaim(claim) {
+  const subject = /^(?:it|that|this|which|the move|I|you|we)\s+/i;
+  const effect = claim.replace(subject, '').replace(/^(?:also|still|just|even|now|therefore|somehow) /i, '');
+  return /^(?:it|that|this|which|the move|the game|the position|I|you|we)\b[^,;.!?]*\b(?:draw|drawn|win|victory|loss|defeat|equality|level|equal|checkmate)\b/i.test(claim) ||
+    /^(?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|loses?|lost|draws?|drew|shuts?|forces?|forced|means?|keeps?|kept)\b/i.test(effect) ||
+    /^(?:the )?(?:game|position|result) (?:is|was)\b/i.test(claim) ||
+    /^(?:it|that|this)(?:['’]s| is| was) (?:an? |the )?(?:won|lost|only move)\b/i.test(claim) ||
+    /^(?:we|you|I) (?:are|were|was) (?:now )?(?:equal|level|winning|losing)\b/i.test(claim);
+}
+
+function outcomeTail(claim) {
+  const next = /[,;:–—]\s*(?:(?:and|but|so|yet) )?(.+)$/i.exec(claim);
+  return next && outcomeClaim(next[1]) ? next : null;
+}
+
 // In a losing position an only_move tag can mean practical resistance.
 // Preserve the recorded rank without asserting a draw or a forced reply.
 export function gradedChoice(text, history, engine, voss, review, links) {
   // A saved line can already contain the recovered rank. It still
   // carries no evidence about the eventual outcome of the game.
-  const saved = /^((?:that|[KQRBN0-9][^ ]*) was the engine['’]s top choice),? (and|so|but) (.+?)[.!]?$/i.exec(text);
+  const saved = choiceTail(text);
   const praise = /^you found it(?:, (?:and I (?:respect|admire|appreciate) that(?: a lot)?|which (?:really |honestly )?(?:hurts|stings)))?$/i;
   // Other dated moves and separately verifiable defenses have their
   // own checks. Narrow only unsupported conclusions about this choice.
-  if (saved && /^(?:(?:it|that|this) (?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|shuts?|forces?|forced|means?|keeps?|kept)|(?:the )?(?:game|position) (?:is|was)|(?:it|that|this)['’]s (?:a|the) draw)\b/i.test(saved[3])) {
-    return saved[1] + '.';
+  if (saved) {
+    const claim = saved.claim;
+    if (outcomeClaim(claim)) return text.slice(0, saved.end) + '.';
+    // Keep a supported predicate ahead of a second, unproved result.
+    const next = outcomeTail(claim);
+    if (next) {
+      const fact = claim.slice(0, next.index);
+      if (rankPredicate.test(fact) || praise.test(fact)) {
+        return text.slice(0, text.lastIndexOf(claim) + next.index) + '.';
+      }
+      return text.slice(0, saved.end) + '.';
+    }
   }
   if (!/\bthe only (?:good )?move\b/i.test(text) ||
       /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
@@ -764,7 +804,7 @@ export function gradedChoice(text, history, engine, voss, review, links) {
     ?? /^ (\d+\.(?:\.\.)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)/.exec(rest)?.[1];
   const turn = san && /^\d/.test(san) ? history.find(h => norm(h.label) === norm(san)) : !review && history.at(-1);
   if (!voss || !turn || turn.color === voss || !turn.tags?.some(t => t.tag === 'only_move') ||
-      !san && !/\bthat was $/i.test(lead) || san && !/^\d/.test(san) && norm(san) !== turn.san ||
+      !san && !/\b(?:that|this|it) was $/i.test(lead) || san && !/^\d/.test(san) && norm(san) !== turn.san ||
       !Number.isFinite(turn.bestCpHuman) || turn.bestCpHuman !== turn.playedCpHuman || !(turn.onlyMoveGap >= 0.15)) return text;
   const grade = engine?.positions?.find(p => p.fen === turn.fenBefore);
   if (!grade?.only || grade.top?.length !== 1 || norm(grade.top[0]) !== turn.san || norm(grade.played) !== turn.san) return text;
@@ -780,10 +820,14 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   // when the board verifier understands the whole clause on recheck.
   const ranked = "the engine's top choice";
   if (san && rest.trimStart().startsWith(san)) return turn.label + ' was ' + ranked + '.';
-  const start = /^(?:(?:good|fine|well played|nice), )?(?:that|[KQRBN0-9][^ ]*) was $/i.test(lead)
-    ? lead : (san ?? 'That') + ' was ';
-  const tail = /^,? and (.+?)[.!]?$/i.exec(rest)?.[1];
+  const start = choiceLead.test(lead) ? lead : (san ?? 'That') + ' was ';
+  const joined = continuation.exec(rest);
+  const claim = joined?.[2];
+  const next = claim && outcomeTail(claim);
+  const tail = next ? claim.slice(0, next.index) : claim;
   if (tail && praise.test(tail)) return start + ranked + ', and ' + tail + '.';
-  if (tail && turn.fenAfter && turn.uci && rankPredicate.test(tail)) return start + ranked + rest;
+  if (tail && turn.fenAfter && turn.uci && rankPredicate.test(tail)) {
+    return start + ranked + (next ? rest.slice(0, rest.lastIndexOf(claim) + next.index) + '.' : rest);
+  }
   return start + ranked + '.';
 }

@@ -384,3 +384,42 @@ test('standalone historical captures keep one witness and guards require a clear
   assert.equal(result.checks.filter(c => c.ok && c.token.includes('took')).length, 1);
   assert.equal(scrubText(claim.replace('pawn', 'rook'), { ...ctx, review: true }).text, '');
 });
+
+test('praise before a rank never proves the outcome or a move consequence', () => {
+  for (const [fen, san, voice, guarded, legal] of [
+    ['6k1/8/8/8/3n4/8/1B6/3Q2K1 w - - 0 1', 'Bxd4', 'b', 'e5', 'f7'],
+    ['3q2k1/1b6/8/3N4/8/8/8/6K1 b - - 0 1', 'Bxd5', 'w', 'e4', 'f2'],
+  ]) {
+    const ctx = graded(play(fen, san, voice));
+    const turn = ctx.history.at(-1);
+    for (const [intro, subject, join] of [
+      ['Nice, ', san, ', and '], ['Fine, ', 'that', ' so '],
+      ['Well played, ', turn.label, '; '], ['Good, ', turn.label, ', but '],
+      ['', 'This', ' — '],
+    ]) {
+      const start = intro + subject + ' was ';
+      const rank = start + "the engine's top choice";
+      for (const source of [rank, start + 'the only move']) {
+        const line = source + join;
+        assert.equal(scrubText(line + 'it secured the win.', ctx).text, rank + '.');
+        assert.equal(scrubText(line + 'the position is equal.', ctx).text, rank + '.');
+        const fact = 'your bishop guards ' + guarded;
+        assert.equal(scrubText(line + fact + ', so it was a draw.', ctx).text, rank + join + fact + '.');
+        const ok = scrubText(line + fact + '.', ctx);
+        assert.equal(ok.text, rank + join + fact + '.', JSON.stringify(ok));
+        assert.ok(ok.checks.some(c => c.ok && c.token === fact));
+        assert.equal(scrubText(line + 'your bishop guards a3.', ctx).text, '');
+        const entry = 'my king can move to ' + legal + '.';
+        assert.equal(scrubText(line + entry, ctx).text, rank + join + entry);
+        assert.equal(scrubText(line + 'my king cannot move to ' + legal + '.', ctx).text, '');
+        assert.equal(scrubText(line + 'it led to a draw.', ctx).text, rank + '.');
+      }
+    }
+    const dated = 'Nice, ' + turn.label + " was the engine’s top choice";
+    const claim = dated + ', and it forced a draw.';
+    const review = { summary: claim, keyMoments: [turn.ply, turn.ply + 1].map(ply => ({ ply, comment: claim })) };
+    checkReview(review, { ...ctx, review: true });
+    assert.equal(review.summary, dated + '.');
+    assert.deepEqual(review.keyMoments.map(m => m.comment), [dated + '.', '']);
+  }
+});

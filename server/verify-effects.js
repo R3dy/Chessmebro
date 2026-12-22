@@ -1,4 +1,4 @@
-import { rankPredicate } from './verify-choices.js';
+import { choiceTail, rankPredicate } from './verify-choices.js';
 import { Chess } from 'chess.js';
 // Claims about a move's effect need both positions. Keep the actor and
 // source fixed, including when the named piece did not make the move.
@@ -123,8 +123,8 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
       !/\b(?:not|never|hardly)\b.*\b(?:expected|predicted|predict|expect)\b/i.test(text.slice(prediction.index + prediction[0].length));
     put(prediction, asserted && lead === turn.recordedSan + ', ' && predictedCheck(turn, voss) && 'recorded prediction');
   }
-  const clause = /\b(?:engine['’]s top choice|the check I (?:expected|predicted)),? (?:and|but) (.+?)[.!]?$/i.exec(text);
-  const tail = clause?.[1] ?? text.replace(/[.!]$/, '');
+  const clause = choiceTail(text)?.claim ?? /\bthe check I (?:expected|predicted),? (?:and|but) (.+?)[.!]?$/i.exec(text)?.[1];
+  const tail = clause ?? text.replace(/[.!]$/, '');
   const predicate = rankPredicate.exec(tail);
   // A standalone capture with a destination already has an identity
   // witness anywhere in the game. Only an attached predicate needs
