@@ -3306,7 +3306,7 @@ for (const format of ['full', 'compact']) {
       const ctx = lineContext(r, { kind: 'review', ply: r.moves.length }, { others });
       const origin = r.moves.at(-1).fenAfter;
       const board = new Chess(origin);
-      board.move(first);
+      const boardAfterFirst = board.move(first).after;
       const answered = board.move(reply).after;
       board.move(next);
       assert.ok(!board.get(source) && !board.get(replySource));
@@ -3338,6 +3338,30 @@ for (const format of ['full', 'compact']) {
         for (const state of ['empty', 'occupied']) {
           assert.equal(verifyText(noSquare + ' and then if ' + actor + ' play ' + next + ', ' +
             source + ' is ' + state + '.', ctx).ok, false);
+        }
+        for (const prior of [noSquare, start.trimEnd().slice(0, -1)]) {
+          for (const join of ['as an alternative', 'as another option', 'in a different line',
+            'then back on the actual board', 'from there, but alternatively']) {
+            const choice = prior + '; ' + join + ', if ' + actor + ' play ' + next + ', ';
+            const v = verifyText(choice + next + ' is occupied and ' + source + ' is occupied.', ctx);
+            assert.ok(v.ok, choice);
+            assert.deepEqual(v.checked.filter(x => x.token === source + ' is occupied').map(x => x.variation),
+              [{ origin, moves: [next], fen: new Chess(origin).move(next).after }]);
+            assert.equal(verifyText(choice + source + ' is empty.', ctx).ok, false);
+          }
+          for (const join of ['and then', 'and in that position', 'from there', 'but then', 'and']) {
+            for (const move of [first, next]) {
+              const text = prior + ', ' + join + ', if ' + actor + ' play ' + move + ', ' + source + ' is empty.';
+              const startAt = text.lastIndexOf(move);
+              const v = verifyText(text, ctx);
+              assert.equal(v.ok, false, text);
+              assert.ok(v.checked.some(x => x.token === first && x.ok && x.span[0] === text.indexOf(first)));
+              assert.ok(v.checked.some(x => x.token === reply && x.ok && x.origin === boardAfterFirst));
+              assert.deepEqual(v.checked.filter(x => x.span[0] === startAt).map(x => x.ok), [false], text);
+              const fact = v.checked.find(x => x.token === source + ' is empty');
+              assert.ok(!fact.ok && !fact.variation && !fact.ply, text);
+            }
+          }
         }
         const follow = actor === 'I' ? 'Nf3' : 'Nc6';
         const pair = actor + ' play ' + next + ', ' + respondent + ' can reply with ' + follow +
