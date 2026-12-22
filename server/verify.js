@@ -662,11 +662,11 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
 // A cut leaves the review turn intact, but breaks adjacency. Never
 // resolve a dependent gain through it to an older accepted sentence.
 export function sentenceVerifier(ctx) {
-  const moves = ctx.review ? new Map() : null;
+  const moves = ctx?.review ? new Map() : null;
   let previous = '', reviewTurn = null, cut;
   function verify(raw, current = ctx) {
     const sentence = verify.prepare(raw);
-    const result = verifyText(sentence, { ...current, previous, reviewTurn, [reviewMoves]: current.review ? moves : null });
+    const result = verifyText(sentence, { ...current, previous, reviewTurn, [reviewMoves]: current?.review ? moves : null });
     if (result.ok) {
       previous = sentence;
       cut = undefined;

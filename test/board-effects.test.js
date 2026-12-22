@@ -290,3 +290,8 @@ test('review move enumeration belongs to one review and one exact position', t =
   sentenceVerifier(ctx)('A new review.');
   assert.equal(calls.filter(f => f === base).length, 2);
 });
+
+test('live commentary may supply the position only when the sentence arrives', () => {
+  const verify = sentenceVerifier();
+  assert.ok(verify('I played e4.', play(undefined, 'e4')).ok);
+});
