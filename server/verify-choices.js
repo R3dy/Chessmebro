@@ -2,7 +2,8 @@
 // is never a certificate about all legal alternatives.
 import { winChances } from './engine.js';
 import { NW, numOf } from './numwords.js';
-import { other } from './chess/board.js';
+import { nullMoveFen, other } from './chess/board.js';
+import { Chess } from 'chess.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
 export function namesEngineRank(phrase) {
@@ -791,6 +792,61 @@ const activity = /^(you|I|we|white|black) (?:kept|keep) (?:fighting|defending|pa
 // statement about the game's evaluation or result. Require a complete idiom.
 const subjective = /^in a position (?:most|many|some) (?:people|players) (?:would|might)(?:['’]ve| have) (?:resigned|given up|abandoned|thrown (?:away|out the window))$/i;
 
+// A parry tag nominates an idea. Even when the grade prefers a
+// different reply, the original capture or check may still work.
+function preventedThreat(h) {
+  if (!h.threat || !h.uci || !h.tags?.some(t => t.tag === 'parried_threat')) return false;
+  try {
+    const fen = nullMoveFen(h.fenBefore);
+    if (!fen) return false;
+    const board = new Chess(h.fenBefore);
+    if (h.ply !== 2 * board.moveNumber() - Number(board.turn() === 'w')) return false;
+    const played = board.move(h.recordedSan ?? h.san);
+    if (played.lan !== h.uci || played.color !== h.color || played.after !== h.fenAfter) return false;
+    const idea = new Chess(fen).move(h.threat);
+    if (idea.san !== h.threat) return false;
+    // Track the attack through changed SAN disambiguation. In particular,
+    // the same destination can stay legal without the threatened capture.
+    const replies = board.moves({ verbose: true, piece: idea.piece })
+      .filter(m => m.to === idea.to && (m.from === idea.from || norm(m.san) === norm(idea.san)));
+    if (idea.captured) return !replies.some(m => m.captured);
+    if (idea.san.endsWith('#')) return !replies.some(m => m.san.endsWith('#'));
+    if (idea.san.endsWith('+')) return !replies.some(m => /[+#]$/.test(m.san));
+  } catch { /* incomplete or inconsistent history */ }
+  return false;
+}
+
+export function repeatedParries(text, history, voss, review, links) {
+  if (!/parrying threats/i.test(text)) return;
+  const tail = choiceTail(text);
+  const claim = tail?.claim ?? text;
+  const m = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i.exec(claim);
+  if (!m) return;
+  const subject = tail && rankedSubject(text, tail, history, review, links);
+  const turn = tail ? subject?.turn : links?.length === 1 ? history.find(h => h.ply === links[0].ply) : history.at(-1);
+  const start = text.lastIndexOf(claim);
+  const check = { token: m[0], span: [start, start + m[0].length], kind: 'consequence', ply: turn?.ply };
+  const actor = /^(white|black)$/i.test(m[1]) ? m[1][0].toLowerCase() : voss && side(m[1], voss);
+  const defenses = [];
+  if (turn && actor && !/^we$/i.test(m[1]) &&
+      (tail ? subject.token === (turn.recordedSan ?? turn.san) : /^[.!]?$/.test(text.slice(m[0].length)))) {
+    // Walk the current score backwards from the named move. A gap,
+    // duplicate ply or unrelated position cannot supply a second witness.
+    let ply = turn.ply, after = turn.fenAfter;
+    for (let i = history.indexOf(turn); i >= 0; i--) {
+      const h = history[i];
+      if (!h.fenBefore || !h.fenAfter || !Number.isInteger(h.ply) || h.ply !== ply || h.fenAfter !== after) break;
+      if (h.color === actor && preventedThreat(h)) {
+        defenses.push(h.label + ' stopped ' + h.threat);
+        if (defenses.length === 2) return { ...check, ok: true, via: defenses.reverse().join(', ') };
+      }
+      ply--;
+      after = h.fenBefore;
+    }
+  }
+  return { ...check, ok: false, why: 'no two verified defenses by that side through this turn' };
+}
+
 // Use the same bands for dated assessments and current engine claims.
 export function evaluationHolds(word, cp) {
   return { winning: cp >= 150, better: cp >= 40, losing: cp <= -150, lost: cp <= -300, worse: cp <= -40 }[word];
@@ -869,6 +925,7 @@ export function gradedChoice(text, history, engine, voss, review, links) {
   // Other dated moves and separately verifiable defenses have their
   // own checks. Narrow only unsupported conclusions about this choice.
   if (saved) {
+    if (repeatedParries(text, history, voss, review, links)?.ok === false) return text.slice(0, saved.end) + '.';
     const assessment = rankAssessment(text, history, voss, review, links);
     if (assessment) {
       if (assessment.ok) return text;

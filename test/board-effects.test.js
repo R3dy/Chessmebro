@@ -571,3 +571,64 @@ test('effort does not prove a position, result, threat or trade', () => {
     assert.deepEqual(review.keyMoments.map(m => m.comment), [line, '']);
   }
 });
+
+test('repeated parries need two separate stopped ideas by the named player before the cutoff', () => {
+  for (const [turn, line, voice, rank] of [
+    ['w', 'Rb1 Kd7 Rg1', 'b', '1'], ['b', 'Rb8 Kd2 Rg8', 'w', '8'],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + turn + ' - - 0 1', line, voice));
+    const [first, , last] = ctx.history;
+    const tag = { tag: 'parried_threat' };
+    first.tags = [tag, tag];
+    first.threat = 'Rxa' + rank + '+';
+    last.tags.push(tag);
+    last.threat = 'Rxh' + rank + '+';
+    const lead = last.label + " was the engine's top choice";
+    const event = 'you kept parrying threats';
+    const text = lead + ', and ' + event + '.';
+    const v = scrubText(text, ctx);
+    assert.equal(v.text, text, JSON.stringify(v));
+    const proof = v.checks.find(c => c.token === event);
+    assert.deepEqual(proof.span, [text.indexOf(event), text.length - 1]);
+    assert.ok(proof.via.includes(first.label) && proof.via.includes(last.label));
+    assert.equal(scrubText(text.replace('you', 'I'), ctx).text, lead + '.');
+    assert.equal(scrubText(text.slice(0, -1) + ' with your bishop.', ctx).text, text);
+    assert.equal(scrubText(text.slice(0, -1) + ' in a winning position.', ctx).text, text);
+    const losing = text.slice(0, -1) + ' in a lost position.';
+    assert.equal(scrubText(losing, ctx).text, losing);
+
+    const early = first.label + " was the engine's top choice";
+    first.bestCpHuman = first.playedCpHuman = -300;
+    ctx.engine.positions.push({ fen: first.fenBefore, top: [first.san], played: first.san });
+    const review = { summary: early + ', and ' + event + '.', keyMoments: [first, last].map(h => ({ ply: h.ply, comment: text })) };
+    checkReview(review, { ...ctx, review: true });
+    assert.equal(review.summary, early + '.');
+    assert.deepEqual(review.keyMoments.map(m => m.comment), ['', text]);
+
+    // The capture on h remains legal after the first move, regardless
+    // of its two tags. Only the second move actually stops it.
+    first.threat = last.threat;
+    assert.equal(scrubText(text, ctx).text, lead + '.');
+    first.threat = 'Rxa' + rank + '+';
+    first.tags = [];
+    assert.equal(scrubText(text, ctx).text, lead + '.');
+    first.tags = [tag];
+    first.fenAfter = last.fenAfter;
+    assert.equal(scrubText(text, ctx).text, lead + '.');
+  }
+});
+
+test('opening rank survives unsupported repeated defenses by either side', () => {
+  for (const voice of ['w', 'b']) {
+    const ctx = graded(play(new Chess().fen(), 'd4', voice));
+    const rank = "1.d4 was the engine's top choice.";
+    for (const actor of ['I', 'you', 'White', 'Black']) {
+      const event = actor + ' kept parrying threats';
+      for (const extra of ['', ' on the queenside', ' in a lost position']) {
+        const claim = event + extra + '.';
+        assert.equal(scrubText(rank.slice(0, -1) + ', and ' + claim, ctx).text, rank);
+        assert.equal(scrubText(claim, ctx).text, '');
+      }
+    }
+  }
+});

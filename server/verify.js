@@ -1,6 +1,6 @@
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
-import { namesEngineRank } from './verify-choices.js';
+import { namesEngineRank, repeatedParries } from './verify-choices.js';
 import { phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
@@ -176,6 +176,11 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
   }
   const fam = familyChecks(familyText, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
+  const parries = repeatedParries(remaining, history, voss, review, reviewLinks);
+  if (parries) {
+    checked.push(parries);
+    if (!parries.ok) bad.push(parries.token);
+  }
   const callbacks = verifyCallbacks(text, { scoped, present, review, readResults, replay, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
@@ -522,6 +527,9 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
   const cb = callbacks.filter(c => c.kind !== 'current move')
+    // A repeated defense is a current-game event, not an earlier habit.
+    .filter(c => !(parries && c.kind === 'repeat' && c.span &&
+      c.span[0] >= parries.span[0] && c.span[1] <= parries.span[1]))
     // A quantified gain already checked on this board isn't a callback tally.
     .filter(c => !(c.kind === 'count' && c.span && fam.some(f => f.kind === 'free material' &&
       f.span?.[0] === c.span[0] && f.span[1] === c.span[1])))
