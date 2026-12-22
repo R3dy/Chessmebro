@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Chess } from 'chess.js';
+import { buildHistory, scrubText } from '../server/verify.js';
+import { checkReview } from '../server/verify-review.js';
+
+function play(fen, sans, voss = 'w') {
+  const board = new Chess(fen);
+  const moves = sans.split(' ').map(san => {
+    const n = board.moveNumber(), color = board.turn(), m = board.move(san);
+    return { label: n + (color === 'w' ? '.' : '...') + m.san, color, ply: 2 * n - Number(color === 'w'),
+      san: m.san, uci: m.lan, fenBefore: m.before, fenAfter: m.after };
+  });
+  const history = buildHistory({ moves });
+  const last = history.at(-1);
+  return { history, voss, fens: [last.fenBefore, last.fenAfter] };
+}
+
+function expect(ctx, sentence, keep) {
+  const result = scrubText(sentence, ctx);
+  assert.equal(result.text, keep ? sentence : '', JSON.stringify(result));
+  if (keep) assert.ok(result.checks.some(c => c.ok));
+  const ply = ctx.history.at(-1).ply;
+  const review = { headline: sentence, summary: sentence, keyMoments: [{ ply, comment: sentence }],
+    strengths: [{ refs: [{ ply }], text: sentence }] };
+  checkReview(review, { ...ctx, review: true });
+  for (const s of [review.headline, review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
+    assert.equal(s, result.text);
+  }
+}
+
+test('a vacated square must be new and safe for the king', () => {
+  for (const [rank, safe] of [['8', true], ['5b2', false]]) {
+    const ctx = play('k7/8/8/8/8/' + rank + '/6PP/6K1 w - - 0 1', 'g3');
+    expect(ctx, 'My king gains an escape square on g2.', safe);
+    expect(ctx, 'My king gets f1.', false);
+  }
+});
+
+test('opening a route requires a change for the named piece', () => {
+  const ctx = play('7k/8/8/8/8/2R5/8/1N5K w - - 0 1', 'Rc4');
+  expect(ctx, 'It opens c3 for my knight.', true);
+  expect(ctx, 'It opens d2 for my knight.', false);
+});
+
+test('a second guard needs its own unobstructed line', () => {
+  for (const [rank, ok] of [['8', true], ['4B3', false]]) {
+    const ctx = play('7k/8/8/8/8/2N1P3/' + rank + '/4R2K w - - 0 1', 'e4');
+    expect(ctx, 'My knight and rook stand guard.', ok);
+    expect(ctx, 'My rook standing guard.', ok);
+  }
+});
+
+test('the same rook must be lost in an exchange', () => {
+  const fen = 'r6k/8/8/8/n7/8/8/R6K w - - 0 1';
+  expect(play(fen, 'Rxa4'), 'I traded a rook for a knight.', false);
+  expect(play(fen, 'Rxa4 Rxa4'), 'I traded a rook for a knight.', true);
+});
+
+test('a checking piece may cost material elsewhere even without a direct recapture', () => {
+  for (const [rank, free] of [['8', true], ['q7', false]]) {
+    const ctx = play('4k3/2b5/8/' + rank + '/4N3/8/8/R6K w - - 0 1', 'Nd6+', 'b');
+    expect(ctx, 'That knight is free.', free);
+  }
+});

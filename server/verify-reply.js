@@ -229,7 +229,7 @@ function exchange(move, remaining, budget) {
 
 // "For free" requires keeping the full gain. Charge direct recaptures
 // and newly opened captures, not an unrelated threat that already existed.
-function captureCost(move) {
+export function captureCost(move, chargeAll = false) {
   // Evaluate the same opponent's options without carrying an en passant
   // right from the mover or attempting a null move while in check.
   const fen = move.before.split(' ');
@@ -245,7 +245,7 @@ function captureCost(move) {
   if (direct) return { gain: VALUES[direct.captured], line: [direct.san] };
   for (const answer of answers) {
     prior ??= new Set(new Chess(fen.join(' ')).moves({ verbose: true }).filter(m => m.captured).map(m => m.lan));
-    if (prior.has(answer.lan)) continue;
+    if (!chargeAll && prior.has(answer.lan)) continue;
     const result = exchange(answer, 3, budget);
     if (!result) return;
     if (result.gain > cost.gain) cost = result;
@@ -405,7 +405,7 @@ function checkFollowup(claim, start, record, ctx, add) {
   } else if (candidates?.length && turn === record.turn && record.move.captured && board.turn() === color) {
     const replies = board.moves({ verbose: true }).filter(m => candidates.includes(m.from) &&
       m.to === record.move.to && m.captured && matches(m));
-    const costs = details.free ? replies.map(captureCost) : [];
+    const costs = details.free ? replies.map(r => captureCost(r)) : [];
     const reply = replies.find((_, i) => !details.free || costs[i]?.gain === 0);
     if (reply || costs.every(Boolean)) {
       ok = !!reply !== denied;
