@@ -70,6 +70,12 @@ function alignedKing(board, m, voss) {
   }
 }
 
+const parry = /\bstopping my ([KQRBN]x?[a-h][1-8]) (?:idea|threat)\b/i;
+function predictedCheck(turn, voss) {
+  return turn.recordedSan && turn.color !== voss && turn.worries?.includes(turn.san) &&
+    new Chess(turn.fenAfter).isCheck();
+}
+
 export function effectChecks(text, { turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const square = turn.uci.slice(2, 4);
@@ -81,6 +87,15 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     add(claim[0], turn, { ok, span: [claim.index, claim.index + claim[0].length],
       ...(ok ? { via } : { why: 'unsupported effect at ' + turn.label }) });
   };
+  // A draft that could not be resolved to its own event must not pass
+  // as an unchecked aside after its attempted rewrite.
+  const unresolved = parry.exec(text);
+  if (unresolved) put(unresolved, false);
+  const prediction = /\bthe check I (?:expected|predicted)\b/i.exec(text);
+  if (prediction) {
+    const lead = text.slice(0, prediction.index);
+    put(prediction, lead === turn.recordedSan + ', ' && predictedCheck(turn, voss) && 'recorded prediction');
+  }
   const clause = /\bengine['’]s top choice,? and (.+?)[.!]?$/i.exec(text);
   const predicate = clause && rankPredicate.exec(clause[1]);
   if (predicate) {
@@ -116,16 +131,16 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   }
   for (const m of text.matchAll(guard)) {
     const where = /([a-h][1-8]),? where (?:only )?$/i.exec(text.slice(0, m.index));
-    const list = /\b([a-h][1-8])[- ](pawn|bishop|knight|rook|queen) has ((?:[a-h][1-8],? )+)and $/i.exec(text.slice(0, m.index));
-    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? where?.[1] ?? list?.[1] ?? square;
+    const list = /\b(?:(my|your|the) )?([a-h][1-8])[- ](pawn|bishop|knight|rook|queen) has ((?:[a-h][1-8],? )+)and $/i.exec(text.slice(0, m.index));
+    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? where?.[1] ?? list?.[2] ?? square;
     const color = owner(m[1], voss, turn.color);
     const guards = board().attackers(target, color);
-    const sources = list?.[3].match(/[a-h][1-8]/g) ?? [];
+    const sources = list?.[4].match(/[a-h][1-8]/g) ?? [];
     const found = new Set(sources);
     if (list) {
       m[0] = list[0] + m[0];
       m.index = list.index;
-      if (board().get(target)?.type !== type(list[2]) ||
+      if (owner(list[1], voss, color) !== color || board().get(target)?.type !== type(list[3]) ||
           sources.length !== found.size || sources.some(s => !guards.includes(s))) {
         put(m, false);
         continue;
@@ -359,37 +374,55 @@ export function narrowEffect(text, history, voss, positions) {
 
 // Use concrete events when a draft also asserts a broader outcome. The
 // resulting sentence is verified again, including any move it names.
-export function recordedObservation(text, history, voss, review) {
+export function recordedObservation(text, history, voss, review, links) {
+  const linked = h => !links?.length || links.some(l => l.ply === h.ply);
   const last = history.at(-1);
   if (!last?.fenAfter || !last.uci || !voss || /\b(?:never|not|false|if|would|last game|previous game|game \d+)\b/i.test(text.split(',')[0])) return text;
+  const prediction = /^(?:(?:that was|this was|exactly|just) )?(the check I (?:expected|predicted))(?:[.!]?$|, but )/i.exec(text);
+  if (prediction) {
+    const move = review ? links?.length === 1 && history.find(h => h.ply === links[0].ply) : last;
+    if (move?.fenAfter && predictedCheck(move, voss)) {
+      return move.recordedSan + ', ' + prediction[1][0].toLowerCase() + prediction[1].slice(1) + '.';
+    }
+  }
   if (review) {
     const ending = /\bin (?:the|a) rook end(?:game|ing) (\d+\.(?:\.\.)?\w+[+#]?)/i.exec(text);
     if (ending) {
       const h = history.find(h => h.label === ending[1]);
-      if (h?.fenBefore && new Chess(h.fenBefore).board().flat().some(p => p && 'bnq'.includes(p.type))) {
+      if (h?.fenBefore && linked(h) && new Chess(h.fenBefore).board().flat().some(p => p && 'bnq'.includes(p.type))) {
         return text.replace(ending[0], ending[1]);
       }
     }
     const pair = /\b(?:twice|two times)\b[^.;]*\b(?:handed|gave|lost|dropped)\b[^.;]*? (\d+\.(?:\.\.)?\w+[+#]?) and (\d+\.(?:\.\.)?\w+[+#]?)(?:,|\.)/i.exec(text);
-    if (pair && pair[1] !== pair[2]) {
+    if (pair && pair[1] !== pair[2] && /\byou\b/i.test(pair[0])) {
       const turns = pair.slice(1).map(label => history.find(h => h.label === label));
-      if (turns.every(h => h?.uci && h.color === other(voss) && h.tags?.some(t => t.tag === 'hung_piece' &&
+      if (turns.every(h => h?.uci && linked(h) && h.color === other(voss) && h.tags?.some(t => t.tag === 'hung_piece' &&
           t.pieces?.some(p => p.square === h.uci.slice(2, 4))) &&
           new Chess(h.fenAfter).moves({ verbose: true }).some(r => r.captured && r.to === h.uci.slice(2, 4)))) {
         return pair[1] + ' and ' + pair[2] + ' both left a piece en prise.';
       }
     }
-    const idea = /\bstopping my ([KQRBN]x?[a-h][1-8][+#]?) (?:idea|threat)\b/i.exec(text);
+    const idea = parry.exec(text);
     if (idea) {
-      const turns = history.filter(h => h.color !== voss && h.threat?.replace(/[+#]$/, '') === idea[1] &&
-        h.tags?.some(t => t.tag === 'parried_threat'));
-      if (turns.length === 1) {
-        const h = turns[0], fen = nullMoveFen(h.fenBefore);
-        if (fen && new Chess(fen).moves().includes(h.threat)) return h.label + ' parried my threat of ' + h.threat + '.';
+      const prefix = text.slice(0, idea.index);
+      const named = /^(?:you played )?(\d+\.(?:\.\.)?\S+)(?: was \w+)?[,]? $/i.exec(prefix);
+      // A unique parry cannot override an explicit subject or a field link.
+      const praise = !prefix || /\byou (?:were )?(?:defend|play)\w*[^,]*, and $/i.test(prefix) &&
+        !/\d|\b(?:failed|instead|hardly|never|not|opposite)\b/i.test(prefix);
+      const suffix = text.slice(idea.index + idea[0].length);
+      if ((named || praise) && /^(?: was (?:\w+ )?\w+)?[.!]?$/i.test(suffix) &&
+          !/\b(?:never|not|hardly|false|wrong|opposite)\b/i.test(suffix)) {
+        const turns = history.filter(h => linked(h) && (!named || h.label === named[1]) &&
+          h.color !== voss && h.threat?.replace(/[+#]$/, '') === idea[1] &&
+          h.tags?.some(t => t.tag === 'parried_threat'));
+        if (turns.length === 1) {
+          const h = turns[0], fen = h.fenBefore && nullMoveFen(h.fenBefore);
+          if (fen && new Chess(fen).moves().includes(h.threat)) return h.label + ' parried my threat of ' + h.threat + '.';
+        }
       }
     }
     const mate = /\b(knight|rook|bishop|queen|pawn) on ([a-h][1-8]) (?:deliver|give) mate, (?:which|a)\b/i.exec(text);
-    if (mate && last.uci.slice(2, 4) === mate[2] && moverType(last) === type(mate[1]) && new Chess(last.fenAfter).isCheckmate()) {
+    if (mate && linked(last) && last.uci.slice(2, 4) === mate[2] && moverType(last) === type(mate[1]) && new Chess(last.fenAfter).isCheckmate()) {
       return last.label + ' was checkmate.';
     }
   } else {
@@ -404,10 +437,6 @@ export function recordedObservation(text, history, voss, review) {
     if (grab && last.captured === type(grab[2]) && last.color !== actorColor(grab[1], voss) &&
         moverType(last) === type(grab[3]) && last.uci.slice(2, 4) === grab[4]) {
       return text.slice(0, grab.index + grab[0].indexOf(',')) + '.';
-    }
-    const prediction = /\b(?:the check I expected|the check I predicted)\b/i.exec(text);
-    if (prediction && last.color !== voss && last.worries?.includes(last.san) && new Chess(last.fenAfter).isCheck()) {
-      return last.recordedSan + ', ' + prediction[0][0].toLowerCase() + prediction[0].slice(1) + '.';
     }
     const promotion = /\b(?:a new|a promoted) (queen|rook|bishop|knight) on ([a-h][18]) checks (you|me)\b/i.exec(text);
     if (promotion && last.color === actorColor(promotion[3], voss)) {

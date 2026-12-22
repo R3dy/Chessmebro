@@ -773,7 +773,7 @@ function narrowObservation(text, history, voss, engine) {
 }
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, reviewLinks }) {
-  text = recordedObservation(text, history, voss, review);
+  text = recordedObservation(text, history, voss, review, reviewLinks);
   if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
   // An extra minor for a pawn need not be an extra knight specifically.

@@ -154,6 +154,7 @@ test('a coordinated list of defenders uses the named target even after a differe
   for (const [rank, ok] of [['8', true], ['4B3', false]]) {
     const ctx = play('7k/8/8/8/4P3/2NP4/' + rank + '/4R2K w - - 0 1', 'Kg1');
     expect(ctx, 'The e4 pawn has c3, d3 and my rook guarding it.', ok);
+    expect(ctx, 'Your e4 pawn has c3, d3 and my rook guarding it.', false);
     expect(ctx, 'The e4 pawn has b3, d3 and my rook guarding it.', false);
   }
 });
@@ -197,5 +198,30 @@ test('rank does not establish the capturer, outcome or legal replies', () => {
       }
     }
     assert.equal(scrubText(raw + 'it guarantees a win.', ctx).text, rank + '.');
+  }
+});
+
+test('a prediction must be affirmative and about this check', () => {
+  const ctx = play(undefined, 'e4 d5 Bb5+', 'b');
+  ctx.history.at(-1).worries = ['Bb5'];
+  for (const lead of ['Hardly', 'That was the reverse of', 'That was not', '1.e4 was']) {
+    assert.equal(scrubText(lead + ' the check I predicted.', ctx).text, '');
+  }
+  assert.equal(scrubText('That was the check I predicted.', ctx).text, 'Bb5+, the check I predicted.');
+});
+
+test('a parry must agree with both the named move and the item link', () => {
+  const ctx = play(undefined, 'e4 e5 Qh5 Nc6 Bc4 g6', 'w');
+  Object.assign(ctx.history.at(-1), { threat: 'Qxf7#', tags: [{ tag: 'parried_threat' }] });
+  const line = '3...g6 was resourceful, stopping my Qxf7 idea.';
+  for (const ply of [2, 6]) {
+    const r = { headline: line, summary: line.replace('3...g6', '1...e5'),
+      keyMoments: [{ ply, comment: line }], strengths: [{ refs: [{ ply }], text: line }] };
+    checkReview(r, { ...ctx, review: true });
+    const fact = '3...g6 parried my threat of Qxf7#.';
+    assert.equal(r.headline, fact);
+    assert.equal(r.summary, '');
+    assert.equal(r.keyMoments[0].comment, ply === 6 ? fact : '');
+    assert.equal(r.strengths[0].text, ply === 6 ? fact : '');
   }
 });
