@@ -210,12 +210,16 @@ function moveQuestion(previous, facts) {
   // Normalize a color description before checking for unresolved agents,
   // so the article in "by the player with Black" isn't a second owner.
   const agents = clause.replace(/\b(by|for)\s+(?:the\s+)?(?:player\s+(?:with|playing)\s+)?(White|Black)\b/gi, '$1 $2');
+  // A decision about a move has a player, unlike a record or recollection
+  // of it. Keep the complement too, so conflicting owners still disagree.
+  const movePhrase = clause.replace(
+    /\b(?:choice|selection|pick|decision)(?=\s+(?:of|for|as|on)\s+(?:[\w'-]+\s+)*move\b)/gi, 'move');
   const owners = [
-    ...clause.matchAll(/\b(my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi),
+    ...movePhrase.matchAll(/\b(your opponent's|the other side's|my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi),
     ...clause.matchAll(/\b(?:what|which)(?: move)? did (your opponent|the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/gi),
     ...clause.matchAll(/\b(I|you|White|Black)\s+(?:just |first |originally )?(?:play(?:ed)?|open(?:ed)?|made|moved)\b/gi),
     ...agents.matchAll(/\b(?:by|for)\s+(me|you|White|Black)\b(?!'s\b)/gi),
-    ...agents.matchAll(/\bmove\s+(?:(?:made|played)\s+)?(?:by|for)\s+(?!example\b|(?:the )?way\b|(?:(?:our|the|this) )?game\b)(\w+)\b/gi),
+    ...agents.matchAll(/\b(?:move\s+(?:(?:made|played|chosen|selected)\s+)?|(?:choice|selection|pick|decision)\s+(?=by\b))(?:by|for)\s+(?!example\b|(?:the )?way\b|(?:(?:our|the|this) )?game\b)(\w+)\b/gi),
     // Only a color gives a seat here. "As you ..." introduces a clause.
     ...clause.matchAll(/\bas\s+(White|Black)\b/gi),
   ].map(m => m[1].replace(/'s$/i, ''));

@@ -4692,6 +4692,29 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
           [`What was ${owner} record of Black’s first move?`, true],
         ].flatMap(([q, reply]) => [[q, 'b4', reply ? 0 : 1], [q, 'e6', reply ? 2 : 0]]);
       }),
+      ...['White’s', 'Black’s', 'my', 'your', 'their', 'Pat’s', 'your opponent’s'].flatMap(owner => {
+        const unknown = owner === 'Pat’s' || owner === 'their';
+        const black = owner === 'Black’s' || (owner === 'your' ? human === 'b'
+          : (owner === 'my' || owner === 'your opponent’s') && human === 'w');
+        return ['choice of opening move', 'choice for the first move', 'selection for the opening move',
+          'pick as a first move', 'very first choice of move on move one'].flatMap(phrase => {
+          const q = `What was ${owner} ${phrase}?`;
+          return [[q, 'b4', unknown || black ? 0 : 1], [q, 'e6', black ? 2 : 0]];
+        });
+      }),
+      ['What was Black’s choice of opening move in game one?', 'd5', 2, 1],
+      ['What was your selection for the first move in game one?', 'h4', 1, 1],
+      ['What was my choice of opening move in game one?', 'h4', 0],
+      ['What was Black’s recollection of the first move?', 'b4', 1],
+      ['What was listed in Black’s notes as the opening move?', 'e6', 0],
+      ['What was your record of Black’s choice of opening move?', 'e6', 2],
+      ['What was Black’s choice for the first move as White?', 'b4', 0],
+      ['What was Black’s choice of White’s opening move?', 'b4', 0],
+      ['What was the choice by Pat for the opening move?', 'b4', 0],
+      ['What was the first move chosen by Pat?', 'b4', 0],
+      ['What was the first move selected by the player with Black?', 'e6', 2],
+      ['What was White’s selection for the opening move?', '1...e6', 0],
+      ['What was Black’s choice of opening move on move two?', 'e6', 0],
       ...['White', 'Black', 'I', 'you', 'Pat'].flatMap(player => {
         const black = player === 'Black' || player === (human === 'b' ? 'you' : 'I');
         return [
