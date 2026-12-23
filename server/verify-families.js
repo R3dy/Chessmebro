@@ -11,6 +11,7 @@
 //      and not losing material (the engine's top move, mate, or no loss by static exchange)
 //  (e) development and placement: "your knights and bishops are still home", "my rooks finally talk"
 // A recognised claim the board contradicts fails the sentence; a form not recognised is not read here.
+import { choiceTail, materialGain, rankedSubject } from './verify-choices.js';
 import { Chess } from 'chess.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { see, idx } from './chess/board.js';
@@ -817,10 +818,37 @@ function namedCaptures(source, ctx) {
   return checks;
 }
 
+// Resolve a simple ranked gain against the same nomination in both
+// the narrowing pass and the receipt pass. More complex comparisons
+// already supply nominations through rankClaim.
+function rankedGain(text, { history = [], voss, links, review, nominations, offers }) {
+  const tail = choiceTail(text);
+  const match = tail && materialGain.exec(tail.claim);
+  if (!match) return;
+  const simple = rankedSubject(text, tail, history, review, links);
+  if (!simple && !nominations?.length) return;
+  const subject = nominations?.length ? nominations : [simple];
+  const claim = /(?:free )?(pawn|knight|bishop|rook|queen|piece|exchange)\b/i.exec(tail.claim);
+  const from = text.lastIndexOf(tail.claim);
+  claim.index += from;
+  const gain = nominatedGain(text, claim, subject, match[2].toLowerCase(), voss, history, offers ?? new Map());
+  return { end: tail.end, free: !!match[1], check: {
+    token: tail.claim, span: [from, from + tail.claim.length], kind: 'free material',
+    ...(gain ?? { ok: false, why: 'no single nominated gain' }),
+  } };
+}
+
+export function narrowRankedGain(text, ctx) {
+  const gain = rankedGain(text, ctx);
+  return gain && !gain.check.ok ? text.slice(0, gain.end) + '.' : text;
+}
+
 export function freeChecks(text, ctx) {
   const { voss, history = [], past, fens = [], current = text, offers = new Map(), proposalsOnly = false } = ctx;
   const out = [];
   if (!voss) return out;
+  const ranked = rankedGain(current, ctx);
+  if (ranked && !ranked.free) out.push(ranked.check);
   const tokens = mentionsGainMove(current) ? extractSanTokens(current) : [];
   const links = replacements(current, tokens);
   function checkOffer(t, clause, recipient, playedBy) {

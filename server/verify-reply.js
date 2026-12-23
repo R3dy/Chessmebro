@@ -1,6 +1,6 @@
 import { piecePath } from './verify-motion.js';
 import { Chess } from 'chess.js';
-import { VALUES } from './chess/board.js';
+import { other, VALUES } from './chess/board.js';
 import { actorColor, dateQualifier, positionDate } from './verify-history.js';
 import { NW, OW, numOf } from './numwords.js';
 
@@ -229,7 +229,7 @@ function exchange(move, remaining, budget) {
 
 // "For free" requires keeping the full gain. Charge direct recaptures
 // and newly opened captures, not an unrelated threat that already existed.
-function captureCost(move) {
+export function captureCost(move, chargeAll = false) {
   // Evaluate the same opponent's options without carrying an en passant
   // right from the mover or attempting a null move while in check.
   const fen = move.before.split(' ');
@@ -245,7 +245,7 @@ function captureCost(move) {
   if (direct) return { gain: VALUES[direct.captured], line: [direct.san] };
   for (const answer of answers) {
     prior ??= new Set(new Chess(fen.join(' ')).moves({ verbose: true }).filter(m => m.captured).map(m => m.lan));
-    if (prior.has(answer.lan)) continue;
+    if (!chargeAll && prior.has(answer.lan)) continue;
     const result = exchange(answer, 3, budget);
     if (!result) return;
     if (result.gain > cost.gain) cost = result;
@@ -307,6 +307,20 @@ function followupDetails(tail, action) {
     const join = /^(?:,?\s+(?:and\s+)?)/i.exec(rest);
     if (!join) break;
     const body = rest.slice(join[0].length);
+    // A possible reply is played one ply after the board on which
+    // the opportunity exists. Leave completed events and "at" alone.
+    const replyDate = action && !/moved$/i.test(action[0]) &&
+      /^(after|on) ply (\d+)(?: (by|as) (white|black|me|you))?(?=[,\s])/i.exec(body);
+    if (replyDate) {
+      const [, when, ply, role, actor] = replyDate;
+      const offset = /^on$/i.test(when) ? 1 : 0;
+      // "By" identifies the mover on the cited ply. "As" always
+      // identifies the player proposing the recapture.
+      const acting = offset === 1 || /^as$/i.test(role);
+      (details.replyDates ??= []).push({ boardPly: Number(ply) - offset, actor, acting });
+      details.length += join[0].length + replyDate[0].length;
+      continue;
+    }
     const date = placementLead.exec(body)?.[0];
     const detail = action && replyDetail.exec(body);
     if (date) {
@@ -323,7 +337,7 @@ function followupDetails(tail, action) {
       details.length += join[0].length + detail[0].length;
     } else {
       if (/^(?:after|at ply|on move|is|does|not|no longer|isn't|doesn't)\b/i.test(body) ||
-          action && /^(?:from|to|on|at)\b/i.test(body)) details.unresolved = true;
+          action && /^(?:from|to|on|at|by|as)\b/i.test(body)) details.unresolved = true;
       break;
     }
   }
@@ -385,7 +399,9 @@ function checkFollowup(claim, start, record, ctx, add) {
   const { index, token, action, details } = claim;
   const [, side, origin, name, square] = action;
   const turn = followingTurn(claim, record, ctx);
-  const board = turn && new Chess(turn.fenAfter);
+  const dated = turn && !details.replyDates?.some(({ boardPly, actor, acting }) =>
+    boardPly !== turn.ply || actor && actorColor(actor, ctx.voss) !== (acting ? other(turn.color) : turn.color));
+  const board = dated ? new Chess(turn.fenAfter) : null;
   const color = /^(?:my|your|white|black)/i.test(side) ? actorColor(side, ctx.voss) : board?.turn();
   const candidates = board?.findPiece({ color, type: pieces[name.toLowerCase()] })
     .filter(sq => (!origin || sq.startsWith(origin)) && (!square || sq === square));
@@ -405,7 +421,7 @@ function checkFollowup(claim, start, record, ctx, add) {
   } else if (candidates?.length && turn === record.turn && record.move.captured && board.turn() === color) {
     const replies = board.moves({ verbose: true }).filter(m => candidates.includes(m.from) &&
       m.to === record.move.to && m.captured && matches(m));
-    const costs = details.free ? replies.map(captureCost) : [];
+    const costs = details.free ? replies.map(r => captureCost(r)) : [];
     const reply = replies.find((_, i) => !details.free || costs[i]?.gain === 0);
     if (reply || costs.every(Boolean)) {
       ok = !!reply !== denied;
@@ -440,8 +456,44 @@ function checkPlacement(claim, start, record, ctx, add) {
     ...(ok ? { via } : { why: 'unsupported placement after capture' }) });
 }
 
+// A delayed take-back after an explicit reply has a different board
+// from the immediate opportunity. Follow the victim through that reply.
+function immediateReply(text, ctx, displayed, add) {
+  const m = /^(?:if (I|you) play ([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?), (?:then )?)?(my|your) (pawn|bishop|knight|rook|queen|king) can(not|['’]t| not| no longer)? (?:now |immediately )?(?:recapture|take back) on ([a-h][1-8])(?: (?:right )?now| immediately)?[.!]?$/i.exec(text);
+  if (!m) return;
+  const last = played(displayed);
+  const color = actorColor(m[3], ctx.voss), piece = pieces[m[4].toLowerCase()];
+  const available = fen => new Chess(fen).moves({ verbose: true }).find(r =>
+    r.to === m[6] && r.captured && r.color === color && r.piece === piece);
+  const victim = move => move?.captured && move.to === m[6] && move.color !== color;
+  const prior = last && played(unique(ctx.history, displayed.ply - 1));
+  const delayed = m[1] || /longer/i.test(m[5]);
+  const capture = delayed ? prior : last;
+  const joined = last && (!delayed || prior && prior.after === last.before && last.from !== m[6] && last.to !== m[6]);
+  const branch = m[1] && last && new Chess(last.after).moves({ verbose: true }).find(r =>
+    r.color === actorColor(m[1], ctx.voss) && (r.san === m[2] || norm(r.san) === m[2]));
+  const known = color && joined && victim(capture) && (!m[1] || branch) && (!delayed || available(prior.after));
+  const reply = known && (!branch || branch.from !== m[6]) && available(branch?.after ?? last.after);
+  const ok = !!known && !!reply !== !!m[5];
+  const via = ok ? [displayed.label, branch?.san, reply?.san || 'no legal recapture'].filter(Boolean).join(' ') : null;
+  add(text, displayed, { ok, captureFollowup: true, span: [0, text.length], via });
+}
+
 export function recordedCaptures(text, ctx, add) {
   const { voss } = ctx;
+  const displayed = ctx.links?.length === 1 ? unique(ctx.history, ctx.links[0].ply) : !ctx.links?.length && ctx.history.at(-1);
+  // The grammatical subject can be the capturing piece. Its location
+  // belongs to the before board, the victim's location to the capture.
+  for (const m of text.matchAll(/\b(my|your) (pawn|bishop|knight|rook|queen|king) (?:on|from) ([a-h][1-8]) (?:took|captured) (my|your) (pawn|knight|bishop|queen|rook) on ([a-h][1-8])\b/gi)) {
+    const { dates, denied } = exposureScope(text.slice(0, m.index), m.index);
+    const record = reply(ctx, dates, !dates?.length, actorColor(m[1], voss));
+    const move = record?.move;
+    const ok = !!move && !denied && move.from === m[3] && move.piece === pieces[m[2].toLowerCase()] &&
+      move.color === actorColor(m[1], voss) && actorColor(m[4], voss) !== move.color &&
+      move.captured === pieces[m[5].toLowerCase()] && move.to === m[6];
+    add(m[0], record?.turn, { ok, span: [m.index, m.index + m[0].length], via: ok ? record.turn.label : null });
+  }
+  immediateReply(text, ctx, displayed, add);
   for (const m of text.matchAll(capture)) {
     const start = m.index;
     const nounEnd = start + m[0].length;
@@ -462,8 +514,11 @@ export function recordedCaptures(text, ctx, add) {
     const { suffix } = details;
     const end = nounEnd + details.end;
     const dates = scope.dates && suffix.dates && scope.dates.concat(details.dates, suffix.dates);
-    if (!recapture && dates?.length === 0) continue;
-    const record = reply(ctx, dates, recapture, actorColor(m[1], voss));
+    // In an undated capture/reply pair both verbs belong to the
+    // displayed turn. Do not search backwards for a convenient capture.
+    const immediate = !dates?.length && following?.action && !/moved$/i.test(following.action[0]);
+    if (!recapture && !immediate && dates?.length === 0) continue;
+    const record = reply(ctx, dates, recapture || immediate, actorColor(m[1], voss));
     const match = record && voss && describesCapture(record, m, details, voss);
     const ok = typeof match === 'boolean' && match !== scope.denied;
     const from = scope.denied || scope.dates?.some(d => !d.label) ? start - lead.length + scope.index : start;

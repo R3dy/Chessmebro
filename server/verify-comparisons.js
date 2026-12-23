@@ -1,9 +1,11 @@
+import { narrowEffect, recordedObservation } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
 import { boardEvidence, moveReferences } from './verify-consequences.js';
 import { identityChecks } from './verify-identities.js';
 import { raceChecks, positionEvents, tradeEvents } from './verify-events.js';
-import { narrowChoice } from './verify-choices.js';
+import { narrowRankedGain } from './verify-families.js';
+import { narrowChoice, gradedChoice } from './verify-choices.js';
 import { other, VALUES } from './chess/board.js';
 import { Chess } from 'chess.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
@@ -1767,7 +1769,9 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay }, link, previous) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous) {
+  text = recordedObservation(text, history, voss, review, reviewLinks);
+  if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
   if (moveAdvice.test(text)) {
     const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link, previous, past?.callbacks);
@@ -1808,6 +1812,8 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
       text = text.replace(/with (?:nothing|no support) behind it/i, 'into danger');
     }
   }
+  text = gradedChoice(text, history, engine, voss, review, reviewLinks);
+  text = narrowRankedGain(text, { history, voss, review, links: reviewLinks });
   const bare = bareRun.exec(text.replace(/’/g, "'"));
   const run = mateRun.exec(text);
   if (bare || run) {

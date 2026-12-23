@@ -36,14 +36,26 @@ const suffixDate = new RegExp('^ (?:on|at) (move|ply) (' + NW + ')\\b', 'i');
 
 // Dates belong to the event they modify. Keep the dated fallback for
 // standalone claims and also require agreement with any relative turn.
-export function eventDate(text, start, end, history, color, fallback) {
+const replyPly = String.raw`(after|on) ply (${NW})(?: (by|as) (white|black|me|you))?\b`;
+const beforeReply = new RegExp(String.raw`\b${replyPly},? $`, 'i');
+const afterReply = new RegExp('^ ' + replyPly, 'i');
+
+export function eventDate(text, start, end, history, color, fallback, roleColor) {
   const prefix = prefixDate.exec(text.slice(0, start));
   const suffix = suffixDate.exec(text.slice(end));
+  const before = roleColor && beforeReply.exec(text.slice(0, start));
+  const after = roleColor && afterReply.exec(text.slice(end));
   const dates = [prefix, suffix].filter(Boolean);
-  const matches = h => dates.every(d => h?.[/^ply$/i.test(d[1]) ? 'ply' : 'num'] === numOf(d[2]));
+  const matches = h => dates.every(d => h?.[/^ply$/i.test(d[1]) ? 'ply' : 'num'] === numOf(d[2])) &&
+    [before, after].every(d => {
+      if (!d) return true;
+      const next = /^after$/i.test(d[1]);
+      const mover = next && /^by$/i.test(d[3]) ? other(color) : color;
+      return h?.ply === numOf(d[2]) + Number(next) && (!d[4] || roleColor(d[4]) === mover);
+    });
   return {
-    turn: dates.length ? history.find(h => h.color === color && matches(h)) : fallback,
-    matches, end: end + (suffix?.[0].length ?? 0),
+    turn: dates.length || before || after ? history.find(h => h.color === color && matches(h)) : fallback,
+    matches, end: end + ((after || suffix)?.[0].length ?? 0),
   };
 }
 

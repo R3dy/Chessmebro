@@ -9,7 +9,7 @@
 //   }
 // A claim whose move or side cannot be pinned down is not checked; it is listed as unchecked instead.
 import { Chess } from 'chess.js';
-import { assertedRank } from './verify-choices.js';
+import { assertedRank, evaluationHolds } from './verify-choices.js';
 import { NW } from './numwords.js';
 import { extractSanTokens } from './chess/motifs.js';
 
@@ -151,7 +151,7 @@ function evalClaims(text, engine, voss) {
     const v = sideCp(m[1]);
     if (v == null) { unchecked.push({ text: m[0], kind: 'evaluation', why: 'side unclear' }); continue; }
     const word = m[3].toLowerCase(), neg = /\bnot\b/i.test(m[2]);
-    const holds = { winning: v >= 150, better: v >= 40, losing: v <= -150, lost: v <= -300, worse: v <= -40 }[word];
+    const holds = evaluationHolds(word, v);
     const ok = neg ? !holds : holds;
     out.push({ token: m[0].trim(), ok, via: ok ? 'engine evaluation' : null, span: [m.index, m.index + m[0].length] });
   }

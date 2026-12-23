@@ -1,6 +1,6 @@
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
-import { namesEngineRank } from './verify-choices.js';
+import { namesEngineRank, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
 import { narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
@@ -9,7 +9,7 @@ import { narrowTarget, phraseStreak, withResults } from './verify-comparisons.js
 import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
-import { threatToken, reviewSubject, retainedTurn, INVALID_PROPOSAL, REPLY_LIMIT } from './verify-consequences.js';
+import { threatToken, reviewSubject, retainedTurn, moveReferences, INVALID_PROPOSAL, REPLY_LIMIT } from './verify-consequences.js';
 import { linkedTurn, verifyClaims, currentClauses } from './verify-claims.js';
 import { recordedRank, verifyEngineClaims } from './verify-engine.js';
 import { callbackTallies, verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
@@ -76,7 +76,9 @@ export function answerBoards(current, lastMove, decision) {
   };
 }
 
-export function verifyText(text0, { readResults, replay, previous = '', review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
+const reviewMoves = Symbol('review moves');
+
+export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, previous = '', priorPly = rankPly(previous), review = false, reviewTurn, reviewLinks, fens = [], moveFens = fens, answer = null, lines = [], history = [], past = null, voss = null, engine = null }) {
   const { text, at: capAt } = lowerPawnMoves(text0);
   const baseline = review && previous && reviewTurn === undefined
     ? retainedTurn(currentClauses(previous, past), history, undefined, voss) : reviewTurn;
@@ -87,14 +89,27 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   // share that enumeration, never a union of legal or threat moves.
   const optionsByFen = new Map();
   const legalOptions = (fen, board) => {
-    if (!optionsByFen.has(fen)) optionsByFen.set(fen, board.moves({ verbose: true }));
+    if (!optionsByFen.has(fen)) {
+      let moves = shared?.get(fen);
+      if (!moves) {
+        moves = board.moves({ verbose: true });
+        if (shared) {
+          // Only immutable move facts cross a sentence boundary. Keep the
+          // full FEN, including turn, castling rights and en passant.
+          moves = Object.freeze(moves.map(({ san, from, to, color, piece }) =>
+            Object.freeze({ san, from, to, color, piece })));
+          shared.set(fen, moves);
+        }
+      }
+      optionsByFen.set(fen, moves);
+    }
     return optionsByFen.get(fen);
   };
   const legalBy = { w: new Set(), b: new Set() }; // moves each side can play in some context position
   for (const f of moveFens) {
     try { const c = new Chess(f); for (const m of legalOptions(f, c)) { legal.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
     // a move of the side not to move: a threat that was on ("you dodged my dxc3", "Rg2+ is off the table")
-    try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; for (const m of new Chess(p.join(' ')).moves({ verbose: true })) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
+    try { const p = f.split(' '); p[1] = p[1] === 'w' ? 'b' : 'w'; p[3] = '-'; const flipped = p.join(' '); for (const m of legalOptions(flipped, new Chess(flipped))) { threat.add(norm(m.san)); legalBy[m.color].add(norm(m.san)); } } catch {}
   }
   const inLines = new Set(lines.flat().map(norm));
   // who plays each line move, where the line replays from a context position
@@ -150,8 +165,25 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   // A named free capture has one board, actor and date for both the
   // move receipt and the material check. Other move tokens stay independent.
   const offers = new Map();
-  const fam = familyChecks(text, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
+  // The current score and material count do not describe a dated
+  // assessment. Mask only its verified span, leaving other offsets intact.
+  let familyText = text;
+  for (const c of more.checked) {
+    if (!c.datedEvaluation || !c.ok) continue;
+    const [a, b] = c.span;
+    const gap = ' '.repeat(b - a);
+    familyText = familyText.slice(0, a) + gap + familyText.slice(b);
+    remaining = remaining.slice(0, a) + gap + remaining.slice(b);
+  }
+  const fam = familyChecks(familyText, { fens, lines, history, past, voss, engine, subject: reviewTurn ?? subject, links: reviewLinks,
     offers, nominations, previous, current: mentionsGainMove(text) ? currentClauses(text, past) : text });
+  const detail = parryDetail(remaining, history, voss, reviewLinks, priorPly);
+  const parries = repeatedParries(remaining, history, voss, review, reviewLinks, detail);
+  if (parries) {
+    checked.push(parries);
+    if (parries.ok && detail?.evaluation) checked.push(detail.evaluation);
+    if (!parries.ok) bad.push(parries.token);
+  }
   const callbacks = verifyCallbacks(text, {
     link: review && reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined,
     tallies, scoped, present, review, readResults, replay, previous, history, past, voss, fens });
@@ -523,6 +555,9 @@ export function verifyText(text0, { readResults, replay, previous = '', review =
   // #83) stands for the callback count of the same words
   const boardCount = [...more.checked, ...fam].filter((c) => c.kind === 'count this game' && c.ok);
   const cb = callbacks.filter(c => c.kind !== 'current move')
+    // A repeated defense is a current-game event, not an earlier habit.
+    .filter(c => !(parries && c.kind === 'repeat' && c.span &&
+      c.span[0] >= parries.span[0] && c.span[1] <= parries.span[1]))
     // A quantified gain already checked on this board isn't a callback tally.
     .filter(c => !(c.kind === 'count' && c.span && fam.some(f => f.kind === 'free material' &&
       f.span?.[0] === c.span[0] && f.span[1] === c.span[1])))
@@ -673,15 +708,23 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
 // A cut leaves the review turn intact, but breaks adjacency. Never
 // resolve a dependent gain through it to an older accepted sentence.
 export function sentenceVerifier(ctx) {
-  let previous = '', reviewTurn = null, cut;
+  const moves = ctx?.review ? new Map() : null;
+  let previous = '', priorPly, reviewTurn = null, cut;
   function verify(raw, current = ctx) {
-    const sentence = verify.prepare(raw);
-    const result = verifyText(sentence, { ...current, previous, reviewTurn });
+    const sentence = verify.prepare(raw, current);
+    const result = verifyText(sentence, { ...current, previous, priorPly, reviewTurn, [reviewMoves]: current?.review ? moves : null });
     if (result.ok) {
       previous = sentence;
       cut = undefined;
-      if (current.review) reviewTurn = retainedTurn(currentClauses(sentence, current.past),
-        current.history ?? [], reviewTurn, current.voss) ?? null;
+      let context;
+      if (current.review || priorPly != null || current.reviewLinks?.length) {
+        const { history = [], voss, reviewLinks: links } = current;
+        const clause = currentClauses(sentence, current.past);
+        const resolved = moveReferences(clause, history, voss);
+        context = { history, voss, links, resolved };
+        if (current.review) reviewTurn = retainedTurn(clause, history, reviewTurn, voss, resolved) ?? null;
+      }
+      priorPly = rankPly(sentence, result.checked, priorPly, context);
     } else verify.skip(raw);
     return { ...result, sentence };
   }
@@ -690,8 +733,11 @@ export function sentenceVerifier(ctx) {
     const link = review && reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined;
     return phraseStreak(raw, current, link, previous);
   };
-  verify.prepare = raw => narrowTarget(nameAfterCut(raw, cut), previous);
-  verify.skip = raw => { previous = ''; cut = raw; };
+  verify.prepare = (raw, current = ctx) => {
+    const text = narrowTarget(nameAfterCut(raw, cut), previous);
+    return parryDetail(text, current?.history ?? [], current?.voss, current?.reviewLinks, priorPly)?.narrow ?? text;
+  };
+  verify.skip = raw => { previous = ''; priorPly = rankPly(raw, undefined, priorPly); cut = raw; };
   return verify;
 }
 
