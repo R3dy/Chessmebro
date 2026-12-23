@@ -107,7 +107,9 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const context = { turn, history, positions, voss, links };
   const record = (m, ok, via, edit, event = turn, outcomes) => {
-    add(m[0], event, { ok: !!ok, span: [m.index, m.index + m[0].length],
+    const { claim, denied } = proposition(text, m);
+    ok = !!ok && !denied;
+    add(claim[0], event, { ok, span: [claim.index, claim.index + claim[0].length],
       ...(outcomes && { outcomes }), ...(ok ? { via } : { why: 'unsupported board consequence' }) });
   };
   branchChecks(text, context, record);
@@ -414,7 +416,7 @@ export function narrowEffect(text, history, voss, positions) {
   }
   // Narrow a reversed attack to the independently attested move and
   // a legal ray, without attributing that ray to its target.
-  const meeting = /^(Bishop|Rook|Queen) to ([a-h][1-8]), and (?:now )?(my|your) (rook|bishop|queen) on ([a-h][1-8]) is (?:staring down|facing) (my|your) (rook|bishop|queen)(?: too)?[.!]?$/i.exec(text);
+  const meeting = /^(Bishop|Rook|Queen) (?:moves? )?to ([a-h][1-8])[,;] (?:and )?(?:now )?(my|your) (rook|bishop|queen) (?:on|at) ([a-h][1-8]) (?:is )?(?:staring (?:at|down)|facing) (my|your) (rook|bishop|queen)(?: too)?[.!]?$/i.exec(text);
   if (meeting && moverType(turn) === type(meeting[1]) && type(meeting[7]) === moverType(turn) &&
       turn.uci.slice(2,4) === meeting[2] && turn.color === actorColor(meeting[6], voss)) {
     const b = positions.board(turn.fenAfter), target = b.get(meeting[5]);

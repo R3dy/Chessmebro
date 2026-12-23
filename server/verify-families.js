@@ -907,7 +907,8 @@ export function freeChecks(text, ctx) {
     }
     // In "a tempo my pieces get for free" the object of get
     // is time. The pieces are its beneficiaries.
-    if (/^pieces get for free$/i.test(m[0]) && /\b(?:time|tempo|tempi|tempos) (?:my|your) $/i.test(text.slice(0, m.index))) continue;
+    if (/\b(?:time|tempo|tempi|tempos) (?:my|your) $/i.test(text.slice(0, m.index)) &&
+        /^\w+s (?:get|gain|win|earn) for free$/i.test(m[0])) continue;
     if (negatedBefore(text, m.index)) continue;
     const { proposal: candidate, credited, playedBy } = offeredMove(current, tokens, m, links) ?? {};
     const clause = candidate && (links.get(candidate)?.clause ?? captureClause(current, candidate, { claim: m }));

@@ -1,7 +1,7 @@
 // Check the subject of a spatial claim, independently of the move
 // introducing it. A line of sight is different from a legal recapture.
 import { Chess } from 'chess.js';
-import { other, NAMES } from './chess/board.js';
+import { other, NAMES, nullMoveFen } from './chess/board.js';
 import { actorColor } from './verify-history.js';
 import { moverType, motion, piecePath } from './verify-motion.js';
 import { OW, NW, numOf } from './numwords.js';
@@ -56,6 +56,13 @@ export function geometry(text, { turn, history, positions, voss }, check) {
     check(m, turn.san === m[1] && hits(m[2]), 'moved piece controls ' + m[2],
       m[1] === turn.san && /^ and \w+s /.test(text.slice(m.index + m[0].length)) ? m[1] : null);
   }
+  // A coordinated second attack must hold even when the first
+  // assertion was removed. Keep the mover as the subject of both.
+  for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:(?:guards|covers|defends) [a-h][1-8] and )?(?:swings at|attacks|hits) (my|your) ([a-h][1-8]) (pawn|knight|bishop|rook|queen|king)\b/g)) {
+    const target = board().get(m[3]);
+    check(m, turn.san === m[1] && target?.color === actorColor(m[2], voss) &&
+      target.color !== color && target.type === unit(m[4]) && hits(m[3]), 'attack by ' + sq);
+  }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
     if (!/^(?:pawn|knight|bishop|rook|queen|king) /i.test(text) || !new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;
     const target = board().get(m[2]);
@@ -67,11 +74,12 @@ export function geometry(text, { turn, history, positions, voss }, check) {
     check(m, side && board().board().flat().some(p => p?.color === side &&
       board().attackers(p.square, side).includes(m[1])), 'defends a friendly piece');
   }
-  for (const m of text.matchAll(/\bout of (?:reach|range)[^,.;!?]{0,32}\b(my|your) (knight|bishop|rook|queen|pawn)/ig)) {
-    const side = actorColor(m[1], voss), type = unit(m[2]);
-    check(m, side === board().turn() && board().findPiece({color: side, type}).length &&
+  for (const m of text.matchAll(/\bout of (?:reach|range)[^,.;!?]{0,32}\b(my|your) (knight|bishop|rook|queen|pawn)(?: and (knight|bishop|rook|queen|pawn))?/ig)) {
+    const side = actorColor(m[1], voss);
+    const types = [unit(m[2]), ...(m[3] ? [unit(m[3])] : [])];
+    check(m, side === board().turn() && types.every(type => board().findPiece({ color: side, type }).length &&
       !positions.legal(turn.fenAfter, type).some(move => move.to === sq ||
-        positions.board(move.after).attackers(sq, side).includes(move.to)), 'no direct capture or one-move attack');
+        positions.board(move.after).attackers(sq, side).includes(move.to))), 'no direct capture or one-move attack');
   }
   for (const m of text.matchAll(/\b([a-h])-file (?:now )?(?:runs|leads|points) (?:straight |directly )?(?:to|at) (my|your) king/ig)) {
     const target = king(actorColor(m[2], voss));
@@ -143,6 +151,16 @@ export function narrowGeometry(text, ctx) {
       const tail = text.slice(m.index + m[0].length);
       result = lead + substitute + (substitute === m[1] ? tail.replace(/^ and /, ' ') : tail);
       return;
+    }
+    // Keep a separately legal pawn plan after a failed coverage
+    // claim. This is availability, not proof that the plan was played.
+    const plan = /^, and ([a-h][1-8]) (?:is (?:coming|loading)|comes next)[.!]?$/i.exec(text.slice(m.index + m[0].length));
+    if (plan && /^(?:covering|guarding)/i.test(m[0]) && /, $/.test(lead) && ctx.voss === ctx.turn.color) {
+      const next = nullMoveFen(ctx.turn.fenAfter);
+      if (next && ctx.positions.legal(next, 'p').some(r => r.san === plan[1])) {
+        result = lead.slice(0, -2) + text.slice(m.index + m[0].length);
+        return;
+      }
     }
     const join = /^(?:all|both) /i.test(m[0]) ? /, (?:and|but) /i.exec(lead) :
       [...lead.matchAll(/, (?:and |but |so )?| or /ig)].at(-1);

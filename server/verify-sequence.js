@@ -14,11 +14,13 @@ export function datedTurn(history, token) {
   return history.find(h => h.label === token || h.label?.replace(/[+#]$/, '') === token);
 }
 
-export function sequenceChecks(text, history, voss, add) {
+export function sequenceChecks(text, history, voss, add, links) {
+  const linked = (a, b) => !links?.length || links.every(l => [a, b].some(h =>
+    h && h.ply === l.ply && (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore)));
   for (const m of text.matchAll(sequence)) {
     const a = datedTurn(history, m[2]), b = datedTurn(history, m[6]);
     const gap = (b?.ply - a?.ply) * (/before/i.test(m[4]) ? 1 : -1);
-    const ok = gap > 0 && (!m[3] || gap === 1) &&
+    const ok = gap > 0 && linked(a, b) && (!m[3] || gap === 1) &&
       a.color === actorColor(m[1], voss) && b.color === actorColor(m[5], voss);
     add(m[0], a, { ok, span: [m.index, m.index + m[0].length],
       ...(ok ? { via: 'game record, plies ' + a.ply + ' and ' + b.ply } : { why: 'move order or owner conflicts with the record' }) });

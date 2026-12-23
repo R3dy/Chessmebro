@@ -3,11 +3,11 @@
 import { NAMES, VALUES, nullMoveFen, other } from './chess/board.js';
 import { datedTurn } from './verify-sequence.js';
 import { actorColor } from './verify-history.js';
-import { moverType } from './verify-motion.js';
+import { moverType, piecePath } from './verify-motion.js';
 import { NW, numOf } from './numwords.js';
 
 const promotion = /\b(\d+\.+[KQRBN][a-h1-8]?x?[a-h][1-8][+#]?) (?:put|parked|placed|left) (my|your) (rook|bishop|queen|knight) on (the (?:one|only)|a) square (?:which|that) (?:let|allowed) (?:it|the pawn) (?:to )?(?:take|capture) and (?:become a queen|promote)/gi;
-const margin = new RegExp(String.raw`\b(?:(I'm|you're|I am|you are) )?(${NW}) pawns? (up|ahead|down) (?:now|here)\b`, 'ig');
+const margin = new RegExp(String.raw`\b(?:(I'm|you're|I am|you are|White is|Black is) )?(${NW}) pawns? (up|ahead|down) (?:now|here)\b`, 'ig');
 const capture = /\bif (you|I) (?:grab|take|capture) (my|your) ([a-h][1-8]) (pawn|knight|bishop|queen|rook)(?: back)?,? (I|you)(?:'m|'re| (?:am|are|remain|(?:still )?(?:walk|come) away)) (?:a |an |one )(?:full )?(rook|bishop|knight|pawn|queen) (?:up|ahead)(?: with ([KQRBN]?[a-h]?x?[a-h][1-8][+#]?) (?:coming )?next)?/ig;
 const pawns = (b, color) => b.findPiece({color, type:'p'});
 const net = (board, side) => board.board().flat().reduce((n,p) => !p ? n :
@@ -31,6 +31,18 @@ export function branchChecks(text, { history, turn, positions, voss, links }, pu
     const h = datedTurn(history, m[1]);
     const reply = h && history[history.indexOf(h) + 1];
     const squares = promotionSquares(h, reply, positions);
+    // If a march is also cited, follow the pawn that actually
+    // promoted. A different pawn on that file earlier is irrelevant.
+    const march = /\b(?:([a-h])[- ])?pawn (?:marched|advanced|went|moved) from ([a-h][1-8]) (?:all the way )?to ([a-h][1-8])\b/i.exec(text.slice(0, m.index));
+    if (march) {
+      const source = reply?.uci?.slice(0, 2);
+      const path = source ? piecePath(history.slice(0, history.indexOf(reply)), source, reply.color) : [];
+      const start = path.find(p => p.h.uci.slice(0, 2) === march[2])?.h;
+      const ok = source === march[3] && (!march[1] || march[1] === source[0]) && start &&
+        moverType(start) === 'p' && history.slice(history.indexOf(start), history.indexOf(reply))
+          .every((t, i) => t.ply === start.ply + i && t.fenAfter && t.fenAfter === history[history.indexOf(start) + i + 1].fenBefore);
+      put(march, ok, 'path of the promoting pawn', null, start);
+    }
     const actual = h?.color === actorColor(m[2], voss) && NAMES[moverType(h)] === m[3] &&
       (!links?.length || links.some(l => l.ply === h.ply)) &&
       squares.includes(h.uci.slice(2,4)) && reply.uci.slice(2,4) === h.uci.slice(2,4);

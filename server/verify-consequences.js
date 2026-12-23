@@ -657,7 +657,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const present = linked ?? history.at(-1);
   const { squares, replies } = squareEvidence(squareText, { text, history, present, priorBoards, voss, positions, tally });
-  sequenceChecks(text, history, voss, add);
+  sequenceChecks(text, history, voss, add, links);
   recordedCaptures(text, { history, voss, links, fens }, add);
   const at = ply => history.find(h => h.ply === ply);
   const stopped = (move, san, who, effect, named) => threatOutcome(positions, move, san, who, effect,
@@ -956,7 +956,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     // Possibility is not proof. No success receipt without a known board.
     for (const { token, check } of failed || []) add(token, null, { ...check, why: 'no common matching position in the game' });
   }
-  movementChecks(text, history, current, voss, resolved.refs, add);
+  movementChecks(text, history, current, voss, resolved.refs, add, links);
   identityChecks(text, history, h, voss, add, positions.board, resolved.refs, written && !linked && /\bretire[sd] with\b/i.test(text) ? undefined : linked ?? current, previous);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {

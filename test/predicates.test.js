@@ -1,4 +1,4 @@
-import { locateRanges } from "../public/js/receipt-checks.js";
+import { locateRanges } from '../public/js/receipt-checks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
@@ -159,5 +159,47 @@ test('a prefixed date binds the defense witnesses and the evaluation separately'
       assert.equal(review.keyMoments[0].comment, out.text);
     }
     assert.equal(scrubText('Before ' + second.label + tail, ctx).text, '');
+  }
+});
+
+test('a second attack cannot inherit the evidence for a guard', () => {
+  const ctx = play('6k1/8/8/8/2p5/8/8/1B5K w - - 0 1', 'Bd3');
+  const first = 'Bd3 guards c2 and ';
+  for (const target of ['your c4 pawn', 'my c4 pawn', 'your c4 queen', 'your c5 pawn']) {
+    const s = first + 'swings at ' + target + '.';
+    assert.equal(!!scrubText(s, ctx).text, target === 'your c4 pawn');
+  }
+});
+
+test('a link to a different move cannot corroborate a dated source or pair', () => {
+  const ctx = { ...play(undefined, 'd4 d5 Nc3 Nf6 Bg5', 'b'), review: true };
+  for (const comment of ['You played 2.Nc3 before I played 2...Nf6.', 'Your knight came from b1 on 2.Nc3.']) {
+    const r = { keyMoments: [{ ply: 1, comment }], strengths: [{ text: comment, refs: [{ ply: 3, label: '1.d4' }] }] };
+    checkReview(r, ctx);
+    assert.equal(r.keyMoments[0].comment, '');
+    assert.equal(r.strengths[0].text, '');
+  }
+});
+
+test('the march must belong to the same pawn as the promotion', () => {
+  const ctx = play('7k/8/8/8/8/2p5/8/1BR4K b - - 0 1', 'c2 Rd1 cxd1=Q', 'b');
+  const line = 'That pawn advanced from c3 to c2, and 2.Rd1 left your rook on a square that allowed the pawn to capture and promote.';
+  assert.equal(scrubText(line, ctx).text, line);
+  assert.equal(scrubText(line.replace('c3','b3'), ctx).text, '');
+});
+
+test('controlling an advance does not prove it is unavailable', () => {
+  for (const [rank, legal] of [['8', true], ['3N4', false]]) {
+    const ctx = play('6k1/2p5/8/8/8/' + rank + '/3P4/6K1 b - - 0 1', 'c5', 'b');
+    const line = 'Pawn to c5, so d4 stays impossible.';
+    assert.equal(scrubText(line, ctx).text, legal ? 'Pawn to c5, so d4 is covered.' : line);
+  }
+});
+
+test('a projected pawn recapture can leave the file half open', () => {
+  for (const [file, open] of [['8',true], ['1P6',false]]) {
+    const ctx = play('7k/1p6/2n5/1B6/8/8/' + file + '/7K b - - 0 1', 'Kh7', 'b');
+    const line = "If you capture on c6, I'll take the open b-file.";
+    assert.equal(scrubText(line, ctx).text, open ? line : line.replace('open','half-open'));
   }
 });

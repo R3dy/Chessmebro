@@ -39,7 +39,8 @@ export function checkReview(review, ctx) {
       if (turns.length === links.length && turns.every((h, i) => h && h.color !== voss &&
           (!i || h.ply > turns[i - 1].ply) && links.some(l => l.ply === h.ply &&
           (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore)))) {
-        return rankedGroup(group, turns.at(-1), links) ?? sentence;
+        const proof = consequenceChecks(raw, { history, voss, links, written: true, positions, engine: ctx.engine });
+        if (proof.some(c => !c.ok)) return rankedGroup(group, turns.at(-1), links) ?? sentence;
       }
     }
     const rank = /^(\d+\.+\S+) was the engine's top choice\.$/.exec(sentence);
