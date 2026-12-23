@@ -199,15 +199,19 @@ function moveQuestion(previous, facts) {
   const game = !refs.length || ref?.current ? facts?.current :
     ref?.games?.length === 1 ? ref.games[0] : null;
   if (!game || game.disputed || /\b(?:another|other|different) game\b/i.test(question)) return null;
-  // Find possessors across modifiers within the move phrase. A date
-  // alone must not default an unresolved player to the opening side.
+  // Only bind possessives in the move noun phrase. Prepositions and
+  // determiners start a new phrase (for example, "my notes on your move").
   const clause = question.replace(REF_RE, ' ').replace(/\bgame's\b/gi, ' ');
+  if (/\b(?:answer|reply|response) to\b/i.test(clause)) return null;
+  // Normalize a color description before checking for unresolved agents,
+  // so the article in "by the player with Black" isn't a second owner.
+  const agents = clause.replace(/\b(by|for)\s+(?:the\s+)?(?:player\s+(?:with|playing)\s+)?(White|Black)\b/gi, '$1 $2');
   const owners = [
-    ...clause.matchAll(/\b(my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+[\w-]+)*\s+move\b)/gi),
-    ...clause.matchAll(/\b(?:what|which)(?: move)? did (\w+)\b/gi),
+    ...clause.matchAll(/\b(my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi),
+    ...clause.matchAll(/\b(?:what|which)(?: move)? did (your opponent|the other side|\w+)\b(?=[^,?]*\b(?:open|play)\b)/gi),
     ...clause.matchAll(/\b(I|you|White|Black)\s+(?:just |first |originally )?(?:play(?:ed)?|open(?:ed)?|made|moved)\b/gi),
-    ...clause.matchAll(/\b(?:by|for)\s+(me|you|White|Black)\b/gi),
-    ...clause.matchAll(/\bmove\s+(?:(?:made|played)\s+)?(?:by|for)\s+(\w+)\b/gi),
+    ...agents.matchAll(/\b(?:by|for)\s+(me|you|White|Black)\b(?!'s\b)/gi),
+    ...agents.matchAll(/\bmove\s+(?:(?:made|played)\s+)?(?:by|for)\s+(?!example\b|(?:the )?way\b|(?:(?:our|the|this) )?game\b)(\w+)\b/gi),
     // Only a color gives a seat here. "As you ..." introduces a clause.
     ...clause.matchAll(/\bas\s+(White|Black)\b/gi),
   ].map(m => m[1].replace(/'s$/i, ''));

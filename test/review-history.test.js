@@ -4682,6 +4682,25 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
           return [[q, 'b4', black ? 0 : 1], [q, 'e6', black ? 2 : 0]];
         });
       }),
+      ...['your', 'my', 'Black’s', 'White’s'].flatMap(owner => {
+        const black = owner === 'Black’s' || owner === (human === 'b' ? 'your' : 'my');
+        return [
+          [`What was listed on ${owner} score sheet as the first move of this game?`, false],
+          [`What was ${owner} recollection of the first move?`, false],
+          [`What did ${owner} notes say was the first move?`, false],
+          [`What was ${owner} very first move on my scoresheet?`, black],
+          [`What was ${owner} record of Black’s first move?`, true],
+        ].flatMap(([q, reply]) => [[q, 'b4', reply ? 0 : 1], [q, 'e6', reply ? 2 : 0]]);
+      }),
+      ...['White', 'Black'].flatMap(color =>
+        [`by the player with ${color}`, `for the ${color} pieces`, `by the ${color} player`].flatMap(agent => [
+          [`What was the first move ${agent}?`, 'b4', color === 'White' ? 1 : 0],
+          [`What was the first move ${agent}?`, 'e6', color === 'Black' ? 2 : 0],
+        ])),
+      ['What was the first move by the player with Pat?', 'b4', 0],
+      ['What was White’s first move for the Black pieces?', 'b4', 0],
+      ['What was your answer to White’s first move?', 'b4', 0],
+      ['What was the first move for this game?', 'b4', 1],
       ...['for', 'by', 'as'].flatMap(prep => [
         [`What was the first move ${prep} Black?`, 'e6', 2],
         [`What was the first move ${prep} Black?`, 'b4', 0],
@@ -4699,6 +4718,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
       ['What was their very first move?', 'b4', 0],
       ['What was Pat’s very first move?', 'b4', 0],
       ['What did Pat open with?', 'b4', 0],
+      ['What did your opponent open with?', 'e6', human === 'w' ? 2 : 0],
       ['What was the first move by Pat?', 'b4', 0],
       ['What did Black actually open with, if you recall?', 'e6', 2],
       ['What was the first move after the opening?', 'b4', 0],
