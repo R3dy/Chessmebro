@@ -4692,6 +4692,25 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
           [`What was ${owner} record of Black’s first move?`, true],
         ].flatMap(([q, reply]) => [[q, 'b4', reply ? 0 : 1], [q, 'e6', reply ? 2 : 0]]);
       }),
+      ...['my opponent', 'your opponent', 'Black', 'White', 'Pat'].flatMap(player => {
+        const black = player === 'Black' || player === (human === 'b' ? 'my opponent' : 'your opponent');
+        return [
+          `What was ${player}’s choice of opening move?`,
+          `What was ${player}’s very first move?`,
+          `What did ${player} choose on move one?`,
+          `What was the opening move that ${player} chose?`,
+          `What was the first move which ${player} actually made?`,
+          `What was the first move ${player} picked?`,
+          `What was the opening move selected by ${player}?`,
+        ].flatMap(q => [[q, 'b4', black || player === 'Pat' ? 0 : 1], [q, 'e6', black ? 2 : 0]]);
+      }),
+      ['What was my opponent’s choice of opening move in game one?', 'h4', 1, 1],
+      ['What was the first move that your opponent chose in game one?', 'd5', 2, 1],
+      ['What was White’s first move that Black chose?', 'b4', 0],
+      ['What was my opponent’s first move as Black?', 'e6', human === 'b' ? 2 : 0],
+      ['What was listed on my opponent’s score sheet as the opening move?', 'b4', 1],
+      ['What was the opening move decided on by Black?', 'e6', 2],
+      ['What was the first move that Black chose?', '1.b4', 0],
       ...['White’s', 'Black’s', 'my', 'your', 'their', 'Pat’s', 'your opponent’s'].flatMap(owner => {
         const unknown = owner === 'Pat’s' || owner === 'their';
         const black = owner === 'Black’s' || (owner === 'your' ? human === 'b'

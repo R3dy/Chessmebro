@@ -206,7 +206,11 @@ function moveQuestion(previous, facts) {
   // A report with an embedded question ("what did my notes say was …")
   // dates the move in the embedded clause. Otherwise the subject of
   // "did" is the mover, independently of the verb that follows.
+  // Resolve the whole reciprocal phrase before matching a possessive or
+  // an agent. The opponent of the speaker is the human in the cited game.
   const clause = question.replace(REF_RE, ' ').replace(/\bgame's\b/gi, ' ')
+    .replace(/\b(my|your) opponent('s)?\b/gi, (_, owner, possessive) =>
+      owner.toLowerCase() === 'my' ? (possessive ? 'your' : 'you') : (possessive ? 'my' : 'I'))
     .replace(/\b(?:what|which) did (?:my|your|his|her|their|[\w-]+'s)\s+[^,?]+?\s+(?:was|is)\s+/gi, ' ');
   if (/\b(?:answer|reply|response) to\b/i.test(clause)) return null;
   // Normalize a color description before checking for unresolved agents,
@@ -217,11 +221,13 @@ function moveQuestion(previous, facts) {
   const movePhrase = clause.replace(
     /\b(?:choice|selection|pick|decision)(?=\s+(?:of|for|as|on)\s+(?:[\w'-]+\s+)*move\b)/gi, 'move');
   const owners = [
-    ...movePhrase.matchAll(/\b(your opponent's|the other side's|my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi),
-    ...clause.matchAll(/\b(?:what|which)(?: move)? did (your opponent|the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/gi),
+    ...movePhrase.matchAll(/\b(the other side's|my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi),
+    ...clause.matchAll(/\b(?:what|which)(?: move)? did (the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/gi),
     ...clause.matchAll(/\b(I|you|White|Black)\s+(?:just |first |originally )?(?:play(?:ed)?|open(?:ed)?|made|moved)\b/gi),
-    ...agents.matchAll(/\b(?:by|for)\s+(me|you|White|Black)\b(?!'s\b)/gi),
-    ...agents.matchAll(/\b(?:move\s+(?:(?:made|played|chosen|selected)\s+)?|(?:choice|selection|pick|decision)\s+(?=by\b))(?:by|for)\s+(?!example\b|(?:the )?way\b|(?:(?:our|the|this) )?game\b)(\w+)\b/gi),
+    // A relative clause can supply the mover even without "did".
+    ...clause.matchAll(/\bmove\s+(?:(?:that|which)\s+)?(?!was\b|is\b)(the other side|\w+)\s+(?:\w+ly\s+)*(?:chose|picked|selected|made|played|decided on)\b/gi),
+    ...agents.matchAll(/\b(?:by|for)\s+(I|me|you|White|Black)\b(?!'s\b)/gi),
+    ...agents.matchAll(/\b(?:move\s+(?:(?:made|played|chosen|selected|picked|decided on)\s+)?|(?:choice|selection|pick|decision)\s+(?=by\b))(?:by|for)\s+(?!example\b|(?:the )?way\b|(?:(?:our|the|this) )?game\b)(\w+)\b/gi),
     // Only a color gives a seat here. "As you ..." introduces a clause.
     ...clause.matchAll(/\bas\s+(White|Black)\b/gi),
   ].map(m => m[1].replace(/'s$/i, ''));
