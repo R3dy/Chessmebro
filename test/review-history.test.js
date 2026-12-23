@@ -4664,7 +4664,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
       ['What did I play on move one?', 'b4', human === 'b' ? 1 : 0],
       ['What was the first move of game one?', 'h4', 1, 1],
       ['What was the first move of game one?', 'b4', 0], ['What was the first move of game nine?', 'b4', 0],
-      ...['if you recall', 'if I may ask', 'can you remember', 'as I understand it'].flatMap(aside => [
+      ...['if you recall', 'if I may ask', 'can you remember', 'as I understand it', 'as you recall', 'as you know'].flatMap(aside => [
         [`What was the first move of this game, ${aside}?`, 'b4', 1],
         [`What was the first move of this game, ${aside}?`, 'e6', 0],
         [`What did White open with, ${aside}?`, 'b4', 1],
@@ -4675,6 +4675,31 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
         [`What was my first move, ${aside}?`, 'e6', human === 'w' ? 2 : 0],
         [`What was your first move, ${aside}?`, 'e6', human === 'b' ? 2 : 0],
       ]),
+      ...['Black’s', 'White’s', 'my', 'your'].flatMap(owner => {
+        const black = owner === 'Black’s' || owner === (human === 'b' ? 'your' : 'my');
+        return ['', 'very ', 'absolute '].flatMap(modifier => {
+          const q = `What was ${owner} ${modifier}first move, as you remember it?`;
+          return [[q, 'b4', black ? 0 : 1], [q, 'e6', black ? 2 : 0]];
+        });
+      }),
+      ...['for', 'by', 'as'].flatMap(prep => [
+        [`What was the first move ${prep} Black?`, 'e6', 2],
+        [`What was the first move ${prep} Black?`, 'b4', 0],
+      ]),
+      ['What was the first move for you?', 'e6', human === 'b' ? 2 : 0],
+      ['What was your very first move as Black?', 'e6', human === 'b' ? 2 : 0],
+      ['What was your very first move in game one?', 'h4', 1, 1],
+      ['What was Black’s very first move, if I may ask?', '1.b4', 0],
+      ['What was Black’s very first move, if you recall?', '1...e6', 2],
+      ['What was White’s very last move?', 'a4', 3],
+      ['What was Black’s very last move?', 'a4', 0],
+      ["What was the game's very first move, for example?", 'b4', 1],
+      ['For Black, what was the very first move?', 'e6', 2],
+      ['What was the first move made by Black?', 'e6', 2],
+      ['What was their very first move?', 'b4', 0],
+      ['What was Pat’s very first move?', 'b4', 0],
+      ['What did Pat open with?', 'b4', 0],
+      ['What was the first move by Pat?', 'b4', 0],
       ['What did Black actually open with, if you recall?', 'e6', 2],
       ['What was the first move after the opening?', 'b4', 0],
       ['What was the first move you made, if I may ask?', 'e6', human === 'b' ? 2 : 0],

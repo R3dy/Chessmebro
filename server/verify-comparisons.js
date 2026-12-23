@@ -199,17 +199,20 @@ function moveQuestion(previous, facts) {
   const game = !refs.length || ref?.current ? facts?.current :
     ref?.games?.length === 1 ? ref.games[0] : null;
   if (!game || game.disputed || /\b(?:another|other|different) game\b/i.test(question)) return null;
-  // Bind the possessor of a move, the subject of a move verb, or an
-  // explicit agent/seat. The speaker of a parenthetical is not a mover.
-  const clause = question.replace(REF_RE, ' ');
+  // Find possessors across modifiers within the move phrase. A date
+  // alone must not default an unresolved player to the opening side.
+  const clause = question.replace(REF_RE, ' ').replace(/\bgame's\b/gi, ' ');
   const owners = [
-    ...clause.matchAll(/\b(my|your|White|Black)(?:'s)?\s+(?=(?:(?:first|1st|opening|last) )?move\b)/gi),
-    ...clause.matchAll(/\b(?:what|which)(?: move)? did (I|you|White|Black)\b/gi),
+    ...clause.matchAll(/\b(my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+[\w-]+)*\s+move\b)/gi),
+    ...clause.matchAll(/\b(?:what|which)(?: move)? did (\w+)\b/gi),
     ...clause.matchAll(/\b(I|you|White|Black)\s+(?:just |first |originally )?(?:play(?:ed)?|open(?:ed)?|made|moved)\b/gi),
-    ...clause.matchAll(/\b(?:by|for|as)\s+(me|you|White|Black)\b/gi),
-  ].map(m => m[1]);
+    ...clause.matchAll(/\b(?:by|for)\s+(me|you|White|Black)\b/gi),
+    ...clause.matchAll(/\bmove\s+(?:(?:made|played)\s+)?(?:by|for)\s+(\w+)\b/gi),
+    // Only a color gives a seat here. "As you ..." introduces a clause.
+    ...clause.matchAll(/\bas\s+(White|Black)\b/gi),
+  ].map(m => m[1].replace(/'s$/i, ''));
   const side = namedSide(owners[0], game.humanColor);
-  if (owners.length && (!game.humanColor || owners.some(o => namedSide(o, game.humanColor) !== side))) return null;
+  if (owners.length && (!side || !game.humanColor || owners.some(o => namedSide(o, game.humanColor) !== side))) return null;
   if ((number && !numOf(number[1])) ||
       (latest && (first || number || game !== facts.current)) ||
       (first && number && numOf(number[1]) !== 1)) return null;
