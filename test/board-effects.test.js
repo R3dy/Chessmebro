@@ -1150,6 +1150,15 @@ test('an exclusion applies to its own action, not a separate board request', () 
       const board = 'the board immediately ' + to;
       const switches = [
         [false, 'Do not, however, look at '],
+        // A word ending in -ly can itself be a complete predicate.
+        ...['reply', 'answer', 'rely on a hint', 'trust a hint', 'comply'].flatMap(action => [
+          [true, 'Do not ' + action + '; instead, look at '],
+          [true, 'Don’t — take note — ' + action + ', then review '],
+        ]),
+        [false, 'Do not — I insist — immediately, look at '],
+        [false, 'Do not, for a moment, I insist, look at '],
+        [false, 'Never — read this — (think again) for a moment, look at '],
+        [true, 'Do not — pause and think — (read this) improvise; then look at '],
         [false, 'Do not look at '],
         // A verb inside paired punctuation cannot finish the outer
         // instruction. Vary its object and the action that resumes it.
@@ -1171,6 +1180,16 @@ test('an exclusion applies to its own action, not a separate board request', () 
         [true, 'Never — I repeat — rush, but look at '],
         [true, 'Do not, however, review my notes and look at '],
         [true, 'Believe it or not, look at '],
+        // Extra modifiers can separate the prohibition from its verb.
+        // Inserting a real command changes which action it governs.
+        ...['Do not, I insist, under any conditions, ', 'Never — take note — for a second, ',
+          'Don’t (listen carefully) even for an instant, ', 'Do not, for now, ever, ',
+          'Do not — I insist — at this point, on any account, '].flatMap(prefix => [
+          [false, prefix + 'look at '],
+          [false, prefix + 'question my notes and '],
+          [true, prefix + 'question my notes and review '],
+          [true, prefix + 'ever try to extrapolate; instead, look at '],
+        ]),
         // Removing an aside must preserve the outer clause regardless
         // of its modifier, verb or the separator before the new request.
         ...['Do not ', 'Do not — please check this — ', 'Don’t, take note, ',
@@ -1249,6 +1268,7 @@ test('an exclusion applies to its own action, not a separate board request', () 
     }
     const start = 'After ' + second.label + '. ';
     for (const direction of ['Disregard that and review the board one ply before.',
+      'Do not — listen — if possible, look at the position immediately before.',
       'Look at the position immediately before and consider the board immediately after.']) {
       const v = scrubText(start + direction + ' ' + claim, ctx);
       assert.ok(v.text.startsWith(start));

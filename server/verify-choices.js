@@ -872,10 +872,30 @@ const actionBreak = /\s*(?:[,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
 // Join a prohibition to its outer action before splitting clauses. A
 // paired interruption is whitespace here, not an action boundary. This
 // keeps both a modified verb and its objects under the prohibition.
-const prohibition = /(?:^not|\bnever|\b(?:do|must|should|can|could|would|will) not|\b\w+n['’]t)/i;
-const pendingProhibition = new RegExp(prohibition.source + '$', 'i');
+const prohibition = /(?:^not|\bnever|\b(?:do|must|should|can|could|would|will) not|\b\w+n['’]t)\b/i;
 const interruption = new RegExp('(' + prohibition.source + ')' +
-  String.raw`\s*(?:\([^()]*\)|—[^—]*—|–[^–]*–| - [^-]*? - |,[^,;:—–]+,)`, 'gi');
+  String.raw`(?:\s*(?:\([^()]*\)|—[^—]*—|–[^–]*–| - [^-]*? - |,[^,;:—–]+,))+`, 'gi');
+
+// Commas can also separate successive modifiers of the same action.
+// Skip adverbs and prepositional adjuncts while looking for an outer
+// predicate. Skip grammatical particles by word, never by suffix:
+// even a single word ending in -ly can be the whole command.
+const actionAdverb = /^(?:ever|even|now|yet|still|just|please|again|once|always|also|then|here|there|right|very|only|immediately|briefly|simply|merely)$/i;
+const actionPreposition = /^(?:at|by|during|for|from|in|into|on|over|through|to|under|until|with|without|within|before|after|despite|as)$/i;
+function pendingAction(parts) {
+  let pending = false;
+  for (const part of parts) {
+    const negative = prohibition.exec(part);
+    if (!pending && !negative) continue;
+    const body = negative ? part.slice(negative.index + negative[0].length) : part;
+    const head = body.trim().split(/\s+/).find(word => word && !actionAdverb.test(word));
+    if (head && /^(?:if|unless|instead|rather|whether|whatever|however)$/i.test(head)) return null;
+    // An intervening clause with its own subject cannot be the
+    // imperative governed by the outer auxiliary.
+    pending = !head || actionPreposition.test(head) || /^(?:I|we|he|she|they|it)$/i.test(head);
+  }
+  return pending;
+}
 
 // A new imperative has its own polarity. A second object without
 // a verb still shares the first action ("ignore A and B").
@@ -884,12 +904,9 @@ function boardAction(lead) {
   const local = parts.at(-1);
   const distance = singlePly.exec(local);
   const request = boardRequest.exec(local.slice(0, distance?.index));
-  // An unfinished prohibition still governs the next verb. If another
-  // fragment intervened without a paired boundary, its scope is unclear.
-  const prior = parts.slice(0, -1).filter(Boolean);
-  const pending = prior.findIndex(part => pendingProhibition.test(part));
-  if (pending >= 0 && pending !== prior.length - 1) return null;
-  const separate = prior.length > 0 && request?.[1] && pending < 0;
+  const pending = pendingAction(parts.slice(0, -1));
+  if (pending == null) return null;
+  const separate = parts.length > 1 && request?.[1] && !pending;
   if (separate && /\b(?:if|unless|suppos(?:e|ing)|imagine)\b/i.test(lead)) return null;
   return {
     separate,
