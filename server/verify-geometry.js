@@ -35,16 +35,19 @@ function defenders(board, square, color, positions) {
 }
 
 export function geometry(text, { turn, history, positions, voss }, check) {
-  if (!turn?.fenAfter || !turn.uci || !voss || /\b(?:last game|previous game|if|would|could)\b/i.test(text)) return;
+  if (!turn?.fenAfter || !turn.uci || !voss || /\b(?:last game|previous game)\b/i.test(text)) return;
+  // A proposal needs its own position. Don't project that clause onto
+  // the current board or suppress checks on preceding present facts.
+  text = text.split(/\b(?:if|would|could)\b/i, 1)[0];
   const color = turn.color, sq = turn.uci.slice(2, 4), piece = moverType(turn);
   const board = () => positions.board(turn.fenAfter);
   const king = side => board().findPiece({ color: side, type: 'k' })[0];
   const hits = target => board().attackers(target, color).includes(sq);
   for (const m of text.matchAll(count)) {
-    const n = m[2] === 'a' ? 1 : numOf(m[2]) ?? 0;
+    const n = numOf(m[2]) ?? 0;
     const side = board().get(m[1])?.color ?? color;
     const guards = defenders(board(), m[1], side, positions);
-    check(m, guards?.every(k => k === n), 'legal defenders of ' + m[1]);
+    check(m, guards?.every(k => /^a$/i.test(m[2]) ? k >= 1 : k === n), 'legal defenders of ' + m[1]);
   }
   for (const m of text.matchAll(/\b(?:nobody|no one)(?:'s| is) (?:guarding|defending|covering) ([a-h][1-8])/ig)) {
     check(m, defenders(board(), m[1], color, positions)?.every(k => !k), 'no legal defender');
@@ -54,7 +57,7 @@ export function geometry(text, { turn, history, positions, voss }, check) {
       m[1] === turn.san && /^ and \w+s /.test(text.slice(m.index + m[0].length)) ? m[1] : null);
   }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
-    if (!new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;
+    if (!/^(?:pawn|knight|bishop|rook|queen|king) /i.test(text) || !new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;
     const target = board().get(m[2]);
     check(m, hits(m[2]) && (!m[1] || target?.color === actorColor(m[1], voss)) &&
       (!m[3] || target?.type === unit(m[3])), 'line from ' + sq);
@@ -149,7 +152,7 @@ export function narrowGeometry(text, ctx) {
       return;
     }
     if (!join && !/ on [a-h][1-8] $/i.test(lead)) return;
-    if (prefix.length < 5 && !/^[KQRBN]x?[a-h][1-8][+#]?$/.test(prefix) || /\b(?:if|unless|because|although|since)\b|\b(?:is|are|sitting|standing|parked|has|and|but|so|or|the|my|your)$/i.test(prefix)) return;
+    if ((prefix.length < 5 && !/^[KQRBN]x?[a-h][1-8][+#]?$/.test(prefix)) || /\b(?:if|unless|because|although|since)\b|\b(?:is|are|sitting|standing|parked|has|and|but|so|or|the|my|your)$/i.test(prefix)) return;
     result = prefix + '.';
   });
   return result ?? text;

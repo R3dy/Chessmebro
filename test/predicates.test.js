@@ -125,3 +125,39 @@ test('receipt spans track the surviving prefix after narrowing', () => {
   assert.equal(out.text, 'Rxc4.');
   assert.deepEqual(locateRanges(out.text, out.checks[0]), [[0, 4]]);
 });
+
+test('indefinite article permits additional guards, explicit counts do not', () => {
+  const ctx = play('1r4k1/4n3/2p5/8/8/8/8/2R1R1K1 b - - 0 1', 'Rc8', 'b');
+  const line = 'c6 has a guard.';
+  assert.equal(scrubText(line, ctx).text, line);
+  assert.equal(scrubText(line.replace('a guard', 'one guard'), ctx).text, '');
+});
+
+test('a prefixed date binds the defense witnesses and the evaluation separately', () => {
+  for (const [color, line, voss, row] of [
+    ['w', 'Rb1 Kd7 Rg1 Rhg8 Rf1', 'b', '1'], ['b', 'Rb8 Kd2 Rg8 Rhg1 Rf8', 'w', '8'],
+  ]) {
+    const ctx = play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 7', line, voss);
+    ctx.review = true;
+    const [first, , second, , last] = ctx.history;
+    for (const [turn, file] of [[first,'a'], [second,'h'], [last,'g']]) {
+      turn.tags = [{ tag: 'parried_threat' }];
+      turn.threat = 'Rx' + file + row + '+';
+    }
+    last.playedCpHuman = -410;
+    const tail = ', you kept parrying threats in a lost position.';
+    for (const when of ['Before', 'After']) {
+      const raw = when + ' ' + last.label + tail;
+      const out = scrubText(raw, ctx);
+      assert.equal(out.text, when === 'After' ? raw : raw.replace(' in a lost position', ''));
+      const proof = out.checks.find(c => c.token === 'you kept parrying threats');
+      assert.equal(proof.ply, when === 'After' ? 5 : 4);
+      assert.equal(out.text.slice(...proof.span), proof.token);
+      const review = { summary: raw, keyMoments: [{ ply: 5, comment: raw }] };
+      checkReview(review, ctx);
+      assert.equal(review.summary, out.text);
+      assert.equal(review.keyMoments[0].comment, out.text);
+    }
+    assert.equal(scrubText('Before ' + second.label + tail, ctx).text, '');
+  }
+});

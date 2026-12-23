@@ -15,9 +15,11 @@ const net = (board, side) => board.board().flat().reduce((n,p) => !p ? n :
 const san = m => m.san.replace(/[+#]$/, '');
 
 function promotionSquares(event, reply, positions) {
-  if (!event?.fenBefore || !reply?.uci || event.fenAfter !== reply.fenBefore ||
+  if (!event?.fenBefore || !event.uci || !reply?.uci || event.fenAfter !== reply.fenBefore ||
       event.ply + 1 !== reply.ply || reply.uci[4] !== 'q') return [];
   const moves = positions.legal(event.fenBefore, moverType(event)).filter(m => m.from === event.uci.slice(0, 2));
+  if (!moves.some(m => m.lan === event.uci && m.after === event.fenAfter) ||
+      !positions.legal(reply.fenBefore, 'p').some(m => m.lan === reply.uci && m.after === reply.fenAfter)) return [];
   return moves.filter(move => positions.legal(move.after, 'p').some(hit =>
     hit.from === reply.uci.slice(0, 2) && hit.to === move.to && hit.captured === move.piece &&
     hit.promotion === 'q')).map(m => m.to);
@@ -41,9 +43,9 @@ export function branchChecks(text, { history, turn, positions, voss, links }, pu
   for (const m of text.matchAll(capture)) {
     const side = actorColor(m[1], voss), victim = board().get(m[3]), beneficiary = actorColor(m[5], voss);
     const hits = moves().filter(move => move.to === m[3] && move.captured);
-    const type = Object.keys(NAMES).find(t => NAMES[t] === m[6]);
+    const type = Object.keys(NAMES).find(t => NAMES[t] === m[6].toLowerCase());
     const ok = side === board().turn() && victim?.color === actorColor(m[2], voss) &&
-      NAMES[victim.type] === m[4] && hits.length && hits.every(hit =>
+      NAMES[victim.type] === m[4].toLowerCase() && hits.length && hits.every(hit =>
         [VALUES[type], VALUES[type] + (type === 'p' ? 0 : 1)].includes(net(positions.board(hit.after), beneficiary)) &&
         (!m[7] || positions.legal(hit.after).some(reply => reply.san === m[7] || san(reply) === m[7])));
     const prefix = text.slice(0, m.index).replace(/,? (?:and |but )?$/, '');
@@ -82,11 +84,15 @@ export function branchChecks(text, { history, turn, positions, voss, links }, pu
     let candidates = [];
     if (request && board().turn() !== voss) {
       candidates = moves().filter(r => r.to === request[1] && r.captured).map(r => r.after);
-    } else if (!request && turn.captured && turn.color !== voss) candidates.push(fen);
+    } else if (!request && /\b(?:I'll|will)\b/i.test(text) && turn.captured && turn.color !== voss) candidates.push(fen);
     const boards = candidates.map(f => positions.legal(f, 'p').find(r =>
       r.from[0] === file && r.to === (request?.[1] || square) && r.captured)?.after);
     if (!boards.length || boards.includes(undefined)) {
-      if (request || /\b(?:will|I'll|would)\b/i.test(text)) continue;
+      if (request) {
+        put(m, false, 'missing capture and recapture');
+        continue;
+      }
+      if (/\b(?:will|I'll|would)\b/i.test(text)) continue;
       boards.splice(0, boards.length, fen);
     }
     const clear = color => boards.every(f => !pawns(positions.board(f), color).some(s => s[0] === file));
