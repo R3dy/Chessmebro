@@ -1150,6 +1150,21 @@ test('an exclusion applies to its own action, not a separate board request', () 
       const board = 'the board immediately ' + to;
       const switches = [
         [false, 'Do not, however, look at '],
+        // A modifier of the duration belongs inside the same adjunct.
+        // Only a completed action can release the next request.
+        ...['for even a moment', 'for just one second', 'for so much as a minute',
+          'for only a few seconds', 'for less than half a minute',
+          'for just two minutes under any circumstances'].flatMap(duration => [
+          [false, 'Do not — I insist — ' + duration + ', look at '],
+          [false, 'Never, I repeat, ' + duration + ', review my notes and '],
+          [true, 'Do not — I insist — ' + duration + ' rely on my notes; look at '],
+          [true, 'Don’t ' + duration + ' reply; instead, review '],
+          [true, 'Never ' + duration + ' rely on memory, look at '],
+        ]),
+        [false, 'Do not for just one second, under any circumstances, review '],
+        [false, 'Do not for even a fraction of a second, look at '],
+        [true, 'Do not for at least two seconds reply; consider '],
+        [true, 'Do not even for a moment reply to me; look at '],
         // A fronted adjunct can share the clause with the prohibited
         // action. Only the new verb gives the next board its own scope.
         ...['for a moment', 'under any circumstances', 'for now', 'in your haste'].flatMap(modifier => [
@@ -1286,6 +1301,7 @@ test('an exclusion applies to its own action, not a separate board request', () 
     }
     const start = 'After ' + second.label + '. ';
     for (const direction of ['Disregard that and review the board one ply before.',
+      'Do not for a particularly fleeting instant, look at the position immediately before.',
       'Do not for a fleeting instant, look at the position immediately before.',
       'Do not — listen — if possible, look at the position immediately before.',
       'Look at the position immediately before and consider the board immediately after.']) {

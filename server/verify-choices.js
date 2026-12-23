@@ -883,31 +883,50 @@ const interruption = new RegExp('(' + prohibition.source + ')' +
 const actionAdverb = /^(?:ever|even|now|yet|still|just|please|again|once|always|also|then|here|there|right|very|only|immediately|briefly|simply|merely)$/i;
 const actionPreposition = /^(?:at|by|during|for|from|in|into|of|on|over|through|to|under|until|with|without|within|before|after|despite|as)$/i;
 const actionDeterminer = /^(?:a|an|the|this|these|that|those|any|some|each|every|no|whatever|my|our|your|his|her|their)$/i;
-const actionQuantity = new RegExp('^(?:single|few|several|many|' + NW + ')$', 'i');
+const actionQuantity = new RegExp('^(?:single|few|several|many|much|little|half|' + NW + ')$', 'i');
 
-// Read past fronted adjuncts, which may end at a comma or run directly
-// into the command. Consume each preposition's own object (including
-// a determiner if present), then look for another adjunct or the verb.
-// A bare preposition or incomplete object leaves the prohibition open.
+// A preposition can introduce a modified quantity, not just a noun.
+// Keep the focus particles inside that phrase. Time and place adverbs
+// can themselves be the object ("for now", "from here").
+function afterAdjunct(words, i) {
+  while (i < words.length) {
+    const word = words[i];
+    if (/^(?:now|here|there)$/i.test(word)) break;
+    if (/^(?:as|so)$/i.test(word) && actionQuantity.test(words[i + 1]) && /^as$/i.test(words[i + 2])) {
+      i += 3;
+    } else if ((/^(?:more|less|fewer)$/i.test(word) && /^than$/i.test(words[i + 1])) ||
+               (/^at$/i.test(word) && /^(?:least|most)$/i.test(words[i + 1]))) {
+      i += 2;
+    } else if (actionAdverb.test(word) || actionDeterminer.test(word) || actionQuantity.test(word)) {
+      i++;
+    } else {
+      break;
+    }
+  }
+  return i + 1; // include the object, or leave an incomplete phrase pending
+}
+
+// A semicolon or explicit transition can separate two commands. At
+// a loose comma after a prepositional phrase, extra words alone do
+// not prove a verb. Require a complement or leave the scope unresolved.
 function actionHead(body, looseComma) {
   const words = body.trim().split(/\s+/);
-  let i = 0, adjunct = false;
-  while (i < words.length) {
+  let adjunct = false;
+  for (let i = 0; i < words.length;) {
     if (actionAdverb.test(words[i])) {
       i++;
-      continue;
-    }
-    if (!actionPreposition.test(words[i])) {
-      // A lone remainder before a comma can equally be the last noun
-      // of a longer object. Don't infer a completed command from it.
-      if (adjunct && looseComma && i === words.length - 1) return null;
+    } else if (actionPreposition.test(words[i])) {
+      adjunct = true;
+      i = afterAdjunct(words, i + 1);
+    } else {
+      const next = words[i + 1];
+      if (adjunct && looseComma) {
+        // An "of" phrase can extend the noun rather than start a verb's object.
+        if (/^of$/i.test(next) || !(actionPreposition.test(next) || actionDeterminer.test(next) ||
+            /^(?:I|we|you|he|she|they|it|me|us|him|her|them)$/i.test(next))) return null;
+      }
       return words[i];
     }
-    adjunct = true;
-    i++;
-    if (actionDeterminer.test(words[i])) i++;
-    if (actionQuantity.test(words[i])) i++;
-    i++;
   }
 }
 
