@@ -832,7 +832,7 @@ function placementScope(prefix, toks, prior) {
 // additional assertion, leaving an unknown continuation inside the check.
 const adviceTail = new RegExp('[,;:]\\s*(?:so )?(?:' + [
   /(?:watch|check|mind) (?:that|the|this) (?:diagonal|file|rank|square)(?: before you move)?/,
-  /count (?:the|your|my) attackers/,
+  /(?:count|check|compare) (?:all )?(?:the|your|my) (?:attackers|defenders|pieces|pawns|captures|checks|threats)/,
   /watch out/,
   /(?:watch|check|consider) (?:what attacks|who covers) (?:a|the|that) square(?: before you (?:land|move) (?:on it|there))?/,
   /before (?:any |a |the )?(?:\w+ ){0,2}(?:push|move|capture), (?:ask|check) what (?:my|the) (?:last )?move threatens/,

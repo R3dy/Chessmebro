@@ -4608,3 +4608,36 @@ for (const fmt of ['full', 'compact']) test(fmt + ' an imperative does not date 
     }
   }
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no number or extra placement', () => {
+  const white = 'd4 h6 Bg5 hxg5', black = 'h3 d5 a3 Bg4 hxg4';
+  for (const color of ['w', 'b']) {
+    const w = color === 'w';
+    const past = game(1, w ? 'b' : 'w', w ? black : white);
+    const g = game(2, color, w ? white : black);
+    const ply = g.moves.length - 1, opts = { others: [fmt === 'full' ? past : compact(past)] };
+    const live = lineContext(g, { kind: 'reaction', ply }, opts);
+    const end = lineContext(g, { kind: 'review', ply: ply + 1 }, opts);
+    const ref = { ply, label: g.moves[ply - 1].label };
+    const lead = 'Last game it was the bishop on ' + (w ? 'g4' : 'g5') + ", and now it's ";
+    const claim = lead + (w ? 'g5' : 'g4');
+    for (const tail of ['; count the attackers.', '; count the defenders.', ', so check your defenders.']) {
+      const text = claim + tail;
+      for (const ctx of [live, { ...end, reviewLinks: [ref] }]) {
+        const v = verifyText(text, ctx);
+        assert.ok(v.ok, text + JSON.stringify(v.checked));
+        const c = v.checked.find(c => c.witnesses);
+        assert.deepEqual(c.span, [0, claim.length]);
+        assert.deepEqual(c.witnesses.map(m => m.ply), [w ? 4 : 3, ply]);
+        for (const bad of [lead + 'h5' + tail, lead + 'h4' + tail, text.slice(0, -1) + ' and my rook sits on f3.']) {
+          assert.equal(verifyText(bad, ctx).ok, false, bad);
+        }
+      }
+      for (const refs of [[ref], [], [{ ...ref, label: '1.e4' }], [ref, { ply: 1 }]]) {
+        const item = { text, refs };
+        checkReview({ strengths: [item] }, end);
+        assert.equal(item.text, refs.length === 1 && refs[0] === ref ? text : '');
+      }
+    }
+  }
+});
