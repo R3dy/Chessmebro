@@ -869,35 +869,27 @@ const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(look at|fo
 const singlePly = /(?:^| )(?:one|1|a) (?:ply|half[- ]move)$/i;
 const actionBreak = /\s*(?:[,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
 
-// Only an unfinished prohibition governs a later imperative. Track
-// imperative heads, so an aside need not be recognized by its wording.
-// A trailing "not" without an auxiliary can belong to incidental prose.
+// Join a prohibition to its outer action before splitting clauses. A
+// paired interruption is whitespace here, not an action boundary. This
+// keeps both a modified verb and its objects under the prohibition.
 const prohibition = /(?:^not|\bnever|\b(?:do|must|should|can|could|would|will) not|\b\w+n['’]t)/i;
 const pendingProhibition = new RegExp(prohibition.source + '$', 'i');
-const imperative = /^(?:(?:please|just|\w+ly) )*(?:guess|speculate|assume|rush|panic|hesitate|worry|wait|stop|predict|imagine|ignore|forget|avoid|disregard|look|focus|consider|review|show|go|check|think|read|use|play|move|take|try|rely)\b/i;
-function awaitingAction(parts) {
-  let pending = false;
-  for (const part of parts) {
-    if (pendingProhibition.test(part)) pending = true;
-    else if (pending && imperative.test(part)) pending = false;
-  }
-  return pending;
-}
-
-// Find paired interruptions before splitting on individual separators.
-// A verb inside the pair belongs to the aside. Keep a boundary so the
-// next outer action can still consume the pending prohibition.
 const interruption = new RegExp('(' + prohibition.source + ')' +
   String.raw`\s*(?:\([^()]*\)|—[^—]*—|–[^–]*–| - [^-]*? - |,[^,;:—–]+,)`, 'gi');
 
 // A new imperative has its own polarity. A second object without
 // a verb still shares the first action ("ignore A and B").
 function boardAction(lead) {
-  const parts = lead.trim().replace(interruption, '$1,').split(actionBreak);
+  const parts = lead.trim().replace(interruption, '$1 ').split(actionBreak);
   const local = parts.at(-1);
   const distance = singlePly.exec(local);
   const request = boardRequest.exec(local.slice(0, distance?.index));
-  const separate = parts.length > 1 && request?.[1] && !awaitingAction(parts.slice(0, -1));
+  // An unfinished prohibition still governs the next verb. If another
+  // fragment intervened without a paired boundary, its scope is unclear.
+  const prior = parts.slice(0, -1).filter(Boolean);
+  const pending = prior.findIndex(part => pendingProhibition.test(part));
+  if (pending >= 0 && pending !== prior.length - 1) return null;
+  const separate = prior.length > 0 && request?.[1] && pending < 0;
   if (separate && /\b(?:if|unless|suppos(?:e|ing)|imagine)\b/i.test(lead)) return null;
   return {
     separate,

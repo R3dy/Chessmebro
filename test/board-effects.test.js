@@ -1171,6 +1171,18 @@ test('an exclusion applies to its own action, not a separate board request', () 
         [true, 'Never — I repeat — rush, but look at '],
         [true, 'Do not, however, review my notes and look at '],
         [true, 'Believe it or not, look at '],
+        // Removing an aside must preserve the outer clause regardless
+        // of its modifier, verb or the separator before the new request.
+        ...['Do not ', 'Do not — please check this — ', 'Don’t, take note, ',
+          'Do not (think about this) '].flatMap(prefix => [
+          [true, prefix + 'even try to predict; instead, look at '],
+          [true, prefix + 'try to predict; then look at '],
+          [true, prefix + 'ever hesitate — instead, look at '],
+          [true, prefix + 'jump to conclusions, but review '],
+          [true, prefix + 'second-guess my notes and look at '],
+          [false, prefix + 'second-guess my notes and '],
+          [false, prefix + 'look at '],
+        ]),
       ];
       for (const [change, request] of [
         ...switches.flatMap(([change, prefix]) => [
