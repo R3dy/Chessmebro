@@ -4692,6 +4692,16 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
           [`What was ${owner} record of Black’s first move?`, true],
         ].flatMap(([q, reply]) => [[q, 'b4', reply ? 0 : 1], [q, 'e6', reply ? 2 : 0]]);
       }),
+      ...['White', 'Black', 'I', 'you', 'Pat'].flatMap(player => {
+        const black = player === 'Black' || player === (human === 'b' ? 'you' : 'I');
+        return [
+          `What did ${player} choose on move one?`,
+          `What move did ${player} make on move one?`,
+          `What did ${player} choose as an opening move?`,
+          `What did ${player} select as the first move, as you recall?`,
+          `What did ${player} play on move one?`,
+        ].flatMap(q => [[q, 'b4', black || player === 'Pat' ? 0 : 1], [q, 'e6', black ? 2 : 0]]);
+      }),
       ...['White', 'Black'].flatMap(color =>
         [`by the player with ${color}`, `for the ${color} pieces`, `by the ${color} player`].flatMap(agent => [
           [`What was the first move ${agent}?`, 'b4', color === 'White' ? 1 : 0],

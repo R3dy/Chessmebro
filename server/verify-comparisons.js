@@ -201,14 +201,18 @@ function moveQuestion(previous, facts) {
   if (!game || game.disputed || /\b(?:another|other|different) game\b/i.test(question)) return null;
   // Only bind possessives in the move noun phrase. Prepositions and
   // determiners start a new phrase (for example, "my notes on your move").
-  const clause = question.replace(REF_RE, ' ').replace(/\bgame's\b/gi, ' ');
+  // A report with an embedded question ("what did my notes say was …")
+  // dates the move in the embedded clause. Otherwise the subject of
+  // "did" is the mover, independently of the verb that follows.
+  const clause = question.replace(REF_RE, ' ').replace(/\bgame's\b/gi, ' ')
+    .replace(/\b(?:what|which) did (?:my|your|his|her|their|[\w-]+'s)\s+[^,?]+?\s+(?:was|is)\s+/gi, ' ');
   if (/\b(?:answer|reply|response) to\b/i.test(clause)) return null;
   // Normalize a color description before checking for unresolved agents,
   // so the article in "by the player with Black" isn't a second owner.
   const agents = clause.replace(/\b(by|for)\s+(?:the\s+)?(?:player\s+(?:with|playing)\s+)?(White|Black)\b/gi, '$1 $2');
   const owners = [
     ...clause.matchAll(/\b(my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi),
-    ...clause.matchAll(/\b(?:what|which)(?: move)? did (your opponent|the other side|\w+)\b(?=[^,?]*\b(?:open|play)\b)/gi),
+    ...clause.matchAll(/\b(?:what|which)(?: move)? did (your opponent|the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/gi),
     ...clause.matchAll(/\b(I|you|White|Black)\s+(?:just |first |originally )?(?:play(?:ed)?|open(?:ed)?|made|moved)\b/gi),
     ...agents.matchAll(/\b(?:by|for)\s+(me|you|White|Black)\b(?!'s\b)/gi),
     ...agents.matchAll(/\bmove\s+(?:(?:made|played)\s+)?(?:by|for)\s+(?!example\b|(?:the )?way\b|(?:(?:our|the|this) )?game\b)(\w+)\b/gi),
