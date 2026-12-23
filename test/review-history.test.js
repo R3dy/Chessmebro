@@ -4531,7 +4531,8 @@ for (const fmt of ['full', 'compact']) test(fmt + ' concrete comparisons bind co
   const plain = 'Last game it was the bishop on g5, ';
   const dated = 'Back in game one on move two, your bishop was left hanging on g5, ';
   for (const assertion of [plain + "tonight it's g4", plain + "and tonight it's on g4",
-    plain + "but now it's your bishop", plain + "this time it's the bishop on g4",
+    plain + "but now it's your bishop", plain + "tonight it's the black bishop",
+    plain + "tonight it's your black bishop on g4", plain + "this time it's the bishop on g4",
     dated + "tonight it's your bishop on g4", plain + "tonight it's the bishop, gift-wrapped"]) {
     const text = assertion + '; count the attackers.';
     for (const field of [ctx, linked]) {
@@ -4544,7 +4545,8 @@ for (const fmt of ['full', 'compact']) test(fmt + ' concrete comparisons bind co
     assert.equal(verifyText(text, end).ok, false);
   }
   for (const suffix of ["and tonight it's on h4", "but tonight it's g5", "now it's your rook",
-    "tonight it's my bishop", "tonight it's not g4", "tonight it's g4 and the queen on b2",
+    "tonight it's my bishop", "tonight it's the white bishop", "tonight it's your white bishop on g4",
+    "tonight it's not g4", "tonight it's g4 and the queen on b2",
     "tonight it's g4; count the attackers and your queen is on h4"]) {
     for (const field of [ctx, linked]) assert.equal(verifyText(plain + suffix + '.', field).ok, false, suffix);
   }

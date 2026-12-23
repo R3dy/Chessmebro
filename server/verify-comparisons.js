@@ -891,14 +891,15 @@ function datedComparisons(text, toks, games, facts, replay, link) {
     if (/^[,;: —-]*(?:too|again)?[.!?]*$/i.test(tail)) {
       add(placement, old, true, 'earlier position');
     } else {
-      const endpoint = transition && /^(?:(?:it's|it is) )?(?:(?:(your|my|the) )?(bishop|knight|rook|queen|pawn)(?: (hanging|en prise))?(?: on ([a-h][1-8]))?|(?:on )?([a-h][1-8]))(?: joins the club|, gift-wrapped)?[.!?]*$/i.exec(tail.slice(transition[0].length));
+      const endpoint = transition && /^(?:(?:it's|it is) )?(?:(?:(your|my|the) )?(?:(white|black) )?(bishop|knight|rook|queen|pawn)(?: (hanging|en prise))?(?: on ([a-h][1-8]))?|(?:on )?([a-h][1-8]))(?: joins the club|, gift-wrapped)?[.!?]*$/i.exec(tail.slice(transition[0].length));
       const here = link === undefined ? live() : link && replay.current[link.ply - 1];
-      const [, possessive, named, explicitExposure, square, inherited] = endpoint || [];
+      const [, possessive, color, named, explicitExposure, square, inherited] = endpoint || [];
       const owner = /^(your|my)$/i.test(possessive) ? /^your$/i.test(possessive) : human;
       // Only an explicitly named piece can imply the latest landing.
       const target = square || inherited || (named && here?.to);
       const targetPiece = (named || piece).toLowerCase();
       const take = target && (!negative || explicitExposure) && here && (!link || here.after === link.fenAfter) &&
+        (!color || color[0].toLowerCase() === here.color) &&
         here.color === (owner ? current.humanColor : other(current.humanColor)) &&
         offeredAt(here, target, targetPiece);
       add({ index: start, 0: assertion.slice(start) }, old, take, 'earlier position',
