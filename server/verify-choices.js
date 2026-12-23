@@ -865,8 +865,25 @@ const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]
 // Excluding or imagining a board is not an instruction to adopt it.
 // Match the whole request, not just the noun nearest the boundary.
 const excludedBoard = /\b(?:not|never|ignore|forget|disregard|avoid|instead of|rather than|without|if|unless|would|might|suppos(?:e|ing)|imagine|\w+n['’]t)\b/i;
-const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(?:look at|focus on|consider|review|show me|go back to) )?(?:the )?(?:board|position)(?: (?:immediately|just|right))?$/i;
+const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(look at|focus on|consider|review|show me|go back to) )?(?:the )?(?:board|position)(?: (?:immediately|just|right))?$/i;
 const singlePly = /(?:^| )(?:one|1|a) (?:ply|half[- ]move)$/i;
+const actionBreak = /\s*(?:[,;:—]|\b(?:and|but|then)\b)\s*/i;
+
+// A new imperative has its own polarity. A second object without
+// a verb still shares the first action ("ignore A and B").
+function boardAction(lead) {
+  const parts = lead.trim().split(actionBreak);
+  const local = parts.at(-1);
+  const distance = singlePly.exec(local);
+  const request = boardRequest.exec(local.slice(0, distance?.index));
+  const separate = parts.length > 1 && request?.[1];
+  if (separate && /\b(?:if|unless|suppos(?:e|ing)|imagine)\b/i.test(lead)) return null;
+  return {
+    excluded: excludedBoard.test(separate ? local : lead),
+    relative: !!request || distance?.index === 0,
+    distance: !!distance,
+  };
+}
 
 // Detached adverbs have no board as their object. Ignore only that
 // occurrence, since another clause may still switch the requested time.
@@ -926,7 +943,9 @@ function defenseTurn(text, history, voss, anchor, refs, established) {
     // Only explicit timing can change the inherited board.
     if (time) {
       const prior = /^(before|prior to|start|beginning)/i.test(time[0]);
-      if (excludedBoard.test(lead)) {
+      const action = boardAction(lead.slice(0, time.index));
+      if (!action) return null;
+      if (action.excluded) {
         if (!established || prior === !!anchor?.before) return null;
       } else {
         if (before != null && before !== prior) return null;
@@ -957,16 +976,32 @@ function defenseTurn(text, history, voss, anchor, refs, established) {
   if (cues.length) {
     // A relative instruction needs a known event. Only its two
     // adjacent boards are supported. Never round a longer offset.
-    if (cues.length !== 1 || ply == null || before !== undefined) return null;
-    const cue = cues[0];
-    if (!/^(?:before|after|earlier)$/i.test(cue[0]) || !/^\s*[.!?…]*$/.test(rest.slice(cue.index + cue[0].length))) return null;
-    const lead = rest.slice(0, cue.index).trim();
-    const prior = /^(?:before|earlier)$/i.test(cue[0]);
-    if (excludedBoard.test(lead)) return established && prior !== !!anchor?.before ? anchor : null;
-    const distance = singlePly.exec(lead);
-    if (distance && !prior) return null;
-    if (distance?.index !== 0 && !boardRequest.test(lead.slice(0, distance?.index))) return null;
-    before = prior;
+    if (ply == null || before !== undefined) return null;
+    let omitted;
+    for (const cue of cues) {
+      if (!/^(?:before|after|earlier)$/i.test(cue[0])) return null;
+      const lead = rest.slice(0, cue.index);
+      const action = boardAction(lead);
+      if (!action) return null;
+      const prior = /^(?:before|earlier)$/i.test(cue[0]);
+      if (action.excluded) {
+        if (omitted != null && omitted !== prior) return null;
+        omitted = prior;
+      } else {
+        if (!action.relative || (action.distance && !prior)) return null;
+        if (before != null && before !== prior) return null;
+        before = prior;
+      }
+    }
+    const last = cues.at(-1);
+    const tail = rest.slice(last.index + last[0].length).trim();
+    // Only a separate aside may follow the last board instruction.
+    if (!/^[.!?…]*$/.test(tail) && !(tail.search(actionBreak) === 0 && excludedBoard.test(tail) &&
+        !/\b(?:board|position|move|ply)\b/i.test(tail))) return null;
+    if (omitted != null) {
+      if (before === undefined) return established && omitted !== !!anchor?.before ? anchor : null;
+      if (omitted === before) return null;
+    }
   }
   if (before === undefined) return anchor ?? ply;
   return before && ply != null ? { before: ply } : ply;

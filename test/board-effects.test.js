@@ -1132,3 +1132,66 @@ test('only an affirmative instruction switches the board used to check defenses'
     }
   }
 });
+
+test('an exclusion applies to its own action, not a separate board request', () => {
+  for (const [color, line, voss, row] of [
+    ['w', 'Rb1 Kd7 Rg1 Rhg8 Rf1', 'b', '1'], ['b', 'Rb8 Kd2 Rg8 Rhg1 Rf8', 'w', '8'],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 7', line, voss));
+    ctx.review = true;
+    const [first, , second, , last] = ctx.history;
+    first.tags = second.tags = [{ tag: 'parried_threat' }];
+    first.threat = 'Rxa' + row + '+';
+    second.threat = 'Rxh' + row + '+';
+    last.tags.push({ tag: 'parried_threat' });
+    last.threat = 'Rxg' + row + '+';
+    const claim = 'You kept parrying threats in a lost position.';
+    for (const [from, to] of [['Before', 'after'], ['After', 'before']]) {
+      const board = 'the board immediately ' + to;
+      for (const [change, request] of [
+        [true, 'Instead of speculating, consider ' + board],
+        [true, "Don't rush, look at " + board],
+        [true, 'Ignore my advice and focus on the position ' + to + ' ' + last.label],
+        [true, 'Do not rush. Review ' + board],
+        [true, 'Look at ' + board + ', not my notes'],
+        [true, 'Ignore the board ' + from + ' and review ' + board],
+        [true, 'Review ' + board + ', ignore the board ' + from],
+        [true, 'Review the position ' + to + ' ' + last.label + ' and ignore my advice'],
+        [false, 'Do not review ' + board],
+        [false, 'Ignore my notes and ' + board],
+        [false, 'If you review ' + board],
+        [false, 'Listen and ignore ' + board],
+      ]) {
+        const text = from + ' ' + last.label + '. ' + request + '. ' + claim;
+        const v = scrubText(text, ctx);
+        const before = change ? to === 'before' : from === 'Before';
+        assert.deepEqual(v.checks.filter(c => c.ok && claim.includes(c.token)).map(c => c.ply),
+          before ? [4] : [5, 5], text + ' => ' + v.text);
+        assert.ok(v.text.endsWith(before ? 'You kept parrying threats.' : claim));
+        const review = { summary: text, keyMoments: [{ ply: 5, comment: text }],
+          strengths: [{ text, refs: [last] }] };
+        checkReview(review, ctx);
+        for (const s of [review.summary, review.keyMoments[0].comment, review.strengths[0].text]) {
+          assert.equal(s, v.text, text);
+        }
+      }
+    }
+    // Both boards support the same words. The two latest witnesses differ.
+    for (const [direction, ply, witness] of [['before', 4, first], ['after', 5, last]]) {
+      const text = 'After ' + last.label + '. Ignore the noise and review the board immediately ' +
+        direction + '. You kept parrying threats.';
+      const v = scrubText(text, ctx);
+      assert.equal(v.text, text);
+      const proof = v.checks.find(c => c.token === 'You kept parrying threats');
+      assert.equal(proof.ply, ply);
+      assert.ok(proof.via.includes(second.label) && proof.via.includes(witness.label), proof.via);
+    }
+    const start = 'After ' + second.label + '. ';
+    for (const direction of ['Disregard that and review the board one ply before.',
+      'Look at the position immediately before and consider the board immediately after.']) {
+      const v = scrubText(start + direction + ' ' + claim, ctx);
+      assert.ok(v.text.startsWith(start));
+      assert.doesNotMatch(v.text, /parrying/);
+    }
+  }
+});
