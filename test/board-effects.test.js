@@ -953,7 +953,7 @@ test('before a move stops at its starting board even when the played score flips
       assert.ok(!scrubText(rank + phrase + '. ' + tail, ctx).text.includes('parrying'), phrase);
     }
     for (const request of ['Consider the board one ply before.', 'Look at the position immediately before.',
-      'Go back to the board a half-move before.', 'As before, consider the position 1 ply before.']) {
+      'Go back to the board a half-move before.', 'Look at the board one ply earlier.', 'As before, consider the position 1 ply before.']) {
       const text = 'You played ' + last.label + '. ' + request + ' ' + tail;
       const out = scrubText(text, ctx);
       assert.ok(out.text.endsWith(bare), out.text);
@@ -1068,6 +1068,43 @@ test('a discarded aside changes the defense cutoff only with a time instruction'
     assert.ok(!scrubText(before + ' ' + claim, ctx).text.includes(claim));
     for (const reset of [rank, 'After ' + last.label + '.']) {
       assert.ok(scrubText([before, reset, claim].join(' '), ctx).text.endsWith(claim));
+    }
+  }
+});
+
+test('only an affirmative instruction switches the board used to check defenses', () => {
+  for (const [color, line, voss, row] of [
+    ['w', 'Rb1 Kd7 Rg1 Kc6 Rf1', 'b', '1'], ['b', 'Rb8 Kd2 Rg8 Kc3 Rf8', 'w', '8'],
+  ]) {
+    const ctx = graded(play('r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 7', line, voss));
+    ctx.review = true;
+    const [first, , second, , last] = ctx.history;
+    first.tags = second.tags = [{ tag: 'parried_threat' }];
+    second.playedCpHuman = -410;
+    first.threat = 'Rxa' + row + '+';
+    second.threat = 'Rxh' + row + '+';
+    const tail = 'You kept parrying threats in a lost position.';
+    const bare = 'You kept parrying threats.';
+    for (const [from, to] of [['Before', 'after'], ['After', 'before']]) {
+      for (const request of ['Consider', 'Do not consider', "Don't look at", 'Ignore', 'Not', 'If we consider']) {
+        const change = request === 'Consider';
+        const before = change ? to === 'before' : from === 'Before';
+        for (const turn of [second, last]) {
+          const text = from + ' ' + turn.label + '. ' + request + ' the board immediately ' + to + '. ' + tail;
+          const v = scrubText(text, ctx);
+          const expected = before ? (turn === last ? [4] : []) : [turn.ply, turn.ply];
+          assert.deepEqual(v.checks.filter(c => c.ok && tail.includes(c.token)).map(c => c.ply), expected, text);
+          assert.equal(v.text.endsWith(bare), expected.length === 1);
+          assert.equal(v.text.endsWith(tail), expected.length === 2);
+          const review = { summary: text, keyMoments: [{ ply: turn.ply, comment: text }] };
+          checkReview(review, ctx);
+          assert.equal(review.summary, v.text);
+          assert.equal(review.keyMoments[0].comment, v.text);
+        }
+      }
+    }
+    for (const prefix of ['Ignore the board after.', 'If you consider the board after.', 'Not the board before.']) {
+      assert.doesNotMatch(scrubText(prefix + ' ' + tail, ctx).text, /parrying/);
     }
   }
 });

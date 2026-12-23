@@ -862,9 +862,15 @@ const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
 // start. A numbered move uses the FEN counter and a ply is local.
 const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]s)\s+)?(?:(${OW})\s+(move|ply)|(move|ply)\s+(${NW}))\b(?:\s+by\s+(you|me|white|black)\b)?`, 'gi');
 
+// Excluding or imagining a board is not an instruction to adopt it.
+// Match the whole request, not just the noun nearest the boundary.
+const excludedBoard = /\b(?:not|never|ignore|forget|disregard|avoid|instead of|rather than|without|if|unless|would|might|suppos(?:e|ing)|imagine|\w+n['’]t)\b/i;
+const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(?:look at|focus on|consider|review|show me|go back to) )?(?:the )?(?:board|position)(?: (?:immediately|just|right))?$/i;
+const singlePly = /(?:^| )(?:one|1|a) (?:ply|half[- ]move)$/i;
+
 // Detached adverbs have no board as their object. Ignore only that
 // occurrence, since another clause may still switch the requested time.
-const turnBoundary = /\b(?:before|prior to|after|following|(?:start|beginning|end) of)\b/gi;
+const turnBoundary = /\b(?:(?<=\b(?:ply|plies|moves?) )earlier|before|prior to|after|following|(?:start|beginning|end) of)\b/gi;
 function timeCues(text) {
   return [...text.matchAll(turnBoundary)].filter(m => {
     const rest = text.slice(m.index + m[0].length);
@@ -874,7 +880,8 @@ function timeCues(text) {
       // "I saw it before" has no object, but a board request or
       // distance still selects a time even without a repeated SAN.
       const lead = text.slice(0, m.index).trim();
-      return /\b(?:plies|ply|moves?|immediately|right|just)$/i.test(lead) ||
+      return (excludedBoard.test(lead) && /\b(?:board|position)$/i.test(lead)) ||
+        /\b(?:plies|ply|moves?|immediately|right|just)$/i.test(lead) ||
         /(?:^|\b(?:look at|consider|focus on|show|review|to) )(?:the )?(?:board|position)\b[^,;.!?]*$/i.test(lead);
     }
     return !(/^\s*[,;:—]/.test(rest) && /\bas\s+$/i.test(text.slice(0, m.index)));
@@ -891,7 +898,7 @@ const revisitSquare = /(?:(?:^|[,;:—])\s*(?:now |please )?back to |\b(?:(?:go|
 
 // A dated move names the event even when the requested position is
 // immediately before it. Keep that event for link and actor validation.
-function defenseTurn(text, history, voss, anchor, refs) {
+function defenseTurn(text, history, voss, anchor, refs, established) {
   let ply = anchor?.before ?? anchor;
   if (phaseShift.test(text)) return null;
   const dates = [...text.matchAll(defenseDate)];
@@ -910,8 +917,12 @@ function defenseTurn(text, history, voss, anchor, refs) {
     // Only explicit timing can change the inherited board.
     if (time) {
       const prior = /^(before|prior to|start|beginning)/i.test(time[0]);
-      if (before != null && before !== prior) return null;
-      before = prior;
+      if (excludedBoard.test(lead)) {
+        if (!established || prior === !!anchor?.before) return null;
+      } else {
+        if (before != null && before !== prior) return null;
+        before = prior;
+      }
     }
     const speaker = clause?.[1];
     if (date.ref) {
@@ -939,11 +950,14 @@ function defenseTurn(text, history, voss, anchor, refs) {
     // adjacent boards are supported. Never round a longer offset.
     if (cues.length !== 1 || ply == null || before !== undefined) return null;
     const cue = cues[0];
-    if (!/^(?:before|after)$/i.test(cue[0]) || !/^\s*[.!?…]*$/.test(rest.slice(cue.index + cue[0].length))) return null;
+    if (!/^(?:before|after|earlier)$/i.test(cue[0]) || !/^\s*[.!?…]*$/.test(rest.slice(cue.index + cue[0].length))) return null;
     const lead = rest.slice(0, cue.index).trim();
-    before = /^before$/i.test(cue[0]);
-    if (!/\b(?:board|position)(?: (?:immediately|just|right))?$/i.test(lead) &&
-        !(before && /(?:^|\b(?:board|position) )(?:one|1|a) (?:ply|half[- ]move)$/i.test(lead))) return null;
+    const prior = /^(?:before|earlier)$/i.test(cue[0]);
+    if (excludedBoard.test(lead)) return established && prior !== !!anchor?.before ? anchor : null;
+    const distance = singlePly.exec(lead);
+    if (distance && !prior) return null;
+    if (distance?.index !== 0 && !boardRequest.test(lead.slice(0, distance?.index))) return null;
+    before = prior;
   }
   if (before === undefined) return anchor ?? ply;
   return before && ply != null ? { before: ply } : ply;
@@ -966,7 +980,7 @@ export function rankPly(text, checks, priorPly, context) {
     // Without a rank a unique link or an independently resolved
     // played move can still date the observation.
     const anchor = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
-    const date = defenseTurn(text, history, voss, anchor, resolved.refs);
+    const date = defenseTurn(text, history, voss, anchor, resolved.refs, priorPly != null);
     const ply = date?.before ?? date;
     if (ply == null) return ply;
     const turn = history.find(h => h.ply === ply);
