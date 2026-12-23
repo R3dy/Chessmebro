@@ -872,21 +872,28 @@ const actionBreak = /\s*(?:[,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
 // Only an unfinished prohibition governs a later imperative. Track
 // imperative heads, so an aside need not be recognized by its wording.
 // A trailing "not" without an auxiliary can belong to incidental prose.
-const prohibition = /(?:^not|\bnever|\b(?:do|must|should|can|could|would|will) not|\b\w+n['’]t)$/i;
+const prohibition = /(?:^not|\bnever|\b(?:do|must|should|can|could|would|will) not|\b\w+n['’]t)/i;
+const pendingProhibition = new RegExp(prohibition.source + '$', 'i');
 const imperative = /^(?:(?:please|just|\w+ly) )*(?:guess|speculate|assume|rush|panic|hesitate|worry|wait|stop|predict|imagine|ignore|forget|avoid|disregard|look|focus|consider|review|show|go|check|think|read|use|play|move|take|try|rely)\b/i;
 function awaitingAction(parts) {
   let pending = false;
   for (const part of parts) {
-    if (prohibition.test(part)) pending = true;
+    if (pendingProhibition.test(part)) pending = true;
     else if (pending && imperative.test(part)) pending = false;
   }
   return pending;
 }
 
+// Find paired interruptions before splitting on individual separators.
+// A verb inside the pair belongs to the aside. Keep a boundary so the
+// next outer action can still consume the pending prohibition.
+const interruption = new RegExp('(' + prohibition.source + ')' +
+  String.raw`\s*(?:\([^()]*\)|—[^—]*—|–[^–]*–| - [^-]*? - |,[^,;:—–]+,)`, 'gi');
+
 // A new imperative has its own polarity. A second object without
 // a verb still shares the first action ("ignore A and B").
 function boardAction(lead) {
-  const parts = lead.trim().split(actionBreak);
+  const parts = lead.trim().replace(interruption, '$1,').split(actionBreak);
   const local = parts.at(-1);
   const distance = singlePly.exec(local);
   const request = boardRequest.exec(local.slice(0, distance?.index));

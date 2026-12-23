@@ -1151,6 +1151,16 @@ test('an exclusion applies to its own action, not a separate board request', () 
       const switches = [
         [false, 'Do not, however, look at '],
         [false, 'Do not look at '],
+        // A verb inside paired punctuation cannot finish the outer
+        // instruction. Vary its object and the action that resumes it.
+        ...['Do not — please read this carefully — ', 'Do not, please take note, ',
+          'Don’t (stop and think) ', "Don't – please check, then read on – ",
+          'Never — please remember this — '].flatMap(prefix => [
+          [false, prefix + 'look at '],
+          [false, prefix + 'review my notes and '],
+          [true, prefix + 'guess — instead, look at '],
+          [true, prefix + 'review my notes and look at '],
+        ]),
         [false, 'Don’t, please, look at '],
         [false, 'Never — I repeat — look at '],
         [false, 'Do not, however, review my notes and '],
@@ -1218,7 +1228,7 @@ test('an exclusion applies to its own action, not a separate board request', () 
       assert.ok(proof.via.includes(second.label) && proof.via.includes(witness.label), proof.via);
     }
     // A parenthetical cannot change which moves prove the same words.
-    for (const aside of ['', ', as a reminder,', ' — even briefly —']) {
+    for (const aside of ['', ', as a reminder,', ' — even briefly —', ' — take a moment and think —']) {
       const text = 'Before ' + last.label + '. Do not' + aside +
         ' look at the board immediately after. You kept parrying threats.';
       const proof = scrubText(text, ctx).checks.find(c => c.ok && c.token === 'You kept parrying threats');
