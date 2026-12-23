@@ -1,3 +1,4 @@
+import { datedTurn as namedTurn } from './verify-sequence.js';
 // Engine rank belongs to one position. A score gap between sampled moves
 // is never a certificate about all legal alternatives.
 import { winChances } from './engine.js';
@@ -1173,6 +1174,16 @@ export function rankPly(text, checks, priorPly, context) {
 }
 
 export function parryDetail(text, history, voss, links, priorPly) {
+  const prefix = /^(before|after) (\d+\.+[^ ,]+),? (?=(?:you|I|we|white|black) (?:kept|keep) parrying threats\b)/i.exec(text);
+  if (prefix) {
+    const h = namedTurn(history, prefix[2]);
+    const claim = text.slice(prefix[0].length);
+    const cutoff = /^before$/i.test(prefix[1]) ? { before: h?.ply } : h?.ply;
+    const result = h && parryDetail(claim, history, voss, links, cutoff);
+    if (result?.narrow) return { narrow: prefix[0] + result.narrow };
+    if (result?.evaluation) result.evaluation.span = result.evaluation.span.map(i => i + prefix[0].length);
+    return { ...result, claim };
+  }
   if (!parry.test(text)) return;
   if (priorPly === null || priorPly === discardedTime) return {};
   const effort = activity.exec(text);
@@ -1202,7 +1213,7 @@ export function parryDetail(text, history, voss, links, priorPly) {
 export function repeatedParries(text, history, voss, review, links, detail) {
   if (!/parrying threats/i.test(text)) return;
   const tail = choiceTail(text);
-  const claim = tail?.claim ?? text;
+  const claim = detail?.claim ?? tail?.claim ?? text;
   const m = parry.exec(claim);
   if (!m) return;
   const subject = tail && rankedSubject(text, tail, history, review, links);

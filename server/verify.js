@@ -1,3 +1,4 @@
+import { narrowInterval, narrowThen } from './verify-sequence.js';
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
@@ -703,8 +704,10 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
 export function sentenceVerifier(ctx) {
   const moves = ctx?.review ? new Map() : null;
   let previous = '', priorPly, reviewTurn = null, cut;
+  let interval;
   function verify(raw, current = ctx) {
     const sentence = verify.prepare(raw, current);
+    interval = raw;
     const result = verifyText(sentence, { ...current, previous, priorPly, reviewTurn, [reviewMoves]: current?.review ? moves : null });
     if (result.ok) {
       previous = sentence;
@@ -722,7 +725,8 @@ export function sentenceVerifier(ctx) {
     return { ...result, sentence };
   }
   verify.prepare = (raw, current = ctx) => {
-    const text = narrowTarget(nameAfterCut(raw, cut), previous);
+    const dated = narrowThen(raw, interval, current?.history ?? []);
+    const text = narrowInterval(narrowTarget(nameAfterCut(dated, cut), previous), current?.history ?? [], current?.voss);
     return parryDetail(text, current?.history ?? [], current?.voss, current?.reviewLinks, priorPly)?.narrow ?? text;
   };
   verify.skip = raw => { previous = ''; priorPly = rankPly(raw, undefined, priorPly); cut = raw; };

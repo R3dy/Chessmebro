@@ -1,3 +1,4 @@
+import { narrowInterval, narrowThen } from './verify-sequence.js';
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
@@ -67,7 +68,7 @@ export function checkReview(review, ctx) {
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
     let antecedents = [];
-    let prior, rankTurn, cut;
+    let prior, rankTurn, cut, lastRaw;
     for (let raw of sentences) {
       // Only adjacent accepted sentences can supply an implied subject.
       const previous = prior, priorPly = rankTurn;
@@ -89,7 +90,9 @@ export function checkReview(review, ctx) {
       }
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
-      let named = narrowTarget(nameAfterCut(raw, cut), previous);
+      const dated = narrowThen(raw, lastRaw, history);
+      lastRaw = raw;
+      let named = narrowInterval(narrowTarget(nameAfterCut(dated, cut), previous), history, voss);
       cut = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
         const moves = links?.map(l => history.find(h => h.ply === l.ply));

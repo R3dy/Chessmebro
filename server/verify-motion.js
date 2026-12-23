@@ -154,7 +154,10 @@ export function movementChecks(text, history, turn, voss, refs, add) {
     const color = /^your$/i.test(m[1]) ? other(voss) : voss;
     const date = eventDate(text, m.index, m.index + m[0].length, history, color, turn);
     const event = { index: m.index, 0: text.slice(m.index, date.end) };
-    const h = eventTurn(text, event, history, date.turn, refs, 'departure', color);
+    const citation = refs.find(r => r.t.numbered && r.start >= date.end &&
+      /^ (?:on|with) $/i.test(text.slice(date.end, r.start)));
+    const h = citation ? (!citation.invalid && (!m[3] || citation.move === turn) && citation.move)
+      : eventTurn(text, event, history, date.turn, refs, 'departure', color);
     const path = motion(h, piece);
     const ok = h?.color === color && date.matches(h) && path?.from === m[4].toLowerCase() && (!m[5] || path.to === m[5].toLowerCase());
     add(event[0], h, { ok, span: [m.index, date.end],
