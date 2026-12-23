@@ -1,9 +1,9 @@
+import { locateRanges } from "../public/js/receipt-checks.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
-import { buildHistory, scrubText, sentenceVerifier } from '../server/verify.js';
+import { buildHistory, scrubText } from '../server/verify.js';
 import { checkReview } from '../server/verify-review.js';
-import { reverifyLine, reverifyRecord } from '../server/saved-lines.js';
 
 function play(fen, sans, voss = 'w') {
   const board = new Chess(fen);
@@ -86,4 +86,42 @@ test('material after a hypothetical recapture is measured after paying its cost'
     assert.equal(!!scrubText(line, ctx).text, up);
     assert.equal(scrubText(line.replace('my', 'your'), ctx).text, '');
   }
+});
+
+test('like pieces may fall on distinct squares but the score must be continuous', () => {
+  const ctx = play('6k1/8/r1N5/8/8/2n4R/8/6K1 b - - 0 1', 'Rxc6 Rxc3');
+  const line = 'Knight for a knight.';
+  assert.equal(scrubText(line, ctx).text, line);
+  ctx.history[0].fenAfter = undefined;
+  assert.equal(scrubText(line, ctx).text, '');
+});
+
+test('a first-choice list needs the grade and the matching links for every retained move', () => {
+  const ctx = { ...play(undefined, 'e4 e5 d4 d5 Nf3', 'b'), review: true };
+  const moves = ctx.history.filter(h => h.color === 'w');
+  ctx.engine = { positions: moves.map(h => ({ fen: h.fenBefore, top: [h.san] })) };
+  const text = "1.e4, 2.d4 and 3.Nf3 each answered a threat with the engine's first choice.";
+  const write = () => {
+    const r = { strengths: [{ text, refs: moves.map(({ply, label, fenBefore}) => ({ply, label, fenBefore})) }] };
+    checkReview(r, ctx);
+    return r.strengths[0].text;
+  };
+  assert.equal(write(), "1.e4, 2.d4 and 3.Nf3 were the engine's first choices.");
+  ctx.engine.positions[1].top = ['Nc3'];
+  assert.equal(write(), "1.e4 and 3.Nf3 were the engine's first choices.");
+});
+
+test('a board ray can be real in only one direction', () => {
+  const ctx = play('6k1/8/8/8/8/3r4/8/1B5K w - - 0 1', 'Bc2');
+  const line = 'Bishop to c2, and your rook on d3 is facing my bishop.';
+  assert.equal(scrubText(line, ctx).text, 'Bishop to c2, attacking your rook on d3.');
+  assert.doesNotMatch(scrubText(line.replace('d3','f3'), ctx).text, /attacking/);
+});
+
+test('receipt spans track the surviving prefix after narrowing', () => {
+  const ctx = play('4k3/8/8/8/R1p5/8/8/7K w - - 0 1', 'Rxc4');
+  const line = 'Rxc4, and the c-file runs straight to your king.';
+  const out = scrubText(line, ctx);
+  assert.equal(out.text, 'Rxc4.');
+  assert.deepEqual(locateRanges(out.text, out.checks[0]), [[0, 4]]);
 });

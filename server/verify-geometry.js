@@ -149,7 +149,7 @@ export function narrowGeometry(text, ctx) {
       return;
     }
     if (!join && !/ on [a-h][1-8] $/i.test(lead)) return;
-    if (prefix.length < 5 || /\b(?:if|unless|because|although|since)\b|\b(?:is|are|sitting|standing|parked|has|and|but|so|or|the|my|your)$/i.test(prefix)) return;
+    if (prefix.length < 5 && !/^[KQRBN]x?[a-h][1-8][+#]?$/.test(prefix) || /\b(?:if|unless|because|although|since)\b|\b(?:is|are|sitting|standing|parked|has|and|but|so|or|the|my|your)$/i.test(prefix)) return;
     result = prefix + '.';
   });
   return result ?? text;

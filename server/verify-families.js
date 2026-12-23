@@ -905,6 +905,9 @@ export function freeChecks(text, ctx) {
       out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'free material', ...gain });
       continue;
     }
+    // In "a tempo my pieces get for free" the object of get
+    // is time. The pieces are its beneficiaries.
+    if (/^pieces get for free$/i.test(m[0]) && /\b(?:time|tempo|tempi|tempos) (?:my|your) $/i.test(text.slice(0, m.index))) continue;
     if (negatedBefore(text, m.index)) continue;
     const { proposal: candidate, credited, playedBy } = offeredMove(current, tokens, m, links) ?? {};
     const clause = candidate && (links.get(candidate)?.clause ?? captureClause(current, candidate, { claim: m }));
@@ -1262,7 +1265,8 @@ function rookChecks(text, { fens = [], voss }) {
     if (!color && m[4]) color = owner(/\b(I|you)\b/i.exec(text.slice(Math.max(0, m.index - 20), m.index))?.[1], voss);
     const colors = color ? [color] : ['w', 'b'];
     const doubled = /doubl|stack/i.test(m[3] || m[4] || m[7] || '');
-    const neg = !!m[2] || negatedBefore(text, m.index);
+    const start = text.lastIndexOf(':', m.index) + 1;
+    const neg = !!m[2] || negatedBefore(text.slice(start), m.index - start);
     const connected = (b, c) => {
       const rs = Object.entries(b).filter(([, p]) => p.color === c && p.type === 'r').map(([s]) => s);
       for (let i = 0; i < rs.length; i++) for (let j = i + 1; j < rs.length; j++) {

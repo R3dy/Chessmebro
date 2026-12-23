@@ -227,8 +227,10 @@ function tradeChecks(text, history, voss, pos, fens, add) {
     } else {
       const to = last.uci.slice(2, 4), first = history.at(-2);
       const recaptured = first?.captured && first.uci?.slice(2, 4) === to;
-      // Mutual queen captures may be on different squares.
-      if (x === 'q' && y === x && first?.captured === x && last.captured === y && first.ply + 1 === last.ply && first.color !== last.color) {
+      // Two immediately consecutive captures can exchange like pieces
+      // on different squares. Don't infer this across gaps or a broken score.
+      if (y === x && first?.captured === x && last.captured === y && first.ply + 1 === last.ply && first.color !== last.color &&
+          (x === 'q' || (first.fenAfter && first.fenAfter === last.fenBefore))) {
         add(m, true);
         continue;
       }

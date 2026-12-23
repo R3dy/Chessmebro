@@ -1,3 +1,5 @@
+import { NAMES, nullMoveFen } from './chess/board.js';
+import { moverType } from './verify-motion.js';
 import { narrowInterval, narrowThen } from './verify-sequence.js';
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
@@ -28,6 +30,18 @@ export function checkReview(review, ctx) {
   // Rebuild only the details the author actually cited. The normal
   // consequence checks below still have to prove the resulting sentence.
   function reviewDetail(raw, sentence, links) {
+    // Linked lists can establish the cited first choices independently
+    // of a collective assertion about the threats each move answered.
+    if (links?.length > 1 && /^\d+\./.test(raw) && /\b(?:all|each)\b.*\bthreat\w*\b.*\b(?:top|first) choice/i.test(raw)
+        && !/\b(?:never|not|neither|none|no|if|would)\b/i.test(raw)) {
+      const group = raw.match(/\b\d+\.+[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?/g) ?? [];
+      const turns = group.map(label => history.find(h => h.label === label));
+      if (turns.length === links.length && turns.every((h, i) => h && h.color !== voss &&
+          (!i || h.ply > turns[i - 1].ply) && links.some(l => l.ply === h.ply &&
+          (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore)))) {
+        return rankedGroup(group, turns.at(-1), links) ?? sentence;
+      }
+    }
     const rank = /^(\d+\.+\S+) was the engine's top choice\.$/.exec(sentence);
     if (!rank || sentence === raw) return sentence;
     const move = history.find(h => h.label === rank[1]);
@@ -96,6 +110,20 @@ export function checkReview(review, ctx) {
       const development = /^(\d+\.+Q[a-h][1-8][+#]? .+?) while (?:my|your) pieces were undeveloped[.!]?$/i.exec(named);
       if (development && consequenceChecks(named, { history, voss, links, written: true, positions })
           .some(c => !c.ok && /pieces were undeveloped/i.test(c.token))) named = development[1] + '.';
+      const stopped = /^(\d+\.+\S+) (?:stopped|answered|parried) my (\S+) (?:idea|threat) and cost you (?:very little|almost nothing)[.!]?$/i.exec(named);
+      if (stopped && linked?.label === stopped[1] && linked.color !== voss && linked.threat === stopped[2] &&
+          linked.fenBefore && linked.fenAfter && linked.uci && linked.realThreat &&
+          Number.isFinite(linked.bestCpHuman) && Number.isFinite(linked.playedCpHuman)) {
+        const from = linked.uci.slice(0, 2), to = linked.uci.slice(2, 4);
+        const reply = positions.legal(linked.fenAfter).find(m => m.san === stopped[2]);
+        const prior = nullMoveFen(linked.fenBefore);
+        const threat = prior && positions.legal(prior).find(m => m.san === stopped[2]);
+        // The reply may remain legal but lose its attack on this unit.
+        if (reply && threat && reply.lan === threat.lan && positions.board(threat.after).attackers(from, voss).includes(threat.to)
+            && !positions.board(reply.after).attackers(to, voss).includes(reply.to)) {
+          named = linked.label + ' moved your ' + NAMES[moverType(linked)] + ' out of the line of ' + reply.san + '.';
+        }
+      }
       cut = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
         const moves = links?.map(l => history.find(h => h.ply === l.ply));

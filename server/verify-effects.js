@@ -401,6 +401,38 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
 export function narrowEffect(text, history, voss, positions) {
   const turn = history.at(-1);
   if (!turn?.fenAfter || !turn.uci || /\b(?:last game|earlier game|game \d|if|would|could|false|not true)\b/i.test(text)) return text;
+  // A possessive inside a line description names the attacker, not
+  // the loose unit. Resolve the moved pawn and its attacker separately.
+  const loose = /\bthat pawn(?:'s| is) (?:sitting |standing )?on (my|your) ([a-h][1-8]) bishop's diagonal (unguarded|undefended)\b/i.exec(text);
+  if (loose && moverType(turn) === 'p') {
+    const b = positions.board(turn.fenAfter), sq = turn.uci.slice(2, 4);
+    const side = actorColor(loose[1], voss);
+    if (side !== turn.color && b.get(sq)?.type === 'p' && b.get(loose[2])?.type === 'b' &&
+        b.attackers(sq, side).includes(loose[2]) && !b.attackers(sq, turn.color).length) {
+      return text.replace(loose[0], 'the ' + sq + ' pawn is ' + loose[3] + ' on ' + loose[1] + ' ' + loose[2] + " bishop's diagonal");
+    }
+  }
+  // Narrow a reversed attack to the independently attested move and
+  // a legal ray, without attributing that ray to its target.
+  const meeting = /^(Bishop|Rook|Queen) to ([a-h][1-8]), and (?:now )?(my|your) (rook|bishop|queen) on ([a-h][1-8]) is (?:staring down|facing) (my|your) (rook|bishop|queen)(?: too)?[.!]?$/i.exec(text);
+  if (meeting && moverType(turn) === type(meeting[1]) && type(meeting[7]) === moverType(turn) &&
+      turn.uci.slice(2,4) === meeting[2] && turn.color === actorColor(meeting[6], voss)) {
+    const b = positions.board(turn.fenAfter), target = b.get(meeting[5]);
+    if (target?.color === actorColor(meeting[3], voss) && target.type === type(meeting[4]) &&
+        target.color !== turn.color && b.attackers(meeting[5], turn.color).includes(meeting[2]) &&
+        !b.attackers(meeting[2], target.color).includes(meeting[5])) {
+      return meeting[1] + ' to ' + meeting[2] + ', attacking ' + meeting[3] + ' ' + meeting[4] + ' on ' + meeting[5] + '.';
+    }
+  }
+  const trapped = /\b(?:that|the) ([a-h][1-8]) pawn is (?:looking at|facing) a (?:brand-new )?queen with nowhere to (?:go|hide)\b/i.exec(text);
+  if (trapped && turn.uci[4] === 'q') {
+    const b = positions.board(turn.fenAfter), pawn = b.get(trapped[1]);
+    if (pawn?.type === 'p' && pawn.color !== turn.color &&
+        b.attackers(trapped[1], turn.color).includes(turn.uci.slice(2,4)) &&
+        !positions.legal(turn.fenAfter,'p').some(m => m.from === trapped[1])) {
+      return text.replace(trapped[0], 'the ' + trapped[1] + " pawn can't move");
+    }
+  }
   // Preserve a destination without a false implication that this
   // particular unit has visited it before.
   const back = /^(king|knight|rook|bishop|queen)('s| is)? back (on|to) ([a-h][1-8]),/i.exec(text);
