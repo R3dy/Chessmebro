@@ -93,6 +93,9 @@ export function checkReview(review, ctx) {
       const dated = narrowThen(raw, lastRaw, history);
       lastRaw = raw;
       let named = narrowInterval(narrowTarget(nameAfterCut(dated, cut), previous), history, voss);
+      const development = /^(\d+\.+Q[a-h][1-8][+#]? .+?) while (?:my|your) pieces were undeveloped[.!]?$/i.exec(named);
+      if (development && consequenceChecks(named, { history, voss, links, written: true, positions })
+          .some(c => !c.ok && /pieces were undeveloped/i.test(c.token))) named = development[1] + '.';
       cut = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
         const moves = links?.map(l => history.find(h => h.ply === l.ply));

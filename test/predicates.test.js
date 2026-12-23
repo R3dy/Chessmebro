@@ -43,3 +43,30 @@ test('grade every move inside a range and remove a backwards transition', () => 
   ctx.history[2].playedCpHuman = -450;
   assert.equal(scrubText(line + ' Then 2.Nc3 followed.', ctx).text, 'Good fight. 2.Nc3 followed.');
 });
+
+test('a pinned guard cannot recapture and a rook can defend across empty squares', () => {
+  for (const [rank, count] of [['1r2k3', 'one'], ['1r4k1', 'two']]) {
+    const ctx = play(rank + '/4n3/2p5/8/8/8/8/2R1R1K1 b - - 0 1', 'Rc8', 'b');
+    for (const n of ['one', 'two']) {
+      const line = 'c6 has ' + n + ' guards.';
+      assert.equal(!!scrubText(line, ctx).text, n === count, line);
+    }
+  }
+  for (const [move, guarded] of [['Ra2',true], ['Ra3',false]]) {
+    const ctx = play('7k/8/8/8/8/8/8/R6K w - - 0 1', move);
+    assert.equal(!!scrubText("Nobody's guarding d2.", ctx).text, !guarded);
+  }
+});
+
+test('an immediate attack and a clear file need their own witnesses', () => {
+  for (const [rank, safe] of [['3n4', false], ['7n', true]]) {
+    const ctx = play('7k/' + rank + '/8/8/8/8/8/1B5K w - - 0 1', 'Bd3');
+    const line = 'Bishop to d3, out of range of your knight.';
+    assert.equal(scrubText(line, ctx).text, safe ? line : 'Bishop to d3.');
+  }
+  for (const [king, aligned] of [['2k5',true], ['4k3',false]]) {
+    const ctx = play(king + '/8/8/8/R1p5/8/8/7K w - - 0 1', 'Rxc4');
+    const line = 'Rook takes c4, and the c-file runs to your king.';
+    assert.equal(scrubText(line, ctx).text, aligned ? line : 'Rook takes c4.');
+  }
+});

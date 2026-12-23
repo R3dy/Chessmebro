@@ -1,0 +1,156 @@
+// Check the subject of a spatial claim, independently of the move
+// introducing it. A line of sight is different from a legal recapture.
+import { Chess } from 'chess.js';
+import { other, NAMES } from './chess/board.js';
+import { actorColor } from './verify-history.js';
+import { moverType, motion, piecePath } from './verify-motion.js';
+import { OW, NW, numOf } from './numwords.js';
+
+const unit = name => Object.keys(NAMES).find(k => NAMES[k] === name.toLowerCase());
+const near = (a, b) => a && b && a !== b && Math.abs(a[1] - b[1]) <= 1 &&
+  Math.abs(a.charCodeAt(0) - b.charCodeAt(0)) <= 1;
+const count = new RegExp(String.raw`\b([a-h][1-8]) has (no|a|${NW}) (?:body)?guards?\b`, 'ig');
+const rank = new RegExp(String.raw`\balong the (${OW}) rank\b`, 'ig');
+
+function defenders(board, square, color, positions) {
+  // For an occupied square try the actual captures. Each recapture
+  // must be legal even if a geometrically defending unit is pinned.
+  const target = board.get(square);
+  if (target?.type === 'k') return;
+  if (target?.color === color && board.turn() !== color) {
+    const hits = positions.legal(board.fen()).filter(m => m.to === square && m.captured);
+    if (hits.length) return hits.map(hit => new Set(positions.legal(hit.after)
+      .filter(m => m.to === square && m.captured).map(m => m.from)).size);
+  }
+  // On empty squares measure control without granting a pinned piece
+  // a move off the pin line. Don't mutate a shared evidence board.
+  const from = board.attackers(square, color);
+  return [from.filter(s => {
+    const test = new Chess(board.fen());
+    const piece = test.remove(s);
+    test.remove(square);
+    test.put(piece, square);
+    return !test.isAttacked(test.findPiece({ type: 'k', color })[0], other(color));
+  }).length];
+}
+
+export function geometry(text, { turn, history, positions, voss }, check) {
+  if (!turn?.fenAfter || !turn.uci || !voss || /\b(?:last game|previous game|if|would|could)\b/i.test(text)) return;
+  const color = turn.color, sq = turn.uci.slice(2, 4), piece = moverType(turn);
+  const board = () => positions.board(turn.fenAfter);
+  const king = side => board().findPiece({ color: side, type: 'k' })[0];
+  const hits = target => board().attackers(target, color).includes(sq);
+  for (const m of text.matchAll(count)) {
+    const n = m[2] === 'a' ? 1 : numOf(m[2]) ?? 0;
+    const side = board().get(m[1])?.color ?? color;
+    const guards = defenders(board(), m[1], side, positions);
+    check(m, guards?.every(k => k === n), 'legal defenders of ' + m[1]);
+  }
+  for (const m of text.matchAll(/\b(?:nobody|no one)(?:'s| is) (?:guarding|defending|covering) ([a-h][1-8])/ig)) {
+    check(m, defenders(board(), m[1], color, positions)?.every(k => !k), 'no legal defender');
+  }
+  for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:guards|defends|covers) ([a-h][1-8])/g)) {
+    check(m, turn.san === m[1] && hits(m[2]), 'moved piece controls ' + m[2],
+      m[1] === turn.san && /^ and \w+s /.test(text.slice(m.index + m[0].length)) ? m[1] : null);
+  }
+  for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
+    if (!new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;
+    const target = board().get(m[2]);
+    check(m, hits(m[2]) && (!m[1] || target?.color === actorColor(m[1], voss)) &&
+      (!m[3] || target?.type === unit(m[3])), 'line from ' + sq);
+  }
+  for (const m of text.matchAll(/\b([a-h][1-8])(?:'s| is) (?:stuck |busy )?(?:guarding|defending)(?=[.!?]|$)/ig)) {
+    const side = board().get(m[1])?.color;
+    check(m, side && board().board().flat().some(p => p?.color === side &&
+      board().attackers(p.square, side).includes(m[1])), 'defends a friendly piece');
+  }
+  for (const m of text.matchAll(/\bout of (?:reach|range)[^,.;!?]{0,32}\b(my|your) (knight|bishop|rook|queen|pawn)/ig)) {
+    const side = actorColor(m[1], voss), type = unit(m[2]);
+    check(m, side === board().turn() && board().findPiece({color: side, type}).length &&
+      !positions.legal(turn.fenAfter, type).some(move => move.to === sq ||
+        positions.board(move.after).attackers(sq, side).includes(move.to)), 'no direct capture or one-move attack');
+  }
+  for (const m of text.matchAll(/\b([a-h])-file (?:now )?(?:runs|leads|points) (?:straight |directly )?(?:to|at) (my|your) king/ig)) {
+    const target = king(actorColor(m[2], voss));
+    check(m, sq[0] === m[1] && target?.[0] === m[1] && /[rq]/.test(piece) && hits(target), 'clear file to king');
+  }
+  for (const m of text.matchAll(rank)) {
+    if (piece === 'r' && /\brook\b/i.test(text)) check(m, +sq[1] === numOf(m[1]), 'rook rank');
+  }
+  for (const m of text.matchAll(/\b(rook|knight|bishop|queen|king) (?:comes? |goes? )?home\b/ig)) {
+    if (unit(m[1]) !== piece) continue;
+    const path = piecePath(history.slice(0, history.indexOf(turn) + 1), sq, color);
+    check(m, motion(path.at(-1)?.h, piece)?.from === sq, 'original square', m[1] + (/^ to /.test(text.slice(m.index + m[0].length)) ? '' : ' to ' + sq));
+  }
+  for (const m of text.matchAll(/\brook lift\b/ig)) {
+    if (piece === 'r') check(m, sq[1] !== turn.uci[1], 'rook changes rank', 'rook move');
+  }
+  for (const m of text.matchAll(/\b(?:right )?next (?:to (my|your) king(?: and (my|your) ([a-h][1-8]) rook)?|door)\b/ig)) {
+    const lead = text.slice(0, m.index);
+    const q = /\b(my|your) queen\b[^,;]*?(?:on ([a-h][1-8]))?\s*,?\s*$/i.exec(lead);
+    const mine = /\bmine (?:is |was )?\w+ on ([a-h][1-8]),? $/i.exec(lead);
+    if (!q && !mine && !(piece === 'r' && /\brook/i.test(lead))) continue;
+    const queens = board().findPiece({ color: q ? actorColor(q[1], voss) : voss, type: 'q' });
+    const from = q || mine ? (mine?.[1] || q?.[2] || (queens.length === 1 && queens[0])) : sq;
+    const adjacent = (!q && !mine || queens.includes(from)) && near(from, king(actorColor(m[1] || 'your', voss)));
+    const rook = m[3] && board().get(m[3]);
+    check(m, adjacent && (!m[3] || (rook?.type === 'r' && rook.color === actorColor(m[2], voss) &&
+      near(from, m[3]))), 'adjacent squares', adjacent && m[3] ? 'next to ' + m[1] + ' king' : null);
+  }
+  for (const m of text.matchAll(/\b(?:all|both) (?:aimed|pointed|trained) at (?:\w+ ){0,3}king on ([a-h][1-8])/ig)) {
+    const names = [...text.slice(0, m.index).matchAll(/\b(?:(two|three|four) )?(queen|rook|bishop|knight|pawn)s?\b/ig)];
+    const kingSquare = m[1];
+    const attackers = board().attackers(kingSquare, color);
+    const ok = names.length && king(other(color)) === kingSquare && names.every(n =>
+      attackers.filter(s => board().get(s).type === unit(n[2])).length >= (numOf(n[1]) || 1));
+    check(m, ok, 'attacks on the king');
+  }
+  for (const m of text.matchAll(/\b([a-h][1-8])[- ]pawn (?:standing |sitting )?(?:right |directly )behind it\b/ig)) {
+    const pawn = board().get(m[1]);
+    if (!new RegExp('\\b' + NAMES[piece] + ' on ' + sq + '\\b', 'i').test(text.slice(0, m.index))) continue;
+    const owns = pawn?.type === 'p' && pawn.color === color;
+    check(m, owns && sq[0] === m[1][0] && +sq[1] - m[1][1] === (color === 'w' ? 1 : -1),
+      'same file support', owns && board().attackers(sq, color).includes(m[1]) ? m[1] + '-pawn backing it up' : null);
+  }
+  for (const m of text.matchAll(/\b(?:right |directly )?behind (my|your) bishop's line/ig)) {
+    const target = /\b([a-h][1-8]),? $/i.exec(text.slice(0, m.index))?.[1];
+    if (!target) continue;
+    const color = actorColor(m[1], voss);
+    check(m, board().attackers(target, color).some(s => board().get(s).type === 'b'), 'on bishop diagonal');
+  }
+  for (const m of text.matchAll(/\b(?:my |your |a )?king (?:with|has) no (?:pawn )?(?:cover|shelter)\b/ig)) {
+    const side = /^my /i.test(m[0]) ? voss : other(voss);
+    check(m, !board().findPiece({ color: side, type: 'p' }).some(s => near(s, king(side))), 'no adjacent pawn');
+  }
+  for (const m of text.matchAll(/\b(my|your) pieces (?:were|are|remain) (?:still )?undeveloped\b/ig)) {
+    const side = actorColor(m[1], voss);
+    const start = side === 'w' ? '1' : '8';
+    check(m, ['b','n'].every(type => board().findPiece({ color: side, type }).every(s => s[1] === start)), 'minor pieces on home rank');
+  }
+}
+
+// Apply the same predicates to the raw draft and to retained words.
+// A failed dependent clause can leave an independent sentence.
+export function narrowGeometry(text, ctx) {
+  let result;
+  geometry(text, ctx, (m, ok, via, substitute) => {
+    if (ok || result != null) return;
+    const lead = text.slice(0, m.index);
+    if (substitute) {
+      const tail = text.slice(m.index + m[0].length);
+      result = lead + substitute + (substitute === m[1] ? tail.replace(/^ and /, ' ') : tail);
+      return;
+    }
+    const join = /^(?:all|both) /i.test(m[0]) ? /, (?:and|but) /i.exec(lead) :
+      [...lead.matchAll(/, (?:and |but |so )?| or /ig)].at(-1);
+    const prefix = join ? lead.slice(0, join.index) : lead.trim();
+    if (/^king (with|has) no /i.test(m[0].replace(/^a /i, '')) && / and $/.test(lead)) {
+      result = lead.trimEnd().slice(0, -4) + '.';
+      return;
+    }
+    if (!join && !/ on [a-h][1-8] $/i.test(lead)) return;
+    if (prefix.length < 5 || /\b(?:if|unless|because|although|since)\b|\b(?:is|are|sitting|standing|parked|has|and|but|so|or|the|my|your)$/i.test(prefix)) return;
+    result = prefix + '.';
+  });
+  return result ?? text;
+}

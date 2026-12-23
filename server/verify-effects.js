@@ -1,3 +1,4 @@
+import { geometry } from "./verify-geometry.js";
 import { choiceTail, rankPredicate } from './verify-choices.js';
 import { Chess } from 'chess.js';
 // Claims about a move's effect need both positions. Keep the actor and
@@ -102,6 +103,7 @@ function confirmsCapture(turn, predicate, voss) {
 }
 
 export function effectChecks(text, { turn, history, positions, voss, refs, links }, add) {
+  geometry(text, { turn, history, positions, voss }, (m, ok, via) => add(m[0], turn, { ok: !!ok, span: [m.index, m.index + m[0].length], ...(ok ? { via } : { why: "unsupported board relation" }) }));
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const square = turn.uci.slice(2, 4);
   const board = () => positions.board(turn.fenAfter);

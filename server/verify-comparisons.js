@@ -1,3 +1,4 @@
+import { narrowGeometry } from "./verify-geometry.js";
 import { narrowEffect, recordedObservation } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
@@ -1248,6 +1249,7 @@ export function narrowTarget(text, previous) {
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, reviewLinks }) {
   text = recordedObservation(text, history, voss, review, reviewLinks);
+  if (!review) text = narrowGeometry(text, { turn: history.at(-1), history, positions: boardEvidence(), voss });
   if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
   // An extra minor for a pawn need not be an extra knight specifically.
