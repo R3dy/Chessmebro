@@ -880,24 +880,25 @@ const interruption = new RegExp('(' + prohibition.source + ')' +
 // Skip adverbs and prepositional adjuncts while looking for an outer
 // predicate. Skip grammatical particles by word, never by suffix:
 // even a single word ending in -ly can be the whole command.
-const actionAdverb = /^(?:ever|even|now|yet|still|just|please|again|once|always|also|then|here|there|right|very|only|immediately|briefly|simply|merely)$/i;
+const focusParticle = /^(?:even|just|right|very|only|simply|merely)$/i;
+const actionAdverb = /^(?:ever|now|yet|still|please|again|once|always|also|then|here|there|immediately|briefly)$/i;
 const actionPreposition = /^(?:at|by|during|for|from|in|into|of|on|over|through|to|under|until|with|without|within|before|after|despite|as)$/i;
 const actionDeterminer = /^(?:a|an|the|this|these|that|those|any|some|each|every|no|whatever|my|our|your|his|her|their)$/i;
 const actionQuantity = new RegExp('^(?:single|few|several|many|much|little|half|' + NW + ')$', 'i');
 
 // A preposition can introduce a modified quantity, not just a noun.
 // Keep the focus particles inside that phrase. Time and place adverbs
-// can themselves be the object ("for now", "from here").
+// can themselves complete the phrase. Only a focus particle can
+// modify the object without consuming it ("for just once").
 function afterAdjunct(words, i) {
   while (i < words.length) {
     const word = words[i];
-    if (/^(?:now|here|there)$/i.test(word)) break;
     if (/^(?:as|so)$/i.test(word) && actionQuantity.test(words[i + 1]) && /^as$/i.test(words[i + 2])) {
       i += 3;
     } else if ((/^(?:more|less|fewer)$/i.test(word) && /^than$/i.test(words[i + 1])) ||
                (/^at$/i.test(word) && /^(?:least|most)$/i.test(words[i + 1]))) {
       i += 2;
-    } else if (actionAdverb.test(word) || actionDeterminer.test(word) || actionQuantity.test(word)) {
+    } else if (focusParticle.test(word) || actionDeterminer.test(word) || actionQuantity.test(word)) {
       i++;
     } else {
       break;
@@ -913,7 +914,7 @@ function actionHead(body, looseComma) {
   const words = body.trim().split(/\s+/);
   let adjunct = false;
   for (let i = 0; i < words.length;) {
-    if (actionAdverb.test(words[i])) {
+    if (actionAdverb.test(words[i]) || focusParticle.test(words[i])) {
       i++;
     } else if (actionPreposition.test(words[i])) {
       adjunct = true;

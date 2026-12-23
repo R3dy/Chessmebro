@@ -1150,6 +1150,19 @@ test('an exclusion applies to its own action, not a separate board request', () 
       const board = 'the board immediately ' + to;
       const switches = [
         [false, 'Do not, however, look at '],
+        // A complete adverbial leaves the following predicate intact.
+        // Compare a shared object with a second, independent imperative.
+        ...['at once', 'for once', 'for just once', 'by now', 'from here',
+          'at this point', 'for only a moment', 'for now at any rate'].flatMap(time => [
+          [false, 'Do not ' + time + ' look at '],
+          [false, 'Don’t — take note — ' + time + ', review '],
+          [false, 'Never ' + time + ' review my notes and '],
+          [true, 'Do not ' + time + ' jump to conclusions; look at '],
+          [true, 'Do not ' + time + ' jump to conclusions, then look at '],
+          [true, 'Don’t (remember this) ' + time + ' rely on memory; instead, consider '],
+          [true, 'Do not ' + time + ' reply; review '],
+          [true, 'Never ' + time + ' review my notes and look at '],
+        ]),
         // A modifier of the duration belongs inside the same adjunct.
         // Only a completed action can release the next request.
         ...['for even a moment', 'for just one second', 'for so much as a minute',
