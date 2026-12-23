@@ -92,6 +92,16 @@ export function branchChecks(text, { history, turn, positions, voss, links }, pu
   // the nominated capture and pawn recapture before inspecting the file.
   for (const m of text.matchAll(/(?<!half-)\bopen ([a-h])-file\b/ig)) {
     const file = m[1];
+    // "Down the file at the king" describes the ray between two
+    // squares. A pawn behind the attacker cannot obstruct that ray.
+    const ray = /^ (?:straight )?(?:at|to|toward) (my|your) king\b/i.exec(text.slice(m.index + m[0].length));
+    if (ray && /\b(?:down|up|along) the $/i.test(text.slice(0, m.index))) {
+      const side = actorColor(ray[1], voss);
+      const king = board().findPiece({ color: side, type: 'k' })[0];
+      put(m, side !== turn.color && square[0] === file && king?.[0] === file &&
+        board().attackers(king, turn.color).includes(square), 'clear ray to the king');
+      continue;
+    }
     const request = /\bif you (?:want to |decide to )?(?:capture|take) on ([a-h][1-8])/i.exec(text);
     let candidates = [];
     if (request && board().turn() !== voss) {

@@ -203,3 +203,11 @@ test('a projected pawn recapture can leave the file half open', () => {
     assert.equal(scrubText(line, ctx).text, open ? line : line.replace('open','half-open'));
   }
 });
+
+test('a pawn behind the rook does not block a ray toward the king', () => {
+  for (const [king, check] of [['2k5', true], ['1k6', false]]) {
+    const ctx = play(king + '/8/8/8/R7/8/2P5/7K w - - 0 1', 'Rc4');
+    const line = 'Rc4, down the open c-file at your king.';
+    assert.equal(!!scrubText(line, ctx).text, check);
+  }
+});
