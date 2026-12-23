@@ -1,9 +1,11 @@
+import { narrowEffect, recordedObservation } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
 import { boardEvidence, moveReferences } from './verify-consequences.js';
 import { identityChecks } from './verify-identities.js';
 import { raceChecks, positionEvents, tradeEvents } from './verify-events.js';
-import { narrowChoice } from './verify-choices.js';
+import { narrowRankedGain } from './verify-families.js';
+import { narrowChoice, gradedChoice } from './verify-choices.js';
 import { other } from './chess/board.js';
 import { Chess } from 'chess.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
@@ -1244,7 +1246,9 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine }) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, reviewLinks }) {
+  text = recordedObservation(text, history, voss, review, reviewLinks);
+  if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.
@@ -1259,6 +1263,8 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
         !diff('r') && !diff('q') && diff('p') >= -1) text = text.replace(minor[0], 'the extra piece');
   }
   text = narrowChoice(text);
+  text = gradedChoice(text, history, engine, voss, review, reviewLinks);
+  text = narrowRankedGain(text, { history, voss, review, links: reviewLinks });
   const bare = bareRun.exec(text.replace(/’/g, "'"));
   const run = mateRun.exec(text);
   if (bare || run) {

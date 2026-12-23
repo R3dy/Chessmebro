@@ -139,6 +139,9 @@ test('a mating rook can defend the queen without having changed hands', () => {
   }
   c.engine = { positions: [{ fen: c.history[24].fenBefore, top: ['Rxf3'] }] };
   const prefix = "13.Rxf3 was the engine's top choice and stopped Qh1#";
+  const defense = prefix.replace('stopped', 'it dealt with my threat of');
+  assert.equal(scrubText(defense + '.', { ...c, review: true }).text, defense + '.');
+  assert.equal(scrubText(defense.replace('Qh1#', 'Qh7#') + '.', { ...c, review: true }).text, '');
   const r = { summary: prefix + ', and 15.Be3 and 17.Na3 both parried a real threat.' };
   checkReview(r,c);
   assert.equal(r.summary, prefix + '.');

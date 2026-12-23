@@ -150,17 +150,19 @@ export function reverifyLine(e, ctx) {
   // Streamed checks retain ordering even when the rejected text was
   // already deleted. Never let a later gain jump back over that cut.
   const cuts = new Map();
-  let pending;
+  // Replay every intervening rejection in order. The last cut alone
+  // could hide a rejected rank behind an unrelated failed move.
+  let pending = new Set();
   for (const c of old.checks || []) {
-    if (c.removedIndex != null) pending = removed[c.removedIndex]?.sentence;
-    if (pending && c.shownIndex != null) {
+    if (removed[c.removedIndex]?.sentence) pending.add(c.removedIndex);
+    if (pending.size && c.shownIndex != null) {
       cuts.set(c.shownIndex, pending);
-      pending = undefined;
+      pending = new Set();
     }
   }
   for (const [i, raw] of splitSentences(e.text || '').entries()) {
     if (legacyRemoved.has(raw)) { verify.skip(raw); continue; }
-    if (cuts.has(i)) verify.skip(cuts.get(i));
+    for (const index of cuts.get(i) ?? []) verify.skip(removed[index].sentence);
     const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
@@ -190,6 +192,12 @@ export function reverifyRecord(rec, opts = {}) {
     try { next = reverifyLine(e, ctx); } catch (err) { console.warn('[reverify]', rec.id, e.id, err.message); continue; }
     if (!next) continue;
     changed++;
+    // Only the transcript knows where hidden sentences occurred.
+    // Keep its matching spoken copy in sync before checking the fields
+    // independently. A different draft has no such provenance.
+    if (e.kind === 'review' && rec.review?.spoken && rec.review.spoken === e.text) {
+      rec.review.spoken = next.text;
+    }
     e.text = next.text;
     e.verification = next.verification;
     if (next.withheld) e.withheld = true; else delete e.withheld;

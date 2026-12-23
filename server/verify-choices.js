@@ -1,8 +1,9 @@
 // Engine rank belongs to one position. A score gap between sampled moves
 // is never a certificate about all legal alternatives.
 import { winChances } from './engine.js';
-import { NW, numOf } from './numwords.js';
-import { other } from './chess/board.js';
+import { NW, OW, numOf } from './numwords.js';
+import { nullMoveFen, other, VALUES } from './chess/board.js';
+import { Chess } from 'chess.js';
 
 const exclusive = /\bonly (?:(?:good|decent|reasonable|viable|winning|saving|sensible|strong|playable|safe|real|legal|possible) )?(?:move|reply|response|option|choice|try|defen[cs]e|answer|way to (?:hold|save|keep|win))\b/gi;
 export function namesEngineRank(phrase) {
@@ -121,7 +122,10 @@ function rankParts(m, source, refs) {
   const clauseStart = m.index - afterPremise(text.slice(0, m.index)).split(boundary).at(-1).length;
   // Dates and locations in a trailing gain qualify the capture,
   // not the engine verdict or a forward nomination.
-  const right = text.slice(end).split(boundary)[0]
+  // A destination inside the independent board predicate is not
+  // another nomination for first place.
+  const follow = continuation.exec(source.slice(end));
+  const right = follow && rankPredicate.test(follow[2]) ? '' : text.slice(end).split(boundary)[0]
     .split(/,\s*(?:which\s+)?(?:\w+ly\s+)*(?:(?:would|could|might) (?:have )?)?(?:won|wins?|winning|gains?|gaining|gained)\b/i)[0];
   const stop = end + right.length;
   const when = whenPlayed(text, refs, clauseStart, stop, m.index);
@@ -638,6 +642,14 @@ export function choiceChecks(text, context) {
   const { refs, subject, linked, links, voss, positions, add } = context;
   const put = (m, turn, ok, detail) => add(m[0], turn, { ok: !!ok, ...(ok ? { via: detail } : { why: detail }),
     span: [m.index, m.index + m[0].length] });
+  const assessment = rankAssessment(text, context.history, voss, context.written, links);
+  if (assessment) {
+    const { claim, turn, ok } = assessment;
+    const index = text.lastIndexOf(claim);
+    add(claim, turn, { ok, span: [index, index + claim.length],
+      ...(ok ? { datedEvaluation: true, via: turn.label + ', recorded evaluation ' + turn.playedCpHuman + ' cp for you' }
+        : { why: 'no matching recorded evaluation' }) });
+  }
   const covered = /\b(?:unlike|in contrast to|first|second|top|best move)\b/i.test(text) && checkContrasts(text, context, put);
   for (const re of [exclusive, rank]) {
     for (const m of text.matchAll(re)) {
@@ -740,4 +752,612 @@ export function choiceChecks(text, context) {
       replies.length && replies.every(r => r.from === queens[0]);
     put(m, h, ok, ok ? 'all legal replies move the queen' : 'no proof the queen must move');
   }
+}
+
+export const rankPredicate = /^(my|your) (pawn|bishop|knight|rook|queen|king) (?:(?:took|captured) (my|your) (pawn|bishop|knight|rook|queen)(?: on (?<target>[a-h][1-8]))?|(can|cannot|can’t|can't) move to ([a-h][1-8])(?: now)?|(?:now )?(?:guards|defends) ([a-h][1-8]))$/i;
+
+// Parse a continuation from the end of the rank itself. Introductory
+// praise, the subject and any dates remain intact for the rank verifier.
+const choiceLead = /^(?:(?:good|fine|well played|nice)[,:!–—]?\s+)?(?:that|this|it|[KQRBN0-9][^ ]*) was $/i;
+const continuation = /^(?:\s*[,;:–—-]\s*|\s+)(?:(and|but|yet|so|though|however|although)\b,?\s+)?(.+?)[.!]?$/i;
+export function choiceTail(text) {
+  // Equivalent single-move ranks can introduce the same parry claim
+  // without a sentence break. Leave unrelated rewrites unchanged.
+  const phrase = /\bengine['’]s top choice\b/i.exec(text) ??
+    (/parrying threats/i.test(text) && text.matchAll(rank).next().value);
+  if (!phrase) return;
+  const end = phrase.index + phrase[0].length;
+  const tail = continuation.exec(text.slice(end));
+  if (tail) return { end, claim: tail[2] };
+}
+
+// Simple postpositive rankings can be narrowed before general
+// verification. Do not guess the turn of an unlinked review fragment.
+export function rankedSubject(text, tail, history, review, links) {
+  const lead = text.slice(0, tail.end);
+  const ref = /(?:^|\s)((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?|that|this|it) was (?:the )?(?:(?:engine|computer|stockfish)['’]s )?(?:(?:first|top) choice|(?:best|top) move)$/i.exec(lead)?.[1];
+  if (!ref) return;
+  const date = /^(\d+)\.(\.\.)?/.exec(ref);
+  const turn = date ? history.find(h => h.num === +date[1] && h.color === (date[2] ? 'b' : 'w')) :
+    links?.length === 1 ? history.find(h => h.ply === links[0].ply) : !review && history.at(-1);
+  if (!turn || links?.length && !links.some(l => l.ply === turn.ply)) return;
+  const token = /^(?:that|this|it)$/i.test(ref) ? turn.recordedSan ?? turn.san : ref.slice(date?.[0].length ?? 0);
+  return { turn, token, end: tail.end };
+}
+
+// A continuation about the position needs the grade of the played
+// move. Never borrow the review's final evaluation or the score of
+// the best alternative. Grades in history are in the human's frame.
+// The activity verifier covers the effort only. Separate any modifier
+// before deciding whether it describes this position or a different fact.
+const activity = /^(you|I|we|white|black) (?:kept|keep) (?:fighting|defending|parrying threats)\b(?: well\b)?(?: under pressure\b)?/i;
+// Hypothetical reactions by other players are commentary, not a
+// statement about the game's evaluation or result. Require a complete idiom.
+const subjective = /^in a position (?:most|many|some) (?:people|players) (?:would|might)(?:['’]ve| have) (?:resigned|given up|abandoned|thrown (?:away|out the window))$/i;
+
+// A checking capture may lose its check but still win the victim.
+// Require a newly available reply that recovers the material without
+// hanging the recapturing piece. Stay within the immediate exchange.
+function answeredCapture(move) {
+  if (VALUES[move.piece] < VALUES[move.captured] || move.promotion) return false;
+  return new Chess(move.after).moves({ verbose: true }).some(reply =>
+    reply.to === move.to && reply.captured &&
+    !new Chess(reply.after).moves({ verbose: true }).some(counter => counter.to === move.to));
+}
+
+// A parry tag nominates an idea. Even when the grade prefers a
+// different reply, the original capture or check may still work.
+function preventedThreat(h, board) {
+  if (!h.threat || !h.uci || !h.tags?.some(t => t.tag === 'parried_threat')) return false;
+  try {
+    const fen = nullMoveFen(h.fenBefore);
+    if (!fen) return false;
+    const idea = new Chess(fen).move(h.threat);
+    if (idea.san !== h.threat) return false;
+    // Track the attack through changed SAN disambiguation. In particular,
+    // the same destination can stay legal without the threatened capture.
+    const replies = board.moves({ verbose: true, piece: idea.piece })
+      .filter(m => m.to === idea.to && (m.from === idea.from || norm(m.san) === norm(idea.san)));
+    // Removing one effect cannot vouch for the others. In particular,
+    // a mate can become an answerable check, but a check becoming
+    // mate, or a mating capture becoming a quiet mate, still fails.
+    const mate = idea.san.endsWith('#');
+    const check = idea.san.endsWith('+');
+    if (!mate && !check && !idea.captured) return false;
+    return replies.every(reply => {
+      if (reply.san.endsWith('#') || (check && reply.san.endsWith('+'))) return false;
+      if (idea.captured && reply.captured) {
+        return (mate || check) && answeredCapture(reply) && !answeredCapture(idea);
+      }
+      return true;
+    });
+  } catch { /* incomplete or inconsistent history */ }
+  return false;
+}
+
+// Local plies start at one even when the opening FEN starts on
+// Black's turn or at a later move number. Replay through the linked
+// turn, using the board counters only for the displayed dates.
+function defensesThrough(history, turn, actor) {
+  if (!history[0]?.fenBefore || history[turn.ply - 1] !== turn) return [];
+  const defenses = [];
+  try {
+    const board = new Chess(history[0].fenBefore);
+    for (let i = 0; i < turn.ply; i++) {
+      const h = history[i];
+      const number = board.moveNumber();
+      if (h.ply !== i + 1 || h.color !== board.turn() || (i > 0 && h.fenBefore !== board.fen())) return [];
+      const played = board.move(h.recordedSan ?? h.san);
+      const label = number + (played.color === 'w' ? '.' : '...') + played.san;
+      if (played.lan !== h.uci || h.label !== label || played.after !== h.fenAfter) return [];
+      if (h.color === actor && preventedThreat(h, board)) defenses.push(h);
+    }
+  } catch { return []; }
+  return defenses;
+}
+
+const parry = /^(you|I|we|white|black) (?:kept|keep) parrying threats\b/i;
+
+// A player's nth move counts that seat's actual turns from the game
+// start. A numbered move uses the FEN counter and a ply is local.
+const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]s)\s+)?(?:(${OW})\s+(move|ply)|(move|ply)\s+(${NW}))\b(?:\s+by\s+(you|me|white|black)\b)?`, 'gi');
+
+// Excluding or imagining a board is not an instruction to adopt it.
+// Match the whole request, not just the noun nearest the boundary.
+const excludedBoard = /\b(?:not|never|ignore|forget|disregard|avoid|instead of|rather than|without|if|unless|would|might|suppos(?:e|ing)|imagine|\w+n['’]t)\b/i;
+const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(look at|focus on|consider|review|show me|go back to) )?(?:the )?(?:board|position)(?: (?:immediately|just|right))?$/i;
+const singlePly = /(?:^| )(?:one|1|a) (?:ply|half[- ]move)$/i;
+const actionBreak = /\s*([,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
+
+// Join a prohibition to its outer action before splitting clauses. A
+// paired interruption is whitespace here, not an action boundary. This
+// keeps both a modified verb and its objects under the prohibition.
+const prohibition = /(?:^not|\bnever|\b(?:do|must|should|can|could|would|will) not|\b\w+n['’]t)\b/i;
+const interruption = new RegExp('(' + prohibition.source + ')' +
+  String.raw`(?:\s*(?:\([^()]*\)|—[^—]*—|–[^–]*–| - [^-]*? - |,[^,;:—–]+,))+`, 'gi');
+
+// Commas can also separate successive modifiers of the same action.
+// Skip adverbs and prepositional adjuncts while looking for an outer
+// predicate. Skip grammatical particles by word, never by suffix:
+// even a single word ending in -ly can be the whole command.
+const focusParticle = /^(?:even|just|right|very|only|simply|merely)$/i;
+const actionAdverb = /^(?:ever|now|yet|still|please|again|once|always|also|then|here|there|immediately|briefly)$/i;
+const actionPreposition = /^(?:at|by|during|for|from|in|into|of|on|over|through|to|under|until|with|without|within|before|after|despite|as)$/i;
+const actionDeterminer = /^(?:a|an|the|this|these|that|those|any|some|each|every|no|whatever|my|our|your|his|her|their)$/i;
+const actionQuantity = new RegExp('^(?:single|few|several|many|much|little|half|' + NW + ')$', 'i');
+
+// A preposition can introduce a modified quantity, not just a noun.
+// Keep the focus particles inside that phrase. Time and place adverbs
+// can themselves complete the phrase. Only a focus particle can
+// modify the object without consuming it ("for just once").
+function afterAdjunct(words, i) {
+  while (i < words.length) {
+    const word = words[i];
+    if (/^(?:as|so)$/i.test(word) && actionQuantity.test(words[i + 1]) && /^as$/i.test(words[i + 2])) {
+      i += 3;
+    } else if ((/^(?:more|less|fewer)$/i.test(word) && /^than$/i.test(words[i + 1])) ||
+               (/^at$/i.test(word) && /^(?:least|most)$/i.test(words[i + 1]))) {
+      i += 2;
+    } else if (focusParticle.test(word) || actionDeterminer.test(word) || actionQuantity.test(word)) {
+      i++;
+    } else {
+      break;
+    }
+  }
+  return i + 1; // include the object, or leave an incomplete phrase pending
+}
+
+// A semicolon or explicit transition can separate two commands. At
+// a loose comma after a prepositional phrase, extra words alone do
+// not prove a verb. Require a complement or leave the scope unresolved.
+function actionHead(body, looseComma) {
+  const words = body.trim().split(/\s+/);
+  let adjunct = false;
+  for (let i = 0; i < words.length;) {
+    if (actionAdverb.test(words[i]) || focusParticle.test(words[i])) {
+      i++;
+    } else if (actionPreposition.test(words[i])) {
+      adjunct = true;
+      i = afterAdjunct(words, i + 1);
+    } else {
+      const next = words[i + 1];
+      if (adjunct && looseComma) {
+        // An "of" phrase can extend the noun rather than start a verb's object.
+        if (/^of$/i.test(next) || !(actionPreposition.test(next) || actionDeterminer.test(next) ||
+            /^(?:I|we|you|he|she|they|it|me|us|him|her|them)$/i.test(next))) return null;
+      }
+      return words[i];
+    }
+  }
+}
+
+function pendingAction(parts) {
+  let pending = false;
+  const transition = /^(?:instead|then|but|and)$/i;
+  // Captured separators distinguish an unmarked comma from the end
+  // of a clause or a transition to another command.
+  for (let i = 0; i < parts.length - 1; i += 2) {
+    const part = parts[i];
+    const negative = prohibition.exec(part);
+    if (!pending && !negative) continue;
+    const body = negative ? part.slice(negative.index + negative[0].length) : part;
+    const looseComma = parts[i + 1] === ',' &&
+      !transition.test(parts[i + 2] || parts[i + 3]);
+    const head = actionHead(body, looseComma);
+    if (head === null) return null;
+    if (head && /^(?:if|unless|instead|rather|whether|whatever|however)$/i.test(head)) return null;
+    // An intervening clause with its own subject cannot be the
+    // imperative governed by the outer auxiliary.
+    pending = !head || /^(?:I|we|he|she|they|it)$/i.test(head);
+  }
+  return pending;
+}
+
+// A new imperative has its own polarity. A second object without
+// a verb still shares the first action ("ignore A and B").
+function boardAction(lead) {
+  const parts = lead.trim().replace(interruption, '$1 ').split(actionBreak);
+  const local = parts.at(-1);
+  const distance = singlePly.exec(local);
+  const request = boardRequest.exec(local.slice(0, distance?.index));
+  const pending = pendingAction(parts);
+  if (pending == null) return null;
+  const separate = parts.length > 1 && request?.[1] && !pending;
+  if (separate && /\b(?:if|unless|suppos(?:e|ing)|imagine)\b/i.test(lead)) return null;
+  return {
+    separate,
+    excluded: excludedBoard.test(separate ? local : lead),
+    relative: !!request || distance?.index === 0,
+    distance: !!distance,
+  };
+}
+
+// Detached adverbs have no board as their object. Ignore only that
+// occurrence, since another clause may still switch the requested time.
+const turnBoundary = /\b(?:(?<=\b(?:ply|plies|moves?) )earlier|before|prior to|after|following|(?:start|beginning|end) of)\b/gi;
+function timeCues(text) {
+  return [...text.matchAll(turnBoundary)].filter(m => {
+    const rest = text.slice(m.index + m[0].length);
+    if (/^after$/i.test(m[0])) return !/^\s+all\b(?=\s*[,;:.!?…—])/i.test(rest);
+    if (!/^before$/i.test(m[0])) return true;
+    if (!rest || /^\s*[.!?…]/.test(rest)) {
+      // "I saw it before" has no object, but a board request or
+      // distance still selects a time even without a repeated SAN.
+      const lead = text.slice(0, m.index).trim();
+      return (excludedBoard.test(lead) && /\b(?:board|position)$/i.test(lead)) ||
+        /\b(?:plies|ply|moves?|immediately|right|just)$/i.test(lead) ||
+        /(?:^|\b(?:look at|consider|focus on|show|review|to) )(?:the )?(?:board|position)\b[^,;.!?]*$/i.test(lead);
+    }
+    return !(/^\s*[,;:—]/.test(rest) && /\bas\s+$/i.test(text.slice(0, m.index)));
+  });
+}
+
+const turnLead = /^(?:(you|I|white|black)\s+(?:made|played|make|play)\s+|(?:making|playing)\s+)?(?:the\s+)?$/i;
+
+const phaseShift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our |an? )?(?:very )?(?:opening|middlegame|endgame|earlier|previous|later|(?:start|beginning|end)(?! of ))\b/i;
+const returnToTurn = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit)\s+(?:[^,;.!?]*?\b(?:move|ply)\b|\d+\.)/i;
+// A bare square can name a move in a review instruction. Inside a
+// discarded account of piece motion it is only a destination.
+const reviewLead = /^(?:(?:now|please|then|let['’]s|you can|you should) )*(?:(?:(?:go|look|think|jump|take (?:me|us)) )?back to|rewind to|return(?:ing)? to|revisit)\s+/i;
+function revisitSquare(text) {
+  // An imperative starts its own clause. A verb governed by the
+  // moving piece ("had to go back") is not a review instruction.
+  return text.split(/[,;:—]|\b(?:and|but)\b/i).some(raw => {
+    const clause = raw.trim();
+    const lead = reviewLead.exec(clause);
+    return lead && /^[KQRBN]?[a-h]?x?[a-h][1-8]\b/i.test(clause.slice(lead[0].length));
+  });
+}
+
+// A dated move names the event even when the requested position is
+// immediately before it. Keep that event for link and actor validation.
+function defenseTurn(text, history, voss, anchor, refs, established) {
+  let ply = anchor?.before ?? anchor;
+  if (phaseShift.test(text)) return null;
+  const dates = [...text.matchAll(defenseDate)];
+  const events = [...dates, ...refs.map(r => ({ index: r.start, ref: r }))].sort((a, b) => a.index - b.index);
+  let before, offset = 0;
+  const seat = name => /^(white|black)/i.test(name) ? name[0].toLowerCase() : voss && side(name, voss);
+  for (const date of events) {
+    const lead = text.slice(offset, date.index);
+    offset = date.index;
+    const times = timeCues(lead);
+    if (times.length > 1) return null;
+    const time = times[0];
+    const clause = time && turnLead.exec(lead.slice(time.index + time[0].length).trimStart());
+    if (time && !clause) return null;
+    // An alias identifies the event without choosing a side of it.
+    // Only explicit timing can change the inherited board.
+    if (time) {
+      const prior = /^(before|prior to|start|beginning)/i.test(time[0]);
+      const action = boardAction(lead.slice(0, time.index));
+      if (!action) return null;
+      if (action.excluded) {
+        if (!established || prior === !!anchor?.before) return null;
+      } else {
+        if (before != null && before !== prior) return null;
+        before = prior;
+      }
+    }
+    const speaker = clause?.[1];
+    if (date.ref) {
+      if (!date.ref.move || (speaker && seat(speaker) !== date.ref.move.color)) return null;
+      continue;
+    }
+    const [, owner, ordinal, ordinalUnit, unit, number, by] = date;
+    const actor = owner ?? by ?? speaker;
+    const color = actor && seat(actor);
+    if ((actor && !color) || (owner && by) || (speaker && seat(speaker) !== color)) return null;
+    const n = numOf(ordinal ?? number);
+    const turns = color ? history.filter(h => h.color === color) : history;
+    const local = /ply/i.test(ordinalUnit ?? unit);
+    const candidates = ordinal && color && !local ? turns.slice(n - 1, n)
+      : turns.filter(h => (local ? h.ply : h.num) === n);
+    // An unqualified move number can denote either half of a turn.
+    // Never use the terminal position to settle that ambiguity.
+    if (ply == null && candidates.length === 1) ply = candidates[0].ply;
+    if (!candidates.some(h => h.ply === ply)) return null;
+  }
+  const rest = text.slice(offset);
+  const cues = timeCues(rest);
+  if (cues.length) {
+    // A relative instruction needs a known event. Only its two
+    // adjacent boards are supported. Never round a longer offset.
+    if (ply == null || before !== undefined) return null;
+    let omitted;
+    for (const cue of cues) {
+      if (!/^(?:before|after|earlier)$/i.test(cue[0])) return null;
+      const lead = rest.slice(0, cue.index);
+      const action = boardAction(lead);
+      if (!action) return null;
+      const prior = /^(?:before|earlier)$/i.test(cue[0]);
+      if (action.excluded) {
+        if (omitted != null && omitted !== prior) return null;
+        omitted = prior;
+      } else {
+        if (!action.relative || (action.distance && !prior)) return null;
+        if (before != null && before !== prior) return null;
+        before = prior;
+      }
+    }
+    const last = cues.at(-1);
+    const tail = rest.slice(last.index + last[0].length).trim();
+    // Only a separate aside may follow the last board instruction.
+    if (!/^[.!?…]*$/.test(tail) && !(tail.search(actionBreak) === 0 && excludedBoard.test(tail) &&
+        !/\b(?:board|position|move|ply)\b/i.test(tail))) return null;
+    if (omitted != null) {
+      if (before === undefined) return established && omitted !== !!anchor?.before ? anchor : null;
+      if (omitted === before) return null;
+    }
+  }
+  if (before === undefined) return anchor ?? ply;
+  return before && ply != null ? { before: ply } : ply;
+}
+
+// A rejected time switch leaves no usable board. Unlike a disputed
+// rank it can be superseded by an independently dated played move.
+const discardedTime = Symbol('discarded time');
+
+// The event parser may mark a repeated SAN as hypothetical even when
+// the negative belongs to an earlier clause. An incidental "not" only
+// permits a restatement through a distinct board request.
+function negativeRestatement(lead) {
+  const time = /\b(?:before|after) $/i.exec(lead);
+  if (!time) return false;
+  const prefix = lead.slice(0, time.index);
+  if (!/\b(?:board|position)(?: (?:immediately|just|right))? $/i.test(prefix)) return false;
+  return /\b(?:do not|never|don['’]t)\b/i.test(prefix) ||
+    (/\bnot\b/i.test(prefix) && boardAction(prefix)?.separate);
+}
+
+function freshDate(refs) {
+  if (refs.length !== 1) return false;
+  const [ref] = refs;
+  return ref.cited && ref.t.numbered && /^[.!]?$/.test(ref.tail.trim()) &&
+    /^(?:now[, ]+)?(?:before|after)\s+$/i.test(ref.lead);
+}
+
+// Keep the rank verifier's decision through neutral asides. An
+// unresolved or rejected rank (null) must not become an undated claim
+// (undefined), which could legitimately refer to the complete game.
+export function rankPly(text, checks, priorPly, context) {
+  const matches = [...(text ?? '').matchAll(rank)];
+  if (!matches.length) {
+    if (/\b(?:ranked first|was best)\b/i.test(text)) return null;
+    if (priorPly === null) return null;
+    if (!checks) {
+      if (text && (phaseShift.test(text) || returnToTurn.test(text) || revisitSquare(text) || timeCues(text).length)) {
+        return discardedTime;
+      }
+      return priorPly;
+    }
+    if (!context) return priorPly;
+    const { history, voss, links, resolved } = context;
+    if (priorPly === discardedTime) {
+      if (!freshDate(resolved.refs)) return discardedTime;
+      priorPly = undefined;
+    }
+    // Without a rank a unique link or an independently resolved
+    // played move can still date the observation.
+    const anchor = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
+    // A negated request can mark even a repeated label as hypothetical.
+    // Only use that label to confirm an already established event, and
+    // require an exact match to the label in the played history.
+    let refs = resolved.refs;
+    const [ref] = refs;
+    if (priorPly != null && refs.length === 1 && !ref.cited && !ref.proposal &&
+        ref.t.numbered && /^[.!]?$/.test(ref.tail.trim()) && negativeRestatement(ref.lead)) {
+      const move = history.find(h => h.ply === (anchor?.before ?? anchor));
+      if (move?.label === ref.t.raw) refs = [{ ...ref, move, cited: true }];
+    }
+    const date = defenseTurn(text, history, voss, anchor, refs, priorPly != null);
+    const ply = date?.before ?? date;
+    if (ply == null) return ply;
+    const turn = history.find(h => h.ply === ply);
+    if (!turn) return null;
+    // A restatement must resolve to the same played move, not just
+    // share its destination or finish a list on the same date.
+    if (refs.some(r => !r.cited || r.invalid || r.move?.ply !== ply) ||
+        checks.some(c => c.ply != null && c.ply !== ply)) return null;
+    const actor = activity.exec(text)?.[1];
+    if (actor) {
+      const color = /^(white|black)$/i.test(actor) ? actor[0].toLowerCase() : voss && side(actor, voss);
+      if (/^we$/i.test(actor) || color !== turn.color) return null;
+    }
+    return date;
+  }
+  if (!checks) return null;
+  const plies = new Set(matches.map(m => checks.find(c => c.ok && c.kind === 'consequence' &&
+    c.span?.[0] === m.index && c.span[1] === m.index + m[0].length)?.ply));
+  return plies.size === 1 ? [...plies][0] ?? null : null;
+}
+
+export function parryDetail(text, history, voss, links, priorPly) {
+  if (!parry.test(text)) return;
+  if (priorPly === null || priorPly === discardedTime) return {};
+  const effort = activity.exec(text);
+  const modifier = text.slice(effort[0].length).replace(/[.!]$/, '').trim();
+  let turn, event;
+  if (priorPly?.before) {
+    event = history.find(h => h.ply === priorPly.before);
+    turn = history.find(h => h.ply === priorPly.before - 1);
+    if (!turn || !event || turn.fenAfter !== event.fenBefore) return {};
+  } else if (priorPly !== undefined) turn = history.find(h => h.ply === priorPly);
+  else if (!links?.length) turn = history.at(-1);
+  else if (links.length === 1) turn = history.find(h => h.ply === links[0].ply);
+  if (!turn) return {};
+  if (!modifier || subjective.test(modifier)) return { turn, event };
+  // Only detach a recognized assessment. Other endings may change
+  // the event itself, for example by placing it in another game.
+  // Only a score on the cutoff board can support the modifier.
+  const cp = turn.playedCpHuman;
+  const holds = effortAssessment(modifier, effort[1], cp, turn.color);
+  if (holds == null) return {};
+  if (!holds || !voss || turn.color === voss || !Number.isFinite(cp)) return { narrow: effort[0] + '.' };
+  const start = text.lastIndexOf(modifier);
+  return { turn, event, evaluation: { token: modifier, kind: 'consequence', ok: true, ply: turn.ply,
+    span: [start, start + modifier.length], via: turn.label + ', recorded evaluation ' + cp + ' cp for you' } };
+}
+
+export function repeatedParries(text, history, voss, review, links, detail) {
+  if (!/parrying threats/i.test(text)) return;
+  const tail = choiceTail(text);
+  const claim = tail?.claim ?? text;
+  const m = parry.exec(claim);
+  if (!m) return;
+  const subject = tail && rankedSubject(text, tail, history, review, links);
+  const turn = tail ? subject?.turn : detail?.turn;
+  const start = text.lastIndexOf(claim);
+  const check = { token: m[0], span: [start, start + m[0].length], kind: 'consequence', ply: turn?.ply };
+  const actor = /^(white|black)$/i.test(m[1]) ? m[1][0].toLowerCase() : voss && side(m[1], voss);
+  if (turn && actor && !/^we$/i.test(m[1]) &&
+      (!tail || subject.token === (turn.recordedSan ?? turn.san))) {
+    const defenses = defensesThrough(history, turn, actor);
+    // A strength may point to both defenses. Require the nominated
+    // turn and allow only corroborating witnesses alongside it.
+    const matches = (link, h) => link.ply === h.ply && (!link.label || link.label === h.label) &&
+      (!link.fenBefore || link.fenBefore === h.fenBefore);
+    const event = detail?.event ?? turn;
+    const linked = !links?.length || (links.some(l => matches(l, event)) &&
+      links.every(l => matches(l, event) || defenses.some(h => matches(l, h))));
+    if (linked && defenses.length >= 2) {
+      const via = defenses.slice(-2).map(h => h.label + ' stopped ' + h.threat).join(', ');
+      return { ...check, ok: true, via };
+    }
+  }
+  return { ...check, ok: false, why: 'no two verified defenses by that side through this turn' };
+}
+
+// Use the same bands for dated assessments and current engine claims.
+export function evaluationHolds(word, cp) {
+  return { winning: cp >= 150, better: cp >= 40, losing: cp <= -150, lost: cp <= -300, worse: cp <= -40 }[word];
+}
+
+function effortAssessment(modifier, actor, cp, human) {
+  const implied = /^in (?:an? )?(winning|losing|lost|better|worse|equal|level|even|balanced|close) (?:position|game)(?: for (you|me|white|black))?$/i.exec(modifier);
+  const named = /^in (?:a |the )?position where (white|black|you|I) (?:was|were|am|is|are) (winning|losing|lost|better|worse|ahead)$/i.exec(modifier);
+  if (!implied && !named) return;
+  const state = (implied?.[1] ?? named[2]).toLowerCase();
+  if (/^(?:equal|level|even|balanced|close)$/.test(state)) return Math.abs(cp) <= 50;
+  const owner = (implied?.[2] ?? named?.[1] ?? actor).toLowerCase();
+  if (owner === 'we') return false;
+  const forHuman = owner === 'you' || owner === (human === 'w' ? 'white' : 'black');
+  return evaluationHolds(state === 'ahead' ? 'better' : state, forHuman ? cp : -cp);
+}
+
+const assessmentLead = /^(?:(?:it|this|that|the move|you|I|we) )?(?:kept|keeps?)\b|^(?:it|the game|the position) (?:is|was)\b/i;
+function rankAssessment(text, history, voss, review, links) {
+  const tail = choiceTail(text);
+  if (!tail) return;
+  let claim = tail.claim.replace(/^(?:the |a )?follow[- ]up to \d+\.(?:\.\.)?\S+,? and /i, '');
+  const effort = activity.exec(claim);
+  if (effort) {
+    claim = claim.slice(effort[0].length).trimStart();
+    if (!claim || subjective.test(claim)) return;
+  } else if (!assessmentLead.test(claim)) return;
+  const subject = rankedSubject(text, tail, history, review, links);
+  const turn = subject?.turn;
+  if (!turn || !voss || turn.color === voss || subject.token !== (turn.recordedSan ?? turn.san) ||
+      !Number.isFinite(turn.playedCpHuman) || turn.bestCpHuman !== turn.playedCpHuman) return { claim, turn, ok: false };
+  const cp = turn.playedCpHuman;
+  if (effort) return { claim, turn, ok: !!effortAssessment(claim, effort[1], cp, turn.color) };
+  const state = claim.replace(/^(?:(?:it|this|that|the move) )?(?:kept|keeps?) |^(?:it|the game|the position) (?:is|was) /i, '');
+  // Same level band as the only-move check, and the existing engine
+  // "better" criterion for an explicitly identified beneficiary.
+  const close = /^(?:(?:the game|the position|things|us|you|me) )?(?:level|equal|even|balanced|close)$/i;
+  const ahead = /^(?:(you|me|white|black) ahead|(your|my|white's|black's) (?:edge|advantage))$/i.exec(state);
+  const owner = ahead && (ahead[1] || ahead[2]);
+  const color = /^white/i.test(owner) ? 'w' : /^black/i.test(owner) ? 'b' : side(owner, voss);
+  const ok = close.test(state) ? Math.abs(cp) <= 50 : !!ahead && (color === turn.color ? cp : -cp) >= 40;
+  return { claim, turn, ok };
+}
+
+// Match the direct object, not a material word in a dependent
+// explanation. Its presence only routes the claim to the gain verifier.
+export const materialGain = /^(?:(?:it|I|you|white|black) )?(?:(?:can|would|could|might) (?:have )?)?(?:wins?|won|gained|gains?) (?:me |you )?(?:an?|the) (free )?(pawn|knight|bishop|rook|queen|piece|exchange)(?: (?:on|at) [a-h][1-8])?(?: for (?:me|you|white|black))?$/i;
+// A named parry already has a board check. Pass through the whole
+// predicate, without extending that exception to a subsequent claim.
+const defense = /^it (?:dealt with|answered|stopped|parried) (?:my )?(?:threat of )?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?(?: threat)?$/i;
+function outcomeClaim(claim) {
+  if (activity.test(claim) || defense.test(claim) || materialGain.test(claim)) return false;
+  // A rank alone cannot establish what the move achieved. Leave
+  // other dated actions and player commentary to their own checks.
+  return assessmentLead.test(claim) ||
+    /^(?:it|this|that|the move|the game|the position|the result)\b/i.test(claim) ||
+    /^(?:(?:I|you|we|white|black|which) )?(?:(?:would|could|can|might) (?:have )?)?(?:saves?|saved|secures?|secured|guarantees?|guaranteed|wins?|won|loses?|lost|draws?|drew|forces?|forced|means?|gains?|gained)\b/i.test(claim);
+}
+
+// Keep only a complete independently checkable prefix. A subsequent
+// conjunction need not have a comma. The retained text is reverified.
+function supportedPrefix(claim, praise) {
+  for (const m of claim.matchAll(/(?:\s*[,;:–—]\s*|\s+(?:and|but|so|yet|although|though|however)\s+)/gi)) {
+    const fact = claim.slice(0, m.index);
+    if (rankPredicate.test(fact) || materialGain.test(fact) || praise.test(fact)) return fact;
+  }
+}
+
+// In a losing position an only_move tag can mean practical resistance.
+// Preserve the recorded rank without asserting a draw or a forced reply.
+export function gradedChoice(text, history, engine, voss, review, links) {
+  // A saved line can already contain the recovered rank. It still
+  // carries no evidence about the eventual outcome of the game.
+  const saved = choiceTail(text);
+  const praise = /^you found it(?:, (?:and I (?:respect|admire|appreciate) that(?: a lot)?|which (?:really |honestly )?(?:hurts|stings)))?$/i;
+  // Other dated moves and separately verifiable defenses have their
+  // own checks. Narrow only unsupported conclusions about this choice.
+  if (saved) {
+    if (repeatedParries(text, history, voss, review, links)?.ok === false) return text.slice(0, saved.end) + '.';
+    const assessment = rankAssessment(text, history, voss, review, links);
+    if (assessment) {
+      if (assessment.ok) return text;
+      const effort = activity.exec(saved.claim);
+      return effort ? text.slice(0, text.lastIndexOf(saved.claim)) + effort[0] + '.' : text.slice(0, saved.end) + '.';
+    }
+    const claim = saved.claim;
+    if (praise.test(claim)) return text;
+    const fact = supportedPrefix(claim, praise);
+    if (fact) return text.slice(0, text.lastIndexOf(claim)) + fact + '.';
+    if (outcomeClaim(claim)) {
+      // A contrast can introduce a complete, separately checkable
+      // board fact even when the first conclusion cannot be supported.
+      const contrast = /,? (?:but|yet) (.+)$/i.exec(claim);
+      return text.slice(0, saved.end) + (contrast && rankPredicate.test(contrast[1]) ? ', and ' + contrast[1] : '') + '.';
+    }
+  }
+  if (!/\bthe only (?:good )?move\b/i.test(text) ||
+      /\b(?:never|not|false|would|if|last game|previous game|game \d+)\b/i.test(text)) return text;
+  const phrase = /\bthe only (?:good )?move(?: that (?:kept you level|holds))?\b/i.exec(text);
+  const lead = text.slice(0, phrase.index), rest = text.slice(phrase.index + phrase[0].length);
+  const san = /((?:\d+\.(?:\.\.)?)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)(?: was|,) $/.exec(lead)?.[1]
+    ?? /^ (\d+\.(?:\.\.)?[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)/.exec(rest)?.[1];
+  const turn = san && /^\d/.test(san) ? history.find(h => norm(h.label) === norm(san)) : !review && history.at(-1);
+  if (!voss || !turn || turn.color === voss || !turn.tags?.some(t => t.tag === 'only_move') ||
+      !san && !/\b(?:that|this|it) was $/i.test(lead) || san && !/^\d/.test(san) && norm(san) !== turn.san ||
+      !Number.isFinite(turn.bestCpHuman) || turn.bestCpHuman !== turn.playedCpHuman || !(turn.onlyMoveGap >= 0.15)) return text;
+  const grade = engine?.positions?.find(p => p.fen === turn.fenBefore);
+  if (!grade?.only || grade.top?.length !== 1 || norm(grade.top[0]) !== turn.san || norm(grade.played) !== turn.san) return text;
+  // Keep the original dated defence if the stronger existing
+  // non-losing and runner-up checks can prove it directly.
+  const claim = continuation.exec(rest)?.[2];
+  const separate = claim && (activity.test(claim) || outcomeClaim(claim) || materialGain.test(claim) ||
+    rankPredicate.test(claim) || supportedPrefix(claim, praise));
+  if (!separate && san && /^\d/.test(san) && turn.playedCpHuman >= 0 &&
+      winChances(turn.bestCpHuman) - turn.onlyMoveGap + 0.0005 <= winChances(-150)) return text;
+  if (/kept you level/i.test(phrase[0]) && Math.abs(turn.playedCpHuman) > 50) return text;
+  if (/^ (?:that |to (?:hold|save)|held|kept|won|was forced)/i.test(rest)) return text;
+  if (links?.length && !links.some(link => link.ply === turn.ply)) return text;
+  if (/^ (?:I|you) (?:could|can|had to) play\b/i.test(rest)) return text;
+  // Rank licenses a single proposition. Only carry a separate predicate
+  // when the board verifier understands the whole clause on recheck.
+  const ranked = "the engine's top choice";
+  if (san && rest.trimStart().startsWith(san)) return turn.label + ' was ' + ranked + '.';
+  const start = choiceLead.test(lead) ? lead : (san ?? 'That') + ' was ';
+  if (claim && praise.test(claim)) return start + ranked + ', and ' + claim + '.';
+  const tail = claim && (supportedPrefix(claim, praise) ?? claim);
+  if (tail && (assessmentLead.test(tail) || activity.test(tail) || materialGain.test(tail) ||
+      praise.test(tail) || turn.fenAfter && turn.uci && rankPredicate.test(tail))) {
+    const sentence = start + ranked + rest.slice(0, rest.lastIndexOf(claim)) + tail + '.';
+    return gradedChoice(sentence, history, engine, voss, review, links);
+  }
+  return start + ranked + '.';
 }

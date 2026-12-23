@@ -1,6 +1,6 @@
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
-import { matchesRankSubject, rankSubjects } from './verify-choices.js';
+import { matchesRankSubject, rankSubjects, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
 import { defenseRate, mentionsTally } from './verify-tallies.js';
 import { mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
@@ -23,21 +23,70 @@ export function checkReview(review, ctx) {
   ctx = withResults(ctx);
   const { history, voss, past } = ctx;
   const positions = boardEvidence();
-  function clean(item, key) {
+  // A recovered single rank can be the remnant of a longer account.
+  // Rebuild only the details the author actually cited. The normal
+  // consequence checks below still have to prove the resulting sentence.
+  function reviewDetail(raw, sentence, links) {
+    const rank = /^(\d+\.+\S+) was the engine's top choice\.$/.exec(sentence);
+    if (!rank || sentence === raw) return sentence;
+    const move = history.find(h => h.label === rank[1]);
+    if (!move || move.color === voss) return sentence;
+    if (links?.some(l => l.ply === move.ply) && move.threat &&
+        /\b(?:parry|parried|answered|stopped) (?:my )?threats?\b/i.test(raw) &&
+        move.tags?.some(t => t.tag === 'parried_threat')) {
+      const detail = move.label + ' parried my threat of ' + move.threat + '.';
+      const proof = consequenceChecks(detail, { history, voss, links, written: true, positions, engine: ctx.engine });
+      if (proof.length && proof.every(c => c.ok)) return detail;
+    }
+    // Use only explicit dates in order. Near ties in the grade's top
+    // tier do not establish first place.
+    const labels = raw.match(/\b\d+\.+[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?/g) ?? [];
+    return rankedGroup(labels.slice(0, labels.indexOf(move.label) + 1), move, links) ?? sentence;
+  }
+
+  function rankedGroup(labels, move, links) {
+    if (!move || move.color === voss) return;
+    const group = [];
+    for (const label of labels) {
+      const h = history.find(t => t.label === label);
+      const grade = h && ctx.engine?.positions?.find(p => p.fen === h.fenBefore);
+      if (h && h.color === move.color && grade?.top?.[0]?.replace(/[+#]$/, '') === h.san &&
+          (!links?.length || links.some(l => l.ply === h.ply)) && h.ply > (group.at(-1)?.ply ?? 0)) group.push(h);
+    }
+    if (group.length < 2 || group.at(-1) !== move) return;
+    return group.slice(0, -1).map(h => h.label).join(', ') + ' and ' + move.label + " were the engine's first choices.";
+  }
+
+  function clean(item, key, strength = false) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
-    const links = ply == null ? item.refs : [{ ply }];
+    const links = item.ply == null ? item.refs : [{ ply }];
     const linked = ply == null ? null : history.find(m => m.ply === ply);
     let subject = linked;
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
     let antecedents = [];
-    let prior, cut;
-    for (const raw of sentences) {
+    let prior, rankTurn, cut;
+    for (let raw of sentences) {
       // Only adjacent accepted sentences can supply an implied subject.
-      const previous = prior;
+      const previous = prior, priorPly = rankTurn;
+      rankTurn = rankPly(raw, undefined, priorPly);
       prior = undefined;
+      // A narrowed or missing observation no longer supplies the
+      // antecedent for a claim about a recurring pattern.
+      if ((!previous || /\b(?:top choice|first choices|parried my threat of)\b/i.test(previous)) &&
+          /^(?:that|this|it)(?: is|['’]s) (?:a |the )?(?:pattern|habit)\b.*\bgames\b/i.test(raw)) {
+        // A legacy strength may contain just the orphaned callback.
+        // Its own dated links can still substantiate a current-game
+        // observation. Never infer recurrence from those links.
+        if (!strength || sentences.length !== 1 || !(links?.length >= 2)) continue;
+        const moves = links.map(l => history.find(h => h.ply === l.ply &&
+          (!l.label || h.label === l.label) && (!l.fenBefore || h.fenBefore === l.fenBefore)));
+        if (moves.some(h => !h)) continue;
+        raw = rankedGroup(moves.map(h => h.label), moves.at(-1), links);
+        if (!raw) continue;
+      }
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
       let named = narrowTarget(nameAfterCut(raw, cut), previous);
@@ -56,7 +105,8 @@ export function checkReview(review, ctx) {
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
-      let sentence = phraseStreak(narrower, ctx);
+      let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links });
+      sentence = reviewDetail(raw, sentence, links);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
       if (/\b(?:each|both|all|never|neither)\b.*\bthreats?\b/i.test(sentence)) {
@@ -73,6 +123,11 @@ export function checkReview(review, ctx) {
           if (failed?.cut != null) sentence = sentence.slice(0, failed.cut).trimEnd() + '.';
         }
       }
+      let detail = parryDetail(sentence, history, voss, links, priorPly);
+      if (detail?.narrow) {
+        sentence = detail.narrow;
+        detail = parryDetail(sentence, history, voss, links, priorPly);
+      }
       const text = sentence.replace(/’/g, "'");
       const current = currentClauses(text, past);
       const resolved = moveReferences(current, history, voss);
@@ -81,7 +136,7 @@ export function checkReview(review, ctx) {
       const subjects = rankSubjects(resolved.refs);
       if (subjects.length) antecedents = subjects;
       const nominations = [];
-      let replyStarts;
+      let replyStarts, checks;
 
       // A frequency followed by worked examples has two scopes.
       // Check the rate against all grades, and each reply against
@@ -94,14 +149,17 @@ export function checkReview(review, ctx) {
           resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
       if (!datedExamples && mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks: item.ply == null ? item.refs : links });
+        const verdict = verifyText(sentence, { ...ctx, previous, priorPly, reviewTurn: subject, reviewLinks: item.ply == null ? item.refs : links });
         if (!verdict.ok) continue;
+        checks = verdict.checked;
         // Only replies already verified on a hypothetical continuation
         // must avoid a second legality check on the actual game board.
         replyStarts = new Set(verdict.checked.filter(c => c.ok && c.origin && c.after && c.span).map(c => c.span[0]));
-      } else if (consequenceChecks(current, { history, voss, subject, linked, previous,
-        engine: ctx.engine, links, written: true, positions, resolved, nominations }).some(c => !c.ok)) {
-        continue;
+      } else {
+        if (repeatedParries(current, history, voss, true, links, detail)?.ok === false) continue;
+        checks = consequenceChecks(current, { history, voss, subject, linked, previous,
+          engine: ctx.engine, links, written: true, positions, resolved, nominations });
+        if (checks.some(c => !c.ok)) continue;
       }
       // Proposals and explicit played moves have a specific board to replay.
       // A general material claim cannot be checked on the final board.
@@ -111,14 +169,24 @@ export function checkReview(review, ctx) {
       subject = retainedTurn(current, history, subject, voss, resolved);
       kept.push(sentence);
       prior = sentence;
+      rankTurn = rankPly(current, checks, priorPly, { history, voss, links, resolved });
       cut = undefined;
     }
     if (kept.length !== sentences.length || kept.some((s, i) => s !== sentences[i])) item[key] = kept.join(' ');
   }
   clean(review, 'headline');
   clean(review, 'summary');
-  for (const m of review.keyMoments || []) clean(m, 'comment');
-  for (const s of review.strengths || []) clean(s, 'text');
+  for (const m of review.keyMoments || []) {
+    // The modal renders the saved label. A legacy record can omit it,
+    // but conflicting metadata cannot identify the subject of praise.
+    const turn = history.find(h => h.ply === m.ply);
+    if (turn) {
+      if ((m.label && m.label !== turn.label) || (m.fenBefore && m.fenBefore !== turn.fenBefore)) m.comment = '';
+      m.label = turn.label;
+    }
+    clean(m, 'comment');
+  }
+  for (const s of review.strengths || []) clean(s, 'text', true);
   for (const i of review.improvements || []) {
     for (const key of ['focus', 'why', 'habit']) clean(i, key);
   }

@@ -662,3 +662,28 @@ for (const [human, score, capture, reply, pawn, illegal, develop, sameTurn, next
     }
   });
 }
+
+test('custom starts date the parries by FEN but link them by local ply', () => {
+  for (const color of ['w', 'b']) for (const number of [1, 11]) {
+    const g = Game.create({ humanColor: color, fen: 'r3k2r/8/8/8/8/8/8/R3K2R ' + color + ' - - 0 ' + number });
+    play(g, color === 'w' ? 'Rb1 Kd7 Rg1' : 'Rb8 Kd2 Rg8');
+    const [first, , last] = g.rec.moves;
+    const rank = color === 'w' ? '1' : '8';
+    for (const [h, file] of [[first, 'a'], [last, 'h']]) {
+      g.rec.humanMoves.push({ ...h, aiThreatBefore: { san: 'Rx' + file + rank + '+' }, tags: [{ tag: 'parried_threat' }] });
+    }
+    const ctx = lineContext(g.rec, { kind: 'review', ply: 3 }, { others: [] });
+    const s = 'You kept parrying threats.';
+    const v = scrubText(s, ctx);
+    assert.equal(v.text, s);
+    const check = v.checks.find(c => c.token === s.slice(0, -1));
+    assert.equal(check.ply, 3);
+    assert.equal(check.via, first.label + ' stopped Rxa' + rank + '+, ' + last.label + ' stopped Rxh' + rank + '+');
+    assert.equal(scrubText(s, { ...ctx, reviewLinks: [{ ply: 1 }] }).text, '');
+    for (const change of [{ ply: 1 }, { ply: 4 }, { label: '99.Kd2' }, { uci: 'a2a3' }, { fenBefore: last.fenBefore }]) {
+      const history = structuredClone(ctx.history);
+      Object.assign(history[1], change);
+      assert.equal(scrubText(s, { ...ctx, history }).text, '');
+    }
+  }
+});
