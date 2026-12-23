@@ -869,9 +869,19 @@ const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(look at|fo
 const singlePly = /(?:^| )(?:one|1|a) (?:ply|half[- ]move)$/i;
 const actionBreak = /\s*(?:[,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
 
-// A negation interrupted before its verb still governs the imperative
-// after the aside. A completed command ("do not guess") can stand alone.
-const pendingNegation = /\b(?:not|never|\w+n['’]t)$/i;
+// Only an unfinished prohibition governs a later imperative. Track
+// imperative heads, so an aside need not be recognized by its wording.
+// A trailing "not" without an auxiliary can belong to incidental prose.
+const prohibition = /(?:^not|\bnever|\b(?:do|must|should|can|could|would|will) not|\b\w+n['’]t)$/i;
+const imperative = /^(?:(?:please|just|\w+ly) )*(?:guess|speculate|assume|rush|panic|hesitate|worry|wait|stop|predict|imagine|ignore|forget|avoid|disregard|look|focus|consider|review|show|go|check|think|read|use|play|move|take|try|rely)\b/i;
+function awaitingAction(parts) {
+  let pending = false;
+  for (const part of parts) {
+    if (prohibition.test(part)) pending = true;
+    else if (pending && imperative.test(part)) pending = false;
+  }
+  return pending;
+}
 
 // A new imperative has its own polarity. A second object without
 // a verb still shares the first action ("ignore A and B").
@@ -880,9 +890,10 @@ function boardAction(lead) {
   const local = parts.at(-1);
   const distance = singlePly.exec(local);
   const request = boardRequest.exec(local.slice(0, distance?.index));
-  const separate = parts.length > 1 && request?.[1] && !parts.some(part => pendingNegation.test(part));
+  const separate = parts.length > 1 && request?.[1] && !awaitingAction(parts.slice(0, -1));
   if (separate && /\b(?:if|unless|suppos(?:e|ing)|imagine)\b/i.test(lead)) return null;
   return {
+    separate,
     excluded: excludedBoard.test(separate ? local : lead),
     relative: !!request || distance?.index === 0,
     distance: !!distance,
@@ -1015,6 +1026,18 @@ function defenseTurn(text, history, voss, anchor, refs, established) {
 // rank it can be superseded by an independently dated played move.
 const discardedTime = Symbol('discarded time');
 
+// The event parser may mark a repeated SAN as hypothetical even when
+// the negative belongs to an earlier clause. An incidental "not" only
+// permits a restatement through a distinct board request.
+function negativeRestatement(lead) {
+  const time = /\b(?:before|after) $/i.exec(lead);
+  if (!time) return false;
+  const prefix = lead.slice(0, time.index);
+  if (!/\b(?:board|position)(?: (?:immediately|just|right))? $/i.test(prefix)) return false;
+  return /\b(?:do not|never|don['’]t)\b/i.test(prefix) ||
+    (/\bnot\b/i.test(prefix) && boardAction(prefix)?.separate);
+}
+
 function freshDate(refs) {
   if (refs.length !== 1) return false;
   const [ref] = refs;
@@ -1051,8 +1074,7 @@ export function rankPly(text, checks, priorPly, context) {
     let refs = resolved.refs;
     const [ref] = refs;
     if (priorPly != null && refs.length === 1 && !ref.cited && !ref.proposal &&
-        ref.t.numbered && /\b(?:board|position)(?: (?:immediately|just|right))? (?:before|after) $/i.test(ref.lead) &&
-        /^[.!]?$/.test(ref.tail.trim()) && /\b(?:do not|never|don['’]t)\b/i.test(ref.lead)) {
+        ref.t.numbered && /^[.!]?$/.test(ref.tail.trim()) && negativeRestatement(ref.lead)) {
       const move = history.find(h => h.ply === (anchor?.before ?? anchor));
       if (move?.label === ref.t.raw) refs = [{ ...ref, move, cited: true }];
     }

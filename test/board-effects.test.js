@@ -1148,7 +1148,25 @@ test('an exclusion applies to its own action, not a separate board request', () 
     const claim = 'You kept parrying threats in a lost position.';
     for (const [from, to] of [['Before', 'after'], ['After', 'before']]) {
       const board = 'the board immediately ' + to;
+      const switches = [
+        [false, 'Do not, however, look at '],
+        [false, 'Do not look at '],
+        [false, 'Don’t, please, look at '],
+        [false, 'Never — I repeat — look at '],
+        [false, 'Do not, however, review my notes and '],
+        [true, 'Do not, however, guess — instead, look at '],
+        [true, 'Do not guess. Look at '],
+        [true, 'Do not guess, look at '],
+        [true, 'Don’t, please, speculate; look at '],
+        [true, 'Never — I repeat — rush, but look at '],
+        [true, 'Do not, however, review my notes and look at '],
+        [true, 'Believe it or not, look at '],
+      ];
       for (const [change, request] of [
+        ...switches.flatMap(([change, prefix]) => [
+          [change, prefix + board],
+          [change, prefix + 'the position ' + to + ' ' + last.label],
+        ]),
         [true, 'Instead of speculating, consider ' + board],
         [true, "Don't rush, look at " + board],
         [true, 'Ignore my advice and focus on the position ' + to + ' ' + last.label],
@@ -1178,6 +1196,9 @@ test('an exclusion applies to its own action, not a separate board request', () 
         assert.deepEqual(v.checks.filter(c => c.ok && claim.includes(c.token)).map(c => c.ply),
           before ? [4] : [5, 5], text + ' => ' + v.text);
         assert.ok(v.text.endsWith(before ? 'You kept parrying threats.' : claim));
+        const proof = v.checks.find(c => c.ok && c.token === 'You kept parrying threats');
+        assert.ok(proof.via.includes(second.label) && proof.via.includes(before ? first.label : last.label), text);
+        assert.ok(!proof.via.includes(before ? last.label : first.label), text);
         const review = { summary: text, keyMoments: [{ ply: 5, comment: text }],
           strengths: [{ text, refs: [last] }] };
         checkReview(review, ctx);
