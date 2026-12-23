@@ -963,6 +963,17 @@ function defenseTurn(text, history, voss, anchor, refs, established) {
   return before && ply != null ? { before: ply } : ply;
 }
 
+// A rejected time switch leaves no usable board. Unlike a disputed
+// rank it can be superseded by an independently dated played move.
+const discardedTime = Symbol('discarded time');
+
+function freshDate(refs) {
+  if (refs.length !== 1) return false;
+  const [ref] = refs;
+  return ref.cited && ref.t.numbered && /^[.!]?$/.test(ref.tail.trim()) &&
+    /^(?:now[, ]+)?(?:before|after)\s+$/i.test(ref.lead);
+}
+
 // Keep the rank verifier's decision through neutral asides. An
 // unresolved or rejected rank (null) must not become an undated claim
 // (undefined), which could legitimately refer to the complete game.
@@ -970,13 +981,19 @@ export function rankPly(text, checks, priorPly, context) {
   const matches = [...(text ?? '').matchAll(rank)];
   if (!matches.length) {
     if (/\b(?:ranked first|was best)\b/i.test(text)) return null;
-    // Hidden cuts cannot supply a new subject, and an aside cannot
-    // repair a disputed rank. Only another proved rank can do that.
-    // A rejected time instruction cannot safely leave the old board
-    // in force. Unrelated hidden cuts still preserve the visible date.
-    if (!checks && text && (phaseShift.test(text) || returnToTurn.test(text) || revisitSquare.test(text) || timeCues(text).length)) return null;
-    if (!checks || priorPly === null || !context) return priorPly;
+    if (priorPly === null) return null;
+    if (!checks) {
+      if (text && (phaseShift.test(text) || returnToTurn.test(text) || revisitSquare.test(text) || timeCues(text).length)) {
+        return discardedTime;
+      }
+      return priorPly;
+    }
+    if (!context) return priorPly;
     const { history, voss, links, resolved } = context;
+    if (priorPly === discardedTime) {
+      if (!freshDate(resolved.refs)) return discardedTime;
+      priorPly = undefined;
+    }
     // Without a rank a unique link or an independently resolved
     // played move can still date the observation.
     const anchor = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
@@ -1004,7 +1021,7 @@ export function rankPly(text, checks, priorPly, context) {
 
 export function parryDetail(text, history, voss, links, priorPly) {
   if (!parry.test(text)) return;
-  if (priorPly === null) return {};
+  if (priorPly === null || priorPly === discardedTime) return {};
   const effort = activity.exec(text);
   const modifier = text.slice(effort[0].length).replace(/[.!]$/, '').trim();
   let turn, event;

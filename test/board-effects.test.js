@@ -1106,5 +1106,26 @@ test('only an affirmative instruction switches the board used to check defenses'
     for (const prefix of ['Ignore the board after.', 'If you consider the board after.', 'Not the board before.']) {
       assert.doesNotMatch(scrubText(prefix + ' ' + tail, ctx).text, /parrying/);
     }
+    const date = 'After ' + last.label + '.';
+    const cut = 'Before my first move, my bishop took your queen on c5.';
+    for (const [intro, reset, expected] of [
+      [date, date, tail], [date, 'Before ' + last.label + '.', bare],
+      [date, 'Well played.', ''], [date, 'Look at the position immediately after.', ''],
+      [date, 'Not the position after.', ''], [date, 'After my third move.', ''],
+      ["7.Rc1 was the engine's first choice.", date, ''],
+    ]) {
+      const text = [intro, cut, reset, tail].join(' ');
+      const v = scrubText(text, ctx);
+      assert.doesNotMatch(v.text, /queen/);
+      assert.equal(v.text.includes('parrying'), !!expected, text);
+      if (expected) assert.ok(v.text.endsWith(expected), text);
+      const review = { summary: text, strengths: [{ text, refs: [last] }] };
+      checkReview(review, ctx);
+      assert.equal(review.summary.includes('parrying'), !!expected, text);
+      assert.equal(review.strengths[0].text.includes('parrying'), !!expected, text);
+      const conflict = { keyMoments: [{ ply: first.ply, comment: text }] };
+      checkReview(conflict, ctx);
+      assert.doesNotMatch(conflict.keyMoments[0].comment, /parrying/);
+    }
   }
 });
