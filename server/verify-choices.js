@@ -894,7 +894,16 @@ const phaseShift = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit) (?:the |our 
 const returnToTurn = /\b(?:(?:back|rewind|return(?:ing)?) to|revisit)\s+(?:[^,;.!?]*?\b(?:move|ply)\b|\d+\.)/i;
 // A bare square can name a move in a review instruction. Inside a
 // discarded account of piece motion it is only a destination.
-const revisitSquare = /(?:(?:^|[,;:—])\s*(?:now |please )?back to |\b(?:(?:go|look) back to|rewind to|return(?:ing)? to|revisit) )[KQRBN]?[a-h]?x?[a-h][1-8]\b/i;
+const reviewLead = /^(?:(?:now|please|then|let['’]s|you can|you should) )*(?:(?:(?:go|look|think|jump|take (?:me|us)) )?back to|rewind to|return(?:ing)? to|revisit)\s+/i;
+function revisitSquare(text) {
+  // An imperative starts its own clause. A verb governed by the
+  // moving piece ("had to go back") is not a review instruction.
+  return text.split(/[,;:—]|\b(?:and|but)\b/i).some(raw => {
+    const clause = raw.trim();
+    const lead = reviewLead.exec(clause);
+    return lead && /^[KQRBN]?[a-h]?x?[a-h][1-8]\b/i.test(clause.slice(lead[0].length));
+  });
+}
 
 // A dated move names the event even when the requested position is
 // immediately before it. Keep that event for link and actor validation.
@@ -983,7 +992,7 @@ export function rankPly(text, checks, priorPly, context) {
     if (/\b(?:ranked first|was best)\b/i.test(text)) return null;
     if (priorPly === null) return null;
     if (!checks) {
-      if (text && (phaseShift.test(text) || returnToTurn.test(text) || revisitSquare.test(text) || timeCues(text).length)) {
+      if (text && (phaseShift.test(text) || returnToTurn.test(text) || revisitSquare(text) || timeCues(text).length)) {
         return discardedTime;
       }
       return priorPly;

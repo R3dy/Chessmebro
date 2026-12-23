@@ -1040,12 +1040,15 @@ test('a discarded aside changes the defense cutoff only with a time instruction'
       [true, [falseMove, 'After all, ' + falseMove, 'After all, ' + wrong + '.',
         'As before, ' + wrong + '.', 'I played 9.Nf6, after all.',
         wrong + ' before.', wrong + ' as I saw this position before.', wrong + ' and pushed your king back to d2.', wrong + ', then went back to b6.',
+        wrong + ' and had to go back to b6.', wrong + ', forcing your king to go back to d2.',
+        wrong + ' and your king had to go back to d2.',
         'Well played. After all, ' + falseMove + ' Well played.',
         'After all, ' + falseMove + ' As before, ' + wrong + '.']],
       [false, ['Before your first move, ' + wrong + '.', 'After all, before your first move, ' + wrong + '.',
         'As before, after your first move, ' + wrong + '.', 'Before ' + last.label + ', ' + wrong + ', after all.',
         'After all, back to your first move, ' + wrong + '.', 'Back to the opening, ' + wrong + '.',
-        'After all, go back to d2, ' + wrong + '.', 'After all, back to the endgame, ' + wrong + '.',
+        'Think back to d2, ' + wrong + '.', "Let's jump back to d2, " + wrong + '.',
+        'Take us back to d2, ' + wrong + '.', 'After all, go back to d2, ' + wrong + '.', 'After all, back to the endgame, ' + wrong + '.',
         'After all, before your second move, ' + falseMove]],
     ]) {
       for (const cut of cuts) {
