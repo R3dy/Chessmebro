@@ -4641,3 +4641,64 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
     }
   }
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects the turn and player for move advice', () => {
+  for (const human of ['w', 'b']) {
+    const prior = game(1, 'w', 'h4 d5 b4');
+    const others = [fmt === 'full' ? prior : compact(prior)];
+    const g = game(2, human, 'b4 e6 a4 d5');
+    const live = lineContext(g, { kind: human === 'w' ? 'reaction' : 'move', ply: 3 }, { others });
+    const end = lineContext(g, { kind: 'review', ply: 4 }, { others });
+    const ref = { ply: 3, label: '2.a4' };
+    const first = 'What was the first move of this game?';
+    const latest = 'What did White just play?';
+    const tail = ', and this time check the file.';
+    const advice = 'This time check the file.';
+    for (const [question, token, ply, num = 2] of [
+      [first, 'b4', 1], [first, 'a4', 0], [first, '2.a4', 0], [first, '1.b4', 1],
+      [latest, 'a4', 3], [latest, 'b4', 0], [latest, '1.b4', 0],
+      ['What did Black just play?', 'a4', 0],
+      ['What did White open with?', 'b4', 1], ['What was Black’s first move?', 'b4', 0],
+      ['What was Black’s first move?', 'e6', 2], ['What was my first move?', 'b4', human === 'b' ? 1 : 0],
+      ['What did you play on move one?', 'e6', human === 'b' ? 2 : 0],
+      ['What did I play on move one?', 'b4', human === 'b' ? 1 : 0],
+      ['What was the first move of game one?', 'h4', 1, 1],
+      ['What was the first move of game one?', 'b4', 0], ['What was the first move of game nine?', 'b4', 0],
+      ['Ready?', 'a4', 3],
+    ]) {
+      const answer = token + tail;
+      for (const ctx of [live, { ...end, reviewLinks: [ref] }]) {
+        const result = verifyText(answer, { ...ctx, previous: question });
+        assert.equal(result.ok, !!ply, question + ' ' + answer);
+        if (ply) {
+          const proof = result.checked.find(c => c.witnesses);
+          assert.deepEqual(proof.span, [0, token.length]);
+          assert.deepEqual(proof.witnesses.map(w => [w.game, w.ply, w.san]), [[num, ply, token.split('.').at(-1)]]);
+        }
+      }
+      if (num === 2 && !question.includes('game one') && !question.includes('nine')) {
+        const line = reverifyLine({ text: question + ' ' + answer }, live);
+        assert.equal(line.text, question + ' ' + (ply ? answer : advice));
+      }
+    }
+    const text = first + ' b4' + tail;
+    const review = { headline: first, summary: text, strengths: [
+      { text: 'b4' + tail, refs: [ref] }, { text, refs: [ref] },
+      ...[[ref, { ply: 1 }], [{ ...ref, fenAfter: 'stale' }]].map(refs => ({ text: latest + ' a4' + tail, refs })),
+    ] };
+    checkReview(review, end);
+    assert.equal(review.summary, text);
+    assert.deepEqual(review.strengths.map(s => s.text), [advice, text, latest + ' ' + advice, latest + ' ' + advice]);
+    for (const gap of ['Ready?', latest, 'Keep looking.', 'Did you like the first move?']) {
+      const line = first + ' ' + gap + ' a4' + tail;
+      assert.equal(reverifyLine({ text: line }, live).text, line);
+    }
+    const cut = reverifyLine({ text: first + ' Notation 78.Qxa8#. a4' + tail }, live);
+    assert.equal(cut.text, first + ' a4' + tail);
+    assert.equal(reverifyLine(cut, live), null);
+    assert.equal(verifyText('b4' + tail, { ...live, previous: first, history: [] }).ok, false);
+    const proof = verifyText(text, live).checked.find(c => c.witnesses);
+    assert.deepEqual(proof.span, [first.length + 1, first.length + 3]);
+    assert.equal(proof.witnesses[0].ply, 1);
+  }
+});

@@ -59,7 +59,7 @@ export function checkReview(review, ctx) {
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
-      let sentence = phraseStreak(narrower, ctx, adviceLink);
+      let sentence = phraseStreak(narrower, ctx, adviceLink, previous);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
       if (/\b(?:each|both|all|never|neither)\b.*\bthreats?\b/i.test(sentence)) {

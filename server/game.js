@@ -1,5 +1,5 @@
 import { checkedLesson } from './verify-lessons.js';
-import { phraseStreak, withResults } from './verify-comparisons.js';
+import { withResults } from './verify-comparisons.js';
 // Game orchestration: the decision loop, persistent strategic intent, live speech.
 import { checkReview } from './verify-review.js';
 import { Chess } from 'chess.js';
@@ -270,7 +270,7 @@ export class Game {
     let verify = sentenceVerifier(verifyCtx);
     const say = (s) => {
       if (revisionPending) verify = sentenceVerifier(verifyCtx);
-      s = verify.prepare(phraseStreak(s, verifyCtx));
+      s = verify.prepare(verify.phrase(s));
       const n = P.countWords(s);
       // A replacement gets a fresh budget. Keep the verified line until a candidate fits and passes verification.
       if (wordCeiling && spoken.length && (revisionPending ? n > wordCeiling : overCeiling || words + n > wordCeiling)) {
@@ -820,7 +820,7 @@ ${callbacksText(this.callbacks({ ply: 0 }))}`;
         const { text: draft, meta: selfNote } = selfTalk(raw);
         if (selfNote || !draft) continue;
         const ctx = withResults(verifyCtx());
-        const v = verifyCommentary(phraseStreak(draft, ctx), ctx), sentence = v.sentence;
+        const v = verifyCommentary(verifyCommentary.phrase(draft, ctx), ctx), sentence = v.sentence;
         if (!recordSentence(talk, sentence, talk.spoken.length, v)) continue;
         talk.spoken.push(sentence);
         talk.queue.push(sentence);

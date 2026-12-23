@@ -181,29 +181,64 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
-// An imperative supplies no date. A bare announcement refers to the
-// active turn (or the field's validated link), not the first matching SAN.
-// Null distinguishes a disputed link from an unlinked terminal field.
-const moveAdvice = /^((?:1\.\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
-function advisedTurn(text, replay, link) {
-  const match = moveAdvice.exec(text);
-  if (!match) return;
-  const [, token, san, advice] = match;
-  const moves = replay.current;
-  const opening = token !== san;
-  const move = opening ? moves[0] : link === undefined ? moves.at(-1) : link && moves[link.ply - 1];
-  const ok = !!move && move.san === san &&
-    (opening ? move.color === 'w' && move.before.split(' ')[5] === '1' :
-      !link || (move.after === link.fenAfter && move.before === link.fenBefore));
-  return { token, move, advice, ok };
+// Only the immediately retained question can date an otherwise bare answer.
+// Its actor belongs to the selected game, even when the seats have changed.
+const askedMove = new RegExp('\\bon move (' + NW + ')', 'i');
+function moveQuestion(previous, facts) {
+  if (!previous?.endsWith('?') || !/\b(?:what|which) (?:was|is|did|move)\b/i.test(previous)) return;
+  const question = previous.replace(/’/g, "'");
+  const number = askedMove.exec(question);
+  const first = /\b(?:(?:first|1st|opening) move|open with)\b/i.test(question);
+  const latest = /\b(?:just play|last move|just played)\b/i.test(question);
+  if (!first && !latest && !number) return;
+  const refs = [...question.matchAll(REF_RE)];
+  const ref = refs.length === 1 && facts && resolveRef(refs[0][0], facts, question);
+  const game = !refs.length || ref?.current ? facts?.current :
+    ref?.games?.length === 1 ? ref.games[0] : null;
+  if (!game || game.disputed || /\b(?:another|other|different) game\b/i.test(question)) return null;
+  const owners = question.replace(REF_RE, '').match(/\b(?:my|your|I|you|White|Black)\b/gi) || [];
+  const side = namedSide(owners[0], game.humanColor);
+  if (owners.length && (!game.humanColor || owners.some(o => namedSide(o, game.humanColor) !== side))) return null;
+  if ((number && !numOf(number[1])) ||
+      (latest && (first || number || game !== facts.current)) ||
+      (first && number && numOf(number[1]) !== 1)) return null;
+  return { game, side, number: latest ? undefined : number ? numOf(number[1]) : 1 };
 }
 
-function openingChecks(text, facts, replay, link) {
-  const advised = advisedTurn(text, replay, link);
+const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
+function advisedTurn(text, replay, link, previous, facts) {
+  const match = moveAdvice.exec(text);
+  if (!match) return;
+  const [, token, number, dots, san, advice] = match;
+  const asked = moveQuestion(previous, facts);
+  const game = asked?.game ?? facts?.current;
+  const moves = game === facts?.current ? replay.current : replay.game(game);
+  const color = number && (dots === '.' ? 'w' : 'b');
+  // A numbered answer must agree with the question, including a request
+  // for the current turn. It cannot override that turn with a real earlier SAN.
+  const date = asked === undefined && number ? Number(number) : asked?.number;
+  const side = asked?.side || (asked?.number ? 'w' : color);
+  let move;
+  if (date) move = moves?.find(m => m.color === side && Number(m.before.split(' ')[5]) === date);
+  else if (link === undefined) move = moves?.at(-1);
+  else if (link) move = moves?.[link.ply - 1];
+  const ok = asked !== null && !!move && move.san === san &&
+    (!asked?.side || move.color === asked.side) &&
+    (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5]))) &&
+    (!!date || !link || (move.after === link.fenAfter && move.before === link.fenBefore));
+  return { token, game, move, advice, ok };
+}
+
+function openingChecks(text, facts, replay, link, previous) {
+  // Raw field checks may contain the question and answer in one string.
+  const lead = /^[^.!?]+\?\s+/.exec(text)?.[0] || '';
+  const advised = advisedTurn(text.slice(lead.length), replay, link, lead.trim() || previous, facts);
   if (advised) {
-    const { token, move, ok } = advised;
-    return [{ token, span: [0, token.length], kind: move && move === replay.current[0] ? 'opening' : 'move', ok,
-      via: ok ? 'game record' : null, ...(ok && { witnesses: [witness(facts.current, move)] }) }];
+    const { token, game, move, ok } = advised;
+    const kind = move?.before.split(' ')[5] === '1' ? 'opening' : 'move';
+    return [{ token, span: [lead.length, lead.length + token.length], kind, ok,
+      via: ok ? game === facts.current ? 'game record' : 'earlier game record' : null,
+      ...(ok && { witnesses: [witness(game, move)] }) }];
   }
   // A repeated opening habit belongs to the human in each game. A piece
   // that went out and came back no longer counts as undeveloped.
@@ -1027,7 +1062,7 @@ function patternChecks(text, facts, replay, games) {
 }
 
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history), link) {
-  const out = [...patternChecks(text, facts, replay, games), ...sequenceChecks(text, toks, games, replay, facts.current), ...datedComparisons(text, toks, games, facts, replay, link), ...openingChecks(text, facts, replay, link), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
+  const out = [...patternChecks(text, facts, replay, games), ...sequenceChecks(text, toks, games, replay, facts.current), ...datedComparisons(text, toks, games, facts, replay, link), ...openingChecks(text, facts, replay, link, previous), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
@@ -1706,10 +1741,10 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay }, link) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay }, link, previous) {
   text = narrowObservation(text, history, voss, engine);
   if (moveAdvice.test(text)) {
-    const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link);
+    const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link, previous, past?.callbacks);
     if (!advised.ok) text = advised.advice.replace(/^this/i, 'This');
   }
   // An extra minor for a pawn need not be an extra knight specifically.

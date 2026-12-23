@@ -1,5 +1,5 @@
 import { checkedLesson } from './verify-lessons.js';
-import { phraseStreak, withResults } from './verify-comparisons.js';
+import { withResults } from './verify-comparisons.js';
 // Saved lines are re-checked with the current verifier when a game is loaded or resumed (issue #44).
 // A transcript line keeps the verification it was saved with, so a game saved before a verifier fix (#41: earlier-game
 // moves must have been played) would keep showing "✓ checked Rxd1 via earlier games" for a move that never happened.
@@ -162,7 +162,7 @@ export function reverifyLine(e, ctx) {
   for (const [i, raw] of splitSentences(e.text || '').entries()) {
     if (legacyRemoved.has(raw)) { verify.skip(raw); continue; }
     if (cuts.has(i)) verify.skip(cuts.get(i));
-    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
+    const v = verify(verify.phrase(raw)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const text = spoken.join(' ').trim();

@@ -685,6 +685,11 @@ export function sentenceVerifier(ctx) {
     } else verify.skip(raw);
     return { ...result, sentence };
   }
+  verify.phrase = (raw, current = ctx) => {
+    const { review, reviewLinks, history, past } = current;
+    const link = review && reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined;
+    return phraseStreak(raw, current, link, previous);
+  };
   verify.prepare = raw => narrowTarget(nameAfterCut(raw, cut), previous);
   verify.skip = raw => { previous = ''; cut = raw; };
   return verify;
@@ -696,7 +701,7 @@ export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
   const verify = sentenceVerifier(ctx);
   for (const raw of splitSentences(text)) {
-    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
+    const v = verify(verify.phrase(raw)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };
