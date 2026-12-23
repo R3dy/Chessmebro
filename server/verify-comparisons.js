@@ -183,20 +183,31 @@ export function completeHistory(facts) {
 
 // Only the immediately retained question can date an otherwise bare answer.
 // Its actor belongs to the selected game, even when the seats have changed.
-const askedMove = new RegExp('\\bon move (' + NW + ')', 'i');
+const askedMove = new RegExp('\\bon move (' + NW + ')', 'gi');
 function moveQuestion(previous, facts) {
   if (!previous?.endsWith('?') || !/\b(?:what|which) (?:was|is|did|move)\b/i.test(previous)) return;
   const question = previous.replace(/’/g, "'");
-  const number = askedMove.exec(question);
+  const [number, extraDate] = question.matchAll(askedMove);
+  if (extraDate) return null;
   const first = /\b(?:(?:first|1st|opening) move|open with)\b/i.test(question);
   const latest = /\b(?:just play|last move|just played)\b/i.test(question);
   if (!first && !latest && !number) return;
+  // A relative window doesn't establish a numbered opening turn.
+  if (first && /\bmove (?:after|following|since|before)\b/i.test(question)) return null;
   const refs = [...question.matchAll(REF_RE)];
   const ref = refs.length === 1 && facts && resolveRef(refs[0][0], facts, question);
   const game = !refs.length || ref?.current ? facts?.current :
     ref?.games?.length === 1 ? ref.games[0] : null;
   if (!game || game.disputed || /\b(?:another|other|different) game\b/i.test(question)) return null;
-  const owners = question.replace(REF_RE, '').match(/\b(?:my|your|I|you|White|Black)\b/gi) || [];
+  // Bind the possessor of a move, the subject of a move verb, or an
+  // explicit agent/seat. The speaker of a parenthetical is not a mover.
+  const clause = question.replace(REF_RE, ' ');
+  const owners = [
+    ...clause.matchAll(/\b(my|your|White|Black)(?:'s)?\s+(?=(?:(?:first|1st|opening|last) )?move\b)/gi),
+    ...clause.matchAll(/\b(?:what|which)(?: move)? did (I|you|White|Black)\b/gi),
+    ...clause.matchAll(/\b(I|you|White|Black)\s+(?:just |first |originally )?(?:play(?:ed)?|open(?:ed)?|made|moved)\b/gi),
+    ...clause.matchAll(/\b(?:by|for|as)\s+(me|you|White|Black)\b/gi),
+  ].map(m => m[1]);
   const side = namedSide(owners[0], game.humanColor);
   if (owners.length && (!game.humanColor || owners.some(o => namedSide(o, game.humanColor) !== side))) return null;
   if ((number && !numOf(number[1])) ||
