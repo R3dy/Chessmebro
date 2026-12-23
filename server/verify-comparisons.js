@@ -837,10 +837,12 @@ function datedComparisons(text, toks, games, facts, replay, link) {
     if (c.ok) c.witnesses = [witness(prior, old), ...(detail || [])];
     out.push(c);
   };
-  const exposure = /\b(your|my) (knight|bishop|rook|queen) (?:(?:(?:(?:sat|was|stood) (?:not )?|wasn't |(?:was )?never )(?:left |still )?(?:hanging|en prise)|(?:never )?hung) on ([a-h][1-8])|on ([a-h][1-8]) (?:was |wasn't )?(?:never |not )?left (?:hanging|en prise))\b/i.exec(text);
+  const exposure = /\b(your|my) (knight|bishop|rook|queen) (?:(?:(?:(?:sat|was|stood) (?:not )?|wasn't |(?:was )?never )(?:left |still )?(?:hanging|en prise)|never hung) on ([a-h][1-8])|on ([a-h][1-8]) (?:was |wasn't )?(?:never |not )?left (?:hanging|en prise))\b/i.exec(text);
   // A plain location may also appear in a list or a figurative aside.
   // Require the earlier reference first and a concrete second endpoint.
-  const placement = exposure || /\b(your|my|the) (knight|bishop|rook|queen) on ([a-h][1-8])\b/i.exec(text);
+  // “Hung on” can introduce a subsequent capture or escape. Leave those
+  // to the history check unless there is a second placement to compare.
+  const placement = exposure || /\b(your|my|the) (knight|bishop|rook|queen) (?:hung )?on ([a-h][1-8])\b/i.exec(text);
   const assertion = placement && text.replace(adviceTail, '');
   const tail = placement && assertion.slice(placement.index + placement[0].length);
   const transition = tail && /^[,;: —-]*(?:and |but )?(?:tonight|this time|now)[, ]+/i.exec(tail);

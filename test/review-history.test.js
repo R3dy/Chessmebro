@@ -157,7 +157,8 @@ test('the earlier a5 bishop escaped while a different piece was captured', async
   const yes = "Last game your bishop wandered to a5 and got lucky; d6 won't be so forgiving.";
   const no = yes.replace('got lucky', 'got taken');
   for (const others of [[previous], [compact(previous)]]) {
-    expect(current, others, [yes], [no, 'Last game I took your bishop on a5.']);
+    const escape = 'Last game your bishop hung on a5 and escaped.';
+    expect(current, others, [yes, escape], [no, escape.replace('escaped', 'was taken'), 'Last game I took your bishop on a5.']);
     const g = new Game(current);
     const ctx = lineContext(current, { kind: 'reaction', ply: 24 }, { others });
     let text;
