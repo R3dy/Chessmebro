@@ -1150,6 +1150,24 @@ test('an exclusion applies to its own action, not a separate board request', () 
       const board = 'the board immediately ' + to;
       const switches = [
         [false, 'Do not, however, look at '],
+        // A fronted adjunct can share the clause with the prohibited
+        // action. Only the new verb gives the next board its own scope.
+        ...['for a moment', 'under any circumstances', 'for now', 'in your haste'].flatMap(modifier => [
+          [true, 'Do not ' + modifier + ' rely on a hunch; look at '],
+          [true, 'Do not ' + modifier + ' guess; instead, look at '],
+          [true, 'Don’t — I insist — ' + modifier + ' improvise, then review '],
+          [true, 'Never, ' + modifier + ', speculate; consider '],
+          [true, 'Do not ' + modifier + ' question my notes and review '],
+          [false, 'Do not ' + modifier + ' question my notes and '],
+          [false, 'Do not ' + modifier + ', look at '],
+          [false, 'Do not, I repeat, ' + modifier + ', look at '],
+        ]),
+        [false, 'Do not for a single instant, look at '],
+        [true, 'Do not for a single instant improvise; look at '],
+        [true, 'Do not for a few seconds hesitate, then review '],
+        [true, 'Never even for one second assume I am right; focus on '],
+        [true, 'Do not at this point in the game hesitate; review '],
+        [false, 'Do not at this point in the game, look at '],
         // A word ending in -ly can itself be a complete predicate.
         ...['reply', 'answer', 'rely on a hint', 'trust a hint', 'comply'].flatMap(action => [
           [true, 'Do not ' + action + '; instead, look at '],
@@ -1268,6 +1286,7 @@ test('an exclusion applies to its own action, not a separate board request', () 
     }
     const start = 'After ' + second.label + '. ';
     for (const direction of ['Disregard that and review the board one ply before.',
+      'Do not for a fleeting instant, look at the position immediately before.',
       'Do not — listen — if possible, look at the position immediately before.',
       'Look at the position immediately before and consider the board immediately after.']) {
       const v = scrubText(start + direction + ' ' + claim, ctx);

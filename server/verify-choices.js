@@ -867,7 +867,7 @@ const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]
 const excludedBoard = /\b(?:not|never|ignore|forget|disregard|avoid|instead of|rather than|without|if|unless|would|might|suppos(?:e|ing)|imagine|\w+n['’]t)\b/i;
 const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(look at|focus on|consider|review|show me|go back to) )?(?:the )?(?:board|position)(?: (?:immediately|just|right))?$/i;
 const singlePly = /(?:^| )(?:one|1|a) (?:ply|half[- ]move)$/i;
-const actionBreak = /\s*(?:[,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
+const actionBreak = /\s*([,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
 
 // Join a prohibition to its outer action before splitting clauses. A
 // paired interruption is whitespace here, not an action boundary. This
@@ -881,18 +881,54 @@ const interruption = new RegExp('(' + prohibition.source + ')' +
 // predicate. Skip grammatical particles by word, never by suffix:
 // even a single word ending in -ly can be the whole command.
 const actionAdverb = /^(?:ever|even|now|yet|still|just|please|again|once|always|also|then|here|there|right|very|only|immediately|briefly|simply|merely)$/i;
-const actionPreposition = /^(?:at|by|during|for|from|in|into|on|over|through|to|under|until|with|without|within|before|after|despite|as)$/i;
+const actionPreposition = /^(?:at|by|during|for|from|in|into|of|on|over|through|to|under|until|with|without|within|before|after|despite|as)$/i;
+const actionDeterminer = /^(?:a|an|the|this|these|that|those|any|some|each|every|no|whatever|my|our|your|his|her|their)$/i;
+const actionQuantity = new RegExp('^(?:single|few|several|many|' + NW + ')$', 'i');
+
+// Read past fronted adjuncts, which may end at a comma or run directly
+// into the command. Consume each preposition's own object (including
+// a determiner if present), then look for another adjunct or the verb.
+// A bare preposition or incomplete object leaves the prohibition open.
+function actionHead(body, looseComma) {
+  const words = body.trim().split(/\s+/);
+  let i = 0, adjunct = false;
+  while (i < words.length) {
+    if (actionAdverb.test(words[i])) {
+      i++;
+      continue;
+    }
+    if (!actionPreposition.test(words[i])) {
+      // A lone remainder before a comma can equally be the last noun
+      // of a longer object. Don't infer a completed command from it.
+      if (adjunct && looseComma && i === words.length - 1) return null;
+      return words[i];
+    }
+    adjunct = true;
+    i++;
+    if (actionDeterminer.test(words[i])) i++;
+    if (actionQuantity.test(words[i])) i++;
+    i++;
+  }
+}
+
 function pendingAction(parts) {
   let pending = false;
-  for (const part of parts) {
+  const transition = /^(?:instead|then|but|and)$/i;
+  // Captured separators distinguish an unmarked comma from the end
+  // of a clause or a transition to another command.
+  for (let i = 0; i < parts.length - 1; i += 2) {
+    const part = parts[i];
     const negative = prohibition.exec(part);
     if (!pending && !negative) continue;
     const body = negative ? part.slice(negative.index + negative[0].length) : part;
-    const head = body.trim().split(/\s+/).find(word => word && !actionAdverb.test(word));
+    const looseComma = parts[i + 1] === ',' &&
+      !transition.test(parts[i + 2] || parts[i + 3]);
+    const head = actionHead(body, looseComma);
+    if (head === null) return null;
     if (head && /^(?:if|unless|instead|rather|whether|whatever|however)$/i.test(head)) return null;
     // An intervening clause with its own subject cannot be the
     // imperative governed by the outer auxiliary.
-    pending = !head || actionPreposition.test(head) || /^(?:I|we|he|she|they|it)$/i.test(head);
+    pending = !head || /^(?:I|we|he|she|they|it)$/i.test(head);
   }
   return pending;
 }
@@ -904,7 +940,7 @@ function boardAction(lead) {
   const local = parts.at(-1);
   const distance = singlePly.exec(local);
   const request = boardRequest.exec(local.slice(0, distance?.index));
-  const pending = pendingAction(parts.slice(0, -1));
+  const pending = pendingAction(parts);
   if (pending == null) return null;
   const separate = parts.length > 1 && request?.[1] && !pending;
   if (separate && /\b(?:if|unless|suppos(?:e|ing)|imagine)\b/i.test(lead)) return null;
