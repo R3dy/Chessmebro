@@ -491,7 +491,9 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
     checked.push({ ...span, token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
   }
-  const mat = verifyMaterial(text, { fens, lines, voss, answer, branches, history });
+  const captures = more.checked.filter(c => c.outcomes);
+  const mat = verifyMaterial(text, { fens, lines, voss, answer, branches, history, captures });
+  for (const c of captures) delete c.outcomes;
   checked.push(...mat.checked); bad.push(...mat.bad);
   // Resolve a coordinated subject once. Reading the second piece in
   // isolation would discard its owner and could bind it to a later move.
@@ -1216,7 +1218,7 @@ function variationAt(branches, at) {
   return { origin: prefix[0].origin, moves: prefix.map(step => step.san), fen: prefix.at(-1).fen };
 }
 
-export function verifyMaterial(text, { fens = [], lines = [], voss = null, answer = null, history = [], branches = answer ? answerVariations(text, answer, voss, history) : [] } = {}) {
+export function verifyMaterial(text, { captures = [], fens = [], lines = [], voss = null, answer = null, history = [], branches = answer ? answerVariations(text, answer, voss, history) : [] } = {}) {
   const checked = [], bad = [];
   if (!voss || !fens.length) return { checked, bad };
   const claims = materialClaims(text);
@@ -1247,6 +1249,10 @@ export function verifyMaterial(text, { fens = [], lines = [], voss = null, answe
       later ??= linePositions(boards, lines).map(fenMaterial);
       ok = later.some(holds);
     }
+    // A conditional capture supplies its own positions, distinct from
+    // either the present board or an unrelated candidate line.
+    const capture = captures.find(x => x.span[0] <= c.span[0] && x.span[1] >= c.span[1]);
+    if (capture && !variation) ok = capture.ok && capture.outcomes.every(f => holds(fenMaterial(f)));
     checked.push({ token: c.phrase, span: c.span, ok, via: ok ? 'material on the board' : null,
       ...(ok && variation?.moves?.length && { variation }) });
     if (!ok) bad.push(c.phrase);

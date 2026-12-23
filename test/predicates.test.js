@@ -70,3 +70,20 @@ test('an immediate attack and a clear file need their own witnesses', () => {
     assert.equal(scrubText(line, ctx).text, aligned ? line : 'Rook takes c4.');
   }
 });
+
+test('promotion on the recorded square need not be the only possibility', () => {
+  for (const [rank, unique] of [['2R4K', false], ['1BR4K', true]]) {
+    const ctx = play('7k/8/8/8/8/8/2p5/' + rank + ' w - - 0 1', 'Rd1 cxd1=Q', 'b');
+    const line = '1.Rd1 left your rook on the only square that allowed the pawn to capture and promote.';
+    assert.equal(scrubText(line, ctx).text, unique ? line : line.replace('the only', 'a'));
+  }
+});
+
+test('material after a hypothetical recapture is measured after paying its cost', () => {
+  for (const [rank, up] of [['R1R4K',true], ['2R4K',false]]) {
+    const ctx = play('2r4k/2B5/8/8/8/8/8/' + rank + ' w - - 0 1', 'Kg2');
+    const line = 'If you take my c7 bishop, I am a rook up.';
+    assert.equal(!!scrubText(line, ctx).text, up);
+    assert.equal(scrubText(line.replace('my', 'your'), ctx).text, '');
+  }
+});
