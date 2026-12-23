@@ -867,7 +867,11 @@ const defenseDate = new RegExp(String.raw`\b(?:(your|my|white['’]s|black['’]
 const excludedBoard = /\b(?:not|never|ignore|forget|disregard|avoid|instead of|rather than|without|if|unless|would|might|suppos(?:e|ing)|imagine|\w+n['’]t)\b/i;
 const boardRequest = /^(?:as before,\s*)?(?:now[, ]+)?(?:please )?(?:(look at|focus on|consider|review|show me|go back to) )?(?:the )?(?:board|position)(?: (?:immediately|just|right))?$/i;
 const singlePly = /(?:^| )(?:one|1|a) (?:ply|half[- ]move)$/i;
-const actionBreak = /\s*(?:[,;:—]|\b(?:and|but|then)\b)\s*/i;
+const actionBreak = /\s*(?:[,;:–—]|\s-\s|\b(?:and|but|then)\b)\s*/i;
+
+// A negation interrupted before its verb still governs the imperative
+// after the aside. A completed command ("do not guess") can stand alone.
+const pendingNegation = /\b(?:not|never|\w+n['’]t)$/i;
 
 // A new imperative has its own polarity. A second object without
 // a verb still shares the first action ("ignore A and B").
@@ -876,7 +880,7 @@ function boardAction(lead) {
   const local = parts.at(-1);
   const distance = singlePly.exec(local);
   const request = boardRequest.exec(local.slice(0, distance?.index));
-  const separate = parts.length > 1 && request?.[1];
+  const separate = parts.length > 1 && request?.[1] && !parts.some(part => pendingNegation.test(part));
   if (separate && /\b(?:if|unless|suppos(?:e|ing)|imagine)\b/i.test(lead)) return null;
   return {
     excluded: excludedBoard.test(separate ? local : lead),
@@ -1041,14 +1045,25 @@ export function rankPly(text, checks, priorPly, context) {
     // Without a rank a unique link or an independently resolved
     // played move can still date the observation.
     const anchor = priorPly ?? (links?.length === 1 ? links[0].ply : resolved.refs[0]?.move?.ply);
-    const date = defenseTurn(text, history, voss, anchor, resolved.refs, priorPly != null);
+    // A negated request can mark even a repeated label as hypothetical.
+    // Only use that label to confirm an already established event, and
+    // require an exact match to the label in the played history.
+    let refs = resolved.refs;
+    const [ref] = refs;
+    if (priorPly != null && refs.length === 1 && !ref.cited && !ref.proposal &&
+        ref.t.numbered && /\b(?:board|position)(?: (?:immediately|just|right))? (?:before|after) $/i.test(ref.lead) &&
+        /^[.!]?$/.test(ref.tail.trim()) && /\b(?:do not|never|don['’]t)\b/i.test(ref.lead)) {
+      const move = history.find(h => h.ply === (anchor?.before ?? anchor));
+      if (move?.label === ref.t.raw) refs = [{ ...ref, move, cited: true }];
+    }
+    const date = defenseTurn(text, history, voss, anchor, refs, priorPly != null);
     const ply = date?.before ?? date;
     if (ply == null) return ply;
     const turn = history.find(h => h.ply === ply);
     if (!turn) return null;
     // A restatement must resolve to the same played move, not just
     // share its destination or finish a list on the same date.
-    if (resolved.refs.some(r => !r.cited || r.invalid || r.move?.ply !== ply) ||
+    if (refs.some(r => !r.cited || r.invalid || r.move?.ply !== ply) ||
         checks.some(c => c.ply != null && c.ply !== ply)) return null;
     const actor = activity.exec(text)?.[1];
     if (actor) {

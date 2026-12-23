@@ -1158,6 +1158,16 @@ test('an exclusion applies to its own action, not a separate board request', () 
         [true, 'Review ' + board + ', ignore the board ' + from],
         [true, 'Review the position ' + to + ' ' + last.label + ' and ignore my advice'],
         [false, 'Do not review ' + board],
+        [false, 'Do not, for any reason, review ' + board],
+        [false, 'Never, ever, look at ' + board],
+        [false, 'Do not – even briefly – review ' + board + ' ' + last.label],
+        [false, 'Please do not — I repeat — consider ' + board],
+        [false, 'Don’t, please, show me ' + board],
+        [false, 'Do not, however, focus on the position ' + to + ' ' + last.label],
+        [false, 'Do not review the position ' + to + ' ' + last.label],
+        [true, 'Do not speculate, however, review ' + board],
+        [true, 'Do not speculate, review the position ' + to + ' ' + last.label],
+        [true, 'Never rush — instead, look at ' + board],
         [false, 'Ignore my notes and ' + board],
         [false, 'If you review ' + board],
         [false, 'Listen and ignore ' + board],
@@ -1185,6 +1195,14 @@ test('an exclusion applies to its own action, not a separate board request', () 
       const proof = v.checks.find(c => c.token === 'You kept parrying threats');
       assert.equal(proof.ply, ply);
       assert.ok(proof.via.includes(second.label) && proof.via.includes(witness.label), proof.via);
+    }
+    // A parenthetical cannot change which moves prove the same words.
+    for (const aside of ['', ', as a reminder,', ' — even briefly —']) {
+      const text = 'Before ' + last.label + '. Do not' + aside +
+        ' look at the board immediately after. You kept parrying threats.';
+      const proof = scrubText(text, ctx).checks.find(c => c.ok && c.token === 'You kept parrying threats');
+      assert.equal(proof?.ply, 4, text);
+      assert.ok(proof.via.includes(first.label) && !proof.via.includes(last.label));
     }
     const start = 'After ' + second.label + '. ';
     for (const direction of ['Disregard that and review the board one ply before.',
