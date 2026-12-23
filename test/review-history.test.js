@@ -4567,3 +4567,44 @@ for (const fmt of ['full', 'compact']) test(fmt + ' advice does not establish th
   assert.equal(verifyText('e4' + advice, ctx).ok, false);
   assert.equal(reverifyLine({ text: 'e4' + advice }, ctx)?.text, 'This time develop your knights.');
 });
+
+for (const fmt of ['full', 'compact']) test(fmt + ' an imperative does not date the preceding move', () => {
+  const prior = game(1, 'b', 'a4 e5');
+  const others = [fmt === 'full' ? prior : compact(prior)];
+  for (const [human, kind, san, ply] of [
+    ['w', 'reaction', 'b4 e6 a4 d5', 3], ['b', 'move', 'b4 e6 a4 d5', 3],
+    ['b', 'reaction', 'b4 e6 a4 d5', 4], ['w', 'move', 'b4 e6 a4 d5', 4],
+  ]) {
+    const g = game(2, human, ply === 4 ? san + ' h3' : san);
+    const live = lineContext(g, { kind, ply }, { others });
+    const end = lineContext(g, { kind: 'review', ply: g.moves.length }, { others });
+    const turn = g.moves[ply - 1], ref = { ply, label: turn.label };
+    const linked = { ...end, reviewLinks: [ref] };
+    for (const command of ['watch the center', 'check the file', 'develop your knights', 'get those rooks out']) {
+      const tail = ', and this time ' + command + '.';
+      const text = turn.san + tail, wrong = 'b4' + tail;
+      for (const ctx of [live, linked]) {
+        const verdict = verifyText(text, ctx);
+        assert.ok(verdict.ok, text);
+        const c = verdict.checked.find(c => c.witnesses);
+        assert.deepEqual(c.span, [0, 2]);
+        assert.deepEqual(c.witnesses.map(w => [w.game, w.ply, w.human, w.san]), [[2, ply, human, turn.san]]);
+        assert.equal(verifyText(wrong, ctx).ok, false);
+      }
+      const advice = 'This time ' + command + '.';
+      assert.equal(reverifyLine({ text: wrong }, live)?.text, advice);
+      for (const refs of [[ref], [], [ref, { ply: 1 }], [{ ...ref, label: '1.b4' }],
+        [{ ...ref, fenAfter: 'stale' }], [{ ...ref, game: 1 }]]) {
+        const item = { text, refs };
+        const review = { summary: text, strengths: [item] };
+        checkReview(review, end);
+        assert.equal(item.text, refs[0] === ref && refs.length === 1 ? text : advice);
+        assert.equal(review.summary, advice);
+      }
+      const first = verifyText('1.b4' + tail, end);
+      assert.ok(first.ok);
+      assert.equal(first.checked.find(c => c.witnesses).witnesses[0].ply, 1);
+      assert.equal(verifyText('1.a4' + tail, end).ok, false);
+    }
+  }
+});

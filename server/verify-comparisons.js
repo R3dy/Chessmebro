@@ -181,20 +181,32 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
-// A repeated opening habit belongs to the human in each game. A piece
-// that went out and came back no longer counts as undeveloped.
-// A move introducing opening advice describes the score. The imperative
-// carries no factual claim about whether the player will follow it.
-const openingAdvice = /^[a-h][34](?=, (?:and |but )?this time (?:get|develop|bring|move|castle|watch|keep)\b)/i;
+// An imperative supplies no date. A bare announcement refers to the
+// active turn (or the field's validated link), not the first matching SAN.
+// Null distinguishes a disputed link from an unlinked terminal field.
+const moveAdvice = /^((?:1\.\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
+function advisedTurn(text, replay, link) {
+  const match = moveAdvice.exec(text);
+  if (!match) return;
+  const [, token, san, advice] = match;
+  const moves = replay.current;
+  const opening = token !== san;
+  const move = opening ? moves[0] : link === undefined ? moves.at(-1) : link && moves[link.ply - 1];
+  const ok = !!move && move.san === san &&
+    (opening ? move.color === 'w' && move.before.split(' ')[5] === '1' :
+      !link || (move.after === link.fenAfter && move.before === link.fenBefore));
+  return { token, move, advice, ok };
+}
 
-function openingChecks(text, facts, replay) {
-  const lead = openingAdvice.exec(text);
-  if (lead) {
-    const first = replay.current[0];
-    const ok = first?.color === 'w' && first.before.split(' ')[5] === '1' && first.san === lead[0];
-    return [{ token: lead[0], span: [0, lead[0].length], kind: 'opening', ok,
-      via: ok ? 'game record' : null, ...(ok && { witnesses: [witness(facts.current, first)] }) }];
+function openingChecks(text, facts, replay, link) {
+  const advised = advisedTurn(text, replay, link);
+  if (advised) {
+    const { token, move, ok } = advised;
+    return [{ token, span: [0, token.length], kind: move && move === replay.current[0] ? 'opening' : 'move', ok,
+      via: ok ? 'game record' : null, ...(ok && { witnesses: [witness(facts.current, move)] }) }];
   }
+  // A repeated opening habit belongs to the human in each game. A piece
+  // that went out and came back no longer counts as undeveloped.
   const trips = /\bmoving the same piece (twice|\w+ times) while others (?:sit|stay) at home\b/i.exec(text);
   const deadline = /\b(?:by|at|reached)(?: as (?:White|Black))? move (\w+)\b/i.exec(text);
   const dormant = deadline && /\b(?:familiar habit|old story|again)\b/i.test(text) && /\b(?:minors still asleep|still haven't moved|stayed home)\b/i.exec(text);
@@ -1015,7 +1027,7 @@ function patternChecks(text, facts, replay, games) {
 }
 
 export function comparisonChecks(text, previous, toks, games, facts, history, liveTurn, replay = evidence(facts, history), link) {
-  const out = [...patternChecks(text, facts, replay, games), ...sequenceChecks(text, toks, games, replay, facts.current), ...datedComparisons(text, toks, games, facts, replay, link), ...openingChecks(text, facts, replay), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
+  const out = [...patternChecks(text, facts, replay, games), ...sequenceChecks(text, toks, games, replay, facts.current), ...datedComparisons(text, toks, games, facts, replay, link), ...openingChecks(text, facts, replay, link), ...collectionChecks(text, facts, replay, games), ...motifChecks(text, previous, toks, games, facts, replay), ...pawnIdentity(text, games, history, facts.current), ...comparison(text, previous, toks, games, liveTurn, replay, facts.current)];
   const ordinal = new RegExp('\\b(your|my) (' + OW + ') game (?:opening with|playing) it(?: on move (' + NW + '))?', 'i').exec(text);
   const trip = new RegExp("([KQRBN][a-h][1-8]), (?:the )?(knight|bishop|rook|queen)'s (" + OW + ") trip", 'i').exec(text);
   const copied = /\bstraight out of games?\b.*/i.exec(text);
@@ -1694,11 +1706,11 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay }) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay }, link) {
   text = narrowObservation(text, history, voss, engine);
-  const opening = openingAdvice.exec(text);
-  if (opening && opening[0] !== history[0]?.san) {
-    text = text.replace(/^[a-h][34], (?:and |but )?this time /i, 'This time ');
+  if (moveAdvice.test(text)) {
+    const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link);
+    if (!advised.ok) text = advised.advice.replace(/^this/i, 'This');
   }
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.

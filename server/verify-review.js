@@ -9,7 +9,7 @@ import { mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { lowerPawnMoves, splitSentences, verifyText } from './verify.js';
 import { freeChecks, mentionsGainMove } from './verify-families.js';
-import { currentClauses } from './verify-claims.js';
+import { currentClauses, linkedTurn } from './verify-claims.js';
 import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from './verify-consequences.js';
 
 function mentionsHistory(text, past) {
@@ -27,6 +27,9 @@ export function checkReview(review, ctx) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
     const links = ply == null ? item.refs : [{ ply }];
+    const reviewLinks = !item.refs?.length ? links : item.ply == null || item.refs.every(r => r.ply === item.ply)
+      ? item.refs : [...links, ...item.refs];
+    const adviceLink = reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined;
     const linked = ply == null ? null : history.find(m => m.ply === ply);
     let subject = linked;
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
@@ -56,7 +59,7 @@ export function checkReview(review, ctx) {
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
-      let sentence = phraseStreak(narrower, ctx);
+      let sentence = phraseStreak(narrower, ctx, adviceLink);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
       if (/\b(?:each|both|all|never|neither)\b.*\bthreats?\b/i.test(sentence)) {
@@ -94,8 +97,6 @@ export function checkReview(review, ctx) {
           resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
       if (!datedExamples && mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        const reviewLinks = !item.refs?.length ? links : item.ply == null || item.refs.every(r => r.ply === item.ply)
-          ? item.refs : [...links, ...item.refs];
         const verdict = verifyText(sentence, { ...ctx, previous, reviewTurn: subject, reviewLinks });
         if (!verdict.ok) continue;
         // Only replies already verified on a hypothetical continuation
