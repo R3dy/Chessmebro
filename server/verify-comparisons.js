@@ -224,9 +224,11 @@ function replyObject(clause) {
   const before = clause.slice(0, relation.index);
   const noun = /(?:'s|\bmy|\byour|\btheir)\s+$/i.test(before);
   // Keep the grammatical subject available to the ordinary owner checks.
+  const suffix = tail.slice(object[0].length);
   const replacement = after || /^in /i.test(relation[0]) ? '' : noun ? 'move' : 'replied with';
   return {
-    clause: before + replacement + ' ' + tail.slice(object[0].length),
+    clause: before + replacement + ' ' + (replacement === 'replied with'
+      ? suffix.replace(/^\s+with\b/i, '') : suffix),
     premise: { owner: owner?.replace(/'s$/i, ''), number, dots, san },
   };
 }
@@ -234,9 +236,9 @@ function replyObject(clause) {
 // A move question can ask for the subject's action or its object. In
 // "chose to answer", the infinitive determines the role.
 function questionAction(clause, timed, premise) {
-  // For a timed reply, account for the entire predicate. Dates and seats
-  // are checked separately against the original clause below.
-  if (timed) clause = clause.replace(askedMove, ' ').replace(/\bas (White|Black)\b/gi, ' ')
+  // A timed or anchored reply must account for the entire predicate.
+  // Dates and seats are checked separately against the original clause below.
+  if (timed || premise) clause = clause.replace(askedMove, ' ').replace(/\bas (White|Black)\b/gi, ' ')
     .replace(/[,?\s]+/g, ' ').trim();
   if (/\b(?:not|never|\w+n't)\b/i.test(clause)) return null;
   const direct = /\b(?:what|which)(?: (?:opening |first |last )?move)? did (the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/i.exec(clause);
@@ -257,9 +259,12 @@ function questionAction(clause, timed, premise) {
   const words = clause.slice(subject.index + subject[0].length).trim();
   // A named premise already requires its immediate reply. Accept "next"
   // as an adverb of the action, never as an arbitrary time qualifier.
-  const next = timed && premise && /^next /i.exec(words);
-  const predicate = (next ? words.slice(next[0].length) : words)
-    .replace(/^(?:(?:just|first|(?!reply\b)\w+ly)\s+)+/i, '');
+  // Both currentMoves and verifiedGame replay the actual legal move.
+  // Timing alone cannot establish any additional manner or intent.
+  const prefix = /^(?:(?:just|first|originally|actually|really|legally|next)\s+)*/i.exec(words)[0];
+  const next = prefix.match(/\bnext\b/gi);
+  if (next && (!premise || next.length !== 1)) return null;
+  const predicate = words.slice(prefix.length);
   const action = predicate.replace(/^(?:choose|chose|decide[ds]?|pick(?:ed)?|select(?:ed)?)\s+to\s+/i, '');
   // Consume the response preposition before assigning a side. A bare
   // "reply" or multiple competing actions do not identify the requested SAN.
@@ -267,9 +272,16 @@ function questionAction(clause, timed, premise) {
   const actor = subject[1];
   const matches = pattern => {
     const verb = pattern.exec(action);
-    if (!verb || !timed) return !!verb;
-    const rest = action.slice(verb[0].length);
-    return !rest || (!next && !!premise && /^ next$/i.test(rest));
+    if (!verb) return false;
+    const rest = action.slice(verb[0].length).replace(/[?,]+$/, '');
+    let adjacent = !!next;
+    for (const word of rest.trim().split(' ')) {
+      if (!word || /^(?:actually|really|legally)$/i.test(word)) continue;
+      if (!timed && !premise) return !/ly\b/i.test(word);
+      if (!premise || adjacent || !/^next$/i.test(word)) return false;
+      adjacent = true;
+    }
+    return true;
   };
   if (matches(/^(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)?) with\b/i)) {
     return { actor, role: 'reply' };
@@ -306,7 +318,7 @@ function replyTiming(body) {
   const match = replyLimit.exec(text);
   const clause = match ? text.replace(match[0], '') : text;
   if (timingLeft.test(clause)) return null;
-  if (!match) return { clause: normalized };
+  if (!match) return { clause: text };
   if (/^in within\b/i.test(match[0])) return null;
   // Consume only an origin we can establish on the adjacent events.
   // Other origins or extra conditions must fail the full predicate check.

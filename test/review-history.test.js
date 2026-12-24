@@ -4643,7 +4643,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
 });
 
 for (const fmt of ['full', 'compact']) {
-  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate', 'next', 'recollection', 'fronted premise']) test(fmt + ' reply question ' + kind, () => {
+  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate', 'next', 'recollection', 'fronted premise', 'action qualifiers']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {
       const rec = game(2, human, 'b4 e6 a4 d5');
       const old = game(1, 'b', 'h4 c5');
@@ -4697,11 +4697,40 @@ for (const fmt of ['full', 'compact']) {
         check(stem + 'after b4 in game two on move one in game one?', false);
         continue;
       }
-      if (['next', 'recollection', 'fronted premise'].includes(kind)) {
+      if (['next', 'recollection', 'fronted premise', 'action qualifiers'].includes(kind)) {
         const start = Date.parse('2026-01-01T00:00:00Z');
         rec.moves[0].at = new Date(start).toISOString();
         rec.moves[1].at = new Date(start + 1000).toISOString();
         const reply = 'What did ' + actor + ' reply with ';
+        if (kind === 'action qualifiers') {
+          for (const [word, ok] of [['illegally', false], ['legally', true], ['actually', true],
+            ['instantly', false], ['deliberately', false], ['reluctantly', false]]) {
+            const ask = 'What did ' + actor + ' ';
+            for (const action of [word + ' play', 'play ' + word, word + ' play next', 'play next ' + word]) {
+              for (const phrase of [ask + action + ' after b4', 'After b4, ' + ask + action]) {
+                check(phrase + ' within 1s, if you recall?', ok, 1000, true, '<=');
+              }
+            }
+            check(ask + word + ' play after b4?', ok);
+            check(ask + 'play ' + word + ' after b4?', ok);
+            check(ask + word + ' play next, if you recall, after b4 within 1s?', ok, 1000, true, '<=');
+          }
+          for (const phrase of ['White legally play', actor + ' actually illegally play', actor + ' legally play illegally']) {
+            check('What did ' + phrase + ' after b4 within 1s?', false);
+          }
+          rec.moves[2].at = new Date(start + 2000).toISOString();
+          for (const [word, answer, supported] of [['legally', 'a4', true], ['illegally', 'a4', false],
+            ['legally', 'a3', false], ['automatically', 'a4', false]]) {
+            const previous = 'After e6, what did White ' + word + ' play next within 1s?';
+            const result = verifyText(answer + ', and this time watch the file.', { ...ctx(), previous });
+            assert.equal(result.ok, supported, previous);
+            assert.deepEqual(result.checked.filter(c => c.ok).map(c => c.witnesses[0].ply), supported ? [3] : []);
+          }
+          check(stem + 'legally after a3 within 1s?', false);
+          check(stem + 'legally after b4 under 1s?', false);
+          check(stem + 'legally after b4 within 1s from game creation?', false);
+          continue;
+        }
         const questions = {
           next: [stem + 'next after b4 within 1s', reply + 'next within 1s after b4',
             stem + 'after b4 on the next turn within 1s', 'What did ' + actor + ' next play after b4 within 1s'],
