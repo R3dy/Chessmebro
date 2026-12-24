@@ -200,8 +200,10 @@ export function questionAlternative(text) {
   if (!cue) return;
   const start = cue.index + cue[0].length;
   const tail = question.slice(start);
-  const token = /^(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|after\b|within\b|in\b|on\b|as\b|with\b|what\b|which\b))/i.exec(tail);
+  const token = /^(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)/i.exec(tail);
   if (!token || contrast.test(tail) || /\b(?:and|or)\b/i.test(question)) return null;
+  const rest = tail.slice(token[0].length).trimStart();
+  if (!/^(?:[?,]|after\b|in\b|on\b|as\b|with\b|what\b|which\b)/i.test(rest) && replyLimit.exec(rest)?.index !== 0) return null;
   const [, number, dots, san] = token;
   return { index: cue.index, start, end: start + token[0].length, number, dots, san };
 }
@@ -267,20 +269,32 @@ const askedMove = new RegExp('\\bon move (' + NW + ')', 'gi');
 
 // Parse a single bound before removing turn or game qualifiers. A bare
 // duration doesn't say whether it is a limit, a delay or time on a clock.
+const timeOperators = {
+  'no less than': '>=', 'not less than': '>=', 'not under': '>=', 'at least': '>=',
+  'no more than': '<=', 'not more than': '<=', 'not over': '<=', 'at most': '<=', within: '<=',
+  'less than': '<', under: '<', 'more than': '>', over: '>',
+};
 const replyLimit = new RegExp(
-  '\\b(within|(?:in )?(?:under|less than))\\s+(\\d+|' + NW + ')\\s*(ms|milliseconds?|s|secs?|seconds?)\\b' +
+  '\\b(?:in )?(' + Object.keys(timeOperators).join('|') + ')\\s+(\\d+|' + NW + ')\\s*(ms|msecs?|milliseconds?|s|secs?|seconds?)\\b' +
   '(?=\\s*(?:[,?]|after\\b|in\\b|on\\b|what\\b|which\\b))', 'i');
+// Begin at a clause boundary, move, action or date. Otherwise an unknown
+// modifier (or a verb like "spent") could leave a valid inner comparison.
+const beforeLimit = new RegExp('(?:^|\\b(?:play(?:ed)?|answer(?:ed)?|respond(?:ed)?|repl(?:y|ied)|' +
+  'next (?:turn|move)|this game|(?:move|game) ' + NW + '|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)),?$', 'i');
 const timingLeft = /\b(?:within|under|less than|thinking|deliberat\w*|clock)\b|(?:\b|\d)(?:milliseconds?|msecs?|seconds?(?! move)|secs?|minutes?|mins?|hours?|hrs?)\b|\d\s*(?:ms|s)\b/i;
 
 function replyTiming(body) {
-  const match = replyLimit.exec(body);
-  const clause = match ? body.replace(match[0], '') : body;
+  const text = body.replace(/\s+/g, ' ').trim();
+  const match = replyLimit.exec(text);
+  const clause = match ? text.replace(match[0], '') : text;
   if (timingLeft.test(clause)) return null;
   if (!match) return { clause };
-  const [, operator, amount, unit] = match;
+  if (!beforeLimit.test(text.slice(0, match.index).trimEnd())) return null;
+  if (/^in within\b/i.test(match[0]) || /\b(?:spent|remaining|or (?:more|less)|at (?:least|most)|more than)\b/i.test(clause)) return null;
+  const [, phrase, amount, unit] = match;
   const limitMs = numOf(amount) * (/^m/i.test(unit) ? 1 : 1000);
   if (!Number.isSafeInteger(limitMs)) return null;
-  return { clause, limit: { limitMs, strict: !/^within$/i.test(operator) } };
+  return { clause, limit: { limitMs, operator: timeOperators[phrase.toLowerCase()] } };
 }
 
 function moveQuestion(previous, facts) {
@@ -411,7 +425,7 @@ function selectTurn(asked, moves, date, side, link) {
 
 // Only the played score timestamps are move events. Analysis and grade
 // timestamps (including compact history) are not substitutes.
-function replyInterval(events, pair, { limitMs, strict }) {
+function replyInterval(events, pair, { limitMs, operator }) {
   if (!pair?.reply) return;
   function timestamp(move) {
     const ply = 2 * Number(move.before.split(' ')[5]) - Number(move.color === 'w');
@@ -424,8 +438,12 @@ function replyInterval(events, pair, { limitMs, strict }) {
   const start = timestamp(pair.prior), end = timestamp(pair.reply);
   if (start === undefined || end === undefined) return;
   const elapsedMs = end - start;
-  if (elapsedMs < 0 || (strict ? elapsedMs >= limitMs : elapsedMs > limitMs)) return;
-  return { start, end, elapsedMs, limitMs, ...(strict && { strict }) };
+  const satisfied = {
+    '<': elapsedMs < limitMs, '<=': elapsedMs <= limitMs,
+    '>': elapsedMs > limitMs, '>=': elapsedMs >= limitMs,
+  };
+  if (elapsedMs < 0 || !satisfied[operator]) return;
+  return { start, end, elapsedMs, limitMs, operator, ...(operator.length === 1 && { strict: true }) };
 }
 
 const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;

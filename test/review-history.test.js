@@ -4643,14 +4643,14 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
 });
 
 for (const fmt of ['full', 'compact']) {
-  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds']) test(fmt + ' reply question ' + kind, () => {
+  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {
       const rec = game(2, human, 'b4 e6 a4 d5');
       const old = game(1, 'b', 'h4 c5');
       const others = [fmt === 'full' ? old : compact(old)];
       const ctx = () => lineContext(rec, { kind: 'review', ply: 4 }, { others });
       const actor = human === 'w' ? 'I' : 'you';
-      function check(question, ok, elapsed, retainQuestion = true) {
+      function check(question, ok, elapsed, retainQuestion = true, operator) {
         const answer = 'e6, and this time watch the file.';
         const v = verifyText(answer, { ...ctx(), previous: question });
         assert.equal(v.ok, ok, question);
@@ -4661,13 +4661,20 @@ for (const fmt of ['full', 'compact']) {
           assert.deepEqual(yes[0].witnesses.map(w => [w.game, w.ply, w.san]), [[2, 2, 'e6']]);
           assert.equal(yes[0].interval?.elapsedMs, elapsed);
           if (elapsed !== undefined) {
-            assert.equal(!!yes[0].interval.strict, /under|less than/.test(question));
+            assert.equal(!!yes[0].interval.strict, operator ? operator.length === 1 : /under|less than/.test(question));
           }
         }
         const line = reverifyLine({ text: question + ' ' + answer }, ctx());
         assert.equal(line.text, (retainQuestion ? question + ' ' : '') + (ok ? answer : 'This time watch the file.'), question);
         const positive = line.verification.checks.filter(c => c.ok && c.token === 'e6');
         assert.equal(positive.length, Number(ok), question);
+        if (ok && operator) {
+          const start = Date.parse(rec.moves[0].at);
+          const expected = { start, end: start + elapsed, elapsedMs: elapsed, limitMs: 1000, operator,
+            ...(operator.length === 1 && { strict: true }) };
+          assert.deepEqual(yes[0].interval, expected);
+          assert.deepEqual(positive[0].interval, expected);
+        }
       }
       const stem = 'What did ' + actor + ' play ';
       if (kind === 'aside') {
@@ -4688,6 +4695,30 @@ for (const fmt of ['full', 'compact']) {
         }
         check(stem + 'after b4 in game one on move one?', false);
         check(stem + 'after b4 in game two on move one in game one?', false);
+        continue;
+      }
+      if (kind === 'polarity') {
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.moves[0].at = new Date(start).toISOString();
+        const q = stem + 'after b4 on the next turn, ';
+        for (const ms of [999, 1000, 1001]) {
+          rec.moves[1].at = new Date(start + ms).toISOString();
+          for (const [operator, ok, forms] of [
+            ['>=', ms >= 1000, ['in no less than one second', 'at least 1s', 'not less than 1000 ms', 'not under 1000ms']],
+            ['<=', ms <= 1000, ['in no more than 1000 milliseconds', 'at most 1 sec', 'within 1000ms', 'not over 1 second']],
+            ['<', ms < 1000, ['in less than 1s', 'under 1000 msec']],
+            ['>', ms > 1000, ['more than 1 second', 'over 1000 ms']],
+          ]) {
+            for (const form of forms) check(q + form + '?', ok, ms, true, operator);
+          }
+          check(stem + 'instead of c5 at most 1s after b4?', ms <= 1000, ms, true, '<=');
+          check('No less than 1s, ' + stem + 'after b4?', ms >= 1000, ms, true, '>=');
+        }
+        for (const invalid of ['almost under 2s', 'not quite less than ten seconds', 'not within 10s', 'within 1s, or more',
+          'having spent less than ten seconds', 'under 10s remaining', 'at least 1s, within 10s',
+          'no less than 1s on the clock', 'over 1s of thinking', 'roughly, within ten seconds']) {
+          check(q + invalid + '?', false);
+        }
         continue;
       }
       if (kind === 'bounds') {
