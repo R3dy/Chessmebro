@@ -958,6 +958,8 @@ test('a rejected explanation leaves a separately proved denial of recapture', ()
 test('a shared defence respects the previous verb and independently proved guard', () => {
   const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
   const prefix = 'My Bc4 hits your f7 pawn, and your king guards the pawn on f7';
+  const result = scrubText(prefix + '.', ctx);
+  assert.equal(result.checks.filter(c => c.ok && c.token === 'your king guards the pawn on f7').length, 1);
   for (const tail of [' and my knight on b1', ', and so does my knight on e5', ' and can take it back']) {
     assert.equal(scrubText(prefix + tail + '.', ctx).text, prefix + '.');
   }
