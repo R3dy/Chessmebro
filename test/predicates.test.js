@@ -234,3 +234,32 @@ test('a discovered attack can name the stationary attacker', () => {
   assert.equal(scrubText(line, ctx).text, line);
   assert.equal(scrubText(line.replace('Bc2','Bc3'), ctx).text, '');
 });
+
+test('counted pressure and the only defender share a target distinct from the landing', () => {
+  const ctx = play('4k3/4p3/8/3N4/7B/8/8/6K1 b - - 0 1', 'Kd8');
+  const line = 'e7 has two attackers with only your king guarding it.';
+  assert.equal(scrubText(line, ctx).text, line);
+  for (const bad of ['one', 'three']) assert.equal(scrubText(line.replace('two', bad), ctx).text, '');
+  assert.equal(scrubText(line.replace('king', 'rook'), ctx).text, '');
+  assert.equal(scrubText(line.replace('your', 'my'), ctx).text, '');
+  const extra = play('4r1k1/4p3/8/3N4/7B/8/8/3R2K1 b - - 0 1', 'Kf8');
+  assert.equal(scrubText(line, extra).text, '');
+  assert.equal(scrubText(line.replace('only ', ''), extra).text, line.replace('only ', ''));
+});
+
+test('a ranked reply answers check only when the incoming board requires an evasion', () => {
+  for (const attacker of ['r', 'n']) {
+    const ctx = play('4k3/8/8/8/8/8/8/' + attacker + '3K3 w - - 0 1', 'Ke2', 'b');
+    const h = ctx.history[0];
+    h.playedCpHuman = h.bestCpHuman = 0;
+    ctx.engine = { positions: [{ fen: h.fenBefore, top: [h.san] }] };
+    const rank = "1.Ke2 was the engine's top choice";
+    const line = rank + ', and it was a good response to the check.';
+    const expected = attacker === 'r' ? line : rank + '.';
+    assert.equal(scrubText(line, ctx).text, expected);
+    const review = { summary: line };
+    checkReview(review, ctx);
+    assert.equal(review.summary, expected);
+    assert.equal(scrubText(line.slice(0, -1) + ' and won the game.', ctx).text, rank + '.');
+  }
+});

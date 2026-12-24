@@ -645,10 +645,10 @@ export function choiceChecks(text, context) {
     span: [m.index, m.index + m[0].length] });
   const assessment = rankAssessment(text, context.history, voss, context.written, links);
   if (assessment) {
-    const { claim, turn, ok } = assessment;
+    const { claim, turn, ok, evidence } = assessment;
     const index = text.lastIndexOf(claim);
     add(claim, turn, { ok, span: [index, index + claim.length],
-      ...(ok ? { datedEvaluation: true, via: turn.label + ', recorded evaluation ' + turn.playedCpHuman + ' cp for you' }
+      ...(evidence ? { via: evidence } : ok ? { datedEvaluation: true, via: turn.label + ', recorded evaluation ' + turn.playedCpHuman + ' cp for you' }
         : { why: 'no matching recorded evaluation' }) });
   }
   const covered = /\b(?:unlike|in contrast to|first|second|top|best move)\b/i.test(text) && checkContrasts(text, context, put);
@@ -1270,6 +1270,17 @@ function rankAssessment(text, history, voss, review, links) {
   const turn = subject?.turn;
   if (!turn || !voss || turn.color === voss || subject.token !== (turn.recordedSan ?? turn.san) ||
       !Number.isFinite(turn.playedCpHuman) || turn.bestCpHuman !== turn.playedCpHuman) return { claim, turn, ok: false };
+  // Answering a check is a fact about the incoming position and
+  // legal reply. A score (even the highest score) cannot show it.
+  if (!effort && /^it was an? (?:calm |good |quiet |direct )?(?:answer|reply|response) to (?:a|the) check$/i.test(claim)) {
+    const before = turn.fenBefore && new Chess(turn.fenBefore);
+    const legal = before && before.turn() === turn.color && before.inCheck() &&
+      before.moves({ verbose: true }).some(m => m.lan === turn.uci && m.after === turn.fenAfter &&
+        m.san === (turn.recordedSan ?? turn.san) && (!/quiet/i.test(claim) || !m.captured && !/[+#]/.test(m.san)));
+    const ok = !!legal && (!links?.length || links.every(l => l.ply === turn.ply &&
+      (!l.label || l.label === turn.label) && (!l.fenBefore || l.fenBefore === turn.fenBefore)));
+    return { claim, turn, ok, evidence: ok && turn.label + ' legally answers check' };
+  }
   const cp = turn.playedCpHuman;
   if (effort) return { claim, turn, ok: !!effortAssessment(claim, effort[1], cp, turn.color) };
   const state = claim.replace(/^(?:(?:it|this|that|the move) )?(?:kept|keeps?) |^(?:it|the game|the position) (?:is|was) /i, '');

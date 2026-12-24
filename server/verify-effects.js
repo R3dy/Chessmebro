@@ -1,3 +1,4 @@
+import { NW, numOf } from './numwords.js';
 import { branchChecks } from './verify-branches.js';
 import { geometry } from './verify-geometry.js';
 import { choiceTail, rankPredicate } from './verify-choices.js';
@@ -69,6 +70,7 @@ function traded(history, index) {
 
 const gainKing = /\b(my|your|the) king (?:also |now )?(?:gets|gains|picks up|has gained) (?:an? (?:new )?(?:breathing|escape|flight) square(?: on ([a-h][1-8]))?|([a-h][1-8]))\b/gi;
 const opening = /\b(?:opens?|opened|frees?|freed)(?: up)? ([a-h][1-8]) for (my|your|that|the) (?:([a-h][1-8]) )?(knight|bishop|rook|queen|king)\b/gi;
+const pressure = new RegExp(String.raw`\b([a-h][1-8]) (?:still )?has (no|${NW}) attackers?(?=,? (?:and|but|with) (only )?$)`, 'i');
 const guard = /\b(my|your|the) (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|pawn)(?: and (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|pawn))? (?:still )?(?:(?:standing|stands?|on) guard(?: behind it)?|as its bodyguard|guarding (?:it|the pawn|[a-h][1-8]))\b/gi;
 const exchange = /\b(?:(I|you) (?:traded|exchanged)|trading|exchanging) (?:a|my|your) (rook|bishop|knight|queen) for (?:a|my|your) (rook|bishop|knight|queen|pawn)\b/gi;
 const offered = /\b(that|your|my|the) (knight|bishop|rook|queen|pawn)(?: on ([a-h][1-8]))?(?:'s| is) (not )?(?:sitting there |there )?(?:for )?free\b/gi;
@@ -181,9 +183,17 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   for (const m of text.matchAll(guard)) {
     const where = /([a-h][1-8]),? where (?:only )?$/i.exec(text.slice(0, m.index));
     const list = /\b(?:(my|your|the) )?([a-h][1-8])[- ](pawn|bishop|knight|rook|queen) has ((?:[a-h][1-8],? )+)and $/i.exec(text.slice(0, m.index));
-    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? where?.[1] ?? list?.[2] ?? square;
+    // A count introduces its own target for the coordinated defense.
+    const counted = /guarding it$/i.test(m[0]) && pressure.exec(text.slice(0, m.index));
+    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? (counted ? counted[1] : where?.[1]) ?? list?.[2] ?? square;
     const color = owner(m[1], voss, turn.color);
     const guards = board().attackers(target, color);
+    if (counted) {
+      const attackers = board().attackers(target, other(color));
+      const n = /^no$/i.test(counted[2]) ? 0 : numOf(counted[2]);
+      put(counted, board().get(target)?.color === color && attackers.length === n &&
+        (attackers.join(' and ') || 'no attackers') + ' against ' + target);
+    }
     const sources = list?.[4].match(/[a-h][1-8]/g) ?? [];
     const found = new Set(sources);
     if (list) {
@@ -201,7 +211,8 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
       if (from) found.add(from);
     }
     const ok = board().get(target)?.color === color && found.size === sources.length + (m[5] ? 2 : 1) &&
-      (!where || !/only/i.test(where[0]) || guards.length === 1);
+      (!where || !/only/i.test(where[0]) || guards.length === 1) &&
+      (!counted || !counted[3] || guards.length === found.size);
     put(m, ok && [...found].join(' and ') + ' defend ' + target);
   }
   for (const m of text.matchAll(exchange)) {
