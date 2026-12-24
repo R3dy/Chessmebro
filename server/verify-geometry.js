@@ -91,13 +91,24 @@ export function geometry(text, { turn, history, positions, voss }, check) {
   for (const m of text.matchAll(/\b(rook|knight|bishop|queen|king) (?:comes? |goes? )?home\b/ig)) {
     if (unit(m[1]) !== piece) continue;
     const path = piecePath(history.slice(0, history.indexOf(turn) + 1), sq, color);
-    check(m, motion(path.at(-1)?.h, piece)?.from === sq, 'original square', m[1] + (/^ to /.test(text.slice(m.index + m[0].length)) ? '' : ' to ' + sq));
+    check(m, path.some(p => motion(p.h, piece)?.from === sq), 'return to a previous square', m[1] + (/^ to /.test(text.slice(m.index + m[0].length)) ? '' : ' to ' + sq));
   }
   for (const m of text.matchAll(/\brook lift\b/ig)) {
     if (piece === 'r') check(m, sq[1] !== turn.uci[1], 'rook changes rank', 'rook move');
   }
   for (const m of text.matchAll(/\b(?:right )?next (?:to (my|your) king(?: and (my|your) ([a-h][1-8]) rook)?|door)\b/ig)) {
     const lead = text.slice(0, m.index);
+    // A king beside a file need not be adjacent to a rook on that
+    // file. Resolve the reference to the file before testing pieces.
+    const byFile = /\b(?:only |the )open file\b[^;]*?\b(my|your) king\b[^;]*$/i.exec(lead);
+    if (byFile && /^ to it\b/i.test(text.slice(m.index + m[0].length))) {
+      const files = new Set(board().board().flat().filter(p => p?.type === 'p').map(p => p.square[0]));
+      const open = [...'abcdefgh'].filter(f => !files.has(f));
+      const target = king(actorColor(byFile[1], voss));
+      check(m, open.length === 1 && Math.abs(open[0].charCodeAt(0) - target.charCodeAt(0)) === 1,
+        'king on the neighboring file');
+      continue;
+    }
     const q = /\b(my|your) queen\b[^,;]*?(?:on ([a-h][1-8]))?\s*,?\s*$/i.exec(lead);
     const mine = /\bmine (?:is |was )?\w+ on ([a-h][1-8]),? $/i.exec(lead);
     if (!q && !mine && !(piece === 'r' && /\brook/i.test(lead))) continue;

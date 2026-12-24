@@ -211,3 +211,19 @@ test('a pawn behind the rook does not block a ray toward the king', () => {
     assert.equal(!!scrubText(line, ctx).text, check);
   }
 });
+
+test('returning home can refer to an earlier post of the same knight', () => {
+  const ctx = play(undefined, 'e4 c5 Nf3 d6 Nh4 Nf6 Nf3', 'b');
+  const line = 'You brought the knight home.';
+  assert.equal(scrubText(line, ctx).text, line);
+  const other = play(undefined, 'e4 c5 Nf3 d6 Nh4 Nf6 Ng6', 'b');
+  assert.notEqual(scrubText(line, other).text, line);
+});
+
+test('a king alongside a file can be far from the rook on it', () => {
+  for (const [rank, adjacent] of [['1K6', true], ['5K2', false]]) {
+    const ctx = play('7k/pp1ppppp/2r5/8/8/8/8/' + rank + ' b - - 0 1', 'Rc7', 'b');
+    const line = 'My rook owns the only open file, and your king is next door to it.';
+    assert.equal(scrubText(line, ctx).text === line, adjacent);
+  }
+});
