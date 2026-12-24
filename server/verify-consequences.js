@@ -1,4 +1,4 @@
-import { sequenceChecks } from './verify-sequence.js';
+import { recentMoves, sequenceChecks } from './verify-sequence.js';
 import { effectChecks } from './verify-effects.js';
 import { recordedCaptures } from './verify-reply.js';
 import { evaluationEvents, positionEvents, tradeEvents, datedEvents } from './verify-events.js';
@@ -658,6 +658,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const present = linked ?? history.at(-1);
   const { squares, replies } = squareEvidence(squareText, { text, history, present, priorBoards, voss, positions, tally });
   sequenceChecks(text, history, voss, add, links);
+  recentMoves(text, history, present, voss, add, links);
   recordedCaptures(text, { history, voss, links, fens }, add);
   const at = ply => history.find(h => h.ply === ply);
   const stopped = (move, san, who, effect, named) => threatOutcome(positions, move, san, who, effect,

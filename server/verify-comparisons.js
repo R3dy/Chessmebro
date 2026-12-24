@@ -1,3 +1,4 @@
+import { recentMoves } from './verify-sequence.js';
 import { branchChecks } from './verify-branches.js';
 import { narrowGeometry } from './verify-geometry.js';
 import { narrowEffect, narrowPressure, recordedObservation } from './verify-effects.js';
@@ -1257,11 +1258,24 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
       if (!ok && edit) text = edit;
     });
   }
-  if (/\battackers?\b/i.test(text)) {
+  if (/\b(?:attackers?|hits|attacks|swings at|just (?:moved|played))\b/i.test(text)) {
     const link = reviewLinks?.length === 1 && reviewLinks[0];
     const boardTurn = !review ? turn : link && history.find(h => h.ply === link.ply &&
       (!link.label || h.label === link.label) && (!link.fenBefore || h.fenBefore === link.fenBefore));
-    if (boardTurn) text = narrowPressure(text, { turn: boardTurn, history, positions, voss });
+    if (boardTurn) {
+      // Remove a false timing claim only when the remaining static
+      // assertion has its own subject. It still goes through all checks.
+      recentMoves(text, history, boardTurn, voss, (claim, event, proof) => {
+        if (proof.ok || proof.span[0] !== 0 || !/^(?:I|you|white|black) (?:have |has )?just /i.test(claim)) return;
+        const tail = text.slice(proof.span[1]).replace(/^,? and /i, '');
+        if (/^(?:\w+(?: \w+){0,3} that )?(?:my |your )?[KQRBN][a-h][1-8] (?:attacks|hits|swings at) /i.test(tail)) {
+          text = tail[0].toUpperCase() + tail.slice(1);
+        }
+      }, reviewLinks);
+      const ctx = { turn: boardTurn, history, positions, voss };
+      if (review && /\b(?:hits|attacks|swings at)\b/i.test(text)) text = narrowGeometry(text, ctx, true);
+      text = narrowPressure(text, ctx);
+    }
   }
   if (!review) {
     text = narrowGeometry(text, { turn, history, positions, voss });

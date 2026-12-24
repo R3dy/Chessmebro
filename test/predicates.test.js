@@ -553,3 +553,105 @@ test('a leading demonstrative can introduce an independent attack', () => {
     assert.equal(scrubText(line.replace('e7', 'f7'), ctx).text, '');
   }
 });
+
+test('coordinators and repeated verbs keep the full list in scope', () => {
+  for (const voss of ['w', 'b']) {
+    const ctx = play('6k1/3ppp2/8/8/1B6/8/8/6K1 b - - 0 1', 'Kh8', voss);
+    const [a, b] = voss === 'w' ? ['my', 'your'] : ['your', 'my'];
+    for (const join of [' and ', ' and also ', ', as well as ', ' and also attacks ', ' and hits ']) {
+      for (const [first, last] of [['e7', 'd7'], ['d7', 'e7']]) {
+        const body = a + ' Bb4 hits ' + b + ' ' + first + ' pawn' + join + b + ' pawn on ' + last;
+        for (const deny of [true, false]) {
+          const line = (deny ? 'I deny that ' : 'Notice that ') + body + '.';
+          const out = scrubText(line, ctx);
+          assert.equal(out.text, deny ? line : '', line);
+          const checks = out.checks.filter(c => c.ok && c.kind === 'consequence');
+          assert.deepEqual(checks.map(c => c.span), deny ? [[0, line.length - 1]] : []);
+          assert.equal(scrubText(line.replace('pawn on ' + last, 'rook on ' + last), ctx).text, '');
+        }
+      }
+    }
+  }
+});
+
+test('a second actor has to defend or attack the named victim on this board', () => {
+  const ctx = play('6k1/5pp1/8/8/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+  const first = 'My Bc4 hits your f7 pawn';
+  for (const tail of ['your king guards it', 'your king is guarding it', 'your king defends it from f8',
+    'your king on f8 protects it', 'only your king guards it']) {
+    const line = first + ', and ' + tail + '.';
+    const out = scrubText(line, ctx);
+    assert.equal(out.text, line);
+    assert.ok(out.checks.some(c => c.ok && c.token === tail && c.span[0] === first.length + 6), line);
+    const r = { keyMoments: [{ ply: 1, comment: line }] };
+    checkReview(r, { ...ctx, review: true });
+    assert.equal(r.keyMoments[0].comment, line);
+  }
+  for (const tail of ['my king guards it', 'your rook is guarding it', 'your king guards it from d8']) {
+    assert.equal(scrubText(first + ', and ' + tail + '.', ctx).text, first + '.');
+  }
+  const pair = play('7k/5pp1/8/5n2/2B2P2/8/4N3/6K1 b - - 0 1', 'Nd4');
+  const start = 'Your Nd4 hits my e2 knight';
+  const second = 'my bishop attacks your pawn on f7';
+  const line = start + ', and ' + second + '.';
+  const out = scrubText(line, pair);
+  assert.equal(out.text, line);
+  for (const token of [start, second]) assert.ok(out.checks.some(c => c.ok && c.token === token));
+  assert.equal(scrubText(line.replace('f7', 'g7'), pair).text, start + '.');
+});
+
+test('just moved refers to the last recorded turn of that actor even after trimming', () => {
+  for (const voss of ['w', 'b']) {
+    const ctx = play(undefined, 'e4 e5 Bc4 Nc6 Nf3 d6', voss);
+    const [a, b, me, them] = voss === 'w' ? ['I', 'You', 'my', 'your'] : ['You', 'I', 'your', 'my'];
+    for (const intro of ['', 'notice that ']) {
+      const old = a + ' just moved ' + me + ' bishop to c4';
+      const hit = intro + me + ' Bc4 hits ' + them + ' pawn on f7.';
+      assert.equal(scrubText(old + '.', ctx).text, '');
+      assert.equal(scrubText(old + ', and ' + hit, ctx).text, hit[0].toUpperCase() + hit.slice(1));
+      assert.equal(scrubText(old + ', and ' + hit.replace('f7', 'e7'), ctx).text, '');
+      for (const [prefix, p] of [[a + ' just moved ' + me + ' knight to f3', 5], [b + ' just moved ' + them + ' pawn to d6', 6]]) {
+        const line = prefix + ', and ' + hit;
+        const out = scrubText(line, ctx);
+        assert.equal(out.text, line);
+        assert.ok(out.checks.some(c => c.ok && c.ply === p && c.token === prefix));
+        assert.equal(scrubText(line.replace('f7', 'e7'), ctx).text, prefix + '.');
+        assert.equal(scrubText(prefix.replace(' ' + me + ' knight', ' ' + them + ' knight').replace(' ' + them + ' pawn', ' ' + me + ' pawn') + '.', ctx).text, '');
+      }
+    }
+  }
+});
+
+test('movement receipts use the named cutoff, and linked narrowing rechecks its subject', () => {
+  const ctx = { ...play(undefined, 'e4 e5 Bc4 Nc6 Nf3 d6 d3'), review: true };
+  const claim = 'I just moved my knight to f3';
+  const attack = 'my Bc4 hits your f7 pawn';
+  const r = { summary: 'At ply 6, ' + claim + '.', keyMoments: [
+    { ply: 6, comment: claim + ', and ' + attack.replace('f7', 'e7') + '.' },
+    { ply: 6, comment: 'I just moved my bishop to c4, and ' + attack + '.' },
+    { ply: 6, comment: 'My Bc4 hits your f7 pawn, and your rook guards it.' },
+    { ply: 7, comment: claim + '.' },
+  ] };
+  checkReview(r, ctx);
+  assert.equal(r.summary, 'At ply 6, ' + claim + '.');
+  assert.deepEqual(r.keyMoments.map(m => m.comment), [claim + '.', 'My Bc4 hits your f7 pawn.', 'My Bc4 hits your f7 pawn.', '']);
+  assert.equal(scrubText('At ply 6, ' + claim + '.', ctx).checks.find(c => c.token.includes('just moved'))?.ply, 5);
+  const copy = structuredClone(ctx);
+  copy.history[5].fenBefore = copy.history[3].fenBefore;
+  assert.equal(scrubText('At ply 6, ' + claim + '.', copy).text, '');
+});
+
+test('a contrast negates only its own target, and shared hits still need the second attacker', () => {
+  const ctx = play('6k1/3ppp2/8/6N1/1B6/8/8/6K1 b - - 0 1', 'Kh8');
+  const start = 'My Bb4 hits your e7 pawn';
+  for (const join of [' but not ', ', and not ', ' and it also hits ']) {
+    const line = start + join + 'your f7 pawn.';
+    assert.equal(scrubText(line, ctx).text, join.includes('not') ? line : '');
+    const inverse = line.replace('f7', 'e7');
+    assert.equal(scrubText(inverse, ctx).text, join.includes('not') ? '' : inverse);
+  }
+  const line = 'My Ng5 hits your f7 pawn, and so does my Bb4.';
+  assert.equal(scrubText(line, ctx).text, 'My Ng5 hits your f7 pawn.');
+  const pair = play('6k1/3ppp2/8/6N1/2B5/8/8/6K1 b - - 0 1', 'Kh8');
+  assert.equal(scrubText(line.replace('Bb4', 'Bc4'), pair).text, line.replace('Bb4', 'Bc4'));
+});

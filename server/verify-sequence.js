@@ -2,7 +2,8 @@
 // another event, nor of every move in a range between citations.
 import { Chess } from 'chess.js';
 import { NW, numOf } from './numwords.js';
-import { actorColor, assertionScope } from './verify-history.js';
+import { actorColor, assertionScope, positionDate } from './verify-history.js';
+import { motion } from './verify-motion.js';
 import { NAMES } from './chess/board.js';
 
 const label = String.raw`\d+\.(?:\.\.)?(?:[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)[+#]?`;
@@ -47,6 +48,33 @@ function connected(history, a, b) {
         history[i - 1].fenAfter !== history[i].fenBefore) return false;
   }
   return true;
+}
+
+const recent = /\b(I|you|white|black) (?:have |has )?just (?:moved (my|your|the|white['’]s|black['’]s) (bishop|knight|rook|pawn|king|queen) (?:from ([a-h][1-8]) )?to ([a-h][1-8])|played ([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?))(?![\w+#])/gi;
+
+// "Just" selects the actor's most recent turn at the cutoff. A
+// stationary occupant, even one still attacking, cannot prove arrival.
+export function recentMoves(text, history, turn, voss, add, links) {
+  for (const m of text.matchAll(recent)) {
+    const [, actor, owner, piece, from, to, san] = m;
+    const side = actorColor(actor, voss);
+    const date = [...text.slice(0, m.index).matchAll(positionDate)].at(-1);
+    const at = !date ? turn : date[1] ? datedTurn(history, date[1]) :
+      /ply/i.test(date[2]) ? history[Number(date[3]) - 1] : history.find(h => h.num === Number(date[3]) && h.color === side);
+    const cutoff = at?.label && occurrence(history, at.label, at.color);
+    const last = cutoff && (cutoff.color === side ? cutoff : history[cutoff.ply - 2]);
+    const event = last?.label && occurrence(history, last.label, side);
+    const { claim, denied, uncertain } = assertionScope(text, m, cutoff);
+    const type = piece && Object.keys(NAMES).find(k => NAMES[k] === piece.toLowerCase());
+    const path = event && type && motion(event, type);
+    const ok = event && !denied && !uncertain && (event === cutoff || connected(history, event, cutoff)) &&
+      (!links?.length || links.every(l => l.ply === cutoff.ply && (!l.label || l.label === cutoff.label) &&
+        (!l.fenBefore || l.fenBefore === cutoff.fenBefore))) &&
+      (san ? event.san === san.replace(/[+#]$/, '') && (!/[+#]$/.test(san) || event.label.endsWith(san))
+        : (/^the$/i.test(owner) || actorColor(owner, voss) === side) && path?.to === to && (!from || path.from === from));
+    add(claim[0], event, { ok: !!ok, span: [claim.index, claim.index + claim[0].length],
+      ...(ok ? { via: 'last move by this side ' + event.label } : { why: 'last move by this side unverified' }) });
+  }
 }
 
 export function sequenceChecks(text, history, voss, add, links) {
