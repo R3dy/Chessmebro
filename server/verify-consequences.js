@@ -1,3 +1,4 @@
+import { attackPosition } from './verify-geometry.js';
 import { recentMoves, sequenceChecks } from './verify-sequence.js';
 import { effectChecks } from './verify-effects.js';
 import { recordedCaptures } from './verify-reply.js';
@@ -666,6 +667,10 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
+  if (written && firstPly == null && (!links?.length || linked)) {
+    const board = attackPosition(text, history);
+    if (board) h = linked ?? board;
+  }
   if (!written && firstPly == null && fens.length >= 2 && !h) {
     h = { fenBefore: fens[0], fenAfter: fens.at(-1) };
   }

@@ -24,6 +24,13 @@ const subject = String.raw`(only )?${owner} ${pieceName}(?: on ${cell})? (alone 
 const relation = new RegExp(String.raw`^${subject}(${hit}|guards|defends|protects|covers|is (?:guarding|defending|protecting|attacking)) `, 'i');
 const newSubject = new RegExp(String.raw`^(?:${subject}|[a-h][1-8] (?:still |now )?)(?:can(?:not)?|could|should|will|would|must|might|may|is|was|has|does|needs|gets|wants|\w+n['’]t)\b`, 'i');
 
+const sharedForm = new RegExp(String.raw`^(so does )?${owner} (?:([KQRBN])${cell}|${pieceName} on ${cell})( does too)?\b`, 'i');
+function sharedAttack(text) {
+  const m = sharedForm.exec(text);
+  if (m && !!m[1] !== !!m[7]) return m;
+}
+const attackCount = new RegExp(String.raw`^(?:now )?(?:${owner} |the )?(?:${cell}(?: ${pieceName})?|${pieceName} on ${cell}) (?:still )?(?:has (no|${NW}) attackers?|is attacked (once|twice))\b`, 'i');
+
 // Consume the object list before applying polarity. Every object must
 // resolve even if a single witness would decide a logical disjunction.
 function attackTargets(text, start, quantifier) {
@@ -45,7 +52,7 @@ function attackTargets(text, start, quantifier) {
     if (!separator) break;
     const next = rest.slice(separator[0].length);
     if (separator[1]?.toLowerCase() === 'and' && !separator[2] &&
-        (relation.test(next) || newSubject.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
+        (relation.test(next) || newSubject.test(next) || sharedAttack(next) || attackCount.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
     if (!victim.test(next) && !(shared && /^[a-h][1-8]\b/.test(next))) {
       // A separate clause has its own verifier. An unfinished list or
       // competing subject under "or" cannot be proved by the first hit.
@@ -74,20 +81,50 @@ function victimMatches(board, { side, square, kind, loose }, color, voss) {
     (!loose || !board.isAttacked(square, color));
 }
 
+// In an undated review the attacker's arrival need not be the
+// position being described. A unique recorded capture from that
+// square to the named target identifies the pre-capture board.
+// Explicit dates and linked fields supply their own board instead.
+export function attackPosition(text, history) {
+  if (!/\b(?:hits|attacks|swings at)\b/i.test(text)) return;
+  const first = text.matchAll(attack).next().value;
+  if (!first || first.index || !first[1]) return;
+  const list = attackTargets(text, first[0].length, first[4]);
+  if (list?.targets.length !== 1 || !/^,? and /i.test(text.slice(list.end))) return;
+  const path = first[2].slice(1) + list.targets[0].square;
+  const hits = history.filter(h => h.uci === path && h.san?.startsWith(first[2][0]) && h.san.includes('x'));
+  if (hits.length !== 1) return;
+  const prior = history[hits[0].ply - 2];
+  if (prior?.fenAfter && prior.fenAfter === hits[0].fenBefore && prior.ply === hits[0].ply - 1) return prior;
+}
+
 // Resolve "it" only against a unique object, and a new named victim
 // against the new subject. Neither inherits the first predicate's proof.
-function followingRelation(text, list, board, voss, check) {
+function followingRelation(text, list, board, voss, check, origin, positions) {
   const sep = /^,? and (?:also )?/i.exec(text.slice(list.end));
   if (!sep) return;
   const index = list.end + sep[0].length;
-  const shared = /^so does (my|your|white['’]s|black['’]s) ([KQRBN])([a-h][1-8])\b/i.exec(text.slice(index));
+  const tail = text.slice(index);
+  const shared = sharedAttack(tail);
   if (shared) {
-    const [, who, kind, origin] = shared;
-    const source = board.get(origin);
-    const ok = source?.color === actorColor(who, voss) && source.type === kind.toLowerCase() &&
-      list.targets.every(t => !t.negated && board.get(t.square).color !== source.color &&
-        board.attackers(t.square, source.color).includes(origin));
-    check({ index, 0: shared[0], separate: true }, ok, 'attack from ' + origin);
+    const [,, who, kind, cell, name, at] = shared;
+    const from = cell || at, source = board.get(from);
+    const ok = from !== origin && source?.color === actorColor(who, voss) &&
+      source.type === (kind?.toLowerCase() || unit(name)) && list.targets.every(t =>
+        !t.negated && board.get(t.square).color !== source.color && board.attackers(t.square, source.color).includes(from));
+    check({ index, 0: shared[0], separate: true }, ok, 'attack from ' + from);
+    return;
+  }
+  const total = attackCount.exec(tail);
+  if (total) {
+    const [, who, cell, kind, name, at, amount, frequency] = total;
+    const sq = cell || at, target = board.get(sq);
+    const expected = frequency ? (/twice/i.test(frequency) ? 2 : 1) : /^no$/i.test(amount) ? 0 : numOf(amount);
+    const sources = target && board.attackers(sq, other(target.color));
+    const ok = list.targets.length === 1 && list.targets[0].square === sq && sources?.includes(origin) &&
+      (!who || actorColor(who, voss) === target.color) && (!(kind || name) || target.type === unit(kind || name)) &&
+      sources.length === expected;
+    check({ index, 0: total[0], separate: true }, ok, 'attackers from ' + sources?.join(', '));
     return;
   }
   const m = relation.exec(text.slice(index));
@@ -99,12 +136,15 @@ function followingRelation(text, list, board, voss, check) {
   const pronoun = /^it(?: from ([a-h][1-8]))?\b/i.exec(text.slice(start));
   const square = /^([a-h][1-8])\b(?! (?:pawn|bishop|rook|knight|king|queen))/i.exec(text.slice(start));
   const targets = pronoun || square ? null : attackTargets(text, start);
-  const end = pronoun || square ? start + (pronoun || square)[0].length : targets?.end ?? text.length;
-  const from = at || pronoun?.[1];
+  const targetEnd = pronoun || square ? start + (pronoun || square)[0].length : targets?.end ?? text.length;
+  const location = /^ from ([a-h][1-8])\b/i.exec(text.slice(targetEnd));
+  const end = targetEnd + (location?.[0].length || 0);
+  const from = at || pronoun?.[1] || location?.[1];
+  const reply = /^,? (?:and|but) (can(not| not|['’]t)? (?:legally )?(?:recapture|take back)(?: there| on ([a-h][1-8])| (my|your|the) (bishop|knight|pawn|queen|rook|king))?)\b/i.exec(text.slice(end));
   const origins = board.findPiece({ type: unit(piece), color }).filter(s => !from || from === s);
   const objects = square ? [{ square: square[1] }] : pronoun && list.targets.length === 1 ? list.targets : targets?.targets;
-  const open = (pronoun || square) && /^,? (?:and|or|as well as)\b/i.test(text.slice(end));
-  const resolved = !open && objects && origins.length && !(at && pronoun?.[1] && at !== pronoun[1]) &&
+  const open = !reply && (pronoun || square) && /^,? (?:and|or|as well as)\b/i.test(text.slice(end));
+  const resolved = !open && objects && origins.length && (!location || location[1] === from) && (!pronoun?.[1] || pronoun[1] === from) &&
     (square || objects.every(t => victimMatches(board, t, defending ? color : other(color), voss)));
   const holds = t => {
     const sources = board.attackers(t.square, color);
@@ -112,6 +152,20 @@ function followingRelation(text, list, board, voss, check) {
   };
   const ok = resolved && (targets?.connective === 'or' ? objects.some(holds) : objects.every(holds));
   check({ index, 0: text.slice(index, end), separate: true }, ok, (defending ? 'defence' : 'attack') + ' by ' + piece);
+  if (!ok || !reply) return;
+  // A guard is geometric. Replay the attack before testing the named
+  // defender's legal replies, even for a denial of recapture.
+  const [, action, negative, dest, whose, kind] = reply;
+  const squareHit = objects[0].square;
+  const defenders = board.attackers(squareHit, color).filter(s => origins.includes(s));
+  const capture = defending && objects.length === 1 && defenders.length === 1 && board.get(squareHit)?.color === color &&
+    (!dest || dest === squareHit) && (!whose || whose === 'the' || actorColor(whose, voss) === other(color)) &&
+    (!kind || unit(kind) === board.get(origin).type) &&
+    positions.legal(board.fen()).find(m => m.from === origin && m.to === squareHit && m.captured);
+  const take = capture && positions.legal(capture.after).find(m => m.from === defenders[0] && m.to === squareHit && m.captured);
+  check({ index: end + reply[0].length - action.length, 0: action, separate: true },
+    !!capture && !!take !== !!negative && /^[.!?]?$/.test(text.slice(end + reply[0].length)),
+    capture ? capture.san + ' → ' + (take?.san || 'no legal recapture from ' + defenders[0]) : 'unresolved capture');
 }
 
 function defenders(board, square, color, positions) {
@@ -182,7 +236,7 @@ export function geometry(text, { turn, history, positions, voss }, check) {
     const compound = guard || /^,? and /i.test(text.slice(end));
     const ok = resolved && !uncertain && !(compound && denied) && occurred !== denied;
     check(claim, ok, (denied ? 'denied attack from ' : 'attack from ') + origin);
-    if (ok && !denied) followingRelation(text, list, board(), voss, check);
+    if (ok && !denied) followingRelation(text, list, board(), voss, check, origin, positions);
   }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
     if (!/^(?:pawn|knight|bishop|rook|queen|king) /i.test(text) || !new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;
@@ -283,8 +337,8 @@ export function narrowGeometry(text, ctx, linked = false) {
     if (ok || result != null) return;
     const lead = text.slice(0, m.index);
     if (linked && !m.separate && !/\bjust (?:moved|played)\b/i.test(lead)) return;
-    if (m.separate && /,? and (?:also )?$/i.test(lead)) {
-      result = lead.replace(/,? and (?:also )?$/i, '.');
+    if (m.separate && /,? (?:and|but) (?:also )?$/i.test(lead)) {
+      result = lead.replace(/,? (?:and|but) (?:also )?$/i, '.');
       return;
     }
     if (substitute) {

@@ -764,3 +764,84 @@ test('saying where the piece moved instead of SAN still asserts an order', () =>
     }
   }
 });
+
+test('all links of a move chain share the same recorded occurrence', () => {
+  for (const seat of ['w', 'b']) {
+    const ctx = play(undefined, 'd4 Nc6 Nf3 Nb4 Bg5 Nc6', seat);
+    const [a,b] = seat === 'w' ? ['I', 'you'] : ['you', 'I'];
+    const start = a + ' just played Bg5, and then ' + b + ' played 3...Nc6';
+    for (const [end, ok] of [
+      ['right before ' + a + ' played 2.Nf3', false],
+      ['before ' + a + ' played 2.Nf3', false],
+      ['right after ' + a + ' played 2.Nf3', false],
+      ['after ' + a + ' played 2.Nf3', true],
+      ['right after ' + a + ' played 3.Bg5', true],
+      ['after ' + b + ' played 2.Nf3', false],
+      ['after ' + a + ' played 1.Nf3', false],
+    ]) {
+      const line = start + ' ' + end;
+      const out = scrubText(line + '.', ctx);
+      assert.equal(out.text, ok ? line + '.' : start + '.', line);
+      assert.ok(out.checks.some(c => c.ok && c.token === (ok ? line : start) && c.ply === 5), line);
+    }
+    const backward = b + ' just played Nc6 after ' + a + ' played 3.Bg5 right after ' + b + ' played 2...Nb4';
+    assert.equal(scrubText(backward + '.', ctx).text, backward + '.');
+    assert.equal(scrubText(b + ' just played Nc6, then ' + a + ' just played Bg5.', ctx).text, '');
+    assert.equal(scrubText(backward.replace(' after ', ' before ') + '.', ctx).text, '');
+    assert.equal(scrubText('I deny that ' + backward + '.', ctx).text, '');
+    assert.equal(scrubText('I deny that ' + backward.replace('2...Nb4', '2...Nc6') + '.', ctx).text, '');
+    const r = { keyMoments: [{ ply: 6, comment: start + ' before ' + a + ' played 2.Nf3.' }] };
+    checkReview(r, { ...ctx, review: true });
+    assert.equal(r.keyMoments[0].comment, start + '.');
+  }
+});
+
+test('a geometric defender needs a legal reply to the named capture', () => {
+  for (const supported of [false, true]) {
+    const ctx = play('6k1/5pp1/8/' + (supported ? '8' : '4N3') + '/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+    for (const object of ['it', 'the pawn on f7', 'your f7 pawn']) {
+      const start = 'My Bc4 hits your f7 pawn, and your king guards ' + object;
+      for (const action of ['recapture there', 'legally recapture on f7', 'take back on f7', 'recapture my bishop']) {
+        for (const [join, ok] of [[' and can ', supported], [' but cannot ', !supported]]) {
+          const line = start + join + action;
+          const out = scrubText(line + '.', ctx);
+          assert.equal(out.text, (ok ? line : start) + '.', line);
+          if (ok) assert.ok(out.checks.some(c => c.ok && c.token.includes(action) && c.ply === 1), line);
+        }
+      }
+      for (const tail of [' and can recapture on e7', ' but cannot recapture on e7', ' from h8']) {
+        assert.ok(!scrubText(start + tail + '.', ctx).text.includes(tail));
+      }
+    }
+  }
+});
+
+test('a shared attack and attacker count use the named pieces on one board', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const start = 'My Bc4 hits your f7 pawn';
+  for (const [tail, ok] of [
+    ['so does my knight on e5', true], ['so does my Ne5', true],
+    ['my knight on e5 does too', true], ['my knight on b1 does too', false],
+    ['now your f7 pawn is attacked twice', true], ['now your f7 pawn is attacked once', false],
+    ['so does my knight on b1', false], ['so does your knight on e5', false],
+    ['now the pawn on f7 has two attackers', true], ['now f7 has two attackers', true],
+    ['now the pawn on g7 has two attackers', false], ['now my pawn on f7 has two attackers', false],
+    ['now the pawn on f7 has three attackers', false],
+  ]) {
+    const line = start + ', and ' + tail;
+    const out = scrubText(line + '.', ctx);
+    assert.equal(out.text, (ok ? line : start) + '.', line);
+    if (ok) assert.ok(out.checks.some(c => c.ok && c.token.includes(tail.replace(/^now /, ''))), line);
+  }
+  assert.equal(scrubText(start + ', and even your g7 pawn.', ctx).text, '');
+});
+
+test('a later second attacker must be present at the selected review board', () => {
+  const ctx = play('6k1/5pp1/8/8/8/5N2/8/5BK1 w - - 0 1', 'Bc4 Kh8 Ne5 Kg8 Bxf7');
+  const comment = 'My Bc4 hits your f7 pawn, and so does my knight on e5.';
+  const r = { keyMoments: [{ ply: 2, comment }, { ply: 4, comment }], summary: comment };
+  checkReview(r, { ...ctx, review: true });
+  assert.equal(r.keyMoments[0].comment, 'My Bc4 hits your f7 pawn.');
+  assert.equal(r.keyMoments[1].comment, comment);
+  assert.equal(r.summary, comment);
+});

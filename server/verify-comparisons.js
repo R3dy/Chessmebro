@@ -1,6 +1,6 @@
-import { recentMoves } from './verify-sequence.js';
+import { recentMoves, narrowOrder } from './verify-sequence.js';
 import { branchChecks } from './verify-branches.js';
-import { narrowGeometry } from './verify-geometry.js';
+import { attackPosition, narrowGeometry } from './verify-geometry.js';
 import { narrowEffect, narrowPressure, recordedObservation } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
@@ -1251,6 +1251,7 @@ export function narrowTarget(text, previous) {
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, reviewLinks }) {
   text = recordedObservation(text, history, voss, review, reviewLinks);
+  text = narrowOrder(text, history, voss, reviewLinks);
   const positions = boardEvidence();
   const turn = history.at(-1);
   if (!review || /\b(?:only|one) square\b/i.test(text)) {
@@ -1260,7 +1261,7 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   }
   if (/\b(?:attackers?|hits|attacks|swings at|just (?:moved|played))\b/i.test(text)) {
     const link = reviewLinks?.length === 1 && reviewLinks[0];
-    const boardTurn = !review ? turn : link && history.find(h => h.ply === link.ply &&
+    const boardTurn = !review ? turn : !reviewLinks?.length ? attackPosition(text, history) : link && history.find(h => h.ply === link.ply &&
       (!link.label || h.label === link.label) && (!link.fenBefore || h.fenBefore === link.fenBefore));
     if (boardTurn) {
       // Remove a false timing claim only when the remaining static

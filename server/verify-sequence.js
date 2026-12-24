@@ -14,9 +14,31 @@ const movement = /moved (my|your|the|white['’]s|black['’]s) (bishop|knight|r
 const recentAction = String.raw`(?:have |has )?just (?:${movement.source}|(?:played|made) ${event})`;
 const recent = new RegExp(String.raw`\b(${actor}) (${recentAction})`, 'gi');
 const played = String.raw`(?:actually |then )?(?:${recentAction}|(?:played|made) ${event})`;
-const sequence = new RegExp(String.raw`\b(?:in (?:this|our|the) game,? |in fact,? |actually,? )?(?<first>${actor}) ` +
-  String.raw`(?<verb>${played}|never ${played}|(?:did not|didn['’]t) (?:play|make) ${event}),? ` +
-  String.raw`(?<immediate>immediately |right )?(?<order>before|after|and then) (?<second>${actor}) (?<reply>${played})`, 'gi');
+const firstMove = new RegExp(String.raw`\b(?:in (?:this|our|the) game,? |in fact,? |actually,? )?(?<first>${actor}) ` +
+  String.raw`(?<verb>${played}|never ${played}|(?:did not|didn['’]t) (?:play|make) ${event})`, 'gi');
+const nextMove = new RegExp(String.raw`,? (?<immediate>immediately |right )?(?<order>before|after|(?:and )?then) ` +
+  String.raw`(?<second>${actor}) (?<reply>${played})`, 'iy');
+
+// Keep the shared event in a chain. Starting a new pair after the
+// previous match would skip the relation from its final move.
+function* chains(text) {
+  if (!/\b(?:before|after|then)\b/i.test(text)) return;
+  let consumed = 0;
+  for (const first of text.matchAll(firstMove)) {
+    if (first.index < consumed) continue;
+    const steps = [];
+    nextMove.lastIndex = first.index + first[0].length;
+    for (let next; (next = nextMove.exec(text));) {
+      consumed = nextMove.lastIndex;
+      steps.push({ ...next.groups, end: consumed });
+    }
+    if (!steps.length) continue;
+    // A dangling or unrecognised further comparison cannot be
+    // certified by the complete links that precede it.
+    const open = /^,? (?:(?:immediately|right) )?(?:before|after|(?:and )?then)\b/i.test(text.slice(consumed));
+    yield { index: first.index, 0: text.slice(first.index, open ? text.length : consumed), ...first.groups, steps, open };
+  }
+}
 const interval = new RegExp(String.raw`\b(my|your) (?:play|defen[cs]e|run) from (${label}) (?:to|through|until) (${label}) was (?:perfect|spotless|flawless|faultless)\b`, 'gi');
 const loss = new RegExp(String.raw`\bfor (${NW}) moves?,? (?:and )?then (?:the |my |your )?([a-h][1-8])[- ](bishop|knight|rook|pawn|queen)\b`, 'gi');
 
@@ -106,7 +128,7 @@ export function recentMoves(text, history, turn, voss, add, links) {
   if (!/\bjust\b/i.test(text)) return;
   // A comparison has one scope and one outcome. Do not also approve
   // either individual event while its relation is still in question.
-  const pairs = [...text.matchAll(sequence)];
+  const pairs = [...chains(text)];
   for (const m of text.matchAll(recent)) {
     if (pairs.some(p => m.index >= p.index && m.index < p.index + p[0].length)) continue;
     const [, actor, verb] = m;
@@ -122,24 +144,46 @@ export function recentMoves(text, history, turn, voss, add, links) {
   }
 }
 
-export function sequenceChecks(text, history, voss, add, links, turn = history.at(-1)) {
-  const linked = (a, b) => !links?.length || links.every(l => [a, b].some(h =>
+function compareChain(text, chain, history, voss, turn, links) {
+  const side = actorColor(chain.first, voss);
+  const timed = /\bjust\b/i.test(chain[0]);
+  const { anchor, cutoff, match } = timed ? asOf(text, chain, history, turn, side) : { match: chain };
+  const moves = [resolveMove(history, cutoff, side, chain.verb, voss)];
+  const { claim, denied, uncertain } = assertionScope(text, match, timed ? cutoff : moves[0], /^(?:never|did)/i.test(chain.verb));
+  let resolved = !uncertain && !!moves[0], ordered = true, prefix;
+  for (const step of chain.steps) {
+    const a = moves.at(-1);
+    const b = resolveMove(history, cutoff, actorColor(step.second, voss), step.reply, voss);
+    moves.push(b);
+    resolved &&= connected(history, a, b) && (!timed || (!!cutoff && a.ply <= cutoff.ply && b.ply <= cutoff.ply));
+    const gap = (b?.ply - a?.ply) * (/after/i.test(step.order) ? -1 : 1);
+    ordered &&= gap > 0 && (!step.immediate || gap === 1);
+    if (resolved && ordered && !denied) prefix = step.end;
+  }
+  const linked = !links?.length || links.every(l => (timed ? [anchor] : moves).some(h =>
     h && h.ply === l.ply && (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore)));
-  for (const m of text.matchAll(sequence)) {
-    const { first, verb, immediate, order, second, reply } = m.groups;
-    const side = actorColor(first, voss);
-    const timed = /\bjust\b/i.test(verb + ' ' + reply);
-    const { anchor, cutoff, match } = timed ? asOf(text, m, history, turn, side) : { match: m };
-    const a = resolveMove(history, cutoff, side, verb, voss);
-    const b = resolveMove(history, cutoff, actorColor(second, voss), reply, voss);
-    const { claim, denied, uncertain } = assertionScope(text, match, timed ? cutoff : a, /^(?:never|did)/i.test(verb));
-    const gap = (b?.ply - a?.ply) * (/after/i.test(order) ? -1 : 1);
-    const inOrder = gap > 0 && (!immediate || gap === 1);
-    const end = m.index + m[0].length;
-    const ok = (!uncertain && connected(history, a, b) &&
-      (timed ? cutoff && a.ply <= cutoff.ply && b.ply <= cutoff.ply && linked(anchor) : linked(a, b)) && inOrder !== denied);
-    add(text.slice(claim.index, end), a, { ok, span: [claim.index, end],
-      ...(ok ? { via: 'game record, plies ' + a.ply + ' and ' + b.ply } : { why: 'move order or owner conflicts with the record' }) });
+  return { claim, moves, ok: !chain.open && resolved && linked && ordered !== denied, prefix: linked && prefix };
+}
+
+// Only a complete affirmative prefix can survive a bad continuation.
+// The shortened sentence goes through the normal verifier again.
+export function narrowOrder(text, history, voss, links) {
+  for (const chain of chains(text)) {
+    if (chain.steps.length < 2 || !/^[.!?]?$/.test(text.slice(chain.index + chain[0].length))) continue;
+    const turn = links?.length === 1 ? history[links[0].ply - 1] : history.at(-1);
+    const { ok, prefix } = compareChain(text, chain, history, voss, turn, links);
+    if (!ok && prefix) return text.slice(0, prefix) + '.';
+  }
+  return text;
+}
+
+export function sequenceChecks(text, history, voss, add, links, turn = history.at(-1)) {
+  for (const chain of chains(text)) {
+    const result = compareChain(text, chain, history, voss, turn, links);
+    const { claim, moves, ok } = result;
+    add(claim[0], moves[0], { ok, span: [claim.index, claim.index + claim[0].length],
+      ...(ok ? { via: 'game record, plies ' + moves.map(m => m.ply).join(' and ') }
+        : { why: 'move order or owner conflicts with the record' }) });
   }
   for (const m of text.matchAll(interval)) {
     const a = datedTurn(history, m[2]), b = datedTurn(history, m[3]), color = actorColor(m[1], voss);
