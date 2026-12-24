@@ -10,11 +10,52 @@ const unit = name => Object.keys(NAMES).find(k => NAMES[k] === name.toLowerCase(
 const near = (a, b) => a && b && a !== b && Math.abs(a[1] - b[1]) <= 1 &&
   Math.abs(a.charCodeAt(0) - b.charCodeAt(0)) <= 1;
 const count = new RegExp(String.raw`\b([a-h][1-8]) has (no|a|${NW}) (?:body)?guards?\b`, 'ig');
+const owner = "(my|your|white['’]s|black['’]s)";
 const pieceName = '(pawn|knight|bishop|rook|queen|king)';
 const cell = '([a-h][1-8])';
-const attack = new RegExp(String.raw`\b(?:(my|your|white['’]s|black['’]s) )?([KQRBN][a-h][1-8]) ` +
-  String.raw`(?:(?:guards|covers|defends) [a-h][1-8] and )?(?:swings at|attacks|hits) (my|your|white['’]s|black['’]s) ` +
-  String.raw`(?:${cell} ${pieceName}|${pieceName} (?:on|at) ${cell})\b`, 'gi');
+const hit = '(?:swings at|attacks|hits)';
+const attack = new RegExp(String.raw`\b(?:${owner} )?([KQRBN][a-h][1-8]) ` +
+  String.raw`((?:guards|covers|defends) [a-h][1-8] and )?${hit} (?:(either|both) )?(?=${owner} )`, 'gi');
+const victim = new RegExp(String.raw`^(?:${owner} )?(?:${cell} ${pieceName}s?|${pieceName}(s?) (?:on|at) ${cell})\b`, 'i');
+const join = new RegExp(String.raw`^(?:,? (and|or) |, )(?:${hit} )?`, 'i');
+
+// Consume the object list before applying polarity. Every object must
+// resolve even if a single witness would decide a logical disjunction.
+function attackTargets(text, start, quantifier) {
+  const targets = [];
+  let end = start, connective, side, shared, pending = false;
+  while (end < text.length) {
+    const tail = text.slice(end);
+    const m = victim.exec(tail);
+    const short = !m && shared && /^[a-h][1-8]\b/.exec(tail);
+    if (!m && !short) return;
+    if (m) {
+      side = m[1] || side;
+      shared = m[5] ? m[4] : null;
+    }
+    targets.push({ side, square: m ? m[2] || m[6] : short[0], kind: m ? m[3] || m[4] : shared });
+    end += (m || short)[0].length;
+    const rest = text.slice(end), separator = join.exec(rest);
+    if (/^,? (?:and|or)\s*[.!?]?$/i.test(rest)) return;
+    if (!separator) break;
+    const next = rest.slice(separator[0].length);
+    if (!victim.test(next) && !(shared && /^[a-h][1-8]\b/.test(next))) {
+      // A separate clause has its own verifier. An unfinished list or
+      // competing subject under "or" cannot be proved by the first hit.
+      if (/^or$/i.test(separator[1]) || /^(?:my|your|white['’]s|black['’]s) (?![KQRBN][a-h][1-8]\b)/i.test(next)) return;
+      if (separator[1] && /^(?:pawn|bishop|rook|knight|queen|king)\b/i.test(next)) return;
+      break;
+    }
+    const op = separator[1]?.toLowerCase();
+    if (connective && connective !== op) return;
+    connective = op;
+    pending = !op;
+    end += separator[0].length;
+  }
+  if (pending || (quantifier && connective !== (/either/i.test(quantifier) ? 'or' : 'and'))) return;
+  return { targets, connective, end };
+}
+
 const rank = new RegExp(String.raw`\balong the (${OW}) rank\b`, 'ig');
 
 function defenders(board, square, color, positions) {
@@ -71,17 +112,23 @@ export function geometry(text, { turn, history, positions, voss }, check) {
   // A coordinated second attack must hold even when the first
   // assertion was removed. Use the named attacker for both predicates.
   for (const m of text.matchAll(attack)) {
-    const [, owner, attacker, victim, first, before, after, last] = m;
-    const square = first ?? last, target = board().get(square);
-    const { claim, denied, uncertain } = assertionScope(text, m);
+    const [, who, attacker, guard, quantifier] = m;
+    const list = attackTargets(text, m.index + m[0].length, quantifier);
+    const end = list?.end ?? text.length;
+    const { claim, denied, uncertain } = assertionScope(text, { index: m.index, 0: text.slice(m.index, end) }, turn);
     const origin = attacker.slice(1), source = board().get(origin);
-    const side = actorColor(victim, voss);
-    // A missing or misidentified piece is not a disproved attack.
-    const resolved = source?.type === attacker[0].toLowerCase() && source.color === other(side) &&
-      (!owner || actorColor(owner, voss) === source.color) &&
-      target?.color === side && target.type === unit(before ?? after);
-    const ok = resolved && !uncertain && board().attackers(square, source.color).includes(origin) !== denied;
-    check(claim, ok, (denied ? 'no attack from ' : 'attack from ') + origin);
+    const resolved = list && source?.type === attacker[0].toLowerCase() &&
+      (!who || actorColor(who, voss) === source.color) && list.targets.every(({ side, square, kind }) => {
+        const target = board().get(square);
+        return target?.type === unit(kind) && target.color !== source.color && target.color === actorColor(side, voss);
+      });
+    const hitsTarget = ({ square }) => board().attackers(square, source.color).includes(origin);
+    const occurred = resolved && (list.connective === 'or' ? list.targets.some(hitsTarget) : list.targets.every(hitsTarget));
+    // A denial spanning two subjects cannot be established from
+    // either predicate by itself. Keep independent contrasts separate.
+    const compound = guard || /^,? and /i.test(text.slice(end));
+    const ok = resolved && !uncertain && !(compound && denied) && occurred !== denied;
+    check(claim, ok, (denied ? 'denied attack from ' : 'attack from ') + origin);
   }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
     if (!/^(?:pawn|knight|bishop|rook|queen|king) /i.test(text) || !new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;

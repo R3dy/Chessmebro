@@ -56,7 +56,7 @@ export function sequenceChecks(text, history, voss, add, links) {
     const [, first, verb, move, immediate, order, second, reply] = m;
     const a = occurrence(history, move, actorColor(first, voss));
     const b = occurrence(history, reply, actorColor(second, voss));
-    const { claim, denied, uncertain } = assertionScope(text, m, /^(?:never|did)/i.test(verb));
+    const { claim, denied, uncertain } = assertionScope(text, m, a, /^(?:never|did)/i.test(verb));
     const gap = (b?.ply - a?.ply) * (/before/i.test(order) ? 1 : -1);
     const inOrder = gap > 0 && (!immediate || gap === 1);
     const end = m.index + m[0].length;

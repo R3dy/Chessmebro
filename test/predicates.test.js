@@ -444,3 +444,78 @@ test('only a resolved pair on the board can prove a denied attack', () => {
     assert.equal(scrubText(bad, ctx).text, '', bad);
   }
 });
+
+test('a denial applies to the entire set of named attack targets', () => {
+  for (const voss of ['w', 'b']) {
+    const [who, whose] = voss === 'w' ? ['my', 'your'] : ['your', 'my'];
+    const ctx = play('6k1/3ppp2/8/8/1B6/8/8/6K1 b - - 0 1', 'Kh8', voss);
+    for (const [objects, value] of [
+      ['f7 pawn or YOUR e7 pawn', true], ['e7 pawn or YOUR f7 pawn', true],
+      ['pawn on f7 or YOUR pawn on e7', true], ['pawn on e7 or YOUR pawn on f7', true],
+      ['f7 pawn and YOUR e7 pawn', false], ['e7 pawn and YOUR f7 pawn', false],
+      ['d7 pawn or YOUR f7 pawn', false], ['pawn on f7 or hits YOUR pawn on e7', true],
+      ['f7 pawn or e7 pawn', true], ['pawns on f7 or e7', true],
+      ['f7 pawn or YOUR rook on e7', null], ['f7 pawn or YOUR g7 pawn', null],
+      ['f7 pawn or OTHER e7 pawn', null], ['e7 pawn or YOUR other pawn', null],
+      ['f7 pawn and rook on g7', null], ['e7 pawn or', null],
+      ['d7 pawn, YOUR f7 pawn or YOUR e7 pawn', true],
+    ]) {
+      for (const [prefix, denied] of [['Notice that ', false], ['I deny that ', true]]) {
+        const line = prefix + who + ' Bb4 hits ' + whose + ' ' + objects.replaceAll('YOUR', whose).replace('OTHER', who) + '.';
+        const expected = value !== null && value !== denied ? line : '';
+        const out = scrubText(line, ctx);
+        assert.equal(out.text, expected, line);
+        if (expected) assert.deepEqual(out.checks.find(c => c.token === line.slice(0, -1))?.span, [0, line.length - 1]);
+        const review = { keyMoments: [{ ply: 1, comment: line }] };
+        checkReview(review, { ...ctx, review: true });
+        assert.equal(review.keyMoments[0].comment, expected, line);
+      }
+    }
+  }
+});
+
+test('qualifiers inside a governing clause bind to the first actual event', () => {
+  const ctx = { ...play(undefined, 'c4 e5 Nc3 d6', 'b'), review: true, past: { callbacks: [] } };
+  for (const [intro, positive] of [
+    ['It is not the case that at ply 4, ', false], ['I deny that, on move 2, ', false],
+    ['It is not the case that in the actual game, ', false],
+    ['I deny that, in this game, at ply 4, ', false], ['It is false that at ply 3, ', null],
+    ['I deny that at ply 3, ', null], ['Observe that on move 3, ', null],
+    ['I deny that at ply 4, at ply 2, ', null], ['I doubt that, in this game, ', null],
+    ['I deny that in a different game, ', null], ['Without a doubt, ', true],
+    ['Notice that, at ply 4, ', true], ['I can see that ', true],
+  ]) {
+    for (const order of ['before', 'after']) {
+      const line = intro + 'I played 2...d6 right ' + order + ' you played 2.Nc3.';
+      const expected = positive === (order === 'after') ? line : '';
+      const out = scrubText(line, ctx);
+      assert.equal(out.text, expected, line);
+      if (expected) assert.deepEqual(out.checks.find(c => c.token === line.slice(0, -1))?.span, [0, line.length - 1]);
+      const r = { summary: line, keyMoments: [{ ply: 4, comment: line }] };
+      checkReview(r, ctx);
+      assert.equal(r.summary, expected, line);
+      assert.equal(r.keyMoments[0].comment, expected, line);
+    }
+  }
+});
+
+test('an affirmative observation and its dated inverse need the selected board', () => {
+  for (const [rank, clear] of [['8', true], ['2p5', false]]) {
+    const ctx = play('6k1/4pp2/8/' + rank + '/1B6/8/8/6K1 b - - 0 1', 'Kh8');
+    for (const intro of ['I can see that ', 'Notice that ', 'Observe that ', 'Remember that ']) {
+      const line = intro + 'my Bb4 attacks your pawn on e7.';
+      const out = scrubText(line, ctx);
+      assert.equal(out.text, clear ? line : '');
+      if (clear) assert.deepEqual(out.checks.find(c => c.token === line.slice(0, -1))?.span, [0, line.length - 1]);
+      assert.equal(scrubText(line.replace('e7', 'f7'), ctx).text, '');
+      assert.equal(scrubText(line.replace(intro, 'I doubt that '), ctx).text, '');
+    }
+    const mixed = 'I deny that my Bb4 hits your f7 pawn and my Kg1 hits your e7 pawn.';
+    const held = scrubText(mixed, ctx);
+    assert.equal(held.text, '');
+    assert.ok(!held.checks.some(c => c.ok && c.token.startsWith('I deny')));
+    const denial = 'I deny that at ply 1, my Bb4 hits your pawn on f7 or your pawn on e7.';
+    assert.equal(scrubText(denial, ctx).text, clear ? '' : denial);
+    assert.equal(scrubText(denial.replace('ply 1', 'ply 2'), ctx).text, '');
+  }
+});

@@ -35,15 +35,25 @@ export function proposition(text, match, negative = false) {
 // An order or an attack can be proved in either direction. Walk out
 // through the words introducing it, preserving the original offsets.
 // Other checks may only have evidence for the affirmative.
-const frame = /\b(?:that said|in fact|having said that|in (?:this|our|the) (?:game|position)|(?:remember|note|recall|keep in mind) that),?\s+$/i;
+const frame = /\b(?:that said|in fact|having said that|(?:without a |no )doubt|in (?:this|our|the) (?:actual )?(?:game|position)|on this board|here|(?:right |even )?now|in reality),?\s+$/i;
+const affirmative = /\b(?:remember|note|recall|notice|observe|keep in mind|do(?: not|n['’]t) forget|(?:I (?:can )?)?(?:see|confirm|know)|the (?:point|fact) is|it is clear|I have no doubt) that,?\s+$/i;
+const qualifier = new RegExp(positionDate.source + String.raw`,?\s+$`, 'i');
 const deny = /\b(?:I deny|it(?: is not|['’]s not| isn['’]t) the case) that,?\s+$/i;
-export function assertionScope(text, match, negative = false) {
-  let index = match.index, denied = negative;
+export function assertionScope(text, match, turn, negative = false) {
+  let index = match.index, denied = negative, conflict = false;
   const end = index + match[0].length;
   let lead = text.slice(0, index);
   while (lead) {
     const denial = deny.exec(lead);
-    const intro = denial || frame.exec(lead);
+    const date = qualifier.exec(lead);
+    const intro = date || denial || frame.exec(lead) || affirmative.exec(lead);
+    if (date) {
+      // A qualifier locates the subject event, not the second event
+      // or a later position where the predicate happens to hold.
+      const [, san, unit, n] = date;
+      conflict ||= san ? turn?.label !== san && norm(turn?.label) !== san
+        : (/ply/i.test(unit) ? turn?.ply : turn?.num) !== Number(n);
+    }
     if (intro) {
       if (denial) denied = !denied;
       index = intro.index;
@@ -58,8 +68,8 @@ export function assertionScope(text, match, negative = false) {
   // An unresolved governing clause or qualification is not evidence
   // of either polarity. A separate earlier objection has its own scope.
   const prefix = lead.split(/;|,?\s+but\s+/i).at(-1);
-  const uncertain = /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|maybe|perhaps|possibly|probably|doubt|uncertain|unsure|suspect|supposing|allegedly)\b/i.test(prefix) ||
-    /\bthat(?=,|\s*$)|\b(?:not|never|false|deny|\w+n['’]t)\b[^,;]*$/i.test(prefix);
+  const uncertain = conflict || /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|maybe|perhaps|possibly|probably|doubt|uncertain|unsure|suspect|supposing|allegedly)\b/i.test(prefix) ||
+    /\b(?:that|not|never|false|deny|\w+n['’]t)\b/i.test(prefix);
   // Withhold the qualifier along with its predicate rather than
   // leaving an unfinished sentence when the claim is narrowed.
   if (uncertain) index = lead.length - prefix.trimStart().length;
