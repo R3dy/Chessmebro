@@ -337,3 +337,60 @@ test('a disputed event, speculative line or unrelated denial supplies no inverse
   assert.equal(scrubText(line, broken).text, '');
   assert.equal(scrubText(line, { ...ctx, history: [...ctx.history, ctx.history[3]] }).text, '');
 });
+
+test('a governing denial covers the adjacency qualifier and both dated events', () => {
+  for (const voss of ['w', 'b']) {
+    const ctx = { ...play(undefined, 'c4 e5 Nc3 d6', voss), review: true };
+    const a = voss === 'b' ? 'I' : 'you', b = voss === 'b' ? 'you' : 'I';
+    for (const [intro, negative] of [['It is untrue that ', true], ["It's incorrect that, in fact, ", true],
+      ['It isn’t untrue that ', false], ['It is certainly not true that ', true],
+      ['It is wrong that in our game, ', true]]) {
+      for (const first of ['1.c4', '2.Nc3']) for (const relation of ['right before', 'right after', 'after']) {
+        const claim = intro + a + ' played 2...d6 ' + relation + ' ' + b + ' played ' + first;
+        const line = claim + '.';
+        const actual = relation === 'after' || (relation === 'right after' && first === '2.Nc3');
+        const expected = actual !== negative ? line : '';
+        const out = scrubText(line, ctx);
+        assert.equal(out.text, expected, line);
+        if (expected) assert.deepEqual(out.checks.find(c => c.token === claim)?.span, [0, claim.length]);
+        const r = { summary: line, keyMoments: [{ ply: 4, comment: line }] };
+        checkReview(r, ctx);
+        assert.equal(r.summary, expected, line);
+        assert.equal(r.keyMoments[0].comment, expected, line);
+      }
+    }
+    for (const lead of ['It is unclear that ', 'I doubt that ', 'It is untrue that perhaps ']) {
+      assert.equal(scrubText(lead + a + ' played 2...d6 right after ' + b + ' played 2.Nc3.', ctx).text, '');
+    }
+  }
+});
+
+test('a stationary attacker belongs to its own side on the selected board', () => {
+  for (const [fen, move, attacker, pawn, miss, block] of [
+    ['6k1/4p3/8/8/1B6/8/8/6K1 b - - 0 1', 'Kh8', 'Bb4', 'e7', 'f7', 'c5'],
+    ['6k1/8/8/1b6/8/8/4P3/6K1 w - - 0 1', 'Kh1', 'Bb5', 'e2', 'f2', 'c4'],
+  ]) {
+    const seat = fen.split(' ')[1];
+    const board = new Chess(fen);
+    board.put({ type: 'p', color: seat }, block);
+    for (const voss of ['w', 'b']) {
+      const ctx = play(fen, move, voss);
+      const [owner, victim] = seat === voss ? ['Your', 'my'] : ['My', 'your'];
+      const invented = (voss === seat ? 'You' : 'I') + ' just played ' + attacker + '.';
+      assert.equal(scrubText(invented, ctx).text, '');
+      for (const object of ['pawn on ' + pawn, pawn + ' pawn']) {
+        const claim = owner + ' ' + attacker + ' hits ' + victim + ' ' + object;
+        const line = claim + '.';
+        const out = scrubText(line, ctx);
+        assert.equal(out.text, line);
+        assert.deepEqual(out.checks.find(c => c.token === claim)?.span, [0, claim.length]);
+        const r = { keyMoments: [{ ply: 1, comment: line }] };
+        checkReview(r, { ...ctx, review: true });
+        assert.equal(r.keyMoments[0].comment, line);
+        assert.equal(scrubText(line, play(board.fen(), move, voss)).text, '');
+        for (const bad of [line.replace(owner, victim), line.replace(victim, owner), line.replace(pawn, miss),
+          line.replace('pawn', 'knight'), line.replace('B', 'N')]) assert.equal(scrubText(bad, ctx).text, '', bad);
+      }
+    }
+  }
+});

@@ -12,8 +12,8 @@ const near = (a, b) => a && b && a !== b && Math.abs(a[1] - b[1]) <= 1 &&
 const count = new RegExp(String.raw`\b([a-h][1-8]) has (no|a|${NW}) (?:body)?guards?\b`, 'ig');
 const pieceName = '(pawn|knight|bishop|rook|queen|king)';
 const cell = '([a-h][1-8])';
-const attack = new RegExp(String.raw`\b(?:(my|your|white's|black's) )?([KQRBN][a-h][1-8]) ` +
-  String.raw`(?:(?:guards|covers|defends) [a-h][1-8] and )?(?:swings at|attacks|hits) (my|your|white's|black's) ` +
+const attack = new RegExp(String.raw`\b(?:(my|your|white['’]s|black['’]s) )?([KQRBN][a-h][1-8]) ` +
+  String.raw`(?:(?:guards|covers|defends) [a-h][1-8] and )?(?:swings at|attacks|hits) (my|your|white['’]s|black['’]s) ` +
   String.raw`(?:${cell} ${pieceName}|${pieceName} (?:on|at) ${cell})\b`, 'gi');
 const rank = new RegExp(String.raw`\balong the (${OW}) rank\b`, 'ig');
 
@@ -59,22 +59,23 @@ export function geometry(text, { turn, history, positions, voss }, check) {
   }
   // Bare notation in a static relation can identify the occupant,
   // including a discovered attack by a piece that didn't move.
-  const attacks = (token, target) => {
+  const attacks = (token, target, side) => {
     const origin = token.slice(1), source = board().get(origin);
-    return source?.type === token[0].toLowerCase() && source.color === color &&
-      board().attackers(target, color).includes(origin);
+    return source?.type === token[0].toLowerCase() && source.color === side &&
+      board().attackers(target, side).includes(origin);
   };
   for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:guards|defends|covers) ([a-h][1-8])/g)) {
-    check(m, attacks(m[1], m[2]), 'control from ' + m[1].slice(1),
+    check(m, attacks(m[1], m[2], color), 'control from ' + m[1].slice(1),
       m[1] === turn.san && /^ and \w+s /.test(text.slice(m.index + m[0].length)) ? m[1] : null);
   }
   // A coordinated second attack must hold even when the first
-  // assertion was removed. Keep the mover as the subject of both.
+  // assertion was removed. Use the named attacker for both predicates.
   for (const m of text.matchAll(attack)) {
     const [, owner, attacker, victim, first, before, after, last] = m;
     const square = first ?? last, target = board().get(square);
-    const ok = (!owner || actorColor(owner, voss) === color) && target?.color === actorColor(victim, voss) &&
-      target.color !== color && target.type === unit(before ?? after) && attacks(attacker, square);
+    const side = actorColor(victim, voss);
+    const ok = (!owner || actorColor(owner, voss) === other(side)) && target?.color === side &&
+      target.type === unit(before ?? after) && attacks(attacker, square, other(side));
     check(m, ok, 'attack from ' + attacker.slice(1));
   }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {

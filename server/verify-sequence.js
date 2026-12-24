@@ -8,7 +8,7 @@ const label = String.raw`\d+\.(?:\.\.)?(?:[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN
 const actor = '(I|you|white|black)';
 const played = '(?:actually |then )?(?:played|made)';
 const event = String.raw`(${label})(?![\w+#=])`;
-const sequence = new RegExp(String.raw`\b(?:in (?:this|our|the) game,? |in fact,? )?${actor} ` +
+const sequence = new RegExp(String.raw`\b(?:in (?:this|our|the) game,? |in fact,? |actually,? )?${actor} ` +
   String.raw`(${played}|never ${played}|(?:did not|didn['’]t) (?:play|make)) ${event},? ` +
   String.raw`(immediately |right )?(before|after) ${actor} ${played} ${event}`, 'gi');
 const interval = new RegExp(String.raw`\b(my|your) (?:play|defen[cs]e|run) from (${label}) (?:to|through|until) (${label}) was (?:perfect|spotless|flawless|faultless)\b`, 'gi');
@@ -49,7 +49,8 @@ export function sequenceChecks(text, history, voss, add, links) {
     const scoped = text.replace(/(\bthat),(?=\s)/gi, '$1 ');
     const { claim, denied } = proposition(scoped, m, /^(?:never|did)/i.test(verb));
     const prefix = text.slice(0, claim.index).split(/;|,?\s+but\s+/i).at(-1);
-    const uncertain = /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|(?:false|not true|isn['’]t true) that)\b/i.test(prefix) ||
+    // An unparsed outer assertion cannot certify the inner comparison.
+    const uncertain = /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|that)\b/i.test(prefix) ||
       /\b(?:not|never|false|isn['’]t|didn['’]t)\b[^,;]*$/i.test(prefix);
     const gap = (b?.ply - a?.ply) * (/before/i.test(order) ? 1 : -1);
     const inOrder = gap > 0 && (!immediate || gap === 1);

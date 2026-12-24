@@ -19,7 +19,7 @@ const hypothetical = lead => /\b(?:if|could|would|might|never|not|don't|didn't)\
 export const positionDate = /\b(?:(?:right|immediately|even|just|directly)\s+)*(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi;
 export const dateQualifier = /(?:,?\s+in (?:our game|this (?:position|game)|the game))?(?:,\s*however)?/;
 const denialPrefix = new RegExp(
-  String.raw`\bit(?: is|['’]s| isn['’]t) (?:false|not true|true) that\s+` +
+  String.raw`\bit( is|['’]s| isn['’]t) (?:(?:certainly|definitely|simply|clearly) )?(not )?(false|untrue|incorrect|wrong|true|correct) that\s+` +
   String.raw`(?:${positionDate.source}${dateQualifier.source},?\s+)?(?:the )?$`, 'i');
 
 // Include the outer denial in the receipt, even across an introductory
@@ -27,7 +27,8 @@ const denialPrefix = new RegExp(
 export function proposition(text, match, negative = false) {
   const prefix = denialPrefix.exec(text.slice(0, match.index));
   if (!prefix) return { claim: match, denied: negative };
-  const inverted = /false|not true/i.test(prefix[0]) !== /isn['’]t/i.test(prefix[0]);
+  const negated = /isn['’]t/i.test(prefix[1]) !== !!prefix[2];
+  const inverted = /^(false|untrue|incorrect|wrong)$/i.test(prefix[3]) !== negated;
   return { claim: { index: prefix.index, 0: prefix[0] + match[0] }, denied: inverted !== negative };
 }
 
