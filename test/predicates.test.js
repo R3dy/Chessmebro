@@ -519,3 +519,37 @@ test('an affirmative observation and its dated inverse need the selected board',
     assert.equal(scrubText(denial.replace('ply 1', 'ply 2'), ctx).text, '');
   }
 });
+
+test('a new subject with its own predicate is not another victim', () => {
+  const ctx = play('6k1/3ppp2/8/8/1B6/8/8/6K1 b - - 0 1', 'Kh8');
+  const attack = 'My Bb4 hits your e7 pawn';
+  for (const clause of ['your king can retreat', "your king isn't in check", "your king can't come to the rescue"]) {
+    const line = attack + ', and ' + clause + '.';
+    const out = scrubText(line, ctx);
+    assert.equal(out.text, line);
+    assert.deepEqual(out.checks.find(c => c.token === attack)?.span, [0, attack.length]);
+  }
+  assert.equal(scrubText(attack + ', and your pawn on d7.', ctx).text, '');
+  assert.equal(scrubText(attack + ', and your other pawn.', ctx).text, '');
+  assert.equal(scrubText(attack + ', and your pawn on another square.', ctx).text, '');
+});
+
+test('an attack on an undefended target needs both board facts', () => {
+  for (const [back, guarded] of [['6k1', false], ['4r1k1', true]]) {
+    const ctx = play(back + '/4np2/8/8/1B6/8/8/6K1 b - - 0 1', 'Kh8');
+    const line = 'Bb4 hits your undefended e7 knight.';
+    assert.equal(scrubText(line, ctx).text, guarded ? '' : line);
+    assert.equal(scrubText(line.replace('e7 knight', 'f7 pawn'), ctx).text, '');
+  }
+});
+
+test('a leading demonstrative can introduce an independent attack', () => {
+  const ctx = play('6k1/4pp2/8/8/1B6/8/8/6K1 b - - 0 1', 'Kh8');
+  for (const lead of ["That's my point: ", 'I saw that move: ']) {
+    const line = lead + 'Bb4 hits your e7 pawn.';
+    const out = scrubText(line, ctx);
+    assert.equal(out.text, line);
+    assert.deepEqual(out.checks.find(c => c.token === 'Bb4 hits your e7 pawn')?.span, [lead.length, line.length - 1]);
+    assert.equal(scrubText(line.replace('e7', 'f7'), ctx).text, '');
+  }
+});

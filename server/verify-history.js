@@ -69,7 +69,7 @@ export function assertionScope(text, match, turn, negative = false) {
   // of either polarity. A separate earlier objection has its own scope.
   const prefix = lead.split(/;|,?\s+but\s+/i).at(-1);
   const uncertain = conflict || /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|maybe|perhaps|possibly|probably|doubt|uncertain|unsure|suspect|supposing|allegedly)\b/i.test(prefix) ||
-    /\b(?:that|not|never|false|deny|\w+n['’]t)\b/i.test(prefix);
+    /\bthat(?=,|\s*$|\s+(?:before|after|in|on|at)\b)|\b(?:not|never|false|untrue|incorrect|deny|\w+n['’]t)\b/i.test(prefix);
   // Withhold the qualifier along with its predicate rather than
   // leaving an unfinished sentence when the claim is narrowed.
   if (uncertain) index = lead.length - prefix.trimStart().length;
