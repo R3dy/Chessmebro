@@ -409,6 +409,24 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   }
 }
 
+// When a failed attack precedes an independent count and defense,
+// keep the latter only on its own board. The retained clause still
+// passes through the normal verifier and gets its own receipt spans.
+export function narrowPressure(text, context) {
+  if (!context.turn?.fenAfter || !context.voss) return text;
+  const join = /(?:, [a-z]+)?[,;] (?:but|and|yet) (?=[a-h][1-8] )/i.exec(text);
+  if (!join) return text;
+  const tail = text.slice(join.index + join[0].length);
+  const defense = tail.matchAll(guard).next().value;
+  if (!defense || !/guarding it$/i.test(defense[0]) || !/^[.!]?$/.test(tail.slice(defense.index + defense[0].length)) ||
+      pressure.exec(tail.slice(0, defense.index))?.index !== 0) return text;
+  let failed = false;
+  geometry(text.slice(0, join.index), context, (m, ok) => {
+    if (!ok && !m.index && m[0].length === join.index) failed = true;
+  });
+  return failed ? tail : text;
+}
+
 // Only cut a trailing clause with a failed board check.
 // The retained text goes through normal verification and receipt mapping.
 export function narrowEffect(text, history, voss, positions) {

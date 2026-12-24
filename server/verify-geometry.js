@@ -10,6 +10,11 @@ const unit = name => Object.keys(NAMES).find(k => NAMES[k] === name.toLowerCase(
 const near = (a, b) => a && b && a !== b && Math.abs(a[1] - b[1]) <= 1 &&
   Math.abs(a.charCodeAt(0) - b.charCodeAt(0)) <= 1;
 const count = new RegExp(String.raw`\b([a-h][1-8]) has (no|a|${NW}) (?:body)?guards?\b`, 'ig');
+const pieceName = '(pawn|knight|bishop|rook|queen|king)';
+const cell = '([a-h][1-8])';
+const attack = new RegExp(String.raw`\b(?:(my|your|white's|black's) )?([KQRBN][a-h][1-8]) ` +
+  String.raw`(?:(?:guards|covers|defends) [a-h][1-8] and )?(?:swings at|attacks|hits) (my|your|white's|black's) ` +
+  String.raw`(?:${cell} ${pieceName}|${pieceName} (?:on|at) ${cell})\b`, 'gi');
 const rank = new RegExp(String.raw`\balong the (${OW}) rank\b`, 'ig');
 
 function defenders(board, square, color, positions) {
@@ -65,10 +70,12 @@ export function geometry(text, { turn, history, positions, voss }, check) {
   }
   // A coordinated second attack must hold even when the first
   // assertion was removed. Keep the mover as the subject of both.
-  for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:(?:guards|covers|defends) [a-h][1-8] and )?(?:swings at|attacks|hits) (my|your) ([a-h][1-8]) (pawn|knight|bishop|rook|queen|king)\b/g)) {
-    const target = board().get(m[3]);
-    check(m, target?.color === actorColor(m[2], voss) &&
-      target.color !== color && target.type === unit(m[4]) && attacks(m[1], m[3]), 'attack from ' + m[1].slice(1));
+  for (const m of text.matchAll(attack)) {
+    const [, owner, attacker, victim, first, before, after, last] = m;
+    const square = first ?? last, target = board().get(square);
+    const ok = (!owner || actorColor(owner, voss) === color) && target?.color === actorColor(victim, voss) &&
+      target.color !== color && target.type === unit(before ?? after) && attacks(attacker, square);
+    check(m, ok, 'attack from ' + attacker.slice(1));
   }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
     if (!/^(?:pawn|knight|bishop|rook|queen|king) /i.test(text) || !new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;

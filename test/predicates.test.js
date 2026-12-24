@@ -263,3 +263,30 @@ test('a ranked reply answers check only when the incoming board requires an evas
     assert.equal(scrubText(line.slice(0, -1) + ' and won the game.', ctx).text, rank + '.');
   }
 });
+
+test('an independently defended square cannot establish a different attack', () => {
+  for (const [fen, move, pawn, bishop, target] of [
+    ['4k3/5p2/8/2b5/2B1p3/8/8/1N2K3 w - - 0 1', 'Nc3', 'e4', 'c5', 'f7'],
+    ['1n2k3/8/8/2b1P3/2B5/8/5P2/4K3 b - - 0 1', 'Nc6', 'e5', 'c4', 'f2'],
+  ]) {
+    const ctx = play(fen, move, fen.split(' ')[1]);
+    const clause = target + ' has one attacker and only your king guarding it.';
+    for (const [victim, valid] of [
+      ['your pawn on ' + pawn, true], ['your ' + pawn + ' pawn', true],
+      ['your bishop on ' + bishop, false], ['your ' + bishop + ' bishop', false],
+      ['my pawn on ' + pawn, false], ['your bishop on ' + pawn, false],
+    ]) {
+      const lead = move + ' attacks ' + victim;
+      const line = lead + ', but ' + clause;
+      const out = scrubText(line, ctx);
+      assert.equal(out.text, valid ? line : clause, line);
+      if (valid) assert.deepEqual(out.checks.find(c => c.token === lead)?.span, [0, lead.length]);
+      const review = { keyMoments: [{ ply: 1, comment: line }] };
+      checkReview(review, { ...ctx, review: true });
+      assert.equal(review.keyMoments[0].comment, out.text);
+    }
+    for (const attacker of ['Your ' + move, move.replace('N', 'B')]) {
+      assert.equal(scrubText(attacker + ' hits your pawn on ' + pawn + '.', ctx).text, '');
+    }
+  }
+});

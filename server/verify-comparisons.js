@@ -1,6 +1,6 @@
 import { branchChecks } from './verify-branches.js';
 import { narrowGeometry } from './verify-geometry.js';
-import { narrowEffect, recordedObservation } from './verify-effects.js';
+import { narrowEffect, narrowPressure, recordedObservation } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
 import { boardEvidence, moveReferences } from './verify-consequences.js';
@@ -1256,6 +1256,12 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
     branchChecks(text, { turn, history, positions, voss, links: reviewLinks }, (m, ok, via, edit) => {
       if (!ok && edit) text = edit;
     });
+  }
+  if (/\battackers?\b/i.test(text)) {
+    const link = reviewLinks?.length === 1 && reviewLinks[0];
+    const boardTurn = !review ? turn : link && history.find(h => h.ply === link.ply &&
+      (!link.label || h.label === link.label) && (!link.fenBefore || h.fenBefore === link.fenBefore));
+    if (boardTurn) text = narrowPressure(text, { turn: boardTurn, history, positions, voss });
   }
   if (!review) {
     text = narrowGeometry(text, { turn, history, positions, voss });
