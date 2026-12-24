@@ -4643,7 +4643,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
 });
 
 for (const fmt of ['full', 'compact']) {
-  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate']) test(fmt + ' reply question ' + kind, () => {
+  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate', 'next', 'recollection', 'fronted premise']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {
       const rec = game(2, human, 'b4 e6 a4 d5');
       const old = game(1, 'b', 'h4 c5');
@@ -4695,6 +4695,31 @@ for (const fmt of ['full', 'compact']) {
         }
         check(stem + 'after b4 in game one on move one?', false);
         check(stem + 'after b4 in game two on move one in game one?', false);
+        continue;
+      }
+      if (['next', 'recollection', 'fronted premise'].includes(kind)) {
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.moves[0].at = new Date(start).toISOString();
+        rec.moves[1].at = new Date(start + 1000).toISOString();
+        const reply = 'What did ' + actor + ' reply with ';
+        const questions = {
+          next: [stem + 'next after b4 within 1s', reply + 'next within 1s after b4',
+            stem + 'after b4 on the next turn within 1s', 'What did ' + actor + ' next play after b4 within 1s'],
+          recollection: [stem + 'after b4 within 1s, if you recall',
+            reply + 'within 1s after b4, as I remember', stem + 'next after b4 within 1s, if I recall correctly', 'If you recall, ' + stem + 'after b4 within 1s'],
+          'fronted premise': ['After b4, ' + stem + 'next within 1s',
+            'After b4, ' + reply + 'next within 1s, if you recall'],
+        };
+        for (const phrase of questions[kind]) {
+          check(phrase + '?', true, 1000, true, '<=');
+          check(phrase.replace('within', 'under') + '?', false);
+          check(phrase.replace('b4', 'a3') + '?', false);
+          check(phrase + ', measured from game creation?', false);
+        }
+        for (const extra of ['if you recall from game creation', 'if you recall, on the clock',
+          'if you recall, after h4', 'next week', 'if you recall, in under 1 second']) {
+          check(stem + 'next after b4 within 1s, ' + extra + '?', false);
+        }
         continue;
       }
       if (kind === 'origin' || kind === 'predicate') {

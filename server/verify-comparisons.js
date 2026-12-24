@@ -233,7 +233,7 @@ function replyObject(clause) {
 
 // A move question can ask for the subject's action or its object. In
 // "chose to answer", the infinitive determines the role.
-function questionAction(clause, timed) {
+function questionAction(clause, timed, premise) {
   // For a timed reply, account for the entire predicate. Dates and seats
   // are checked separately against the original clause below.
   if (timed) clause = clause.replace(askedMove, ' ').replace(/\bas (White|Black)\b/gi, ' ')
@@ -254,7 +254,11 @@ function questionAction(clause, timed) {
     const prefix = clause.slice(0, subject.index).trim();
     if (direct || !/^(?:what|which)(?: was the)?(?: opening| first| last)?$/i.test(prefix)) return null;
   }
-  const predicate = clause.slice(subject.index + subject[0].length).trim()
+  const words = clause.slice(subject.index + subject[0].length).trim();
+  // A named premise already requires its immediate reply. Accept "next"
+  // as an adverb of the action, never as an arbitrary time qualifier.
+  const next = timed && premise && /^next /i.exec(words);
+  const predicate = (next ? words.slice(next[0].length) : words)
     .replace(/^(?:(?:just|first|(?!reply\b)\w+ly)\s+)+/i, '');
   const action = predicate.replace(/^(?:choose|chose|decide[ds]?|pick(?:ed)?|select(?:ed)?)\s+to\s+/i, '');
   // Consume the response preposition before assigning a side. A bare
@@ -263,7 +267,9 @@ function questionAction(clause, timed) {
   const actor = subject[1];
   const matches = pattern => {
     const verb = pattern.exec(action);
-    return verb && (!timed || verb[0] === action);
+    if (!verb || !timed) return !!verb;
+    const rest = action.slice(verb[0].length);
+    return !rest || (!next && !!premise && /^ next$/i.test(rest));
   };
   if (matches(/^(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)?) with\b/i)) {
     return { actor, role: 'reply' };
@@ -293,11 +299,14 @@ const replyLimit = new RegExp(
 const timingLeft = /\b(?:within|under|less than|thinking|deliberat\w*|clock)\b|(?:\b|\d)(?:milliseconds?|msecs?|seconds?(?! move)|secs?|minutes?|mins?|hours?|hrs?)\b|\d\s*(?:ms|s)\b/i;
 
 function replyTiming(body) {
-  const text = body.replace(/\s+/g, ' ').trim();
+  // Only detached conversational clauses are incidental. Match them
+  // before extracting the bound so its removal cannot create an aside.
+  const normalized = body.replace(/\s+/g, ' ').trim();
+  const text = normalized.replace(/(^|, ?)(?:(?:if|as) (?:I|you) (?:(?:may|can) )?(?:recall|remember|know)(?: correctly)?|if I may ask)(?=,|\?)/gi, '$1');
   const match = replyLimit.exec(text);
   const clause = match ? text.replace(match[0], '') : text;
   if (timingLeft.test(clause)) return null;
-  if (!match) return { clause };
+  if (!match) return { clause: normalized };
   if (/^in within\b/i.test(match[0])) return null;
   // Consume only an origin we can establish on the adjacent events.
   // Other origins or extra conditions must fail the full predicate check.
@@ -361,7 +370,7 @@ function moveQuestion(previous, facts) {
   const parsed = replyObject(normalized);
   if (!parsed) return null;
   const { clause, premise } = parsed;
-  const action = questionAction(clause, !!limit);
+  const action = questionAction(clause, !!limit, premise);
   if (!action || (premise && action.role === 'preceding')) return null;
   if (!dated && !premise) return null;
   if ((adjacent || limit) && !premise && !action.role) return null;
