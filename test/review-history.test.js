@@ -4735,6 +4735,34 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
       ['Which move did White reply to on move two?', '1...e6', 2],
       ['Which move did White reply with on move two?', 'a4', 3],
       ['What was the first move Black played in reply to?', 'b4', 1],
+      ...['Black', human === 'b' ? 'you' : 'I', human === 'b' ? 'my opponent' : 'your opponent'].flatMap(actor =>
+        ['in reply to', 'in response to'].flatMap(relation => [
+          [`What was the opening move that ${actor} played ${relation}?`, 'b4', 1],
+          [`What was the opening move that ${actor} played ${relation} b4?`, 'b4', 0],
+          [`What did ${actor} play ${relation} b4 on move one?`, 'e6', 2],
+          [`What did ${actor} play ${relation} h4 on move one?`, 'e6', 0],
+          [`What did ${actor} play ${relation} h4 on move one?`, 'b4', 0],
+          [`${relation} 1.b4, what did ${actor} play on move one?`, '1...e6', 2],
+          [`${relation} h4, what did ${actor} play on move one?`, '1...e6', 0],
+        ])),
+      ['What did Black play in response to White’s 1.b4?', 'e6', 2],
+      ['What did Black play in response to Black’s b4 on move one?', 'e6', 0],
+      ['What did Black play in response to b4 or h4 on move one?', 'e6', 0],
+      ['What did Black play in response to that on move one?', 'b4', 0],
+      ['In response to b4, or h4, what did Black play on move one?', 'e6', 0],
+      ['What did Black play in response to b4 on move one in game one?', 'd5', 0],
+      ['What did your opponent play in response to your 1.h4 in game one?', 'd5', 2, 1],
+      ['What did White play in response to 1...e6 on move two?', 'a4', 3],
+      ['What did White play in response to 1...e6 on move two?', 'e6', 0],
+      ['What did White just play in response to e6?', 'a4', 3],
+      ['What did White just play in response to b4?', 'a4', 0],
+      ['What did Black reply to b4 with on move one?', 'e6', 2],
+      ['What did Black reply with to h4 on move one?', 'e6', 0],
+      ['What was Black’s response to 1.b4?', 'e6', 2],
+      ['What was Black’s response to h4?', 'e6', 0],
+      ['What did Pat play in reply to b4 on move one?', 'e6', 0],
+      ['What did Black play as White in reply to b4 on move one?', 'e6', 0],
+      ['What was the first move Black replied to b4 with?', 'e6', 2],
       ['What was White’s opening move that Black answered?', 'b4', 1],
       ['What was Black’s opening move that Black answered?', 'b4', 0],
       ['What was the opening move that Black chose to answer as White?', 'b4', 0],
@@ -4835,6 +4863,29 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
         assert.equal(line.text, question + ' ' + (ply ? answer : advice));
       }
     }
+    // Even if the question is cut for impossible notation, a real
+    // current move cannot become the answer in its place.
+    for (const premise of ['1...b4', '2.b4']) {
+      const q = 'What did Black play in response to ' + premise + ' on move one?';
+      for (const token of ['e6', 'a4']) {
+        const raw = verifyText(token + tail, { ...live, previous: q });
+        assert.ok(!raw.ok && !raw.checked.some(c => c.ok));
+        const line = reverifyLine({ text: q + ' ' + token + tail }, live);
+        assert.equal(line.text, advice);
+        assert.ok(!line.verification.checks.some(c => c.ok));
+        const review = { summary: q + ' ' + token + tail, strengths: [{ text: q + ' ' + token + tail, refs: [ref] }] };
+        checkReview(review, end);
+        assert.ok(!review.strengths[0].text.includes(token + tail));
+        assert.ok(!review.summary.includes(token + tail));
+      }
+    }
+    const stale = { ...end, reviewLinks: [{ ...ref, fenAfter: 'stale' }] };
+    const q = 'In response to 1.b4, what did Black play on move one?';
+    const supplied = verifyText(q + ' e6' + tail, stale);
+    assert.deepEqual(supplied.checked.filter(c => c.witnesses).map(c =>
+      [c.token, c.span, c.witnesses[0].ply]), [['1.b4', [15, 19], 1], ['e6', [q.length + 1, q.length + 3], 2]]);
+    const latestReply = verifyText('a4' + tail, { ...stale, previous: 'What did White just play in response to e6?' });
+    assert.ok(!latestReply.ok && !latestReply.checked.some(c => c.ok));
     const question = 'What was the opening move that Black chose to answer?';
     const pending = lineContext(game(2, human, 'b4'), { kind: 'review', ply: 1 }, { others });
     for (const context of [pending, end]) {

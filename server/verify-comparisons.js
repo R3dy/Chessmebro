@@ -183,6 +183,30 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
+const responseCue = /\b(?:response|reply|replied|respond|responded|answer|answered|defend(?:ed)? against)\b/i;
+
+// An explicit object supplies the other player's move. Remove it from
+// the actor clause so "White's e4" cannot make White the responder.
+function replyObject(clause) {
+  const [relation, extra] = clause.matchAll(/\b(?:in (?:reply|response) to|(?:response|answer) to|(?:repl(?:y|ied)|respond(?:ed)?)(?: with)? to|answer(?:ed)?|defend(?:ed)? against)\b/gi);
+  if (!relation) return { clause };
+  if (extra) return null;
+  const tail = clause.slice(relation.index + relation[0].length).trimStart();
+  // A stranded preposition asks for the object itself.
+  if (/^(?:[?,]|on move\b|as (?:White|Black)\b|with\b)/i.test(tail)) return { clause };
+  const object = /^(?:(White's|Black's|my|your)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|on move\b|with\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
+  if (!object || /\b(?:or|and)\b/i.test(clause)) return null;
+  const [, owner, number, dots, san] = object;
+  const before = clause.slice(0, relation.index);
+  const noun = /(?:'s|\bmy|\byour|\btheir)\s+$/i.test(before);
+  // Keep the grammatical subject available to the ordinary owner checks.
+  const replacement = /^in /i.test(relation[0]) ? '' : noun ? 'move' : 'replied with';
+  return {
+    clause: before + replacement + ' ' + tail.slice(object[0].length),
+    premise: { owner: owner?.replace(/'s$/i, ''), number, dots, san },
+  };
+}
+
 // A move question can ask for the subject's action or its object. In
 // "chose to answer", the infinitive determines the role.
 function questionAction(clause) {
@@ -225,9 +249,8 @@ function moveQuestion(previous, facts) {
   if (extraDate) return null;
   const first = /\b(?:(?:first|1st|opening) move|open with)\b/i.test(question);
   const latest = /\b(?:just (?:play(?:ed)?|answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?)|last move)\b/i.test(question);
-  if (!first && !latest && !number) {
+  if (!first && !latest && !number && !responseCue.test(question)) {
     if (/\b(?:never|not|\w+n't) (?:to )?play\b/i.test(question)) return null;
-    if (/\b(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)? against)\b/i.test(question)) return null;
     return;
   }
   // A relative window doesn't establish a numbered opening turn.
@@ -243,12 +266,17 @@ function moveQuestion(previous, facts) {
   // dates the move in the embedded clause.
   // Resolve the whole reciprocal phrase before matching a possessive or
   // an agent. The opponent of the speaker is the human in the cited game.
-  const clause = question.replace(REF_RE, ' ').replace(/\bgame's\b/gi, ' ')
+  const normalized = question.replace(REF_RE, ' ')
+    .replace(/\bin\s+(?=[,?])/gi, '').replace(/\bgame's\b/gi, ' ')
     .replace(/\b(my|your) opponent('s)?\b/gi, (_, owner, possessive) =>
       owner.toLowerCase() === 'my' ? (possessive ? 'your' : 'you') : (possessive ? 'my' : 'I'))
     .replace(/\b(?:what|which) did (?:my|your|his|her|their|[\w-]+'s)\s+[^,?]+?\s+(?:was|is)\s+/gi, ' ');
+  const parsed = replyObject(normalized);
+  if (!parsed) return null;
+  const { clause, premise } = parsed;
   const action = questionAction(clause);
-  if (!action) return null;
+  if (!action || (premise && action.role === 'preceding')) return null;
+  if (!first && !latest && !number && !premise) return null;
   // Normalize a color description before checking for unresolved agents,
   // so the article in "by the player with Black" isn't a second owner.
   const agents = clause.replace(/\b(by|for)\s+(?:the\s+)?(?:player\s+(?:with|playing)\s+)?(White|Black)\b/gi, '$1 $2');
@@ -273,7 +301,39 @@ function moveQuestion(previous, facts) {
   if ((number && !numOf(number[1])) ||
       (latest && (first || number || game !== facts.current)) ||
       (first && number && numOf(number[1]) !== 1)) return null;
-  return { game, side, role: action.role, number: latest ? undefined : number ? numOf(number[1]) : 1 };
+  if (premise && !side) return null;
+  if (premise?.owner && namedSide(premise.owner, game.humanColor) !== other(side)) return null;
+  return { game, side, premise, role: premise ? 'reply' : action.role,
+    number: number ? numOf(number[1]) : first ? 1 : undefined, latest };
+}
+
+function matchesPremise(move, { san, number, dots }) {
+  return san === move.san && (!number || (Number(number) === Number(move.before.split(' ')[5]) &&
+    (dots === '.' ? 'w' : 'b') === move.color));
+}
+
+function selectTurn(asked, moves, date, side, link) {
+  let move;
+  if (date) move = moves?.find(m => m.color === side && Number(m.before.split(' ')[5]) === date);
+  else if (asked?.premise && !asked.latest) {
+    // Without a date, only a unique recorded occurrence can anchor a reply.
+    const priors = moves?.filter(m => matchesPremise(m, asked.premise) && m.color !== side);
+    if (priors?.length === 1) move = moves[moves.indexOf(priors[0]) + 1];
+  } else if (link === undefined) move = moves?.at(-1);
+  else if (link) move = moves?.[link.ply - 1];
+  // Validate the responder at the requested turn before selecting the
+  // preceding move. A first turn or an incomplete score proves no reply.
+  if (asked === null || !move || (asked?.side && move.color !== asked.side) ||
+      ((!asked || asked.latest) && !date && link && (move.after !== link.fenAfter || move.before !== link.fenBefore))) {
+    return;
+  }
+  if (asked?.role) {
+    const prior = moves[moves.indexOf(move) - 1];
+    if (!prior || prior.after !== move.before || prior.color === move.color) return;
+    if (asked.premise && !matchesPremise(prior, asked.premise)) return;
+    return { move: asked.role === 'preceding' ? prior : move, prior };
+  }
+  return { move };
 }
 
 const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
@@ -289,37 +349,45 @@ function advisedTurn(text, replay, link, previous, facts) {
   // for the current turn. It cannot override that turn with a real earlier SAN.
   const date = asked === undefined && number ? Number(number) : asked?.number;
   const side = asked?.side || (asked?.number ? 'w' : color);
-  let move;
-  if (date) move = moves?.find(m => m.color === side && Number(m.before.split(' ')[5]) === date);
-  else if (link === undefined) move = moves?.at(-1);
-  else if (link) move = moves?.[link.ply - 1];
-  // Validate the responder at the requested turn before selecting the
-  // preceding move. A first turn or an incomplete score proves no reply.
-  if (asked === null || !move || (asked?.side && move.color !== asked.side) ||
-      (!date && link && (move.after !== link.fenAfter || move.before !== link.fenBefore))) {
-    return { token, game, advice, ok: false };
-  }
-  if (asked?.role) {
-    const prior = moves[moves.indexOf(move) - 1];
-    if (!prior || prior.after !== move.before || prior.color === move.color) return { token, game, advice, ok: false };
-    if (asked.role === 'preceding') move = prior;
-  }
-  const ok = move.san === san &&
+  const move = selectTurn(asked, moves, date, side, link)?.move;
+  const ok = !!move && move.san === san &&
     (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5])));
   return { token, game, move, advice, ok };
 }
 
 function openingChecks(text, facts, replay, link, previous) {
   // Raw field checks may contain the question and answer in one string.
-  const lead = /^[^.!?]+\?\s+/.exec(text)?.[0] || '';
+  const lead = /^(?:[^.!?]|(?<=\d)\.{1,3}(?=\s*[KQRBNa-h]))+\?\s+/.exec(text)?.[0] || '';
+  const question = lead.trim() || (text.endsWith('?') ? text : '');
+  const checks = [];
+  // A numbered premise can itself be checked as SAN. Bind it to the
+  // same pair, rather than letting an unrelated score supply the token.
+  if (question && responseCue.test(question)) {
+    const tokens = [...question.matchAll(/\b\d+\.{1,3}\s*[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?/g)];
+    if (tokens.length) {
+      const asked = moveQuestion(question, facts);
+      if (asked?.premise || asked === null) {
+        const game = asked?.game;
+        const moves = game === facts.current ? replay.current : game && replay.game(game);
+        const prior = asked && selectTurn(asked, moves, asked.number, asked.side, link)?.prior;
+        for (const { 0: token, index } of tokens) {
+          const ok = tokens.length === 1 && !!prior && !!asked.premise.number;
+          checks.push({ token, span: [index, index + token.length], kind: 'move', ok,
+            via: ok ? game === facts.current ? 'game record' : 'earlier game record' : null,
+            ...(ok && { witnesses: [witness(game, prior)] }) });
+        }
+      }
+    }
+  }
   const advised = advisedTurn(text.slice(lead.length), replay, link, lead.trim() || previous, facts);
   if (advised) {
     const { token, game, move, ok } = advised;
     const kind = move?.before.split(' ')[5] === '1' ? 'opening' : 'move';
-    return [{ token, span: [lead.length, lead.length + token.length], kind, ok,
+    checks.push({ token, span: [lead.length, lead.length + token.length], kind, ok,
       via: ok ? game === facts.current ? 'game record' : 'earlier game record' : null,
-      ...(ok && { witnesses: [witness(game, move)] }) }];
+      ...(ok && { witnesses: [witness(game, move)] }) });
   }
+  if (checks.length) return checks;
   // A repeated opening habit belongs to the human in each game. A piece
   // that went out and came back no longer counts as undeveloped.
   const trips = /\bmoving the same piece (twice|\w+ times) while others (?:sit|stay) at home\b/i.exec(text);
@@ -1821,11 +1889,17 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous, cut) {
   text = recordedObservation(text, history, voss, review, reviewLinks);
   if (!review) text = narrowEffect(text, history, voss, boardEvidence());
   text = narrowObservation(text, history, voss, engine);
-  if (moveAdvice.test(text)) {
+  // An impossible numbered premise can remove the question itself.
+  // Do not reinterpret its answer as an independent live announcement.
+  const answer = moveAdvice.exec(text);
+  if (answer && cut?.endsWith('?') && moveQuestion(cut, past?.callbacks) !== undefined) {
+    return answer[5].replace(/^this/i, 'This');
+  }
+  if (answer) {
     const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link, previous, past?.callbacks);
     if (!advised.ok) text = advised.advice.replace(/^this/i, 'This');
   }

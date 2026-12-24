@@ -735,7 +735,7 @@ export function sentenceVerifier(ctx) {
   verify.phrase = (raw, current = ctx) => {
     const { review, reviewLinks, history, past } = current;
     const link = review && reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined;
-    return phraseStreak(raw, current, link, previous);
+    return phraseStreak(raw, current, link, previous, cut);
   };
   verify.prepare = (raw, current = ctx) => {
     const text = narrowTarget(nameAfterCut(raw, cut), previous);
