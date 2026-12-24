@@ -4643,7 +4643,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
 });
 
 for (const fmt of ['full', 'compact']) {
-  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity']) test(fmt + ' reply question ' + kind, () => {
+  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {
       const rec = game(2, human, 'b4 e6 a4 d5');
       const old = game(1, 'b', 'h4 c5');
@@ -4695,6 +4695,49 @@ for (const fmt of ['full', 'compact']) {
         }
         check(stem + 'after b4 in game one on move one?', false);
         check(stem + 'after b4 in game two on move one in game one?', false);
+        continue;
+      }
+      if (kind === 'origin' || kind === 'predicate') {
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.createdAt = new Date(start - 500).toISOString();
+        rec.moves[0].at = new Date(start).toISOString();
+        rec.moves[1].at = new Date(start + 900).toISOString();
+        const q = 'What did ' + actor + ' reply with ';
+        if (kind === 'predicate') {
+          for (const form of [q + 'in under 1s after b4', q + 'after b4 in under 1s',
+            'In under 1s, ' + q + 'after b4', q + 'after b4, after all, under 1s',
+            q + 'after all, in under 1s after b4', q + 'in under 1s, after 1.b4 on move one',
+            stem + 'after b4 as Black under 1s', stem + 'after b4 under 1s as Black']) {
+            check(form + '?', true, 900, true, '<');
+            check(form.replace('1s', '900ms') + '?', false);
+          }
+          for (const bad of ['roughly under 1s after b4', 'under 1s after h4',
+            'under 1s after b4 as White', 'under 1s after b4, unless I am wrong about the clock']) {
+            check(q + bad + '?', false);
+          }
+        } else {
+          const reply = stem + 'after b4, at most 1s';
+          for (const origin of ['measured from game creation', 'timed from when the game was created',
+            'from the start of the game', 'counting from the first move and from game creation',
+            'measured from my clock', 'measured from the last move']) {
+            check(reply + ', ' + origin + '?', false);
+            check(origin + ', ' + reply + '?', false);
+          }
+          check(reply + ', measured from the first move?', true, 900, true, '<=');
+          check('Timed from the first move, ' + reply + '?', true, 900, true, '<=');
+          check(reply + ', measured from the first move, from the first move?', false);
+          check(stem + 'after b4, more than 1s, measured from game creation?', false);
+          rec.moves[2].at = new Date(start + 1500).toISOString();
+          rec.moves[3].at = new Date(start + 1900).toISOString();
+          const later = q + 'within 1s after a4';
+          const answer = 'd5, and this time watch the file.';
+          const adjacent = verifyText(answer, { ...ctx(), previous: later + '?' });
+          assert.equal(adjacent.ok, true);
+          assert.equal(adjacent.checked[0].interval.start, start + 1500);
+          const different = verifyText(answer, { ...ctx(), previous: later + ', measured from the first move?' });
+          assert.equal(different.ok, false);
+          assert.ok(!different.checked.some(c => c.ok));
+        }
         continue;
       }
       if (kind === 'polarity') {

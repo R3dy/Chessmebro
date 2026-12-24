@@ -233,17 +233,26 @@ function replyObject(clause) {
 
 // A move question can ask for the subject's action or its object. In
 // "chose to answer", the infinitive determines the role.
-function questionAction(clause) {
+function questionAction(clause, timed) {
+  // For a timed reply, account for the entire predicate. Dates and seats
+  // are checked separately against the original clause below.
+  if (timed) clause = clause.replace(askedMove, ' ').replace(/\bas (White|Black)\b/gi, ' ')
+    .replace(/[,?\s]+/g, ' ').trim();
   if (/\b(?:not|never|\w+n't)\b/i.test(clause)) return null;
   const direct = /\b(?:what|which)(?: (?:opening |first |last )?move)? did (the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/i.exec(clause);
   const relative = /\bmove\s+(?:(?:that|which)\s+)?(?!was\b|is\b)(the other side|\w+)\s+(?=(?:\w+ly\s+)*(?:chose|picked|selected|made|played|decided|answered|replied|responded|defended)\b)/i.exec(clause);
   if (direct && relative) return null;
   const subject = direct || relative;
   if (!subject) {
+    if (timed) return null;
     if (/\b(?:answer|reply|response) to\b/i.test(clause)) return null;
     // An unresolved relative subject cannot be replaced with the game opener.
     if (/\bmove (?:that|which)\b/i.test(clause) && !/\b(?:White|Black|I|you) played\b/i.test(clause)) return null;
     return {};
+  }
+  if (timed && subject.index) {
+    const prefix = clause.slice(0, subject.index).trim();
+    if (direct || !/^(?:what|which)(?: was the)?(?: opening| first| last)?$/i.test(prefix)) return null;
   }
   const predicate = clause.slice(subject.index + subject[0].length).trim()
     .replace(/^(?:(?:just|first|(?!reply\b)\w+ly)\s+)+/i, '');
@@ -252,14 +261,18 @@ function questionAction(clause) {
   // "reply" or multiple competing actions do not identify the requested SAN.
   if (/\b(?:or|and)\b/i.test(action.split(',')[0])) return null;
   const actor = subject[1];
-  if (/^(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)?) with\b/i.test(action)) {
+  const matches = pattern => {
+    const verb = pattern.exec(action);
+    return verb && (!timed || verb[0] === action);
+  };
+  if (matches(/^(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)?) with\b/i)) {
     return { actor, role: 'reply' };
   }
-  if (/^(?:answer(?:ed)?|(?:repl(?:y|ied)|respond(?:ed)?) to|defend(?:ed)? against|play(?:ed)? in (?:reply|response) to)\b/i.test(action)) {
+  if (matches(/^(?:answer(?:ed)?|(?:repl(?:y|ied)|respond(?:ed)?) to|defend(?:ed)? against|play(?:ed)? in (?:reply|response) to)\b/i)) {
     return { actor, role: 'preceding' };
   }
   if (action !== predicate && !/^(?:play|make)\b/i.test(action)) return null;
-  if (!/^(?:play(?:ed)?|make|made|open|choose|chose|pick(?:ed)?|select(?:ed)?|decide[ds]? on|move)\b/i.test(action)) return null;
+  if (!matches(/^(?:play(?:ed)?|make|made|open|choose|chose|pick(?:ed)?|select(?:ed)?|decide[ds]? on|move)\b/i)) return null;
   return { actor };
 }
 
@@ -276,11 +289,7 @@ const timeOperators = {
 };
 const replyLimit = new RegExp(
   '\\b(?:in )?(' + Object.keys(timeOperators).join('|') + ')\\s+(\\d+|' + NW + ')\\s*(ms|msecs?|milliseconds?|s|secs?|seconds?)\\b' +
-  '(?=\\s*(?:[,?]|after\\b|in\\b|on\\b|what\\b|which\\b))', 'i');
-// Begin at a clause boundary, move, action or date. Otherwise an unknown
-// modifier (or a verb like "spent") could leave a valid inner comparison.
-const beforeLimit = new RegExp('(?:^|\\b(?:play(?:ed)?|answer(?:ed)?|respond(?:ed)?|repl(?:y|ied)|' +
-  'next (?:turn|move)|this game|(?:move|game) ' + NW + '|[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)),?$', 'i');
+  '(?=\\s*(?:[,?]|after\\b|in\\b|on\\b|as\\b|what\\b|which\\b|from\\b|measured\\b|timed\\b))', 'i');
 const timingLeft = /\b(?:within|under|less than|thinking|deliberat\w*|clock)\b|(?:\b|\d)(?:milliseconds?|msecs?|seconds?(?! move)|secs?|minutes?|mins?|hours?|hrs?)\b|\d\s*(?:ms|s)\b/i;
 
 function replyTiming(body) {
@@ -289,12 +298,17 @@ function replyTiming(body) {
   const clause = match ? text.replace(match[0], '') : text;
   if (timingLeft.test(clause)) return null;
   if (!match) return { clause };
-  if (!beforeLimit.test(text.slice(0, match.index).trimEnd())) return null;
-  if (/^in within\b/i.test(match[0]) || /\b(?:spent|remaining|or (?:more|less)|at (?:least|most)|more than)\b/i.test(clause)) return null;
+  if (/^in within\b/i.test(match[0])) return null;
+  // Consume only an origin we can establish on the adjacent events.
+  // Other origins or extra conditions must fail the full predicate check.
+  const firstMove = /\b(?:(?:measured|timed) )?from the (?:first|1st|opening) move\b/i.exec(clause);
   const [, phrase, amount, unit] = match;
   const limitMs = numOf(amount) * (/^m/i.test(unit) ? 1 : 1000);
   if (!Number.isSafeInteger(limitMs)) return null;
-  return { clause, limit: { limitMs, operator: timeOperators[phrase.toLowerCase()] } };
+  return {
+    clause: firstMove ? clause.replace(firstMove[0], ' ') : clause,
+    limit: { limitMs, operator: timeOperators[phrase.toLowerCase()], fromFirst: !!firstMove },
+  };
 }
 
 function moveQuestion(previous, facts) {
@@ -347,7 +361,7 @@ function moveQuestion(previous, facts) {
   const parsed = replyObject(normalized);
   if (!parsed) return null;
   const { clause, premise } = parsed;
-  const action = questionAction(clause);
+  const action = questionAction(clause, !!limit);
   if (!action || (premise && action.role === 'preceding')) return null;
   if (!dated && !premise) return null;
   if ((adjacent || limit) && !premise && !action.role) return null;
@@ -425,8 +439,8 @@ function selectTurn(asked, moves, date, side, link) {
 
 // Only the played score timestamps are move events. Analysis and grade
 // timestamps (including compact history) are not substitutes.
-function replyInterval(events, pair, { limitMs, operator }) {
-  if (!pair?.reply) return;
+function replyInterval(events, pair, { limitMs, operator, fromFirst }) {
+  if (!pair?.reply || (fromFirst && (pair.prior.color !== 'w' || pair.prior.before.split(' ')[5] !== '1'))) return;
   function timestamp(move) {
     const ply = 2 * Number(move.before.split(' ')[5]) - Number(move.color === 'w');
     const row = events?.[ply - 1];
