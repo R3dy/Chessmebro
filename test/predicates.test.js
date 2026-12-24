@@ -862,3 +862,16 @@ test('an intervening reminder does not move a pre-event cutoff', () => {
   const denial = prefix + 'before you played 2...Nb4.';
   assert.equal(scrubText(denial, ctx).text, denial);
 });
+
+test('an independent count may name a different target and guard', () => {
+  const ctx = play('6k1/4pp2/8/6N1/2B5/8/4P3/6K1 b - - 0 1', 'Kf8');
+  const head = 'My Bc4 hits your pawn on f7';
+  for (const first of ['My Ng5 hits your pawn on h7', head]) {
+    const board = first === head ? ctx : play('6k1/4pp1p/8/6N1/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+    const text = first + ', and f7 still has two attackers and only your king guarding it.';
+    const out = scrubText(text, board);
+    assert.equal(out.text, text);
+    assert.equal(out.checks.filter(c => c.ok && c.token.includes('two attackers')).length, 1);
+    assert.ok(!scrubText(text.replace('two', 'three'), board).text.includes('three attackers'));
+  }
+});

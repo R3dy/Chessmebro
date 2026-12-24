@@ -29,6 +29,8 @@ function sharedAttack(text) {
   const m = sharedForm.exec(text);
   if (m && !!m[1] !== !!m[7]) return m;
 }
+export const pressure = new RegExp(String.raw`\b([a-h][1-8]) (?:still )?has (no|${NW}) attackers?(?=,? (?:and|but|with) (only )?$)`, 'i');
+export const guard = /\b(my|your|the) (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|pawn)(?: and (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|pawn))? (?:still )?(?:(?:standing|stands?|on) guard(?: behind it)?|as its bodyguard|guarding (?:it|the pawn|[a-h][1-8]))\b/gi;
 const attackCount = new RegExp(String.raw`^(?:now )?(?:${owner} |the )?(?:${cell}(?: ${pieceName})?|${pieceName} on ${cell}) (?:still )?(?:has (no|${NW}) attackers?|is attacked (once|twice))\b`, 'i');
 
 // Consume the object list before applying polarity. Every object must
@@ -117,11 +119,16 @@ function followingRelation(text, list, board, voss, check, origin, positions) {
   }
   const total = attackCount.exec(tail);
   if (total) {
+    // The coordinated pressure check already verifies a bare square
+    // count together with its guard. Give it a single receipt.
+    const defense = tail.matchAll(guard).next().value;
+    if (defense && /guarding it$/i.test(defense[0]) &&
+        pressure.exec(tail.slice(0, defense.index))?.index === 0) return;
     const [, who, cell, kind, name, at, amount, frequency] = total;
     const sq = cell || at, target = board.get(sq);
     const expected = frequency ? (/twice/i.test(frequency) ? 2 : 1) : /^no$/i.test(amount) ? 0 : numOf(amount);
     const sources = target && board.attackers(sq, other(target.color));
-    const ok = list.targets.length === 1 && list.targets[0].square === sq && sources?.includes(origin) &&
+    const ok = !!target &&
       (!who || actorColor(who, voss) === target.color) && (!(kind || name) || target.type === unit(kind || name)) &&
       sources.length === expected;
     check({ index, 0: total[0], separate: true }, ok, 'attackers from ' + sources?.join(', '));
