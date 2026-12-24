@@ -227,3 +227,10 @@ test('a king alongside a file can be far from the rook on it', () => {
     assert.equal(scrubText(line, ctx).text === line, adjacent);
   }
 });
+
+test('a discovered attack can name the stationary attacker', () => {
+  const ctx = play('7k/8/8/8/4n3/3P4/2B5/7K w - - 0 1', 'd4', 'b');
+  const line = 'Bc2 hits my e4 knight.';
+  assert.equal(scrubText(line, ctx).text, line);
+  assert.equal(scrubText(line.replace('Bc2','Bc3'), ctx).text, '');
+});

@@ -52,16 +52,23 @@ export function geometry(text, { turn, history, positions, voss }, check) {
   for (const m of text.matchAll(/\b(?:nobody|no one)(?:'s| is) (?:guarding|defending|covering) ([a-h][1-8])/ig)) {
     check(m, defenders(board(), m[1], color, positions)?.every(k => !k), 'no legal defender');
   }
+  // Bare notation in a static relation can identify the occupant,
+  // including a discovered attack by a piece that didn't move.
+  const attacks = (token, target) => {
+    const origin = token.slice(1), source = board().get(origin);
+    return source?.type === token[0].toLowerCase() && source.color === color &&
+      board().attackers(target, color).includes(origin);
+  };
   for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:guards|defends|covers) ([a-h][1-8])/g)) {
-    check(m, turn.san === m[1] && hits(m[2]), 'moved piece controls ' + m[2],
+    check(m, attacks(m[1], m[2]), 'control from ' + m[1].slice(1),
       m[1] === turn.san && /^ and \w+s /.test(text.slice(m.index + m[0].length)) ? m[1] : null);
   }
   // A coordinated second attack must hold even when the first
   // assertion was removed. Keep the mover as the subject of both.
   for (const m of text.matchAll(/\b([KQRBN][a-h][1-8]) (?:(?:guards|covers|defends) [a-h][1-8] and )?(?:swings at|attacks|hits) (my|your) ([a-h][1-8]) (pawn|knight|bishop|rook|queen|king)\b/g)) {
     const target = board().get(m[3]);
-    check(m, turn.san === m[1] && target?.color === actorColor(m[2], voss) &&
-      target.color !== color && target.type === unit(m[4]) && hits(m[3]), 'attack by ' + sq);
+    check(m, target?.color === actorColor(m[2], voss) &&
+      target.color !== color && target.type === unit(m[4]) && attacks(m[1], m[3]), 'attack from ' + m[1].slice(1));
   }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
     if (!/^(?:pawn|knight|bishop|rook|queen|king) /i.test(text) || !new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;
@@ -109,6 +116,9 @@ export function geometry(text, { turn, history, positions, voss }, check) {
         'king on the neighboring file');
       continue;
     }
+    // Explicit landings belong to positionFacts, which can follow
+    // the move after the mistake linked by a review.
+    if (/\b(?:landed|put) (?:my|your) (?:queen|rook) (?:right )?$/i.test(lead)) continue;
     const q = /\b(my|your) queen\b[^,;]*?(?:on ([a-h][1-8]))?\s*,?\s*$/i.exec(lead);
     const mine = /\bmine (?:is |was )?\w+ on ([a-h][1-8]),? $/i.exec(lead);
     if (!q && !mine && !(piece === 'r' && /\brook/i.test(lead))) continue;
