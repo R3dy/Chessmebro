@@ -183,7 +183,7 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
-const responseCue = /\b(?:response|reply|replied|respond|responded|answer|answered|defend(?:ed)? against)\b/i;
+const responseCue = /\b(?:after|response|reply|replied|respond|responded|answer|answered|defend(?:ed)? against)\b/i;
 
 const leadingQuestion = /^(?:[^.!?]|(?<=\d)\.{1,3}(?=\s*[KQRBNa-h]))+\?\s*/;
 const moveInquiry = /\b(?:what|which) (?:was|is|did|(?:opening |first |last )?move)\b/i;
@@ -200,7 +200,7 @@ export function questionAlternative(text) {
   if (!cue) return;
   const start = cue.index + cue[0].length;
   const tail = question.slice(start);
-  const token = /^(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|in\b|on\b|as\b|with\b|what\b|which\b))/i.exec(tail);
+  const token = /^(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|after\b|within\b|in\b|on\b|as\b|with\b|what\b|which\b))/i.exec(tail);
   if (!token || contrast.test(tail) || /\b(?:and|or)\b/i.test(question)) return null;
   const [, number, dots, san] = token;
   return { index: cue.index, start, end: start + token[0].length, number, dots, san };
@@ -209,19 +209,20 @@ export function questionAlternative(text) {
 // An explicit object supplies the other player's move. Remove it from
 // the actor clause so "White's e4" cannot make White the responder.
 function replyObject(clause) {
-  const [relation, extra] = clause.matchAll(/\b(?:in (?:reply|response) to|(?:response|answer) to|(?:repl(?:y|ied)|respond(?:ed)?)(?: with)? to|answer(?:ed)?|defend(?:ed)? against)\b/gi);
+  const [relation, extra] = clause.matchAll(/\b(?:after|in (?:reply|response) to|(?:response|answer) to|(?:repl(?:y|ied)|respond(?:ed)?)(?: with)? to|answer(?:ed)?|defend(?:ed)? against)\b/gi);
   if (!relation) return { clause };
   if (extra) return null;
   const tail = clause.slice(relation.index + relation[0].length).trimStart();
   // A stranded preposition asks for the object itself.
-  if (/^(?:[?,]|on move\b|as (?:White|Black)\b|with\b)/i.test(tail)) return { clause };
+  const after = /^after$/i.test(relation[0]);
+  if (!after && /^(?:[?,]|on move\b|as (?:White|Black)\b|with\b)/i.test(tail)) return { clause };
   const object = /^(?:(White's|Black's|my|your)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|on move\b|with\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
   if (!object || /\b(?:or|and)\b/i.test(clause)) return null;
   const [, owner, number, dots, san] = object;
   const before = clause.slice(0, relation.index);
   const noun = /(?:'s|\bmy|\byour|\btheir)\s+$/i.test(before);
   // Keep the grammatical subject available to the ordinary owner checks.
-  const replacement = /^in /i.test(relation[0]) ? '' : noun ? 'move' : 'replied with';
+  const replacement = after || /^in /i.test(relation[0]) ? '' : noun ? 'move' : 'replied with';
   return {
     clause: before + replacement + ' ' + tail.slice(object[0].length),
     premise: { owner: owner?.replace(/'s$/i, ''), number, dots, san },
@@ -263,6 +264,7 @@ function questionAction(clause) {
 // Only the immediately retained question can date an otherwise bare answer.
 // Its actor belongs to the selected game, even when the seats have changed.
 const askedMove = new RegExp('\\bon move (' + NW + ')', 'gi');
+const replyLimit = new RegExp('\\bwithin (' + NW + ') seconds?\\b(?=\\s*(?:[,?]|after\\b|in\\b|on\\b|what\\b|which\\b))', 'i');
 function moveQuestion(previous, facts) {
   if (!previous?.endsWith('?') || !moveInquiry.test(previous)) return;
   const excluded = questionAlternative(previous);
@@ -272,14 +274,18 @@ function moveQuestion(previous, facts) {
   // neither a SAN object nor a duration.
   const nextTurn = /\bon (?:the )?(?:very )?next (?:turn|move)\b/i;
   const adjacent = nextTurn.test(body);
-  const question = body.replace(nextTurn, '').replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
+  const limit = replyLimit.exec(body);
+  const question = body.replace(replyLimit, '').replace(nextTurn, '').replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
+  // Only a single bound between recorded events is supported. A clock,
+  // deliberation time or a second constraint cannot be inferred from it.
+  if (/\b(?:within|(?:seconds?|minutes?|milliseconds?|hours?)\b(?! move)|thinking|deliberat\w*|clock)\b/i.test(question)) return null;
   const [number, extraDate] = question.matchAll(askedMove);
   if (extraDate) return null;
   const first = /\b(?:(?:first|1st|opening) move|open with)\b/i.test(question);
   const latest = /\b(?:just (?:play(?:ed)?|answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?)|last move)\b/i.test(question);
   const dated = first || latest || number || excluded?.number;
   if (!dated && !responseCue.test(question)) {
-    if (excluded || adjacent) return null;
+    if (excluded || adjacent || limit) return null;
     if (/\b(?:never|not|\w+n't) (?:to )?play\b/i.test(question)) return null;
     return;
   }
@@ -307,7 +313,7 @@ function moveQuestion(previous, facts) {
   const action = questionAction(clause);
   if (!action || (premise && action.role === 'preceding')) return null;
   if (!dated && !premise) return null;
-  if (adjacent && !premise && !action.role) return null;
+  if ((adjacent || limit) && !premise && !action.role) return null;
   // Normalize a color description before checking for unresolved agents,
   // so the article in "by the player with Black" isn't a second owner.
   const agents = clause.replace(/\b(by|for)\s+(?:the\s+)?(?:player\s+(?:with|playing)\s+)?(White|Black)\b/gi, '$1 $2');
@@ -336,7 +342,8 @@ function moveQuestion(previous, facts) {
   if (premise?.owner && namedSide(premise.owner, game.humanColor) !== other(side)) return null;
   let turn = number ? numOf(number[1]) : first ? 1 : undefined;
   if (!turn && !latest && !premise && excluded?.number) turn = Number(excluded.number);
-  return { game, side, premise, excluded, role: premise ? 'reply' : action.role, number: turn, latest };
+  const limitMs = limit ? numOf(limit[1]) * 1000 : undefined;
+  return { game, side, premise, excluded, limitMs, role: premise ? 'reply' : action.role, number: turn, latest };
 }
 
 function matchesTurn(move, { number, dots }) {
@@ -375,9 +382,27 @@ function selectTurn(asked, moves, date, side, link) {
     const prior = moves[moves.indexOf(move) - 1];
     if (!prior || prior.after !== move.before || prior.color === move.color) return;
     if (asked.premise && !matchesPremise(prior, asked.premise)) return;
-    return { move: asked.role === 'preceding' ? prior : move, prior };
+    return { move: asked.role === 'preceding' ? prior : move, prior, reply: move };
   }
   return { move };
+}
+
+// Only the played score timestamps are move events. Analysis and grade
+// timestamps (including compact history) are not substitutes.
+function replyInterval(events, pair, limitMs) {
+  if (!pair?.reply || !Number.isSafeInteger(limitMs)) return;
+  function timestamp(move) {
+    const ply = 2 * Number(move.before.split(' ')[5]) - Number(move.color === 'w');
+    const row = events?.[ply - 1];
+    if (row?.ply !== ply || row.color !== move.color || (row.recordedSan ?? row.san) !== move.san ||
+        row.fenBefore !== move.before || row.fenAfter !== move.after || typeof row.at !== 'string') return;
+    const time = Date.parse(row.at);
+    if (Number.isFinite(time) && new Date(time).toISOString() === row.at) return time;
+  }
+  const start = timestamp(pair.prior), end = timestamp(pair.reply);
+  if (start === undefined || end === undefined) return;
+  const elapsedMs = end - start;
+  if (elapsedMs >= 0 && elapsedMs <= limitMs) return { start, end, elapsedMs, limitMs };
 }
 
 const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
@@ -393,10 +418,13 @@ function advisedTurn(text, replay, link, previous, facts) {
   // for the current turn. It cannot override that turn with a real earlier SAN.
   const date = asked === undefined && number ? Number(number) : asked?.number;
   const side = asked?.side || (asked?.number ? 'w' : color);
-  const move = selectTurn(asked, moves, date, side, link)?.move;
-  const ok = !!move && move.san === san && validContrast(move, asked?.excluded) &&
+  const pair = selectTurn(asked, moves, date, side, link);
+  const move = pair?.move;
+  const timed = asked?.limitMs !== undefined;
+  const interval = timed && replyInterval(game === facts.current ? replay.history : game.rec?.moves, pair, asked.limitMs);
+  const ok = (!timed || !!interval) && !!move && move.san === san && validContrast(move, asked?.excluded) &&
     (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5])));
-  return { token, game, move, advice, ok };
+  return { token, game, move, advice, ok, interval };
 }
 
 function openingChecks(text, facts, replay, link, previous) {
@@ -426,11 +454,11 @@ function openingChecks(text, facts, replay, link, previous) {
   }
   const advised = advisedTurn(text.slice(lead.length), replay, link, lead.trim() || previous, facts);
   if (advised) {
-    const { token, game, move, ok } = advised;
+    const { token, game, move, ok, interval } = advised;
     const kind = move?.before.split(' ')[5] === '1' ? 'opening' : 'move';
     checks.push({ token, span: [lead.length, lead.length + token.length], kind, ok,
       via: ok ? game === facts.current ? 'game record' : 'earlier game record' : null,
-      ...(ok && { witnesses: [witness(game, move)] }) });
+      ...(ok && interval && { interval }), ...(ok && { witnesses: [witness(game, move)] }) });
   }
   if (checks.length) return checks;
   // A repeated opening habit belongs to the human in each game. A piece
@@ -1623,6 +1651,7 @@ export function evidence(facts, history) {
   const games = new Map(), defenses = new Map();
   let current;
   return Object.freeze({
+    history,
     get current() { return current ??= Object.freeze(currentMoves(history, facts?.current?.startFen)); },
     game(g) {
       if (!games.has(g)) games.set(g, Object.freeze(verifiedGame(g)));

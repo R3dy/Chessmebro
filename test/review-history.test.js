@@ -4643,6 +4643,75 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
 });
 
 for (const fmt of ['full', 'compact']) {
+  for (const kind of ['conditions', 'interval']) test(fmt + ' reply question ' + kind, () => {
+    for (const human of ['w', 'b']) {
+      const rec = game(2, human, 'b4 e6 a4 d5');
+      const old = game(1, 'b', 'h4 c5');
+      const others = [fmt === 'full' ? old : compact(old)];
+      const ctx = () => lineContext(rec, { kind: 'review', ply: 4 }, { others });
+      const actor = human === 'w' ? 'I' : 'you';
+      function check(question, ok, elapsed, retainQuestion = true) {
+        const answer = 'e6, and this time watch the file.';
+        const v = verifyText(answer, { ...ctx(), previous: question });
+        assert.equal(v.ok, ok, question);
+        const yes = v.checked.filter(c => c.ok);
+        assert.equal(yes.length, Number(ok), question);
+        if (ok) {
+          assert.deepEqual(yes[0].span, [0, 2]);
+          assert.deepEqual(yes[0].witnesses.map(w => [w.game, w.ply, w.san]), [[2, 2, 'e6']]);
+          assert.equal(yes[0].interval?.elapsedMs, elapsed);
+        }
+        const line = reverifyLine({ text: question + ' ' + answer }, ctx());
+        assert.equal(line.text, (retainQuestion ? question + ' ' : '') + (ok ? answer : 'This time watch the file.'), question);
+        const positive = line.verification.checks.filter(c => c.ok && c.token === 'e6');
+        assert.equal(positive.length, Number(ok), question);
+      }
+      if (kind === 'conditions') {
+        for (const cue of ['instead of', 'rather than']) {
+          const q = 'What did ' + actor + ' play ' + cue + ' ';
+          for (const date of ['after b4 on move one', 'on move one after b4', 'after 1.b4']) {
+            check(q + 'd5 ' + date + '?', true);
+            check(q + '1...d5 ' + date + '?', true);
+            check(q + 'e6 ' + date + '?', false);
+          }
+          check(q + 'd5 after 1...b4?', false, undefined, false);
+          check('What did White play ' + cue + ' d5 after b4 on move one?', false);
+          for (const suffix of ['d5 after h4', 'd5 on move one after h4', 'd5 after b4 on move two',
+            'd5 after b4 on move one on move two', 'a2 after b4', 'd5 after b4 in game one',
+            'd5 after b4 after h4', "d5 after Black's b4"]) {
+            check(q + suffix + '?', false);
+          }
+        }
+        continue;
+      }
+      const q = 'What did Black play in response to b4 on the next turn';
+      check(q + '?', true);
+      check(q + ', within one second?', false);
+      rec.moves[0].at = '2026-01-01T00:00:01.000Z';
+      rec.moves[1].at = '2026-01-01T00:00:02.001Z';
+      check(q + ', within one second?', false);
+      check(q + ', within ten seconds?', true, 1001);
+      check('Within 10 seconds, what did Black play after b4?', true, 1001);
+      check('What did Black play rather than d5 within ten seconds after b4?', true, 1001);
+      check(q + ', within ten seconds of thinking?', false);
+      check(q + ', within one second, within ten seconds?', false);
+      check(q + ', within a minute?', false);
+      rec.moves[1].at = '2026-01-01T00:00:02.000Z';
+      check(q + ', within one second?', true, 1000);
+      const saved = rec.moves[0].fenAfter;
+      rec.moves[0].fenAfter = rec.moves[1].fenAfter;
+      check(q + ', within ten seconds?', false);
+      rec.moves[0].fenAfter = saved;
+      for (const at of ['invalid', '2026-01-01T00:00:00.999Z', undefined]) {
+        rec.moves[1].at = at;
+        check(q + ', within one second?', false);
+        check(q + '?', true);
+      }
+    }
+  });
+}
+
+for (const fmt of ['full', 'compact']) {
   for (const kind of ['chronology', 'exclusion']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {
       const old = game(1, 'w', 'b4 d5 a4');

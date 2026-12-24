@@ -37,7 +37,7 @@ export function buildHistory(rec) {
     onlyMoveGap: grades.get(m.ply)?.onlyMoveGap, tags: grades.get(m.ply)?.tags, ...(grades.get(m.ply)?.tagsUnknown && { tagsUnknown: true }),
     worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     // Keep an explicit check suffix for replay even though token matching ignores it.
-    recordedSan: m.san, label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
+    at: m.at, recordedSan: m.san, label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
 }
 // The piece type a recorded move captured ('p', 'n', ...), or null; read from the position before it.
