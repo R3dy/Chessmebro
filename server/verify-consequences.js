@@ -657,7 +657,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const present = linked ?? history.at(-1);
   const { squares, replies } = squareEvidence(squareText, { text, history, present, priorBoards, voss, positions, tally });
-  sequenceChecks(text, history, voss, add, links);
+  sequenceChecks(text, history, voss, add, links, present);
   recentMoves(text, history, present, voss, add, links);
   recordedCaptures(text, { history, voss, links, fens }, add);
   const at = ply => history.find(h => h.ply === ply);

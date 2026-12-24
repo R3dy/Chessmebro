@@ -669,3 +669,98 @@ test('a square with its own finite predicate is a new subject, not an implied vi
   }
   assert.equal(scrubText(start + ' and e7.', ctx).text, '');
 });
+
+test('recent move order needs one connected comparison with both events at the requested cutoff', () => {
+  for (const voss of ['w', 'b']) {
+    const ctx = play(undefined, 'd4 Nc6 Nf3 Nb4 Bg5 Nc6', voss);
+    const [w, b] = voss === 'w' ? ['I', 'you'] : ['you', 'I'];
+    for (const [first, second, ply] of [
+      [w + ' just played Bg5', b + ' played 3...Nc6', 5],
+      [w + ' just played 3.Bg5', b + ' just played Nc6', 5],
+      [w + ' played 3.Bg5', b + ' just played 3...Nc6', 5],
+      [w + ' just played Bg5', b + ' just played Nc6', 5],
+    ]) {
+      for (const [a, z, p] of [[first, second, ply], [second, first, 6]]) {
+        for (const link of [' before ', ' after ', ' right before ', ' immediately after ', ', and then ', ' and then ']) {
+          const line = a + link + z;
+          const out = scrubText(line + '.', ctx);
+          const valid = /after/.test(link) === (p === 6);
+          assert.equal(out.text, valid ? line + '.' : '', line);
+          const proof = out.checks.find(c => c.ok && c.token === line);
+          if (valid) {
+            assert.equal(proof?.ply, p, line);
+            assert.deepEqual(proof.span, [0, line.length]);
+          } else assert.equal(proof, undefined);
+        }
+      }
+    }
+    for (const s of [w + ' just played Bg5', b + ' just played 3...Nc6',
+      w + ' just played Bg5 after ' + b + ' played 1...Nc6']) {
+      assert.equal(scrubText(s + '.', ctx).text, s + '.');
+    }
+    for (const s of [b + ' just played 1...Nc6', w + ' just played Bg5 right after ' + b + ' played 1...Nc6',
+      b + ' just played Nc6 before ' + w + ' played 3.Bg5', b + ' just played Nc6 after ' + w + ' played 3.Nf3']) {
+      assert.equal(scrubText(s + '.', ctx).text, '', s);
+    }
+  }
+});
+
+test('a definite guard object needs the named occupant, defending side and geometry', () => {
+  const ctx = play('6k1/5ppp/8/8/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+  const first = 'My Bc4 hits your f7 pawn';
+  for (const name of ['the pawn on f7', 'the f7 pawn', 'your pawn on f7', 'it']) {
+    const tail = 'your king is guarding ' + name;
+    const line = first + ', and ' + tail;
+    const out = scrubText(line + '.', ctx);
+    assert.equal(out.text, line + '.');
+    assert.ok(out.checks.some(c => c.ok && c.token === tail && c.ply === 1));
+  }
+  for (const name of ['the pawn on h7', 'the pawn on e7', 'the rook on f7', 'my pawn on f7', 'the pawn']) {
+    assert.equal(scrubText(first + ', and your king guards ' + name + '.', ctx).text, first + '.');
+  }
+});
+
+test('a focus modifier cannot hide a further target', () => {
+  const ctx = play('6k1/5pp1/8/8/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+  for (const join of ['and even', 'and indeed', 'and also', 'as well as']) {
+    const line = 'My Bc4 hits your f7 pawn ' + join + ' your g7 pawn.';
+    const out = scrubText(line, ctx);
+    assert.equal(out.text, '', line);
+    assert.ok(!out.checks.some(c => c.ok && c.token.includes('hits')));
+  }
+});
+
+test('an explicit boundary cannot borrow the move on its far side', () => {
+  const ctx = play(undefined, 'd4 Nc6 Nf3 Nb4 Bg5 Nc6');
+  for (const [when, token, ok] of [['Before', 'Nb4', true], ['Before', 'Nc6', false],
+    ['After', 'Nb4', false], ['After', 'Nc6', true]]) {
+    const text = when + ' 3...Nc6, you just played ' + token + '.';
+    const out = scrubText(text, ctx);
+    assert.equal(out.text, ok ? text : '', text);
+    if (ok) assert.ok(out.checks.some(c => c.ok && c.token === text.slice(0, -1)));
+  }
+  const pair = 'I just played Bg5 right before you played 3...Nc6.';
+  for (const intro of ['I deny that ', 'I doubt that ']) assert.equal(scrubText(intro + pair, ctx).text, '');
+  const inverse = 'I deny that ' + pair.replace('before', 'after');
+  assert.equal(scrubText(inverse, ctx).text, inverse);
+  for (const text of ['You just played Nc6 right before I played 3.Bg5.', pair]) {
+    const r = { keyMoments: [{ ply: 6, comment: text }, { ply: 2, comment: text }] };
+    checkReview(r, { ...ctx, review: true });
+    assert.equal(r.keyMoments[0].comment, text === pair ? pair : '');
+    assert.equal(r.keyMoments[1].comment, '');
+  }
+});
+
+test('saying where the piece moved instead of SAN still asserts an order', () => {
+  const ctx = play(undefined, 'd4 Nc6 Nf3 Nb4 Bg5 Nc6');
+  for (const a of ['I just played Bg5', 'I just moved my bishop to g5']) {
+    for (const b of ['you just played Nc6', 'you just moved your knight from b4 to c6']) {
+      const correct = a + ' right before ' + b;
+      const reversed = b + ', and then ' + a;
+      assert.equal(scrubText(reversed + '.', ctx).text, '');
+      const out = scrubText(correct + '.', ctx);
+      assert.equal(out.text, correct + '.');
+      assert.ok(out.checks.some(c => c.ok && c.token === correct && c.ply === 5));
+    }
+  }
+});

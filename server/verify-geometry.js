@@ -16,10 +16,10 @@ const cell = '([a-h][1-8])';
 const hit = '(?:swings at|attacks|hits)';
 const attack = new RegExp(String.raw`\b(?:${owner} )?([KQRBN][a-h][1-8]) ` +
   String.raw`((?:guards|covers|defends) [a-h][1-8] and )?(?:also )?${hit} (?:(either|both) )?(?=${owner} )`, 'gi');
-const victim = new RegExp(String.raw`^(?:${owner} )?(?:(undefended|unprotected|unguarded) )?(?:${cell} ${pieceName}s?|${pieceName}(s?) (?:on|at) ${cell})\b`, 'i');
+const victim = new RegExp(String.raw`^(?:${owner} |the )?(?:(undefended|unprotected|unguarded) )?(?:${cell} ${pieceName}s?|${pieceName}(s?) (?:on|at) ${cell})\b`, 'i');
 // Keep repeated predicates with their subject. A new subject can
 // start its own check, but a connector alone cannot end a target list.
-const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= not )) |, )(not )?(?:it (?=(?:also )?${hit} ))?(?:also )?(?:${hit} )?`, 'i');
+const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= not )) |, )(not )?(?:it (?=(?:also )?${hit} ))?(?:(?:also|even|indeed) )?(?:${hit} )?`, 'i');
 const subject = String.raw`(only )?${owner} ${pieceName}(?: on ${cell})? (alone )?(?:also )?`;
 const relation = new RegExp(String.raw`^${subject}(${hit}|guards|defends|protects|covers|is (?:guarding|defending|protecting|attacking)) `, 'i');
 const newSubject = new RegExp(String.raw`^(?:${subject}|[a-h][1-8] (?:still |now )?)(?:can(?:not)?|could|should|will|would|must|might|may|is|was|has|does|needs|gets|wants|\w+n['’]t)\b`, 'i');
@@ -35,7 +35,7 @@ function attackTargets(text, start, quantifier) {
     const short = !m && shared && /^[a-h][1-8]\b/.exec(tail);
     if (!m && !short) return;
     if (m) {
-      side = m[1] || side;
+      side = m[1] || (/^the /i.test(tail) ? 'the' : side);
       shared = m[6] ? m[5] : null;
     }
     targets.push({ side, negated, square: m ? m[3] || m[7] : short[0], kind: m ? m[4] || m[5] : shared, loose: m?.[2] });
@@ -49,6 +49,7 @@ function attackTargets(text, start, quantifier) {
     if (!victim.test(next) && !(shared && /^[a-h][1-8]\b/.test(next))) {
       // A separate clause has its own verifier. An unfinished list or
       // competing subject under "or" cannot be proved by the first hit.
+      if (separator[1] && /^(?:\w+ ){1,3}(?:my|your|the|white['’]s|black['’]s) (?:[a-h][1-8] |\w+ (?:on|at) [a-h][1-8])/i.test(next)) return;
       if (separator[2] || /^(?:or|as well as)$/i.test(separator[1]) || /\b(?:also|hits|attacks|swings at)\b/i.test(separator[0]) ||
           /^(?:[a-h][1-8]\b|(?:it )?\w+s (?:my|your) )/i.test(next) || /^(?:my|your|white['’]s|black['’]s) (?![KQRBN][a-h][1-8]\b)/i.test(next)) return;
       if (separator[1] && /^(?:pawn|bishop|rook|knight|queen|king)\b/i.test(next)) return;
@@ -69,7 +70,7 @@ const rank = new RegExp(String.raw`\balong the (${OW}) rank\b`, 'ig');
 
 function victimMatches(board, { side, square, kind, loose }, color, voss) {
   const target = board.get(square);
-  return target?.type === unit(kind) && target.color === color && color === actorColor(side, voss) &&
+  return target?.type === unit(kind) && target.color === color && (side === 'the' || color === actorColor(side, voss)) &&
     (!loose || !board.isAttacked(square, color));
 }
 

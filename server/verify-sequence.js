@@ -6,13 +6,17 @@ import { actorColor, assertionScope, positionDate } from './verify-history.js';
 import { motion } from './verify-motion.js';
 import { NAMES } from './chess/board.js';
 
-const label = String.raw`\d+\.(?:\.\.)?(?:[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)[+#]?`;
-const actor = '(I|you|white|black)';
-const played = '(?:actually |then )?(?:played|made)';
-const event = String.raw`(${label})(?![\w+#=])`;
-const sequence = new RegExp(String.raw`\b(?:in (?:this|our|the) game,? |in fact,? |actually,? )?${actor} ` +
-  String.raw`(${played}|never ${played}|(?:did not|didn['’]t) (?:play|make)) ${event},? ` +
-  String.raw`(immediately |right )?(before|after) ${actor} ${played} ${event}`, 'gi');
+const san = String.raw`(?:[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)[+#]?`;
+const label = String.raw`\d+\.(?:\.\.)?${san}`;
+const actor = '(?:I|you|white|black)';
+const event = String.raw`(?:${label}|${san})(?![\w+#=])`;
+const movement = /moved (my|your|the|white['’]s|black['’]s) (bishop|knight|rook|pawn|king|queen) (?:from ([a-h][1-8]) )?to ([a-h][1-8])\b/i;
+const recentAction = String.raw`(?:have |has )?just (?:${movement.source}|(?:played|made) ${event})`;
+const recent = new RegExp(String.raw`\b(${actor}) (${recentAction})`, 'gi');
+const played = String.raw`(?:actually |then )?(?:${recentAction}|(?:played|made) ${event})`;
+const sequence = new RegExp(String.raw`\b(?:in (?:this|our|the) game,? |in fact,? |actually,? )?(?<first>${actor}) ` +
+  String.raw`(?<verb>${played}|never ${played}|(?:did not|didn['’]t) (?:play|make) ${event}),? ` +
+  String.raw`(?<immediate>immediately |right )?(?<order>before|after|and then) (?<second>${actor}) (?<reply>${played})`, 'gi');
 const interval = new RegExp(String.raw`\b(my|your) (?:play|defen[cs]e|run) from (${label}) (?:to|through|until) (${label}) was (?:perfect|spotless|flawless|faultless)\b`, 'gi');
 const loss = new RegExp(String.raw`\bfor (${NW}) moves?,? (?:and )?then (?:the |my |your )?([a-h][1-8])[- ](bishop|knight|rook|pawn|queen)\b`, 'gi');
 
@@ -50,45 +54,90 @@ function connected(history, a, b) {
   return true;
 }
 
-const recent = /\b(I|you|white|black) (?:have |has )?just (?:moved (my|your|the|white['’]s|black['’]s) (bishop|knight|rook|pawn|king|queen) (?:from ([a-h][1-8]) )?to ([a-h][1-8])|played ([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?))(?![\w+#])/gi;
+// A link names the event. A before-clause selects the position
+// preceding that event, so its latest move can be a different ply.
+const before = new RegExp(String.raw`\b(?:(?:right|immediately) )?before (${label}),? $`, 'i');
+function asOf(text, match, history, turn, side) {
+  const prefix = text.slice(0, match.index);
+  const prior = before.exec(prefix);
+  const date = prior || [...prefix.matchAll(positionDate)].at(-1);
+  const at = !date ? turn : date[1] ? datedTurn(history, date[1]) :
+    /ply/i.test(date[2]) ? history[Number(date[3]) - 1] : history.find(h => h.num === Number(date[3]) && h.color === side);
+  const anchor = at?.label && occurrence(history, at.label, at.color);
+  if (!prior) return { anchor, cutoff: anchor, match };
+  const prev = anchor && history[anchor.ply - 2];
+  const cutoff = connected(history, prev, anchor) ? occurrence(history, prev.label, prev.color) : undefined;
+  return { anchor, cutoff, match: { index: prior.index, 0: prior[0] + match[0] } };
+}
+
+function latest(history, cutoff, side) {
+  const last = cutoff && (cutoff.color === side ? cutoff : history[cutoff.ply - 2]);
+  const event = last?.label && occurrence(history, last.label, side);
+  if (event && (event === cutoff || connected(history, event, cutoff))) return event;
+}
+
+function matches(event, token) {
+  return token.includes('.') ? event.label === token || event.label.replace(/[+#]$/, '') === token :
+    event.san === token.replace(/[+#]$/, '') && (!/[+#]$/.test(token) || event.label.endsWith(token));
+}
+
+function resolveMove(history, cutoff, side, verb, voss) {
+  const token = verb.split(' ').at(-1);
+  if (/\bjust\b/i.test(verb)) {
+    const event = latest(history, cutoff, side);
+    if (!event) return;
+    const described = movement.exec(verb);
+    if (!described) return matches(event, token) ? event : undefined;
+    const [, owner, piece, from, to] = described;
+    if (!/^the$/i.test(owner) && actorColor(owner, voss) !== side) return;
+    const type = Object.keys(NAMES).find(k => NAMES[k] === piece.toLowerCase());
+    const path = type && motion(event, type);
+    if (path?.to === to && (!from || path.from === from)) return event;
+    return;
+  }
+  if (token.includes('.')) return occurrence(history, token, side);
+  const moves = history.filter(h => h.color === side && h.ply <= (cutoff?.ply ?? history.length) && matches(h, token));
+  if (moves.length === 1) return occurrence(history, moves[0].label, side);
+}
 
 // "Just" selects the actor's most recent turn at the cutoff. A
 // stationary occupant, even one still attacking, cannot prove arrival.
 export function recentMoves(text, history, turn, voss, add, links) {
+  if (!/\bjust\b/i.test(text)) return;
+  // A comparison has one scope and one outcome. Do not also approve
+  // either individual event while its relation is still in question.
+  const pairs = [...text.matchAll(sequence)];
   for (const m of text.matchAll(recent)) {
-    const [, actor, owner, piece, from, to, san] = m;
+    if (pairs.some(p => m.index >= p.index && m.index < p.index + p[0].length)) continue;
+    const [, actor, verb] = m;
     const side = actorColor(actor, voss);
-    const date = [...text.slice(0, m.index).matchAll(positionDate)].at(-1);
-    const at = !date ? turn : date[1] ? datedTurn(history, date[1]) :
-      /ply/i.test(date[2]) ? history[Number(date[3]) - 1] : history.find(h => h.num === Number(date[3]) && h.color === side);
-    const cutoff = at?.label && occurrence(history, at.label, at.color);
-    const last = cutoff && (cutoff.color === side ? cutoff : history[cutoff.ply - 2]);
-    const event = last?.label && occurrence(history, last.label, side);
-    const { claim, denied, uncertain } = assertionScope(text, m, cutoff);
-    const type = piece && Object.keys(NAMES).find(k => NAMES[k] === piece.toLowerCase());
-    const path = event && type && motion(event, type);
-    const ok = event && !denied && !uncertain && (event === cutoff || connected(history, event, cutoff)) &&
-      (!links?.length || links.every(l => l.ply === cutoff.ply && (!l.label || l.label === cutoff.label) &&
-        (!l.fenBefore || l.fenBefore === cutoff.fenBefore))) &&
-      (san ? event.san === san.replace(/[+#]$/, '') && (!/[+#]$/.test(san) || event.label.endsWith(san))
-        : (/^the$/i.test(owner) || actorColor(owner, voss) === side) && path?.to === to && (!from || path.from === from));
+    const { anchor, cutoff, match } = asOf(text, m, history, turn, side);
+    const event = resolveMove(history, cutoff, side, verb, voss);
+    const { claim, denied, uncertain } = assertionScope(text, match, cutoff);
+    const ok = event && !denied && !uncertain &&
+      (!links?.length || links.every(l => l.ply === anchor.ply && (!l.label || l.label === anchor.label) &&
+        (!l.fenBefore || l.fenBefore === anchor.fenBefore)));
     add(claim[0], event, { ok: !!ok, span: [claim.index, claim.index + claim[0].length],
       ...(ok ? { via: 'last move by this side ' + event.label } : { why: 'last move by this side unverified' }) });
   }
 }
 
-export function sequenceChecks(text, history, voss, add, links) {
+export function sequenceChecks(text, history, voss, add, links, turn = history.at(-1)) {
   const linked = (a, b) => !links?.length || links.every(l => [a, b].some(h =>
     h && h.ply === l.ply && (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore)));
   for (const m of text.matchAll(sequence)) {
-    const [, first, verb, move, immediate, order, second, reply] = m;
-    const a = occurrence(history, move, actorColor(first, voss));
-    const b = occurrence(history, reply, actorColor(second, voss));
-    const { claim, denied, uncertain } = assertionScope(text, m, a, /^(?:never|did)/i.test(verb));
-    const gap = (b?.ply - a?.ply) * (/before/i.test(order) ? 1 : -1);
+    const { first, verb, immediate, order, second, reply } = m.groups;
+    const side = actorColor(first, voss);
+    const timed = /\bjust\b/i.test(verb + ' ' + reply);
+    const { anchor, cutoff, match } = timed ? asOf(text, m, history, turn, side) : { match: m };
+    const a = resolveMove(history, cutoff, side, verb, voss);
+    const b = resolveMove(history, cutoff, actorColor(second, voss), reply, voss);
+    const { claim, denied, uncertain } = assertionScope(text, match, timed ? cutoff : a, /^(?:never|did)/i.test(verb));
+    const gap = (b?.ply - a?.ply) * (/after/i.test(order) ? -1 : 1);
     const inOrder = gap > 0 && (!immediate || gap === 1);
     const end = m.index + m[0].length;
-    const ok = (!uncertain && connected(history, a, b) && linked(a, b) && inOrder !== denied);
+    const ok = (!uncertain && connected(history, a, b) &&
+      (timed ? cutoff && a.ply <= cutoff.ply && b.ply <= cutoff.ply && linked(anchor) : linked(a, b)) && inOrder !== denied);
     add(text.slice(claim.index, end), a, { ok, span: [claim.index, end],
       ...(ok ? { via: 'game record, plies ' + a.ply + ' and ' + b.ply } : { why: 'move order or owner conflicts with the record' }) });
   }
