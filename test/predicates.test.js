@@ -332,9 +332,13 @@ test('a disputed event, speculative line or unrelated denial supplies no inverse
   checkReview(r, ctx);
   assert.equal(r.keyMoments[0].comment, '');
   assert.equal(r.strengths[0].text, '');
-  const broken = structuredClone(ctx);
-  broken.history[3].fenBefore = ctx.history[0].fenBefore;
-  assert.equal(scrubText(line, broken).text, '');
+  for (const field of ['fenBefore', 'fenAfter', 'uci', 'san', 'recordedSan']) {
+    for (const index of [2, 3]) {
+      const broken = structuredClone(ctx);
+      broken.history[index][field] = ctx.history[0][field];
+      assert.equal(scrubText(line, broken).text, '', field);
+    }
+  }
   assert.equal(scrubText(line, { ...ctx, history: [...ctx.history, ctx.history[3]] }).text, '');
 });
 

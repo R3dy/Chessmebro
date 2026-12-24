@@ -1,5 +1,6 @@
 // A dated move is evidence of an event, not of its order relative to
 // another event, nor of every move in a range between citations.
+import { Chess } from 'chess.js';
 import { NW, numOf } from './numwords.js';
 import { actorColor, proposition } from './verify-history.js';
 import { NAMES } from './chess/board.js';
@@ -24,7 +25,18 @@ function occurrence(history, token, color) {
   const turn = datedTurn(history, token);
   if (!turn || turn.color !== color || history[turn.ply - 1] !== turn || !turn.uci) return;
   if (history.some((h, i) => i !== turn.ply - 1 && (h.label === turn.label || h.ply === turn.ply))) return;
-  return turn;
+  // A matching label alone cannot prove or disprove an ordering.
+  // Use the FEN counter for the label, leaving ply relative to the game.
+  if (!turn.fenBefore) return;
+  try {
+    const board = new Chess(turn.fenBefore);
+    const number = board.moveNumber();
+    const move = board.move(turn.recordedSan ?? turn.san);
+    if (move.color === color && move.after === turn.fenAfter && move.lan === turn.uci &&
+        move.san.replace(/[+#!?]/g, '') === turn.san &&
+        (!turn.recordedSan || move.san === turn.recordedSan) &&
+        turn.label === number + (color === 'w' ? '.' : '...') + move.san) return turn;
+  } catch { /* incomplete or illegal event */ }
 }
 
 function connected(history, a, b) {
