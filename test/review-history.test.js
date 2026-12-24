@@ -4642,6 +4642,80 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
   }
 });
 
+for (const fmt of ['full', 'compact']) {
+  for (const kind of ['chronology', 'exclusion']) test(fmt + ' reply question ' + kind, () => {
+    for (const human of ['w', 'b']) {
+      const old = game(1, 'w', 'b4 d5 a4');
+      const others = [fmt === 'full' ? old : compact(old)];
+      const at = ply => lineContext(game(2, human, 'b4 e6 a4 d5'), { kind: 'review', ply }, { others });
+      const stale = { ...at(4), reviewLinks: [{ ply: 3, fenAfter: 'stale' }] };
+      const tail = ', and this time watch the file.';
+      const advice = 'This time watch the file.';
+      const actor = human === 'w' ? 'I' : 'you';
+      const check = (q, token, ply, ctx = stale, num = 2) => {
+        const answer = token + tail;
+        const result = verifyText(answer, { ...ctx, previous: q });
+        assert.equal(result.ok, !!ply, q + ' ' + token);
+        const yes = result.checked.filter(c => c.ok);
+        assert.equal(yes.length, Number(!!ply), q);
+        if (!ply) return;
+        assert.deepEqual(yes[0].span, [0, token.length]);
+        assert.deepEqual(yes[0].witnesses.map(w => [w.game, w.ply, w.san]),
+          [[num, ply, token.split('.').at(-1)]]);
+      };
+      if (kind === 'chronology') {
+        for (const time of ['on the next turn', 'on the very next move']) {
+          for (const action of ['answer', 'reply to', 'respond to']) {
+            const q = 'Which opening move did ' + actor + ' ' + action + ' ' + time + '?';
+            check(q, 'b4', 1);
+            check(q, 'e6', 0);
+            check(q, 'b4', 0, at(1));
+          }
+          const q = 'What did Black play in response to b4 ' + time + '?';
+          check(q, 'e6', 2);
+          check(q, 'b4', 0);
+          check('What did White play ' + time + ' in reply to 1...e6?', 'a4', 3);
+          check('What did Black play in reply to b4 ' + time + ' on move two?', 'd5', 0);
+        }
+        continue;
+      }
+      for (const cue of ['instead of', 'rather than']) {
+        check('What did Black play ' + cue + ' 1...d5?', 'e6', 2);
+        check('What did Black play ' + cue + ' 1...e6?', 'e6', 0);
+        check('What did Black play ' + cue + ' d5 in response to b4?', 'e6', 0, at(1));
+        check('What did Black play ' + cue + ' e6 in response to b4 on move two?', 'd5', 0);
+        check('What did Black play ' + cue + ' e6 in response to h4?', 'd5', 0);
+        check('In response to b4, what did Black play ' + cue + ' d5 on move one?', 'e6', 2);
+        for (const named of ['b4', '1.b4']) {
+          for (const alt of ['e6', '1...e6', 'd5', '1...d5']) {
+            const actual = alt.endsWith('e6');
+            const q = 'What did Black play ' + cue + ' ' + alt + ' in response to ' + named + '?';
+            check(q, 'e6', actual ? 0 : 2);
+            check('What did ' + actor + ' play in reply to ' + named + ' ' + cue + ' ' + alt + ' on the next turn?',
+              '1...e6', actual ? 0 : 2);
+            const line = reverifyLine({ text: q + ' e6' + tail }, stale);
+            assert.equal(line.text, q + ' ' + (actual ? advice : 'e6' + tail), q);
+            const raw = verifyText(q + ' e6' + tail, stale);
+            assert.equal(raw.ok, !actual, q);
+            const answer = raw.checked.filter(c => c.ok && c.span?.[0] > q.length);
+            assert.equal(answer.length, Number(!actual), q);
+            if (!actual) assert.deepEqual(answer[0].span, [q.length + 1, q.length + 3]);
+            const receipts = line.verification.checks.filter(c => c.ok);
+            assert.deepEqual(receipts.map(c => c.witnesses?.[0].ply),
+              [...(named === 'b4' ? [] : [1]), ...(actual ? [] : [2])], q);
+          }
+        }
+        check('What did White play ' + cue + ' a4 on move two?', 'a4', 0);
+        check('What did White play ' + cue + ' h4 on move two?', 'a4', 3);
+        check('What did Black play ' + cue + ' e6 in reply to b4 in game one?', 'd5', 2, stale, 1);
+        for (const alt of ['that', '1.d5', '2...d5', 'h2', 'd5 or e6']) {
+          check('What did Black play ' + cue + ' ' + alt + ' in response to b4?', 'e6', 0);
+        }
+      }
+    }
+  });
+}
+
 for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects the turn and player for move advice', () => {
   for (const human of ['w', 'b']) {
     const prior = game(1, 'w', 'h4 d5 b4');

@@ -1,7 +1,7 @@
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
-import { narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
+import { narrowTarget, phraseStreak, questionAlternative, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
 // every stated material balance must match the board (see verifyMaterial below), and every stated
@@ -122,7 +122,9 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const tokens = extractSanTokens(text);
+  const extracted = extractSanTokens(text);
+  const excluded = past?.callbacks && questionAlternative(text);
+  const tokens = excluded ? extracted.filter(t => t.index + t.token.length !== excluded.end) : extracted;
   const tallies = callbackTallies(text, past?.callbacks, history, replay);
   const { scoped, priorBoards, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves, replay?.game);
   const unsupported = [];

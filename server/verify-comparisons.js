@@ -185,6 +185,27 @@ export function completeHistory(facts) {
 
 const responseCue = /\b(?:response|reply|replied|respond|responded|answer|answered|defend(?:ed)? against)\b/i;
 
+const leadingQuestion = /^(?:[^.!?]|(?<=\d)\.{1,3}(?=\s*[KQRBNa-h]))+\?\s*/;
+const moveInquiry = /\b(?:what|which) (?:was|is|did|(?:opening |first |last )?move)\b/i;
+const contrast = /\b(?:instead of|rather than)\s+/i;
+
+// The alternative is not an assertion that the move occurred. Keep its
+// offsets so neither the premise nor the generic SAN check consumes it.
+export function questionAlternative(text) {
+  if (!contrast.test(text)) return;
+  const question = leadingQuestion.exec(text)?.[0];
+  if (!question || !moveInquiry.test(question)) return;
+  if (!responseCue.test(question) && !/\b(?:move|play(?:ed)?|chose|choose|make|made|pick(?:ed)?|select(?:ed)?)\b/i.test(question)) return;
+  const cue = contrast.exec(question);
+  if (!cue) return;
+  const start = cue.index + cue[0].length;
+  const tail = question.slice(start);
+  const token = /^(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|in\b|on\b|as\b|with\b|what\b|which\b))/i.exec(tail);
+  if (!token || contrast.test(tail) || /\b(?:and|or)\b/i.test(question)) return null;
+  const [, number, dots, san] = token;
+  return { index: cue.index, start, end: start + token[0].length, number, dots, san };
+}
+
 // An explicit object supplies the other player's move. Remove it from
 // the actor clause so "White's e4" cannot make White the responder.
 function replyObject(clause) {
@@ -243,13 +264,22 @@ function questionAction(clause) {
 // Its actor belongs to the selected game, even when the seats have changed.
 const askedMove = new RegExp('\\bon move (' + NW + ')', 'gi');
 function moveQuestion(previous, facts) {
-  if (!previous?.endsWith('?') || !/\b(?:what|which) (?:was|is|did|(?:opening |first |last )?move)\b/i.test(previous)) return;
-  const question = previous.replace(/’/g, "'");
+  if (!previous?.endsWith('?') || !moveInquiry.test(previous)) return;
+  const excluded = questionAlternative(previous);
+  if (excluded === null) return null;
+  const body = excluded ? previous.slice(0, excluded.index) + previous.slice(excluded.end) : previous;
+  // The next turn describes the adjacency of two plies. It supplies
+  // neither a SAN object nor a duration.
+  const nextTurn = /\bon (?:the )?(?:very )?next (?:turn|move)\b/i;
+  const adjacent = nextTurn.test(body);
+  const question = body.replace(nextTurn, '').replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
   const [number, extraDate] = question.matchAll(askedMove);
   if (extraDate) return null;
   const first = /\b(?:(?:first|1st|opening) move|open with)\b/i.test(question);
   const latest = /\b(?:just (?:play(?:ed)?|answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?)|last move)\b/i.test(question);
-  if (!first && !latest && !number && !responseCue.test(question)) {
+  const dated = first || latest || number || excluded?.number;
+  if (!dated && !responseCue.test(question)) {
+    if (excluded || adjacent) return null;
     if (/\b(?:never|not|\w+n't) (?:to )?play\b/i.test(question)) return null;
     return;
   }
@@ -276,7 +306,8 @@ function moveQuestion(previous, facts) {
   const { clause, premise } = parsed;
   const action = questionAction(clause);
   if (!action || (premise && action.role === 'preceding')) return null;
-  if (!first && !latest && !number && !premise) return null;
+  if (!dated && !premise) return null;
+  if (adjacent && !premise && !action.role) return null;
   // Normalize a color description before checking for unresolved agents,
   // so the article in "by the player with Black" isn't a second owner.
   const agents = clause.replace(/\b(by|for)\s+(?:the\s+)?(?:player\s+(?:with|playing)\s+)?(White|Black)\b/gi, '$1 $2');
@@ -301,15 +332,28 @@ function moveQuestion(previous, facts) {
   if ((number && !numOf(number[1])) ||
       (latest && (first || number || game !== facts.current)) ||
       (first && number && numOf(number[1]) !== 1)) return null;
-  if (premise && !side) return null;
+  if ((premise || excluded) && !side) return null;
   if (premise?.owner && namedSide(premise.owner, game.humanColor) !== other(side)) return null;
-  return { game, side, premise, role: premise ? 'reply' : action.role,
-    number: number ? numOf(number[1]) : first ? 1 : undefined, latest };
+  let turn = number ? numOf(number[1]) : first ? 1 : undefined;
+  if (!turn && !latest && !premise && excluded?.number) turn = Number(excluded.number);
+  return { game, side, premise, excluded, role: premise ? 'reply' : action.role, number: turn, latest };
 }
 
-function matchesPremise(move, { san, number, dots }) {
-  return san === move.san && (!number || (Number(number) === Number(move.before.split(' ')[5]) &&
-    (dots === '.' ? 'w' : 'b') === move.color));
+function matchesTurn(move, { number, dots }) {
+  return !number || (Number(number) === Number(move.before.split(' ')[5]) &&
+    (dots === '.' ? 'w' : 'b') === move.color);
+}
+
+function matchesPremise(move, premise) {
+  return move.san === premise.san && matchesTurn(move, premise);
+}
+
+// A different legal option at the requested turn establishes a contrast,
+// not a claim about which options the player considered.
+function validContrast(move, excluded) {
+  if (!excluded) return true;
+  return matchesTurn(move, excluded) && excluded.san !== move.san &&
+    new Chess(move.before).moves().includes(excluded.san);
 }
 
 function selectTurn(asked, moves, date, side, link) {
@@ -350,20 +394,21 @@ function advisedTurn(text, replay, link, previous, facts) {
   const date = asked === undefined && number ? Number(number) : asked?.number;
   const side = asked?.side || (asked?.number ? 'w' : color);
   const move = selectTurn(asked, moves, date, side, link)?.move;
-  const ok = !!move && move.san === san &&
+  const ok = !!move && move.san === san && validContrast(move, asked?.excluded) &&
     (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5])));
   return { token, game, move, advice, ok };
 }
 
 function openingChecks(text, facts, replay, link, previous) {
   // Raw field checks may contain the question and answer in one string.
-  const lead = /^(?:[^.!?]|(?<=\d)\.{1,3}(?=\s*[KQRBNa-h]))+\?\s+/.exec(text)?.[0] || '';
+  const lead = leadingQuestion.exec(text)?.[0] || '';
   const question = lead.trim() || (text.endsWith('?') ? text : '');
   const checks = [];
   // A numbered premise can itself be checked as SAN. Bind it to the
   // same pair, rather than letting an unrelated score supply the token.
   if (question && responseCue.test(question)) {
-    const tokens = [...question.matchAll(/\b\d+\.{1,3}\s*[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?/g)];
+    const excluded = questionAlternative(question);
+    const tokens = [...question.matchAll(/\b\d+\.{1,3}\s*[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?/g)].filter(t => t.index !== excluded?.start);
     if (tokens.length) {
       const asked = moveQuestion(question, facts);
       if (asked?.premise || asked === null) {
