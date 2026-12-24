@@ -264,7 +264,25 @@ function questionAction(clause) {
 // Only the immediately retained question can date an otherwise bare answer.
 // Its actor belongs to the selected game, even when the seats have changed.
 const askedMove = new RegExp('\\bon move (' + NW + ')', 'gi');
-const replyLimit = new RegExp('\\bwithin (' + NW + ') seconds?\\b(?=\\s*(?:[,?]|after\\b|in\\b|on\\b|what\\b|which\\b))', 'i');
+
+// Parse a single bound before removing turn or game qualifiers. A bare
+// duration doesn't say whether it is a limit, a delay or time on a clock.
+const replyLimit = new RegExp(
+  '\\b(within|(?:in )?(?:under|less than))\\s+(\\d+|' + NW + ')\\s*(ms|milliseconds?|s|secs?|seconds?)\\b' +
+  '(?=\\s*(?:[,?]|after\\b|in\\b|on\\b|what\\b|which\\b))', 'i');
+const timingLeft = /\b(?:within|under|less than|thinking|deliberat\w*|clock)\b|(?:\b|\d)(?:milliseconds?|msecs?|seconds?(?! move)|secs?|minutes?|mins?|hours?|hrs?)\b|\d\s*(?:ms|s)\b/i;
+
+function replyTiming(body) {
+  const match = replyLimit.exec(body);
+  const clause = match ? body.replace(match[0], '') : body;
+  if (timingLeft.test(clause)) return null;
+  if (!match) return { clause };
+  const [, operator, amount, unit] = match;
+  const limitMs = numOf(amount) * (/^m/i.test(unit) ? 1 : 1000);
+  if (!Number.isSafeInteger(limitMs)) return null;
+  return { clause, limit: { limitMs, strict: !/^within$/i.test(operator) } };
+}
+
 function moveQuestion(previous, facts) {
   if (!previous?.endsWith('?') || !moveInquiry.test(previous)) return;
   const excluded = questionAlternative(previous);
@@ -273,12 +291,13 @@ function moveQuestion(previous, facts) {
   // The next turn describes the adjacency of two plies. It supplies
   // neither a SAN object nor a duration.
   const nextTurn = /\bon (?:the )?(?:very )?next (?:turn|move)\b/i;
-  const adjacent = nextTurn.test(body);
-  const limit = replyLimit.exec(body);
-  const question = body.replace(replyLimit, '').replace(nextTurn, '').replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
-  // Only a single bound between recorded events is supported. A clock,
-  // deliberation time or a second constraint cannot be inferred from it.
-  if (/\b(?:within|(?:seconds?|minutes?|milliseconds?|hours?)\b(?! move)|thinking|deliberat\w*|clock)\b/i.test(question)) return null;
+  const timing = replyTiming(body);
+  if (!timing) return null;
+  const { clause: untimed, limit } = timing;
+  const adjacent = nextTurn.test(untimed);
+  const question = untimed.replace(nextTurn, '')
+    .replace(/\bafter all(?=\s*[,?])/gi, '')
+    .replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
   const [number, extraDate] = question.matchAll(askedMove);
   if (extraDate) return null;
   const first = /\b(?:(?:first|1st|opening) move|open with)\b/i.test(question);
@@ -302,8 +321,12 @@ function moveQuestion(previous, facts) {
   // dates the move in the embedded clause.
   // Resolve the whole reciprocal phrase before matching a possessive or
   // an agent. The opponent of the speaker is the human in the cited game.
-  const normalized = question.replace(REF_RE, ' ')
-    .replace(/\bin\s+(?=[,?])/gi, '').replace(/\bgame's\b/gi, ' ')
+  // Consume the preposition with its resolved game even in the middle
+  // of the question. Leave the actual premise and turn for their checks.
+  const [reference] = refs;
+  const local = reference ? question.slice(0, reference.index).replace(/\bin\s+$/i, '') +
+    ' ' + question.slice(reference.index + reference[0].length) : question;
+  const normalized = local.replace(/\s+/g, ' ').replace(/\bgame's\b/gi, ' ')
     .replace(/\b(my|your) opponent('s)?\b/gi, (_, owner, possessive) =>
       owner.toLowerCase() === 'my' ? (possessive ? 'your' : 'you') : (possessive ? 'my' : 'I'))
     .replace(/\b(?:what|which) did (?:my|your|his|her|their|[\w-]+'s)\s+[^,?]+?\s+(?:was|is)\s+/gi, ' ');
@@ -342,8 +365,7 @@ function moveQuestion(previous, facts) {
   if (premise?.owner && namedSide(premise.owner, game.humanColor) !== other(side)) return null;
   let turn = number ? numOf(number[1]) : first ? 1 : undefined;
   if (!turn && !latest && !premise && excluded?.number) turn = Number(excluded.number);
-  const limitMs = limit ? numOf(limit[1]) * 1000 : undefined;
-  return { game, side, premise, excluded, limitMs, role: premise ? 'reply' : action.role, number: turn, latest };
+  return { game, side, premise, excluded, limit, role: premise ? 'reply' : action.role, number: turn, latest };
 }
 
 function matchesTurn(move, { number, dots }) {
@@ -389,8 +411,8 @@ function selectTurn(asked, moves, date, side, link) {
 
 // Only the played score timestamps are move events. Analysis and grade
 // timestamps (including compact history) are not substitutes.
-function replyInterval(events, pair, limitMs) {
-  if (!pair?.reply || !Number.isSafeInteger(limitMs)) return;
+function replyInterval(events, pair, { limitMs, strict }) {
+  if (!pair?.reply) return;
   function timestamp(move) {
     const ply = 2 * Number(move.before.split(' ')[5]) - Number(move.color === 'w');
     const row = events?.[ply - 1];
@@ -402,7 +424,8 @@ function replyInterval(events, pair, limitMs) {
   const start = timestamp(pair.prior), end = timestamp(pair.reply);
   if (start === undefined || end === undefined) return;
   const elapsedMs = end - start;
-  if (elapsedMs >= 0 && elapsedMs <= limitMs) return { start, end, elapsedMs, limitMs };
+  if (elapsedMs < 0 || (strict ? elapsedMs >= limitMs : elapsedMs > limitMs)) return;
+  return { start, end, elapsedMs, limitMs, ...(strict && { strict }) };
 }
 
 const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
@@ -420,9 +443,9 @@ function advisedTurn(text, replay, link, previous, facts) {
   const side = asked?.side || (asked?.number ? 'w' : color);
   const pair = selectTurn(asked, moves, date, side, link);
   const move = pair?.move;
-  const timed = asked?.limitMs !== undefined;
-  const interval = timed && replyInterval(game === facts.current ? replay.history : game.rec?.moves, pair, asked.limitMs);
-  const ok = (!timed || !!interval) && !!move && move.san === san && validContrast(move, asked?.excluded) &&
+  const limit = asked?.limit;
+  const interval = limit && replyInterval(game === facts.current ? replay.history : game.rec?.moves, pair, limit);
+  const ok = (!limit || !!interval) && !!move && move.san === san && validContrast(move, asked?.excluded) &&
     (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5])));
   return { token, game, move, advice, ok, interval };
 }

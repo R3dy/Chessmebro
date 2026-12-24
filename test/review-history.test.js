@@ -4643,7 +4643,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
 });
 
 for (const fmt of ['full', 'compact']) {
-  for (const kind of ['conditions', 'interval']) test(fmt + ' reply question ' + kind, () => {
+  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {
       const rec = game(2, human, 'b4 e6 a4 d5');
       const old = game(1, 'b', 'h4 c5');
@@ -4660,11 +4660,57 @@ for (const fmt of ['full', 'compact']) {
           assert.deepEqual(yes[0].span, [0, 2]);
           assert.deepEqual(yes[0].witnesses.map(w => [w.game, w.ply, w.san]), [[2, 2, 'e6']]);
           assert.equal(yes[0].interval?.elapsedMs, elapsed);
+          if (elapsed !== undefined) {
+            assert.equal(!!yes[0].interval.strict, /under|less than/.test(question));
+          }
         }
         const line = reverifyLine({ text: question + ' ' + answer }, ctx());
         assert.equal(line.text, (retainQuestion ? question + ' ' : '') + (ok ? answer : 'This time watch the file.'), question);
         const positive = line.verification.checks.filter(c => c.ok && c.token === 'e6');
         assert.equal(positive.length, Number(ok), question);
+      }
+      const stem = 'What did ' + actor + ' play ';
+      if (kind === 'aside') {
+        check(stem + 'on move one, after all?', true);
+        check('After all, ' + stem + 'after b4 on move one?', true);
+        check(stem + 'after h4 on move one, after all?', false);
+        check(stem + 'after b4 on move one, after h4?', false);
+        continue;
+      }
+      if (kind === 'qualifiers') {
+        for (const ref of ['in game two', 'in this game']) {
+          for (const date of [ref + ' on move one', 'on move one ' + ref]) {
+            check(stem + 'after b4 ' + date + '?', true);
+            check(stem + 'after h4 ' + date + '?', false);
+            check(stem + 'instead of e6 after b4 ' + date + '?', false);
+          }
+          check(stem + 'after b4 ' + ref + ' on move two?', false);
+        }
+        check(stem + 'after b4 in game one on move one?', false);
+        check(stem + 'after b4 in game two on move one in game one?', false);
+        continue;
+      }
+      if (kind === 'bounds') {
+        const q = stem + 'after b4 on the next turn, ';
+        check(q + 'in under 1 sec?', false);
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.moves[0].at = new Date(start).toISOString();
+        for (const ms of [1001, 1000, 999]) {
+          rec.moves[1].at = new Date(start + ms).toISOString();
+          for (const unit of ['one second', '1 sec', '1s', '1000 ms']) {
+            check(q + 'in under ' + unit + '?', ms < 1000, ms);
+            check(q + 'within ' + unit + '?', ms <= 1000, ms);
+          }
+          check('In less than 10s, ' + stem + 'after b4?', true, ms);
+        }
+        for (const invalid of ['in under a tick', 'in 1s', 'in 1second', 'in about 1 sec', 'after 1s',
+          'within 2s of thinking', 'within 2s on the clock', 'within 2s, in under 1s']) {
+          check(q + invalid + '?', false);
+        }
+        delete rec.moves[0].at;
+        check(q + 'in under 10s?', false);
+        check(stem + 'after b4?', true);
+        continue;
       }
       if (kind === 'conditions') {
         for (const cue of ['instead of', 'rather than']) {
