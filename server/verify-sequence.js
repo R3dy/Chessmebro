@@ -1,12 +1,16 @@
 // A dated move is evidence of an event, not of its order relative to
 // another event, nor of every move in a range between citations.
 import { NW, numOf } from './numwords.js';
-import { actorColor } from './verify-history.js';
+import { actorColor, proposition } from './verify-history.js';
 import { NAMES } from './chess/board.js';
 
 const label = String.raw`\d+\.(?:\.\.)?(?:[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)[+#]?`;
-const play = String.raw`(I|you|white|black) (?:played|made) (${label})`;
-const sequence = new RegExp(String.raw`\b${play},? (immediately )?(before|after) ${play}`, 'gi');
+const actor = '(I|you|white|black)';
+const played = '(?:actually |then )?(?:played|made)';
+const event = String.raw`(${label})(?![\w+#=])`;
+const sequence = new RegExp(String.raw`\b(?:in (?:this|our|the) game,? |in fact,? )?${actor} ` +
+  String.raw`(${played}|never ${played}|(?:did not|didn['’]t) (?:play|make)) ${event},? ` +
+  String.raw`(immediately |right )?(before|after) ${actor} ${played} ${event}`, 'gi');
 const interval = new RegExp(String.raw`\b(my|your) (?:play|defen[cs]e|run) from (${label}) (?:to|through|until) (${label}) was (?:perfect|spotless|flawless|faultless)\b`, 'gi');
 const loss = new RegExp(String.raw`\bfor (${NW}) moves?,? (?:and )?then (?:the |my |your )?([a-h][1-8])[- ](bishop|knight|rook|pawn|queen)\b`, 'gi');
 
@@ -14,15 +18,44 @@ export function datedTurn(history, token) {
   return history.find(h => h.label === token || h.label?.replace(/[+#]$/, '') === token);
 }
 
+// Resolve the comparison only when both dates identify real events.
+// A gap, duplicate or wrong owner is not evidence of the reverse order.
+function occurrence(history, token, color) {
+  const turn = datedTurn(history, token);
+  if (!turn || turn.color !== color || history[turn.ply - 1] !== turn || !turn.uci) return;
+  if (history.some((h, i) => i !== turn.ply - 1 && (h.label === turn.label || h.ply === turn.ply))) return;
+  return turn;
+}
+
+function connected(history, a, b) {
+  if (!a || !b || a === b) return false;
+  const start = Math.min(a.ply, b.ply), end = Math.max(a.ply, b.ply);
+  for (let i = start; i < end; i++) {
+    if (history[i]?.ply !== i + 1 || !history[i].fenBefore ||
+        history[i - 1].fenAfter !== history[i].fenBefore) return false;
+  }
+  return true;
+}
+
 export function sequenceChecks(text, history, voss, add, links) {
   const linked = (a, b) => !links?.length || links.every(l => [a, b].some(h =>
     h && h.ply === l.ply && (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore)));
   for (const m of text.matchAll(sequence)) {
-    const a = datedTurn(history, m[2]), b = datedTurn(history, m[6]);
-    const gap = (b?.ply - a?.ply) * (/before/i.test(m[4]) ? 1 : -1);
-    const ok = gap > 0 && linked(a, b) && (!m[3] || gap === 1) &&
-      a.color === actorColor(m[1], voss) && b.color === actorColor(m[5], voss);
-    add(m[0], a, { ok, span: [m.index, m.index + m[0].length],
+    const [, first, verb, move, immediate, order, second, reply] = m;
+    const a = occurrence(history, move, actorColor(first, voss));
+    const b = occurrence(history, reply, actorColor(second, voss));
+    // Scope the denial to the comparison, not to event existence.
+    // Keep punctuation offsets even with an aside after "that".
+    const scoped = text.replace(/(\bthat),(?=\s)/gi, '$1 ');
+    const { claim, denied } = proposition(scoped, m, /^(?:never|did)/i.test(verb));
+    const prefix = text.slice(0, claim.index).split(/;|,?\s+but\s+/i).at(-1);
+    const uncertain = /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|(?:false|not true|isn['’]t true) that)\b/i.test(prefix) ||
+      /\b(?:not|never|false|isn['’]t|didn['’]t)\b[^,;]*$/i.test(prefix);
+    const gap = (b?.ply - a?.ply) * (/before/i.test(order) ? 1 : -1);
+    const inOrder = gap > 0 && (!immediate || gap === 1);
+    const end = m.index + m[0].length;
+    const ok = (!uncertain && connected(history, a, b) && linked(a, b) && inOrder !== denied);
+    add(text.slice(claim.index, end), a, { ok, span: [claim.index, end],
       ...(ok ? { via: 'game record, plies ' + a.ply + ' and ' + b.ply } : { why: 'move order or owner conflicts with the record' }) });
   }
   for (const m of text.matchAll(interval)) {

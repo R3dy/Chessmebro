@@ -290,3 +290,50 @@ test('an independently defended square cannot establish a different attack', () 
     }
   }
 });
+
+test('denial covers the full comparison only after both actual events are resolved', () => {
+  for (const voss of ['w', 'b']) {
+    const ctx = { ...play(undefined, 'c4 e5 Nc3 d6', voss), review: true, past: { callbacks: [] } };
+    const a = voss === 'b' ? 'I' : 'you', b = voss === 'b' ? 'you' : 'I';
+    for (const intro of ['', "It's not true that ", 'It is false that in this game, ', 'It isn’t true that ',
+      'It is not true that, in fact, ', 'It is false that at ply 4, ']) {
+      for (const order of ['before', 'after']) {
+        const claim = intro + a + ' played 2...d6 ' + order + ' ' + b + ' played 2.Nc3';
+        const line = claim + '.';
+        const out = scrubText(line, ctx), expected = !!intro === (order === 'before') ? line : '';
+        assert.equal(out.text, expected, line);
+        if (expected) assert.deepEqual(out.checks.find(c => c.token === claim)?.span, [0, claim.length]);
+        const r = { summary: line, keyMoments: [{ ply: 4, comment: line }] };
+        checkReview(r, ctx);
+        assert.equal(r.summary, expected);
+        assert.equal(r.keyMoments[0].comment, expected);
+      }
+    }
+  }
+});
+
+test('a disputed event, speculative line or unrelated denial supplies no inverse proof', () => {
+  const ctx = { ...play(undefined, 'c4 e5 Nc3 d6', 'b'), review: true };
+  const pair = 'I played 2...d6 before you played 2.Nc3.';
+  const line = 'It is false that ' + pair;
+  for (const invalid of [line.replace('d6', 'd5'), line.replace('I played', 'you played'),
+    'If ' + pair, 'I did not hesitate, but ' + pair, 'Suppose I played 2...d6 after you played 2.Nc3.']) {
+    assert.equal(scrubText(invalid, ctx).text, '', invalid);
+  }
+  for (const lead of ['I did not play', 'I didn’t play', 'I never played']) {
+    const denial = pair.replace('I played', lead);
+    assert.equal(scrubText(denial, ctx).text, denial);
+    assert.equal(scrubText(denial.replace('before', 'after'), ctx).text, '');
+  }
+  const separate = 'I did not hesitate, but ' + pair.replace('before', 'after');
+  assert.equal(scrubText(separate, ctx).text, separate);
+  const r = { keyMoments: [{ ply: 1, comment: line }],
+    strengths: [{ text: line, refs: [{ ply: 4, fenBefore: ctx.history[0].fenBefore }] }] };
+  checkReview(r, ctx);
+  assert.equal(r.keyMoments[0].comment, '');
+  assert.equal(r.strengths[0].text, '');
+  const broken = structuredClone(ctx);
+  broken.history[3].fenBefore = ctx.history[0].fenBefore;
+  assert.equal(scrubText(line, broken).text, '');
+  assert.equal(scrubText(line, { ...ctx, history: [...ctx.history, ctx.history[3]] }).text, '');
+});
