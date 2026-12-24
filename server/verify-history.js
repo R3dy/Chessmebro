@@ -46,7 +46,9 @@ export function assertionScope(text, match, turn, negative = false) {
   while (lead) {
     const denial = deny.exec(lead);
     const date = qualifier.exec(lead);
-    const intro = date || denial || frame.exec(lead) || affirmative.exec(lead);
+    const boundary = match.boundary;
+    const intro = date || denial || frame.exec(lead) || affirmative.exec(lead) ||
+      (boundary && boundary.index + boundary[0].length === index && boundary);
     if (date) {
       // A qualifier locates the subject event, not the second event
       // or a later position where the predicate happens to hold.

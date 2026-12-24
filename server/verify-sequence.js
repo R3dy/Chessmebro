@@ -78,10 +78,13 @@ function connected(history, a, b) {
 
 // A link names the event. A before-clause selects the position
 // preceding that event, so its latest move can be a different ply.
-const before = new RegExp(String.raw`\b(?:(?:right|immediately) )?before (${label}),? $`, 'i');
+const before = new RegExp(String.raw`\b(?:(?:right|immediately|just|directly) )?before (${label}),? $`, 'i');
 function asOf(text, match, history, turn, side) {
   const prefix = text.slice(0, match.index);
-  const prior = before.exec(prefix);
+  // Walk through the same reminders and denials as the final claim
+  // check, without consuming any polarity inside the boundary.
+  const prior = /\bbefore\b/i.test(prefix) &&
+    before.exec(text.slice(0, assertionScope(text, match, turn).claim.index));
   const date = prior || [...prefix.matchAll(positionDate)].at(-1);
   const at = !date ? turn : date[1] ? datedTurn(history, date[1]) :
     /ply/i.test(date[2]) ? history[Number(date[3]) - 1] : history.find(h => h.num === Number(date[3]) && h.color === side);
@@ -89,7 +92,7 @@ function asOf(text, match, history, turn, side) {
   if (!prior) return { anchor, cutoff: anchor, match };
   const prev = anchor && history[anchor.ply - 2];
   const cutoff = connected(history, prev, anchor) ? occurrence(history, prev.label, prev.color) : undefined;
-  return { anchor, cutoff, match: { index: prior.index, 0: prior[0] + match[0] } };
+  return { anchor, cutoff, match: { ...match, boundary: prior } };
 }
 
 function latest(history, cutoff, side) {

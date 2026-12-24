@@ -845,3 +845,20 @@ test('a later second attacker must be present at the selected review board', () 
   assert.equal(r.keyMoments[1].comment, comment);
   assert.equal(r.summary, comment);
 });
+
+test('an intervening reminder does not move a pre-event cutoff', () => {
+  const ctx = play(undefined, 'd4 Nc6 Nf3 Nb4 Bg5 Nc6');
+  for (const frame of ['remember that ', 'notice that ', 'in fact, ', '']) {
+    for (const [when, token, ok] of [['Before', 'Nb4', true], ['Before', 'Nc6', false],
+      ['After', 'Nb4', false], ['After', 'Nc6', true]]) {
+      const text = when + ' 3...Nc6, ' + frame + 'you just played ' + token + '.';
+      const out = scrubText(text, ctx);
+      assert.equal(out.text, ok ? text : '', text);
+      if (ok) assert.ok(out.checks.some(c => c.ok && c.token === text.slice(0, -1)));
+    }
+  }
+  const prefix = 'Before 3...Nc6, I deny that I just played Bg5 right ';
+  assert.equal(scrubText(prefix + 'after you played 2...Nb4.', ctx).text, '');
+  const denial = prefix + 'before you played 2...Nb4.';
+  assert.equal(scrubText(denial, ctx).text, denial);
+});
