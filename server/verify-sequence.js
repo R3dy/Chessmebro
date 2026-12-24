@@ -2,7 +2,7 @@
 // another event, nor of every move in a range between citations.
 import { Chess } from 'chess.js';
 import { NW, numOf } from './numwords.js';
-import { actorColor, proposition } from './verify-history.js';
+import { actorColor, assertionScope } from './verify-history.js';
 import { NAMES } from './chess/board.js';
 
 const label = String.raw`\d+\.(?:\.\.)?(?:[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)[+#]?`;
@@ -56,14 +56,7 @@ export function sequenceChecks(text, history, voss, add, links) {
     const [, first, verb, move, immediate, order, second, reply] = m;
     const a = occurrence(history, move, actorColor(first, voss));
     const b = occurrence(history, reply, actorColor(second, voss));
-    // Scope the denial to the comparison, not to event existence.
-    // Keep punctuation offsets even with an aside after "that".
-    const scoped = text.replace(/(\bthat),(?=\s)/gi, '$1 ');
-    const { claim, denied } = proposition(scoped, m, /^(?:never|did)/i.test(verb));
-    const prefix = text.slice(0, claim.index).split(/;|,?\s+but\s+/i).at(-1);
-    // An unparsed outer assertion cannot certify the inner comparison.
-    const uncertain = /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|that)\b/i.test(prefix) ||
-      /\b(?:not|never|false|isn['’]t|didn['’]t)\b[^,;]*$/i.test(prefix);
+    const { claim, denied, uncertain } = assertionScope(text, m, /^(?:never|did)/i.test(verb));
     const gap = (b?.ply - a?.ply) * (/before/i.test(order) ? 1 : -1);
     const inOrder = gap > 0 && (!immediate || gap === 1);
     const end = m.index + m[0].length;

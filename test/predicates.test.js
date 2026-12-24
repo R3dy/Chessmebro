@@ -271,6 +271,8 @@ test('an independently defended square cannot establish a different attack', () 
   ]) {
     const ctx = play(fen, move, fen.split(' ')[1]);
     const clause = target + ' has one attacker and only your king guarding it.';
+    const denial = 'It is not the case that ' + move + ' attacks your pawn on ' + pawn;
+    assert.equal(scrubText(denial + ', but ' + clause, ctx).text, clause);
     for (const [victim, valid] of [
       ['your pawn on ' + pawn, true], ['your ' + pawn + ' pawn', true],
       ['your bishop on ' + bishop, false], ['your ' + bishop + ' bishop', false],
@@ -396,5 +398,49 @@ test('a stationary attacker belongs to its own side on the selected board', () =
           line.replace('pawn', 'knight'), line.replace('B', 'N')]) assert.equal(scrubText(bad, ctx).text, '', bad);
       }
     }
+  }
+});
+
+test('the governing words apply to the whole comparison and attack', () => {
+  const game = { ...play(undefined, 'c4 e5 Nc3 d6', 'b'), review: true };
+  const board = play('6k1/4pp2/8/8/1B6/8/8/6K1 b - - 0 1', 'Kh8');
+  for (const [ctx, yes, no] of [
+    [game, 'I played 2...d6 right after you played 2.Nc3', 'I played 2...d6 right before you played 2.Nc3'],
+    [game, 'you played 2.Nc3 before I played 2...d6', 'you played 2.Nc3 after I played 2...d6'],
+    [board, 'my Bb4 hits your pawn on e7', 'my Bb4 hits your pawn on f7'],
+    [board, 'my Bb4 attacks your e7 pawn', 'my Bb4 attacks your f7 pawn'],
+  ]) {
+    for (const [lead, truth] of [
+      ['It is not the case that ', false], ['I deny that ', false],
+      ['It is false that ', false], ['It is untrue that ', false],
+      ['That said, ', true], ['Remember that ', true], ['In fact, ', true],
+      ['Keep in mind that ', true], ['That said, remember that ', true],
+      ['I deny that, in this game, ', false], ['I don’t think ', null],
+      ['I am not sure that, in this position, ', null], ['I doubt that ', null], ['It is possible that ', null], ['Perhaps ', null],
+    ]) {
+      for (const inner of [yes, no]) {
+        const line = lead + inner + '.';
+        const want = truth === (inner === yes) ? line : '';
+        const out = scrubText(line, ctx);
+        assert.equal(out.text, want, line);
+        if (want) assert.deepEqual(out.checks.find(c => c.ok && c.token === line.slice(0, -1))?.span, [0, line.length - 1], line);
+        const r = { keyMoments: [{ ply: ctx.history.length, comment: line }] };
+        checkReview(r, { ...ctx, review: true, past: { callbacks: [] } });
+        assert.equal(r.keyMoments[0].comment, want, line);
+      }
+    }
+    const separate = 'I was wrong about that, but ' + yes + '.';
+    assert.equal(scrubText(separate, ctx).text, separate);
+  }
+});
+
+test('only a resolved pair on the board can prove a denied attack', () => {
+  const ctx = play('6k1/4p3/8/2p5/1B6/8/8/6K1 b - - 0 1', 'Kh8', 'b');
+  const line = 'I deny that your Bb4 hits my pawn on e7.';
+  assert.equal(scrubText(line, ctx).text, line);
+  for (const bad of [line.replace('your', 'my'), line.replace('my', 'your'),
+    line.replace('Bb4', 'Nb4'), line.replace('Bb4', 'Bb3'), line.replace('e7', 'f7'),
+    line.replace('pawn', 'rook'), line.replace('e7', 'c5')]) {
+    assert.equal(scrubText(bad, ctx).text, '', bad);
   }
 });

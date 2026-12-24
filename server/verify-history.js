@@ -19,7 +19,7 @@ const hypothetical = lead => /\b(?:if|could|would|might|never|not|don't|didn't)\
 export const positionDate = /\b(?:(?:right|immediately|even|just|directly)\s+)*(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi;
 export const dateQualifier = /(?:,?\s+in (?:our game|this (?:position|game)|the game))?(?:,\s*however)?/;
 const denialPrefix = new RegExp(
-  String.raw`\bit( is|['’]s| isn['’]t) (?:(?:certainly|definitely|simply|clearly) )?(not )?(false|untrue|incorrect|wrong|true|correct) that\s+` +
+  String.raw`\bit( is|['’]s| isn['’]t) (?:(?:certainly|definitely|simply|clearly) )?(not )?(false|untrue|incorrect|wrong|true|correct) that,?\s+` +
   String.raw`(?:${positionDate.source}${dateQualifier.source},?\s+)?(?:the )?$`, 'i');
 
 // Include the outer denial in the receipt, even across an introductory
@@ -30,6 +30,40 @@ export function proposition(text, match, negative = false) {
   const negated = /isn['’]t/i.test(prefix[1]) !== !!prefix[2];
   const inverted = /^(false|untrue|incorrect|wrong)$/i.test(prefix[3]) !== negated;
   return { claim: { index: prefix.index, 0: prefix[0] + match[0] }, denied: inverted !== negative };
+}
+
+// An order or an attack can be proved in either direction. Walk out
+// through the words introducing it, preserving the original offsets.
+// Other checks may only have evidence for the affirmative.
+const frame = /\b(?:that said|in fact|having said that|in (?:this|our|the) (?:game|position)|(?:remember|note|recall|keep in mind) that),?\s+$/i;
+const deny = /\b(?:I deny|it(?: is not|['’]s not| isn['’]t) the case) that,?\s+$/i;
+export function assertionScope(text, match, negative = false) {
+  let index = match.index, denied = negative;
+  const end = index + match[0].length;
+  let lead = text.slice(0, index);
+  while (lead) {
+    const denial = deny.exec(lead);
+    const intro = denial || frame.exec(lead);
+    if (intro) {
+      if (denial) denied = !denied;
+      index = intro.index;
+    } else {
+      const outer = proposition(text, { index, 0: text.slice(index, end) }, denied);
+      if (outer.claim.index === index) break;
+      index = outer.claim.index;
+      denied = outer.denied;
+    }
+    lead = text.slice(0, index);
+  }
+  // An unresolved governing clause or qualification is not evidence
+  // of either polarity. A separate earlier objection has its own scope.
+  const prefix = lead.split(/;|,?\s+but\s+/i).at(-1);
+  const uncertain = /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|maybe|perhaps|possibly|probably|doubt|uncertain|unsure|suspect|supposing|allegedly)\b/i.test(prefix) ||
+    /\bthat(?=,|\s*$)|\b(?:not|never|false|deny|\w+n['’]t)\b[^,;]*$/i.test(prefix);
+  // Withhold the qualifier along with its predicate rather than
+  // leaving an unfinished sentence when the claim is narrowed.
+  if (uncertain) index = lead.length - prefix.trimStart().length;
+  return { claim: { index, 0: text.slice(index, end) }, denied, uncertain };
 }
 
 export function actorColor(actor, voss) {

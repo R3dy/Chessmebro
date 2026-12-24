@@ -2,7 +2,7 @@
 // introducing it. A line of sight is different from a legal recapture.
 import { Chess } from 'chess.js';
 import { other, NAMES, nullMoveFen } from './chess/board.js';
-import { actorColor } from './verify-history.js';
+import { actorColor, assertionScope } from './verify-history.js';
 import { moverType, motion, piecePath } from './verify-motion.js';
 import { OW, NW, numOf } from './numwords.js';
 
@@ -73,10 +73,15 @@ export function geometry(text, { turn, history, positions, voss }, check) {
   for (const m of text.matchAll(attack)) {
     const [, owner, attacker, victim, first, before, after, last] = m;
     const square = first ?? last, target = board().get(square);
+    const { claim, denied, uncertain } = assertionScope(text, m);
+    const origin = attacker.slice(1), source = board().get(origin);
     const side = actorColor(victim, voss);
-    const ok = (!owner || actorColor(owner, voss) === other(side)) && target?.color === side &&
-      target.type === unit(before ?? after) && attacks(attacker, square, other(side));
-    check(m, ok, 'attack from ' + attacker.slice(1));
+    // A missing or misidentified piece is not a disproved attack.
+    const resolved = source?.type === attacker[0].toLowerCase() && source.color === other(side) &&
+      (!owner || actorColor(owner, voss) === source.color) &&
+      target?.color === side && target.type === unit(before ?? after);
+    const ok = resolved && !uncertain && board().attackers(square, source.color).includes(origin) !== denied;
+    check(claim, ok, (denied ? 'no attack from ' : 'attack from ') + origin);
   }
   for (const m of text.matchAll(/\b(?:covering|guarding|point(?:ed|ing) at|aiming at) (?:(my|your) )?([a-h][1-8])(?: (pawn|knight|bishop|rook|queen|king))?/ig)) {
     if (!/^(?:pawn|knight|bishop|rook|queen|king) /i.test(text) || !new RegExp('^' + NAMES[piece] + ' (?:back )?(?:on|to) ' + sq + '\\b', 'i').test(text)) continue;
