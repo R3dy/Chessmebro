@@ -948,7 +948,7 @@ export function historyChecks(text, ctx) {
   defenseChecks(text, groups, ctx);
 }
 
-export function boardClaims(text, h, voss, add, boardAt) {
+export function boardClaims(text, h, voss, add, boardAt, counts) {
   if (!voss || !/\b(?:pawn|knight|bishop|rook|queen|king)\b/i.test(text)) return;
   if (!/\b(?:stuck|stranded|trapped|rooted|boxed|marooned|penned|off|eyeing|eyes|watching|watches|attacks?|attacking|staring|targeting|aimed|pinned|bodyguards?|defenders?|protectors?|attackers?|times)\b/i.test(text)) return;
   const board = boardAt(h.fenAfter);
@@ -989,6 +989,7 @@ export function boardClaims(text, h, voss, add, boardAt) {
   }
   const count = new RegExp("\\b(?:(my|your|that|the) )?(?:([a-h][1-8]) (pawn|queen|rook|bishop|knight)|(pawn|queen|rook|bishop|knight) on ([a-h][1-8]))(?:,? which)? (?:has|is|gets) (?:(hit|attacked|defended|guarded) )?(" + NW + ") (bodyguards?|defenders?|protectors?|attackers?|times)\\b", 'gi');
   for (const m of text.matchAll(count)) {
+    if (counts?.has(m.index + m[0].length)) continue;
     if (hypothetical(text.slice(0, m.index))) continue;
     const sq = m[2] || m[5], color = board.get(sq)?.color;
     const attacking = /hit|attack/i.test(m[6] || m[8]);

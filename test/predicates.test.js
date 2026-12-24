@@ -875,3 +875,102 @@ test('an independent count may name a different target and guard', () => {
     assert.ok(!scrubText(text.replace('two', 'three'), board).text.includes('three attackers'));
   }
 });
+
+test('each participant in coordinated pressure needs its own witness', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const head = 'My Bc4 hits your f7 pawn';
+  const second = 'so does my knight on e5';
+  const total = 'now the pawn on f7 has two attackers';
+  for (const [a, b] of [[second, total], [total, second]]) {
+    const line = head + ', and ' + a;
+    for (const join of [', and ', ', but ']) {
+      const truePair = line + join + b;
+      const out = scrubText(truePair + '.', ctx);
+      assert.equal(out.text, truePair + '.');
+      for (const token of [head, a, b]) {
+        const start = truePair.indexOf(token);
+        assert.ok(out.checks.some(c => c.ok && c.ply === 1 && c.token === token &&
+          c.span[0] === start && c.span[1] === start + token.length), token);
+      }
+      for (const falseTail of ['so does my knight on b1', 'so does your knight on e5',
+        'now the pawn on f7 has three attackers', 'your king can recapture on f7',
+        'no defenders', 'my knight on b1', 'your g7 pawn']) {
+        const bad = scrubText(line + join + falseTail + '.', ctx);
+        assert.equal(bad.text, line + '.', falseTail);
+      }
+    }
+  }
+});
+
+test('one named pressure count produces one dated receipt', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+  for (const victim of ['the pawn on f7', 'your f7 pawn']) {
+    const text = 'My Bc4 hits your f7 pawn, and now ' + victim + ' has two attackers.';
+    const out = scrubText(text, ctx);
+    assert.equal(out.text, text);
+    const count = out.checks.filter(c => c.ok && c.token.includes('two attackers'));
+    assert.equal(count.length, 1);
+    assert.deepEqual(count[0].span, [text.indexOf('now'), text.length - 1]);
+  }
+});
+
+test('a reply after a count or shared attack still needs a legal capture and reply', () => {
+  for (const legal of [false, true]) {
+    const ctx = play('6k1/5pp1/8/' + (legal ? '8' : '4N3') + '/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+    const start = 'My Bc4 hits your f7 pawn';
+    const count = 'now the pawn on f7 has ' + (legal ? 'one attacker' : 'two attackers');
+    for (const tail of [count, 'your king guards it', ...legal ? [] : ['so does my knight on e5']]) {
+      for (const join of [' and ', ', but ']) {
+        const a = start + ', and ' + tail;
+        for (const negative of [false, true]) {
+          const b = 'your king can' + (negative ? 'not' : '') + ' recapture on f7';
+          for (const [left, right] of [[a, b], [start + ', and ' + b, tail]]) {
+            const sentence = left + join + right + '.';
+            const out = scrubText(sentence, ctx);
+            if (negative !== legal) {
+              assert.equal(out.text, sentence);
+              assert.ok(out.checks.some(c => c.ok && c.token === b && c.ply === 1));
+            } else {
+              assert.ok(!out.text.includes(b) && out.text.includes(start), sentence);
+              if (right === tail) assert.ok(out.text.includes(tail), sentence);
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('a rejected explanation leaves a separately proved denial of recapture', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const prefix = 'My Bc4 hits your f7 pawn, and your king guards it but cannot recapture there';
+  for (const [reason, valid] of [['of Ne5', true], ['my knight covers f7', true],
+    ['my knight on e5 covers f7', true], ['of Nb1', false], ['my knight on b1 covers f7', false],
+    ['your knight covers f7', false], ['my knight covers g7', false], ['of Bc4', false]]) {
+    const text = prefix + ' because ' + reason + '.';
+    const out = scrubText(text, ctx);
+    assert.equal(out.text, valid ? text : prefix + '.', reason);
+    assert.ok(out.checks.some(c => c.ok && c.token === 'cannot recapture there'));
+    if (valid) assert.ok(out.checks.some(c => c.ok && c.token.endsWith(reason) && c.via.includes('e5')));
+  }
+});
+
+test('a shared defence respects the previous verb and independently proved guard', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const prefix = 'My Bc4 hits your f7 pawn, and your king guards the pawn on f7';
+  for (const tail of [' and my knight on b1', ', and so does my knight on e5', ' and can take it back']) {
+    assert.equal(scrubText(prefix + tail + '.', ctx).text, prefix + '.');
+  }
+});
+
+test('a third attacker can share the predicate but must cover the same target', () => {
+  const ctx = play('6k1/5pp1/8/4N1N1/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const prefix = 'My Bc4 hits your f7 pawn, and so does my knight on e5';
+  for (const join of [' and ', ', and so does ']) {
+    const ok = prefix + join + 'my knight on g5.';
+    const out = scrubText(ok, ctx);
+    assert.equal(out.text, ok);
+    assert.ok(out.checks.some(c => c.ok && c.via === 'attack from g5'));
+    assert.equal(scrubText(ok.replace('g5', 'b1'), ctx).text, prefix + '.');
+  }
+});

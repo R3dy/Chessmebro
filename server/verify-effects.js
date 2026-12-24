@@ -103,10 +103,13 @@ function confirmsCapture(turn, predicate, voss) {
     (!predicate.groups.target || turn.uci.slice(2, 4) === predicate.groups.target);
 }
 
-export function effectChecks(text, { turn, history, positions, voss, refs, links }, add) {
+export function effectChecks(text, { counts = new Set(), turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const context = { turn, history, positions, voss, links };
   const record = (m, ok, via, edit, event = turn, outcomes) => {
+    // A named count may also be recognized by a shorter history
+    // predicate. One occurrence owns one count, even with a modifier.
+    if (m.count) counts.add(m.index + m[0].length);
     const { claim, denied } = proposition(text, m);
     ok = !!ok && !denied;
     add(claim[0], event, { ok, span: [claim.index, claim.index + claim[0].length],
@@ -186,7 +189,7 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? (counted ? counted[1] : where?.[1]) ?? list?.[2] ?? square;
     const color = owner(m[1], voss, turn.color);
     const guards = board().attackers(target, color);
-    if (counted) {
+    if (counted && !counts.has(counted.index + counted[0].length)) {
       const attackers = board().attackers(target, other(color));
       const n = /^no$/i.test(counted[2]) ? 0 : numOf(counted[2]);
       put(counted, board().get(target)?.color === color && attackers.length === n &&
