@@ -976,3 +976,29 @@ test('a third attacker can share the predicate but must cover the same target', 
     assert.equal(scrubText(ok.replace('g5', 'b1'), ctx).text, prefix + '.');
   }
 });
+
+test('a guard source cannot gain an extra square and a new SAN subject needs its own proof', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const prefix = 'My Bc4 hits your f7 pawn, and your king guards it';
+  assert.equal(scrubText(prefix + ' from f8 and g8.', ctx).text, prefix + ' from f8.');
+  for (const [clause, ok] of [['my Ne5 attacks it', true], ['my Nb1 attacks it', false],
+    ['your Ne5 hits it', false], ['your Kf8 guards it', true], ['my Be5 attacks it', false]]) {
+    const s = prefix + ', and ' + clause + ' too.';
+    const out = scrubText(s, ctx);
+    assert.equal(out.text, ok ? s : prefix + '.', clause);
+    if (ok) assert.ok(out.checks.some(c => c.ok && c.token === clause && c.ply === 1));
+  }
+});
+
+test('an implicit take after a guard requires the same legal reply as a recapture', () => {
+  for (const legal of [true, false]) {
+    const ctx = play('6k1/5pp1/8/' + (legal ? '8' : '4N3') + '/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+    const prefix = 'My Bc4 hits your f7 pawn, and your king guards it';
+    for (const verb of ['take', 'take there', 'take it back']) {
+      for (const neg of ['', 'not']) {
+        const s = prefix + ' but can' + neg + ' ' + verb + '.';
+        assert.equal(scrubText(s, ctx).text, legal === !neg ? s : prefix + '.', s);
+      }
+    }
+  }
+});

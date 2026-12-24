@@ -22,6 +22,16 @@ const victim = new RegExp(String.raw`^(?:${owner} |the )?(?:(undefended|unprotec
 const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= not )) |, )(not )?(?:it (?=(?:also )?${hit} ))?(?:(?:also|even|indeed) )?(?:${hit} )?`, 'i');
 const subject = String.raw`(only )?${owner} ${pieceName}(?: on ${cell})? (alone )?(?:also )?`;
 const relation = new RegExp(String.raw`^${subject}(${hit}|guards|defends|protects|covers|is (?:guarding|defending|protecting|attacking)) `, 'i');
+// SAN followed by a pronoun names the occupant and reuses the prior
+// target. An explicit SAN attack with its own object has a separate scan.
+const refersBack = new RegExp(String.raw`^${owner} ([KQRBN])${cell} (${hit}|guards|defends|protects|covers) (?=it\b)`, 'i');
+function nextRelation(text) {
+  const m = refersBack.exec(text);
+  if (!m) return relation.exec(text);
+  const [words, who, piece, square, verb] = m;
+  return [words, null, who, NAMES[piece.toLowerCase()], square, null, verb];
+}
+
 const newSubject = new RegExp(String.raw`^(?:${subject}|[a-h][1-8] (?:still |now )?)(?:can(?:not)?|could|should|will|would|must|might|may|is|was|has|does|needs|gets|wants|\w+n['’]t)\b`, 'i');
 
 const sharedForm = new RegExp(String.raw`^(so does )?${owner} (?:([KQRBN])${cell}|${pieceName} on ${cell})( does too)?\b`, 'i');
@@ -104,7 +114,7 @@ export function attackPosition(text, history) {
 
 // An occupied square names a target. It does not by itself establish
 // which capture happened, whether it can be answered or why.
-const recapture = new RegExp(String.raw`^(?:${owner} ${pieceName}(?: on ${cell})? )?can(not| not|['’]t)? (?:legally )?(?:recapture|take (?:it )?back)(?: there| on ${cell}| (my|your|the) ${pieceName})?\b`, 'i');
+const recapture = new RegExp(String.raw`^(?:${owner} ${pieceName}(?: on ${cell})? )?can(not| not|['’]t)? (?:legally )?(?:recapture|take (?:it )?back|take(?= there\b| on [a-h][1-8]\b|,? (?:and|but|because) |[.!?]?$))(?: there| on ${cell}| (my|your|the) ${pieceName})?\b`, 'i');
 const reason = new RegExp(String.raw`^because (?:of (?:${owner} )?([KQRBN])${cell}|${owner} ${pieceName}(?: on ${cell})? (?:covers|guards|attacks|controls|protects) ${cell})\b`, 'i');
 const defendersCount = new RegExp(String.raw`^(?:only )?(no|${NW}) defenders?\b`, 'i');
 
@@ -183,7 +193,7 @@ function followingRelation(text, list, board, voss, check, origin, positions) {
     const tail = text.slice(index);
     const shared = sharedAttack(tail, continued), total = attackCount.exec(tail);
     const action = recapture.exec(tail), why = reason.exec(tail);
-    const m = relation.exec(tail), defenders = defendersCount.exec(tail);
+    const m = nextRelation(tail), defenders = defendersCount.exec(tail);
     let words, via, nextDefender, nextReply, prefix;
     if (shared) {
       const [,, who, kind, cell, name, at] = shared;
@@ -235,7 +245,7 @@ function followingRelation(text, list, board, voss, check, origin, positions) {
       }
       if (tail.matchAll(attack).next().value?.index === 0 ||
           (newSubject.test(tail) && !/\b(?:recapture|take (?:it )?back|attackers?|defenders?)\b/i.test(tail))) return;
-      if (!/^(?:because|so does|can\w*|(?:only )?(?:my|your|the) (?:pawn|bishop|rook|queen|knight|king|[a-h][1-8]))\b/i.test(tail)) return;
+      if (!/^(?:[a-h][1-8]|because|so does|can\w*|(?:only )?(?:my|your|the) (?:pawn|bishop|rook|queen|knight|king|[a-h][1-8]))\b/i.test(tail)) return;
       words = tail;
     }
     const rest = tail.slice(words.length);
@@ -428,7 +438,7 @@ export function narrowGeometry(text, ctx, linked = false) {
       const join = /^,? (?:and|but) /i.exec(suffix);
       if (join) {
         const tail = suffix.slice(join[0].length);
-        if (sharedAttack(tail) || attackCount.test(tail) || recapture.exec(tail)?.[1] || relation.test(tail)) {
+        if (sharedAttack(tail) || attackCount.test(tail) || recapture.exec(tail)?.[1] || nextRelation(tail)) {
           const candidate = prefix + suffix;
           let proven = false, failed = false;
           geometry(candidate, ctx, (claim, valid) => {
