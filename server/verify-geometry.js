@@ -22,7 +22,7 @@ const victim = new RegExp(String.raw`^(?:${owner} )?(?:(undefended|unprotected|u
 const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= not )) |, )(not )?(?:it (?=(?:also )?${hit} ))?(?:also )?(?:${hit} )?`, 'i');
 const subject = String.raw`(only )?${owner} ${pieceName}(?: on ${cell})? (alone )?(?:also )?`;
 const relation = new RegExp(String.raw`^${subject}(${hit}|guards|defends|protects|covers|is (?:guarding|defending|protecting|attacking)) `, 'i');
-const newSubject = new RegExp(String.raw`^${subject}(?:can(?:not)?|could|should|will|would|must|might|may|is|was|has|does|needs|gets|wants|\w+n['’]t)\b`, 'i');
+const newSubject = new RegExp(String.raw`^(?:${subject}|[a-h][1-8] (?:still |now )?)(?:can(?:not)?|could|should|will|would|must|might|may|is|was|has|does|needs|gets|wants|\w+n['’]t)\b`, 'i');
 
 // Consume the object list before applying polarity. Every object must
 // resolve even if a single witness would decide a logical disjunction.

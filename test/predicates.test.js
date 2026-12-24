@@ -655,3 +655,17 @@ test('a contrast negates only its own target, and shared hits still need the sec
   const pair = play('6k1/3ppp2/8/6N1/2B5/8/8/6K1 b - - 0 1', 'Kh8');
   assert.equal(scrubText(line.replace('Bb4', 'Bc4'), pair).text, line.replace('Bb4', 'Bc4'));
 });
+
+test('a square with its own finite predicate is a new subject, not an implied victim', () => {
+  const ctx = play('6k1/4pp2/8/6N1/2B5/8/8/6K1 b - - 0 1', 'Kf8');
+  const start = 'My Bc4 hits your pawn on f7';
+  for (const adverb of ['', 'still ']) {
+    const line = start + ', and f7 ' + adverb + 'has two attackers and only your king guarding it.';
+    const out = scrubText(line, ctx);
+    assert.equal(out.text, line);
+    assert.ok(out.checks.some(c => c.ok && c.token === start));
+    assert.ok(out.checks.some(c => c.ok && c.token.includes('two attackers')));
+    assert.ok(!scrubText(line.replace('two', 'three'), ctx).text.includes('three attackers'));
+  }
+  assert.equal(scrubText(start + ' and e7.', ctx).text, '');
+});
