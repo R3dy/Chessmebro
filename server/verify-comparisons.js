@@ -183,17 +183,53 @@ export function completeHistory(facts) {
     && g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === (g.humanColor === 'w' ? 'b' : 'w')));
 }
 
+// A move question can ask for the subject's action or its object. In
+// "chose to answer", the infinitive determines the role.
+function questionAction(clause) {
+  if (/\b(?:not|never|\w+n't)\b/i.test(clause)) return null;
+  const direct = /\b(?:what|which)(?: (?:opening |first |last )?move)? did (the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/i.exec(clause);
+  const relative = /\bmove\s+(?:(?:that|which)\s+)?(?!was\b|is\b)(the other side|\w+)\s+(?=(?:\w+ly\s+)*(?:chose|picked|selected|made|played|decided|answered|replied|responded|defended)\b)/i.exec(clause);
+  if (direct && relative) return null;
+  const subject = direct || relative;
+  if (!subject) {
+    if (/\b(?:answer|reply|response) to\b/i.test(clause)) return null;
+    // An unresolved relative subject cannot be replaced with the game opener.
+    if (/\bmove (?:that|which)\b/i.test(clause) && !/\b(?:White|Black|I|you) played\b/i.test(clause)) return null;
+    return {};
+  }
+  const predicate = clause.slice(subject.index + subject[0].length).trim()
+    .replace(/^(?:(?:just|first|(?!reply\b)\w+ly)\s+)+/i, '');
+  const action = predicate.replace(/^(?:choose|chose|decide[ds]?|pick(?:ed)?|select(?:ed)?)\s+to\s+/i, '');
+  // Consume the response preposition before assigning a side. A bare
+  // "reply" or multiple competing actions do not identify the requested SAN.
+  if (/\b(?:or|and)\b/i.test(action.split(',')[0])) return null;
+  const actor = subject[1];
+  if (/^(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)?) with\b/i.test(action)) {
+    return { actor, role: 'reply' };
+  }
+  if (/^(?:answer(?:ed)?|(?:repl(?:y|ied)|respond(?:ed)?) to|defend(?:ed)? against|play(?:ed)? in (?:reply|response) to)\b/i.test(action)) {
+    return { actor, role: 'preceding' };
+  }
+  if (action !== predicate && !/^(?:play|make)\b/i.test(action)) return null;
+  if (!/^(?:play(?:ed)?|make|made|open|choose|chose|pick(?:ed)?|select(?:ed)?|decide[ds]? on|move)\b/i.test(action)) return null;
+  return { actor };
+}
+
 // Only the immediately retained question can date an otherwise bare answer.
 // Its actor belongs to the selected game, even when the seats have changed.
 const askedMove = new RegExp('\\bon move (' + NW + ')', 'gi');
 function moveQuestion(previous, facts) {
-  if (!previous?.endsWith('?') || !/\b(?:what|which) (?:was|is|did|move)\b/i.test(previous)) return;
+  if (!previous?.endsWith('?') || !/\b(?:what|which) (?:was|is|did|(?:opening |first |last )?move)\b/i.test(previous)) return;
   const question = previous.replace(/’/g, "'");
   const [number, extraDate] = question.matchAll(askedMove);
   if (extraDate) return null;
   const first = /\b(?:(?:first|1st|opening) move|open with)\b/i.test(question);
-  const latest = /\b(?:just play|last move|just played)\b/i.test(question);
-  if (!first && !latest && !number) return;
+  const latest = /\b(?:just (?:play(?:ed)?|answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?)|last move)\b/i.test(question);
+  if (!first && !latest && !number) {
+    if (/\b(?:never|not|\w+n't) (?:to )?play\b/i.test(question)) return null;
+    if (/\b(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)? against)\b/i.test(question)) return null;
+    return;
+  }
   // A relative window doesn't establish a numbered opening turn.
   if (first && /\bmove (?:after|following|since|before)\b/i.test(question)) return null;
   const refs = [...question.matchAll(REF_RE)];
@@ -204,15 +240,15 @@ function moveQuestion(previous, facts) {
   // Only bind possessives in the move noun phrase. Prepositions and
   // determiners start a new phrase (for example, "my notes on your move").
   // A report with an embedded question ("what did my notes say was …")
-  // dates the move in the embedded clause. Otherwise the subject of
-  // "did" is the mover, independently of the verb that follows.
+  // dates the move in the embedded clause.
   // Resolve the whole reciprocal phrase before matching a possessive or
   // an agent. The opponent of the speaker is the human in the cited game.
   const clause = question.replace(REF_RE, ' ').replace(/\bgame's\b/gi, ' ')
     .replace(/\b(my|your) opponent('s)?\b/gi, (_, owner, possessive) =>
       owner.toLowerCase() === 'my' ? (possessive ? 'your' : 'you') : (possessive ? 'my' : 'I'))
     .replace(/\b(?:what|which) did (?:my|your|his|her|their|[\w-]+'s)\s+[^,?]+?\s+(?:was|is)\s+/gi, ' ');
-  if (/\b(?:answer|reply|response) to\b/i.test(clause)) return null;
+  const action = questionAction(clause);
+  if (!action) return null;
   // Normalize a color description before checking for unresolved agents,
   // so the article in "by the player with Black" isn't a second owner.
   const agents = clause.replace(/\b(by|for)\s+(?:the\s+)?(?:player\s+(?:with|playing)\s+)?(White|Black)\b/gi, '$1 $2');
@@ -220,23 +256,24 @@ function moveQuestion(previous, facts) {
   // of it. Keep the complement too, so conflicting owners still disagree.
   const movePhrase = clause.replace(
     /\b(?:choice|selection|pick|decision)(?=\s+(?:of|for|as|on)\s+(?:[\w'-]+\s+)*move\b)/gi, 'move');
+  const possessives = movePhrase.matchAll(/\b(the other side's|my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi);
   const owners = [
-    ...movePhrase.matchAll(/\b(the other side's|my|your|his|her|their|White|Black|[\w-]+'s)(?=(?:\s+(?!(?:a|an|the|as|of|for|to|on|in|about|by|with|from|was|is|my|your|their|his|her)\b)[\w-]+)*\s+move\b)/gi),
-    ...clause.matchAll(/\b(?:what|which)(?: move)? did (the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/gi),
     ...clause.matchAll(/\b(I|you|White|Black)\s+(?:just |first |originally )?(?:play(?:ed)?|open(?:ed)?|made|moved)\b/gi),
-    // A relative clause can supply the mover even without "did".
-    ...clause.matchAll(/\bmove\s+(?:(?:that|which)\s+)?(?!was\b|is\b)(the other side|\w+)\s+(?:\w+ly\s+)*(?:chose|picked|selected|made|played|decided on)\b/gi),
     ...agents.matchAll(/\b(?:by|for)\s+(I|me|you|White|Black)\b(?!'s\b)/gi),
     ...agents.matchAll(/\b(?:move\s+(?:(?:made|played|chosen|selected|picked|decided on)\s+)?|(?:choice|selection|pick|decision)\s+(?=by\b))(?:by|for)\s+(?!example\b|(?:the )?way\b|(?:(?:our|the|this) )?game\b)(\w+)\b/gi),
     // Only a color gives a seat here. "As you ..." introduces a clause.
     ...clause.matchAll(/\bas\s+(White|Black)\b/gi),
   ].map(m => m[1].replace(/'s$/i, ''));
+  if (action.actor) owners.push(action.actor);
+  const targets = Array.from(possessives, m => m[1].replace(/'s$/i, ''));
+  if (action.role !== 'preceding') owners.push(...targets);
   const side = namedSide(owners[0], game.humanColor);
   if (owners.length && (!side || !game.humanColor || owners.some(o => namedSide(o, game.humanColor) !== side))) return null;
+  if (action.role === 'preceding' && targets.some(o => namedSide(o, game.humanColor) !== other(side))) return null;
   if ((number && !numOf(number[1])) ||
       (latest && (first || number || game !== facts.current)) ||
       (first && number && numOf(number[1]) !== 1)) return null;
-  return { game, side, number: latest ? undefined : number ? numOf(number[1]) : 1 };
+  return { game, side, role: action.role, number: latest ? undefined : number ? numOf(number[1]) : 1 };
 }
 
 const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
@@ -256,10 +293,19 @@ function advisedTurn(text, replay, link, previous, facts) {
   if (date) move = moves?.find(m => m.color === side && Number(m.before.split(' ')[5]) === date);
   else if (link === undefined) move = moves?.at(-1);
   else if (link) move = moves?.[link.ply - 1];
-  const ok = asked !== null && !!move && move.san === san &&
-    (!asked?.side || move.color === asked.side) &&
-    (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5]))) &&
-    (!!date || !link || (move.after === link.fenAfter && move.before === link.fenBefore));
+  // Validate the responder at the requested turn before selecting the
+  // preceding move. A first turn or an incomplete score proves no reply.
+  if (asked === null || !move || (asked?.side && move.color !== asked.side) ||
+      (!date && link && (move.after !== link.fenAfter || move.before !== link.fenBefore))) {
+    return { token, game, advice, ok: false };
+  }
+  if (asked?.role) {
+    const prior = moves[moves.indexOf(move) - 1];
+    if (!prior || prior.after !== move.before || prior.color === move.color) return { token, game, advice, ok: false };
+    if (asked.role === 'preceding') move = prior;
+  }
+  const ok = move.san === san &&
+    (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5])));
   return { token, game, move, advice, ok };
 }
 

@@ -4704,6 +4704,43 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
           `What was the opening move selected by ${player}?`,
         ].flatMap(q => [[q, 'b4', black || player === 'Pat' ? 0 : 1], [q, 'e6', black ? 2 : 0]]);
       }),
+      ...['Black', 'White', 'my opponent', 'your opponent', 'Pat'].flatMap(actor => {
+        const black = actor === 'Black' || actor === (human === 'b' ? 'my opponent' : 'your opponent');
+        const played = actor === 'Pat' ? 0 : black ? 2 : 1;
+        // White's first turn has no predecessor. An answer also needs a
+        // recorded reply, even when the candidate has the right date.
+        return [
+          ['chose', played], ['chose to play', played], ['chose not to play', 0],
+          ['decided to avoid', 0], ['did not play', 0], ['chose to consider', 0],
+          ['chose to answer', black ? 1 : 0], ['chose to defend against', black ? 1 : 0],
+          ['replied to', black ? 1 : 0], ['replied with', black ? 2 : 0],
+          ['chose to reply', 0],
+        ].flatMap(([verb, expected]) => {
+          const q = `What was the opening move that ${actor} ${verb}?`;
+          return [[q, 'b4', expected === 1 ? 1 : 0], [q, 'e6', expected === 2 ? 2 : 0]];
+        });
+      }),
+      ['What did Black choose not to play on move one?', 'e6', 0],
+      ['What was the opening move Black chose not to play?', '1...e6', 0],
+      ['What did Black reply with?', 'a4', 0],
+      ['Which opening move did Black choose to answer?', 'b4', 1],
+      ['Which opening move did Black choose to answer with?', 'e6', 2],
+      ['What did Black avoid on move one?', 'e6', 0],
+      ['What was the opening move Black chose to answer or play?', 'b4', 0],
+      ['What was the opening move that Pat wanted to answer?', 'b4', 0],
+      ['Which move did White just answer?', 'e6', 2],
+      ['Which move did White just reply with?', 'a4', 3],
+      ['What did Black choose to answer on move one?', 'b4', 1],
+      ['What did Black reply with on move one?', 'e6', 2],
+      ['Which move did White reply to on move two?', '1...e6', 2],
+      ['Which move did White reply with on move two?', 'a4', 3],
+      ['What was the first move Black played in reply to?', 'b4', 1],
+      ['What was White’s opening move that Black answered?', 'b4', 1],
+      ['What was Black’s opening move that Black answered?', 'b4', 0],
+      ['What was the opening move that Black chose to answer as White?', 'b4', 0],
+      ['What was the opening move that Black chose to answer?', '1...e6', 0],
+      ['What was the first move your opponent answered in game one?', 'h4', 1, 1],
+      ['What was the first move my opponent answered in game one?', 'h4', 0, 1],
       ['What was my opponent’s choice of opening move in game one?', 'h4', 1, 1],
       ['What was the first move that your opponent chose in game one?', 'd5', 2, 1],
       ['What was White’s first move that Black chose?', 'b4', 0],
@@ -4786,6 +4823,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
       for (const ctx of [live, { ...end, reviewLinks: [ref] }]) {
         const result = verifyText(answer, { ...ctx, previous: question });
         assert.equal(result.ok, !!ply, question + ' ' + answer);
+        if (!ply && question.includes('chose')) assert.ok(!result.checked.some(c => c.ok), question);
         if (ply) {
           const proof = result.checked.find(c => c.witnesses);
           assert.deepEqual(proof.span, [0, token.length]);
@@ -4796,6 +4834,17 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
         const line = reverifyLine({ text: question + ' ' + answer }, live);
         assert.equal(line.text, question + ' ' + (ply ? answer : advice));
       }
+    }
+    const question = 'What was the opening move that Black chose to answer?';
+    const pending = lineContext(game(2, human, 'b4'), { kind: 'review', ply: 1 }, { others });
+    for (const context of [pending, end]) {
+      const review = { summary: question + ' b4' + tail, strengths: [
+        { text: question + ' b4' + tail, refs: [{ ...ref, fenAfter: 'stale' }] },
+      ] };
+      checkReview(review, context);
+      const expected = question + ' ' + (context === pending ? advice : 'b4' + tail);
+      assert.equal(review.summary, expected);
+      assert.equal(review.strengths[0].text, expected);
     }
     const text = first + ' b4' + tail;
     const review = { headline: first, summary: text, strengths: [

@@ -192,6 +192,10 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
   for (const t of tokens) {
     const san = norm(t.token);
     const tokenStart = t.index + t.token.length - t.raw.length;
+    // A real numbered move may still be the wrong answer. Its scoped
+    // check already verifies the SAN, turn and actor for this occurrence.
+    if (t.numbered && callbacks.some(c => (c.kind === 'opening' || c.kind === 'move') &&
+        c.span?.[0] === tokenStart && c.token === t.raw)) continue;
     // A scoped proposal that fails on its selected board cannot earn
     // an independent live receipt for the same occurrence.
     if (more.checked.some(c => (c.why === REPLY_LIMIT || c.why === INVALID_PROPOSAL) &&
