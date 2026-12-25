@@ -1367,3 +1367,21 @@ for (const pair of ['both', 'never']) {
     }
   });
 }
+
+test('emphasis preserves polarity while an absolute needs more than one position', () => {
+  const ctx = play('3q2kr/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8', 'w');
+  const lead = 'My Bc4 hits your f7 pawn, but after Nxf7, your king cannot recapture there, and ';
+  const start = 'my knight is attacking d8 but not a3';
+  for (const qualifier of ['never', 'certainly not', 'not', 'it attacks']) {
+    for (const square of ['h8', 'c3']) {
+      const text = start + ' and ' + qualifier + ' ' + square;
+      const supported = qualifier !== 'never' && (qualifier === 'it attacks') === (square === 'h8');
+      const kept = supported ? text : start;
+      const result = scrubText(lead + text + '.', ctx);
+      assert.equal(result.text, lead + kept + '.');
+      const proof = result.checks.find(c => c.ok && c.span?.[0] === lead.length);
+      assert.equal(result.text.slice(...proof.span), kept);
+      assert.equal(proof.via, 'attack by knight from f7 after Nxf7');
+    }
+  }
+});

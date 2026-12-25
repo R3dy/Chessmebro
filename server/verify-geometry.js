@@ -19,7 +19,8 @@ const attack = new RegExp(String.raw`\b(?:${owner} )?([KQRBN][a-h][1-8]) ` +
 const victim = new RegExp(String.raw`^(?:${owner} |the )?(?:(undefended|unprotected|unguarded) )?(?:${cell} ${pieceName}s?|${pieceName}(s?) (?:on|at) ${cell})\b`, 'i');
 // Keep repeated predicates with their subject. A new subject can
 // start its own check, but a connector alone cannot end a target list.
-const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= not )) |, )(not )?(?:it (?=(?:also )?${hit} ))?(?:(?:also|even|indeed) )?(?:${hit} )?`, 'i');
+const denial = '(?:(?:certainly|definitely|clearly|absolutely|really|still|also|indeed) )?not ';
+const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= ${denial})) |, )(${denial})?(?:it (?=(?:also )?${hit} ))?(?:(?:also|even|indeed) )?(?:${hit} )?`, 'i');
 // Aspect and emphasis qualify the same relation. Parse them on both
 // sides of the auxiliary without absorbing negation or speculation.
 const emphasis = '(?:(?:also|still|now|currently|already|directly|likewise|even|really|indeed|actually|clearly|again) )*';
