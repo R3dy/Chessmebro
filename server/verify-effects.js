@@ -103,15 +103,13 @@ function confirmsCapture(turn, predicate, voss) {
     (!predicate.groups.target || turn.uci.slice(2, 4) === predicate.groups.target);
 }
 
-export function effectChecks(text, { relations, counts = new Set(), turn, history, positions, voss, refs, links }, add) {
+export function effectChecks(text, { relations = [], counts = new Set(), turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const context = { turn, history, positions, voss, links };
-  const selected = [];
   const record = (m, ok, via, edit, event = turn, outcomes) => {
     // A named count may also be recognized by a shorter history
     // predicate. One occurrence owns one count, even with a modifier.
-    if (m.relation) selected.push([m.index, m.index + m[0].length]);
-    if (ok && m.relation) relations?.push([m.index, m.index + m[0].length]);
+    if (m.relation) relations.push([m.index, m.index + m[0].length]);
     if (m.count) counts.add(m.index + m[0].length);
     const { claim, denied } = proposition(text, m);
     ok = !!ok && !denied;
@@ -190,7 +188,7 @@ export function effectChecks(text, { relations, counts = new Set(), turn, histor
   for (const m of text.matchAll(guard)) {
     // A linked predicate, including a rejected one, already used the
     // position selected by its line. Never retry it on the base turn.
-    if (selected.some(([a, b]) => a <= m.index && m.index + m[0].length <= b)) continue;
+    if (relations.some(([a, b]) => a <= m.index && m.index + m[0].length <= b)) continue;
     const where = /([a-h][1-8]),? where (?:only )?$/i.exec(text.slice(0, m.index));
     const list = /\b(?:(my|your|the) )?([a-h][1-8])[- ](pawn|bishop|knight|rook|queen) has ((?:[a-h][1-8],? )+)and $/i.exec(text.slice(0, m.index));
     // A count introduces its own target for the coordinated defense.

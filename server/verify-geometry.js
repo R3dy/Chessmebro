@@ -20,15 +20,25 @@ const victim = new RegExp(String.raw`^(?:${owner} |the )?(?:(undefended|unprotec
 // Keep repeated predicates with their subject. A new subject can
 // start its own check, but a connector alone cannot end a target list.
 const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= not )) |, )(not )?(?:it (?=(?:also )?${hit} ))?(?:(?:also|even|indeed) )?(?:${hit} )?`, 'i');
-const subject = String.raw`(only )?${owner} ${pieceName}(?: on ${cell})? (alone )?(?:also )?`;
-const relation = new RegExp(String.raw`^${subject}(${hit}|guards|defends|protects|covers|(?:is )?(?:guarding|defending|protecting|attacking)) `, 'i');
+// Aspect and emphasis qualify the same relation. Parse them on both
+// sides of the auxiliary without absorbing negation or speculation.
+const emphasis = '(?:(?:also|still|now|currently|already|directly|likewise|even|really|indeed|actually|clearly|again) )*';
+const predicate = String.raw`${emphasis}(${hit}|guards|defends|protects|covers|(?:is ${emphasis})?(?:guarding|defending|protecting|attacking|covering)) `;
+const subject = String.raw`(only )?${owner} ${pieceName}(?: on ${cell})? (alone )?`;
+const relation = new RegExp(String.raw`^${subject}${predicate}`, 'i');
+const located = new RegExp(String.raw`^(only )?${owner} ${cell} ${pieceName} (alone )?${predicate}`, 'i');
 // SAN followed by a pronoun names the occupant and reuses the prior
 // target. An explicit SAN attack with its own object has a separate scan.
-const proposedRelation = new RegExp(String.raw`^(?:${owner} )?([KQRBN])${cell} (?:also )?(${hit}|guards|defends|protects|covers) `, 'i');
-const refersBack = new RegExp(String.raw`^${owner} ([KQRBN])${cell} (${hit}|guards|defends|protects|covers) (?=it\b)`, 'i');
+const proposedRelation = new RegExp(String.raw`^(?:${owner} )?([KQRBN])${cell} ${predicate}`, 'i');
+const refersBack = new RegExp(String.raw`^${owner} ([KQRBN])${cell} ${predicate}(?=it\b)`, 'i');
 function nextRelation(text, board) {
   const m = (board ? proposedRelation : refersBack).exec(text);
-  if (!m) return relation.exec(text);
+  if (!m) {
+    const named = located.exec(text);
+    if (!named) return relation.exec(text);
+    const [words, only, who, square, piece, alone, verb] = named;
+    return [words, only, who, piece, square, alone, verb];
+  }
   const [words, who, piece, square, verb] = m;
   const side = board?.get(square)?.color;
   const actor = who || (side && (side === 'w' ? "white's" : "black's"));
@@ -82,7 +92,7 @@ function attackTargets(text, start, quantifier) {
     if (!separator) break;
     const next = rest.slice(separator[0].length);
     if (separator[1]?.toLowerCase() === 'and' && !separator[2] &&
-        (relation.test(next) || newSubject.test(next) || sharedAttack(next) || attackCount.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
+        (relation.test(next) || located.test(next) || newSubject.test(next) || sharedAttack(next) || attackCount.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
     if (!victim.test(next) && !(shared && /^[a-h][1-8]\b/.test(next))) {
       // A separate clause has its own verifier. An unfinished list or
       // competing subject under "or" cannot be proved by the first hit.
@@ -286,7 +296,7 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
       (!m && reply?.causes.size && anotherReason.exec(tail));
     const counted = subjectCount.exec(tail);
     const defenders = defendersCount.exec(tail);
-    let words, via, nextDefender, nextReply, prefix;
+    let words, via, nextDefender, nextReply, prefix, unresolved;
     if (shared && reply?.causes.size) {
       // Ellipsis following a reason refers to coverage after the
       // hypothetical capture, not to control of the original pawn.
@@ -353,17 +363,24 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
     } else {
       // A complete second SAN attack is checked in the outer scan.
       // Non-board advice doesn't share this predicate.
-      if (tail.matchAll(attack).next().value?.index === 0 ||
-          (newSubject.test(tail) && !/\b(?:recapture|take (?:it )?back|attackers?|defenders?)\b/i.test(tail))) return;
-      if (!/^(?:(?:now )?it (?:has|is)|[KQRBN][a-h][1-8]|after [KQRBN]\w*|[a-h][1-8]|because|so does|can\w*|(?:only )?(?:my|your|the) (?:pawn|bishop|rook|queen|knight|king|[a-h][1-8]))\b/i.test(tail)) return;
-      words = tail;
+      // Never send an unparsed spatial predicate in a variation to
+      // the history scan. Its board is no longer the recorded turn.
+      const clause = tail.split(/,? (?:and|but) /i, 1)[0];
+      unresolved = proposal && /\b(?:attacks?|attacking|hits?|guard(?:s|ing)|defend(?:s|ing)|protect(?:s|ing)|cover(?:s|ing)|eyeing|eyes|watching|watches|targeting|aimed at|staring at)\b/i.test(clause);
+      if (!unresolved) {
+        if (tail.matchAll(attack).next().value?.index === 0 ||
+            (newSubject.test(tail) && !/\b(?:recapture|take (?:it )?back|attackers?|defenders?)\b/i.test(tail))) return;
+        if (!/^(?:(?:now )?it (?:has|is)|[KQRBN][a-h][1-8]|after [KQRBN]\w*|[a-h][1-8]|because|so does|can\w*|(?:only )?(?:my|your|the) (?:pawn|bishop|rook|queen|knight|king|[a-h][1-8]))\b/i.test(tail)) return;
+      }
+      words = unresolved ? clause : tail;
     }
     const rest = tail.slice(words.length);
     if (via && /^ (?:from|on|at) [a-h][1-8]\b/i.test(rest)) via = undefined;
     if (via && proposal && !nextReply) via += ' after ' + proposal;
     const occupant = proposal && m && /\b[KQRBN][a-h][1-8]\b/.exec(m[0])?.[0];
     check({ index, 0: words, separate: true, count: !!(total || counted), capture: action?.san,
-      relation: !!m || !!coordinated, proposedPiece: occupant, namedCapture: action?.named, cut: prefix ? index + prefix : end }, !!via, via);
+      relation: !!m || !!coordinated || !!unresolved, proposedPiece: occupant,
+      namedCapture: action?.named, cut: prefix ? index + prefix : end }, !!via, via);
     if (!via) return;
     // A named capture sets the position for subsequent statements,
     // independently of how long the causal explanation continues.
@@ -562,7 +579,11 @@ export function narrowGeometry(text, ctx, linked = false) {
       // Removing a proposal would silently relocate its dependent facts.
       if (join && !m.namedCapture) {
         const tail = suffix.slice(join[0].length);
-        if (sharedAttack(tail) || attackCount.test(tail) || replyClause(tail)?.action[1] || nextRelation(tail)) {
+        // A participle qualifies the removed count and cannot be
+        // spliced into the sentence as an independent assertion.
+        const relation = nextRelation(tail);
+        const dependent = relation && /ing$/i.test(relation[6]) && !/^is /i.test(relation[6]);
+        if (!dependent && (sharedAttack(tail) || attackCount.test(tail) || replyClause(tail)?.action[1] || relation)) {
           const candidate = prefix + suffix;
           let proven = false, failed = false;
           geometry(candidate, ctx, (claim, valid) => {

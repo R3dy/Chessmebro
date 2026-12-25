@@ -1152,6 +1152,9 @@ test('intact reaction and linked review use the same capture and independent wit
     [line, 'my knight on f7 attacks d8', true], [line, 'my knight on e5 attacks c6', false],
     [line, 'now my knight on f7 attacks d8', true], [line, 'now my knight on e5 attacks c6', false],
     [line, 'my Nf7 covers d6', true], [line, 'now my Ne5 attacks c6', false],
+    [line + ', and f7 has one attacker and my bishop guarding it', 'your king is also guarding it', false],
+    [line + ', and f7 has one attacker and my bishop guarding it', 'my knight on e5 is still attacking c6', false],
+    [line + ', and f7 has one attacker and my bishop guarding it', 'my knight on f7 is now attacking d8', true],
     [line + ', and f7 has one attacker', 'only my bishop guarding it', true],
     [line + ', and f7 has one attacker', 'only your king guarding it', false],
   ]) {
@@ -1215,4 +1218,38 @@ test('a count and each named guard use the occupant of the selected line', () =>
   const text = line + ' and only my bishop guarding it.';
   assert.equal(scrubText(text, black).text, text);
   assert.equal(scrubText(text.replace('my bishop', 'your king'), black).text, line + '.');
+});
+
+test('modified predicates after a capture cannot revert to the earlier board', () => {
+  for (const [fen, move, san, bishop, knight, target, queen, otherKnight, color] of [
+    ['3q2k1/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1', 'Kf8', '2.Nxf7', 'c4', 'e5', 'f7', 'd8', 'c6', 'w'],
+    ['6k1/3p4/8/2b5/4n3/2N5/5PP1/3Q2K1 w - - 9 12', 'Kf1', '12...Nxf2', 'c5', 'e4', 'f2', 'd1', 'c3', 'b'],
+  ]) {
+    const ctx = play(fen, move, color);
+    const lead = 'My B' + bishop + ' hits your ' + target + ' pawn, but after ' + san + ', your king cannot recapture there';
+    const count = lead + ', and ' + target + ' has one attacker';
+    const start = count + ' and my bishop guarding it';
+    const old = 'my knight on ' + knight, current = 'my knight on ' + target;
+    for (const [tail, source] of [
+      ['your king is still guarding it'], ['your king is also guarding it'], ['my rook also guards it'],
+      ['your king still guards it'], ['your king is now attacking it', color === 'w' ? 'f8' : 'f1'],
+      [old + ' is still attacking ' + otherKnight], [old + ' is directly attacking ' + otherKnight],
+      [old + ' is still eyeing ' + otherKnight], [current + ' is possibly attacking ' + queen],
+      [current + ' is also attacking your queen on ' + queen, target],
+      [current + ' now attacks ' + queen, target], ['my ' + target + ' knight is still attacking ' + queen, target],
+      ['my ' + knight + ' knight is still attacking ' + otherKnight],
+    ]) {
+      const text = start + ', and ' + tail + '.';
+      const result = scrubText(text, ctx);
+      assert.equal(result.text, source ? text : start + '.', text);
+      const checks = result.checks.filter(c => c.ok);
+      assert.ok(!checks.some(c => c.via === 'direct attack on the board'));
+      if (source) assert.ok(checks.some(c => c.span && text.slice(...c.span) === tail &&
+        c.via.includes('from ' + source + ' after Nx' + target)), text);
+    }
+    const dangling = count.replace('one attacker', 'two attackers') + ' and only my bishop guarding it.';
+    assert.equal(scrubText(dangling, ctx).text, lead + '.');
+    const reset = start + ', but back in the original position, ' + old + ' is still attacking ' + otherKnight + '.';
+    assert.equal(scrubText(reset, ctx).text, reset);
+  }
 });
