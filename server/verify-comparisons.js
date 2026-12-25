@@ -364,7 +364,11 @@ function moveQuestion(previous, facts) {
   if (!timing) return null;
   const { clause: untimed, limit } = timing;
   const adjacent = nextTurn.test(untimed);
+  // A conversational opening with its own subject is not a move
+  // relation. Keep chess references for the usual object checks.
   const question = untimed.replace(nextTurn, '')
+    .replace(/^before (?:I|we|you) ([a-z ]+),\s*(?=(?:in (?:reply|response|return), )?(?:what|which)\b)/i,
+      (intro, clause) => /\b(?:play\w*|mov\w*|push\w*|repl\w*|answer\w*|respond\w*|castl\w*|captur\w*|take\w*|game|turn|clock|time)\b/i.test(clause) ? intro : '')
     .replace(/\bafter all(?=\s*[,?])/gi, '')
     .replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
   const [number, extraDate] = question.matchAll(askedMove);
@@ -1432,10 +1436,13 @@ function patternChecks(text, facts, replay, games) {
 
 // A result and the way it was obtained are different predicates. Resolve
 // the subset against the same completed games as the enclosing score.
-const mateSubset = new RegExp(String.raw`\b(${NW}) of (?:those|them) (I|you) (?:finished|ended|won) (?:with|by) (?:check)?mate\b`, 'i');
+const mateSubset = new RegExp(String.raw`\b(${NW}) of (?:those|them) (?:(I|you) (?:finished|ended|won) (?:with|by) (?:check)?mate|(?:was|were) (?:a )?(?:check)?mates?)\b`, 'i');
 function mateCount(match, { list }, facts) {
-  const games = list.filter(r => r.human === /^you$/i.test(match[2]) && r.mate);
-  const c = receipt(match, list.length && games.length === numOf(match[1]) && numOf(match[1]) <= COUNT_CAP, 'count');
+  const score = /\bwins? for (me|you)\b/i.exec(match.input.slice(0, match.index));
+  const owner = match[2] || score?.[1];
+  const agrees = !score || !match[2] || /^you$/i.test(score[1]) === /^you$/i.test(match[2]);
+  const games = list.filter(r => (!owner || r.human === /^you$/i.test(owner)) && r.mate);
+  const c = receipt(match, agrees && list.length && games.length === numOf(match[1]) && numOf(match[1]) <= COUNT_CAP, 'count');
   if (c.ok) c.witnesses = games.map(r => ({ game: facts.current.num - r.ago, mate: true, humanWon: r.human }));
   return c;
 }
@@ -1449,8 +1456,8 @@ const exposed = /\b(your|my) (knight|bishop|rook|queen) (?:walked|moved|went|jum
 // Scope a series to the player's seat only when all of the cited dates
 // match in that order. Never infer that a move was made in skipped games.
 const walks = new RegExp(String.raw`\b(${NW}) games(?: as (White|Black))?, (${NW}) king walks: ((?:\d+\.{1,3}K[a-h][1-8][+#]?, (?:then )?)+)and now (K[a-h][1-8])\b`, 'i');
-const recurring = /\b(\d+)(\.{3}|\.)([a-h][1-8]) (?:shows up|appears) every game(?: (?:you play )?as (White|Black))?/i;
-const rights = new RegExp(String.raw`\bgiven up castling (?:for the (${OW}) time in|in each of the last) (${NW}) games\b`, 'i');
+const recurring = /\b(\d+)(\.{3}|\.)([a-h][1-8]) (?:shows up|appears) every game(?: (?:([a-z]+) play(?:s)? )?as (White|Black))?\b/i;
+const rights = new RegExp(String.raw`\b(?:as (?<before>White|Black),? )?(?:(?<owner>you|I)(?:['’]ve| have)? (?:now )?)?given up castling(?: as (?<middle>White|Black))? (?:for the (?<ordinal>${OW}) time in|in each of the last) (?<size>${NW}) games(?:,? as (?<after>White|Black))?\b`, 'i');
 const landing = /\b(knight|bishop|rook|queen)s landing where a pawn can take them (have cost you|have shown up|have been a risk) in every game\b/i;
 const analogy = /\b(\d+)(\.{3}|\.)(K[a-h][1-8]) fork (is a carbon copy of|echoes) (\d+)(\.{3}|\.)(K[a-h][1-8]) in game (\w+)/i;
 const rescue = /\b(?:to|in order to) rescue (?:the|your) (knight|bishop|rook|queen)\b/i;
@@ -1465,18 +1472,33 @@ function seriesEvidence(text, facts, replay) {
   }
   const all = [facts.current, ...facts.games];
   const play = g => g === facts.current ? replay.current : replay.game(g);
-  const seat = walk?.[2] || repeat?.[4];
-  const selected = seat ? all.filter(g => g.humanColor === seat[0].toLowerCase()) : all;
-  const group = lost ? all.slice(0, numOf(lost[2])) : selected;
+  // An unparsed second subject (including a contradictory older rewrite)
+  // cannot be covered by the first owner's receipt.
+  const tail = text.slice(match.index + match[0].length);
+  if ((lost || repeat) && /^,? (?:as |[a-z]+ (?:also )?play(?:s)?\b)/i.test(tail)) return receipt(match, false, 'count');
+  const actor = lost ? lost.groups.owner : repeat?.[4] || 'you';
+  const seat = walk?.[2] || repeat?.[5];
+  const side = g => /^you$/i.test(actor) ? g.humanColor : other(g.humanColor);
+  const selected = seat ? all.filter(g => side(g) === seat[0].toLowerCase()) : all;
+  const group = lost ? all.slice(0, numOf(lost.groups.size)) : selected;
+  // Only a rolling window can be settled with older scores missing.
+  const rolling = lost && !lost.groups.ordinal;
+  const valid = rolling ? !facts.current.ambiguousPrior && group.slice(1).every((g, i) =>
+    g.num === facts.current.num - i - 1 && g.rec.status === 'over' &&
+    g.rec.humanColor === g.humanColor && (!g.rec.aiColor || g.rec.aiColor === other(g.humanColor))) : completeHistory(facts);
   const labels = walk && [walk[5], ...walk[4].match(/\d+\.{1,3}K[a-h][1-8][+#]?/g).reverse()];
   const witnesses = [];
-  const ok = completeHistory(facts) && group.length > 0 && group[0] === facts.current &&
+  const ok = valid && /^(?:you|I)$/i.test(actor) && group.length > 0 &&
+    (repeat || group[0] === facts.current) &&
     (!walk || group.length === numOf(walk[1]) && group.length === numOf(walk[3]) && group.length === labels.length) &&
-    (!lost || group.length === numOf(lost[2]) && (!lost[1] || group.length === all.length && numOf(lost[1]) === group.length)) &&
+    (!lost || group.length === numOf(lost.groups.size) && (!lost.groups.ordinal || group.length === all.length && numOf(lost.groups.ordinal) === group.length)) &&
     group.every((g, i) => {
       const moves = play(g);
       if (!moves?.length) return false;
-      const own = m => m.color === g.humanColor;
+      if (g.disputed || !['w', 'b'].includes(g.humanColor)) return false;
+      if (lost && [lost.groups.before, lost.groups.middle, lost.groups.after]
+        .some(color => color && side(g) !== color[0].toLowerCase())) return false;
+      const own = m => m.color === side(g);
       let move;
       if (risk) {
         for (const [j, m] of moves.entries()) {
@@ -1546,11 +1568,12 @@ function narrowHistory(text, facts, replay) {
   const color = facts.current.humanColor === 'w' ? 'White' : 'Black';
   let candidate = text;
   if (walks.test(text)) candidate = text.replace(/ games, /i, ' games as ' + color + ', ');
-  if (recurring.test(text)) candidate = text.replace(/every game(?! (?:you play )?as )/i, 'every game you play as ' + color);
+  const repeat = recurring.exec(text);
+  if (repeat && !repeat[5]) candidate = text.replace(repeat[0], repeat[0] + ' you play as ' + color);
   if (landing.test(text)) candidate = text.replace(/have cost you/i, 'have been a risk');
   const window = rights.exec(text);
-  if (window?.[1] && numOf(window[1]) === numOf(window[2])) {
-    candidate = text.replace(window[0], 'given up castling in each of the last ' + window[2] + ' games');
+  if (window?.groups.ordinal && numOf(window.groups.ordinal) === numOf(window.groups.size)) {
+    candidate = text.replace(window[0], window[0].replace(/for the \w+ time in/i, 'in each of the last'));
   }
   return seriesEvidence(candidate, facts, replay)?.ok ? candidate : text;
 }
@@ -2366,9 +2389,15 @@ export function narrowTarget(text, previous) {
 
 export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous, cut) {
   text = narrowHistory(text, past?.callbacks, replay || evidence(past?.callbacks, history));
+  // Older saves can end at the modifier where a subset was withheld.
+  text = text.replace(/(\bwins?(?: for (?:me|you))?),? (?:and|but|yet) (?:only|just|merely)[.!]?$/i, '$1.');
   const subset = mateSubset.exec(text);
   if (subset && /\bwins?\b/i.test(text.slice(0, subset.index)) && !mateCount(subset, readResults ? readResults() : results(past?.callbacks, history, review), past?.callbacks).ok) {
-    text = text.slice(0, subset.index).replace(/,? (?:and )?$/i, '') + '.';
+    const score = text.slice(0, subset.index);
+    // Cut from the last clause boundary after the win count, keeping
+    // the owner of the score and dropping modifiers of the subset.
+    const boundary = /(?:[,;]\s*|\s+(?:and|but|yet) )(?:(?!wins?\b)[a-z]+ )*$/i.exec(score);
+    if (boundary) text = score.slice(0, boundary.index).trimEnd() + '.';
   }
   text = recordedObservation(text, history, voss, review, reviewLinks);
   if (!review) text = narrowEffect(text, history, voss, boardEvidence());

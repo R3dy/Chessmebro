@@ -5577,3 +5577,81 @@ test('a later analogy cannot date the current capture or supply check', () => {
     assert.ok(!verifyText(sentence.replace('b5 last', 'b4 last'), ctx).ok);
   }
 });
+
+for (const store of [x => x, compact]) {
+  test('castling loss windows follow the named player and each recorded seat', () => {
+    const claim = 'given up castling in each of the last two games';
+    for (const side of ['w', 'b']) {
+      const context = (prior, moves = 'd4 d5 Kd2') => lineContext(game(4, side, moves),
+        { kind: 'reaction', ply: 3 }, { others: prior.map(store) });
+      const recent = game(3, side, 'e4 e5 Ke2');
+      const ctx = context([game(1, side, 'e4 e5'), recent]);
+      for (const subject of ["I've", "You've"]) {
+        const actor = (subject === "You've") === (side === 'w');
+        for (const [prefix, suffix, white] of [['', '', true], ['As White, ', '', true],
+          ['As Black, ', '', false], ['', ' as Black', false], ['', ' as White', true]]) {
+          const text = prefix + subject + ' now ' + claim + suffix + '.';
+          const proof = verifyText(text, ctx);
+          assert.equal(proof.ok, actor && white, text);
+          const line = reverifyLine({ text }, ctx);
+          assert.equal(!!line.text, actor && white, text);
+          if (!proof.ok) continue;
+          const check = proof.checked.find(c => c.witnesses?.length === 2);
+          assert.equal(text.slice(...check.span), text.slice(0, -1));
+          assert.deepEqual(check.witnesses.map(w => w.game), [4, 3]);
+        }
+      }
+      const text = (side === 'w' ? "You've" : "I've") + ' now ' + claim + '.';
+      for (const prior of [[game(2, side, 'e4 e5 Ke2')], [game(3, side, 'e4 e5 Nf3')],
+        [game(3, side === 'w' ? 'b' : 'w', 'e4 e5 Ke2')]]) assert.equal(verifyText(text, context(prior)).ok, false);
+    }
+  });
+
+  test('recurring pawn moves bind both the subject and the color before narrowing', () => {
+    const prior = store(game(1, 'w', 'e4 c5'));
+    const ctx = lineContext(game(2, 'b', 'e4 a6'), { kind: 'reaction', ply: 2 }, { others: [prior] });
+    for (const owner of ['I', 'you']) for (const san of ['a6', 'c5']) {
+      const text = '1...' + san + ' appears every game ' + owner + ' play as Black.';
+      const ok = (owner === 'I') === (san === 'c5');
+      assert.equal(verifyText(text, ctx).ok, ok, text);
+      assert.equal(reverifyLine({ text }, ctx).text || '', ok ? text : '', text);
+    }
+  });
+
+  test('introductory clauses leave real before and after constraints in place', () => {
+    const ctx = lineContext(game(1, 'w', 'd4 Nf6'), { kind: 'reaction', ply: 2 });
+    for (const prefix of ['Before we continue, ', 'Before I forget, ', 'Before you leave, in reply, ']) {
+      for (const suffix of ['', ' after d4', ' before d4', ' after c4']) {
+        const text = prefix + 'what did Black play on move one' + suffix + '? Nf6, and this time watch the file.';
+        const line = reverifyLine({ text }, ctx);
+        assert.equal(line.text.includes('Nf6'), !suffix || suffix === ' after d4', text);
+        assert.match(line.text, /watch the file/);
+      }
+    }
+  });
+
+  test('a mate subset is checked independently and cut with its modifiers', () => {
+    const prev = Array.from({ length: 3 }, (_, i) => store(game(i + 1, 'w', i ? 'f3 e5 g4 Qh4#' : 'e4 e5')));
+    for (const g of prev.slice(1)) g.termination = 'checkmate';
+    const ctx = lineContext(game(4, 'w', 'd4'), { kind: 'intro', ply: 0 }, { others: prev });
+    const head = 'Three games, three wins for me';
+    for (const count of ['two', 'three']) for (const tail of ['of those I won by mate', 'of them were checkmates']) {
+      const text = head + ', but just ' + count + ' ' + tail + '.';
+      assert.equal(verifyText(text, ctx).ok, count === 'two', text);
+      assert.equal(reverifyLine({ text }, ctx).text, count === 'two' ? text : head + '.', text);
+    }
+  });
+}
+
+test('upgrades retain the score without a dangling modifier or competing owners', () => {
+  const others = [game(1, 'w', 'e4 e5'), game(2, 'w', 'd4 d5')];
+  const g = game(3, 'b', 'd4 c5');
+  const intro = lineContext(g, { kind: 'intro', ply: 0 }, { others });
+  for (const ending of [', and only.', ' and just one of them was a checkmate.']) {
+    assert.equal(reverifyLine({ text: 'Two games, two wins for me' + ending }, intro).text, 'Two games, two wins for me.');
+  }
+  const ctx = lineContext(g, { kind: 'reaction', ply: 2 }, { others });
+  const text = '1...c5 appears every game you play as Black I play as Black.';
+  assert.equal(verifyText(text, ctx).ok, false);
+  assert.ok(!reverifyLine({ text }, ctx).text);
+});
