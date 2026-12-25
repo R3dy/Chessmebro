@@ -1,3 +1,5 @@
+import { attackPosition } from './verify-geometry.js';
+import { recentMoves, sequenceChecks } from './verify-sequence.js';
 import { effectChecks } from './verify-effects.js';
 import { recordedCaptures } from './verify-reply.js';
 import { evaluationEvents, positionEvents, tradeEvents, datedEvents } from './verify-events.js';
@@ -656,6 +658,8 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const add = (token, h, evidence) => checks.push({ token, kind: 'consequence', ...(h?.ply != null ? { ply: h.ply } : {}), ...evidence });
   const present = linked ?? history.at(-1);
   const { squares, replies } = squareEvidence(squareText, { text, history, present, priorBoards, voss, positions, tally });
+  sequenceChecks(text, history, voss, add, links, present);
+  recentMoves(text, history, present, voss, add, links);
   recordedCaptures(text, { history, voss, links, fens }, add);
   const at = ply => history.find(h => h.ply === ply);
   const stopped = (move, san, who, effect, named) => threatOutcome(positions, move, san, who, effect,
@@ -663,10 +667,15 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   const firstPly = resolved.refs.length ? resolved.refs[0].ply : resolved.trailing[0]?.[1];
   let h = written ? reviewSubject(text, history, subject, voss, resolved)
     : firstPly != null ? at(+firstPly) : history.at(-1);
+  if (written && firstPly == null && (!links?.length || linked)) {
+    const board = attackPosition(text, history);
+    if (board) h = linked ?? board;
+  }
   if (!written && firstPly == null && fens.length >= 2 && !h) {
     h = { fenBefore: fens[0], fenAfter: fens.at(-1) };
   }
-  effectChecks(text, { turn: linked ?? h ?? history.at(-1), history, positions, voss, refs: resolved.refs, links }, add);
+  const counts = new Set(), relations = [];
+  effectChecks(text, { relations, counts, turn: linked ?? h ?? history.at(-1), history, positions, voss, refs: resolved.refs, links }, add);
   // No review has been generated at game over. A concrete promise about
   // its contents cannot be substantiated, even if the named move happened.
   for (const m of text.matchAll(/\b(?:the |our |my )?review (?:will|is going to) (?:cover|mention|discuss|focus on|have [^.;!?]{1,32} to say about) [^.;!?]{0,30}\b(?:[KQRBN]?x?[a-h][1-8]|queen|bishop|rook|knight|pawn)\b/gi)) {
@@ -868,7 +877,14 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
   evaluationEvents(text, { engine, history, refs: resolved.refs, voss, add });
   historyChecks(text, { history, h, voss, engine, previous, links, refs: resolved.refs, stopped, add,
     recorded: token => resolveMove(token, history)?.move });
-  if (h?.fenAfter) boardClaims(text, h, voss, add, positions.board);
+  // Coordinated relations already have a subject, object and position.
+  // Re-reading the same words on the recorded board can contradict
+  // (or duplicate) the proof from a proposed capture.
+  let staticText = text;
+  for (const [a, b] of relations) {
+    staticText = staticText.slice(0, a) + ' '.repeat(b - a) + staticText.slice(b);
+  }
+  if (h?.fenAfter) boardClaims(staticText, h, voss, add, positions.board, counts);
   // The linked field remains the reference for "now" and "just".
   const current = written && subject && !/\b(?:now|just)\b/i.test(text) ? subject : present;
   let anchor = written ? linked ?? h : current;
@@ -929,7 +945,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
       add(date[0], null, { ok: false, span: [date.index, date.index + date[0].length], why: 'missing or ambiguous board' });
     }
   }
-  if (anchor) positionFacts(text, anchor, voss, positions, add, resolved.refs, previous, checks);
+  if (anchor) positionFacts(staticText, anchor, voss, positions, add, resolved.refs, previous, checks);
   // A linked or dated board is needed for these present-tense facts.
   // A different position somewhere in the game cannot prove "just".
   const lost = /\bjust lost its (?:last|only) (?:friend|defender|guard|protector)\b/i.exec(text);
@@ -954,7 +970,7 @@ export function consequenceChecks(text, { history = [], lines = [], fens = [], v
     // Possibility is not proof. No success receipt without a known board.
     for (const { token, check } of failed || []) add(token, null, { ...check, why: 'no common matching position in the game' });
   }
-  movementChecks(text, history, current, voss, resolved.refs, add);
+  movementChecks(text, history, current, voss, resolved.refs, add, links);
   identityChecks(text, history, h, voss, add, positions.board, resolved.refs, written && !linked && /\bretire[sd] with\b/i.test(text) ? undefined : linked ?? current, previous);
   pathChecks(text, history, h, voss, add, written ? subject?.ply : undefined);
   if (h?.fenAfter) {

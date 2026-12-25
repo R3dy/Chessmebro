@@ -1,3 +1,6 @@
+import { NW, numOf } from './numwords.js';
+import { branchChecks } from './verify-branches.js';
+import { geometry, guard, guardSources, pressure } from './verify-geometry.js';
 import { choiceTail, rankPredicate } from './verify-choices.js';
 import { Chess } from 'chess.js';
 // Claims about a move's effect need both positions. Keep the actor and
@@ -67,7 +70,6 @@ function traded(history, index) {
 
 const gainKing = /\b(my|your|the) king (?:also |now )?(?:gets|gains|picks up|has gained) (?:an? (?:new )?(?:breathing|escape|flight) square(?: on ([a-h][1-8]))?|([a-h][1-8]))\b/gi;
 const opening = /\b(?:opens?|opened|frees?|freed)(?: up)? ([a-h][1-8]) for (my|your|that|the) (?:([a-h][1-8]) )?(knight|bishop|rook|queen|king)\b/gi;
-const guard = /\b(my|your|the) (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|pawn)(?: and (?:([a-h][1-8]) )?(rook|bishop|knight|queen|king|pawn))? (?:still )?(?:(?:standing|stands?|on) guard(?: behind it)?|as its bodyguard|guarding (?:it|the pawn|[a-h][1-8]))\b/gi;
 const exchange = /\b(?:(I|you) (?:traded|exchanged)|trading|exchanging) (?:a|my|your) (rook|bishop|knight|queen) for (?:a|my|your) (rook|bishop|knight|queen|pawn)\b/gi;
 const offered = /\b(that|your|my|the) (knight|bishop|rook|queen|pawn)(?: on ([a-h][1-8]))?(?:'s| is) (not )?(?:sitting there |there )?(?:for )?free\b/gi;
 
@@ -101,8 +103,25 @@ function confirmsCapture(turn, predicate, voss) {
     (!predicate.groups.target || turn.uci.slice(2, 4) === predicate.groups.target);
 }
 
-export function effectChecks(text, { turn, history, positions, voss, refs, links }, add) {
+export function effectChecks(text, { relations = [], counts = new Set(), turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
+  const context = { turn, history, positions, voss, links };
+  const record = (m, ok, via, edit, event = turn, outcomes) => {
+    // A named count may also be recognized by a shorter history
+    // predicate. One occurrence owns one count, even with a modifier.
+    if (m.unresolvedTail) relations.push([m.index, text.length]);
+    else if (m.relation) relations.push([m.index, m.index + m[0].length]);
+    if (m.count) counts.add(m.index + m[0].length);
+    const { claim, denied } = proposition(text, m);
+    ok = !!ok && !denied;
+    add(claim[0], event, { ok, span: [claim.index, claim.index + claim[0].length],
+      // The dated continuation already proves this exact relation.
+      ...(ok && m.separate && { coordinated: true }),
+      ...(ok && (m.capture || m.proposedPiece) && { proposedToken: m.capture || m.proposedPiece }),
+      ...(outcomes && { outcomes }), ...(ok ? { via } : { why: 'unsupported board consequence' }) });
+  };
+  branchChecks(text, context, record);
+  geometry(text, context, record);
   const square = turn.uci.slice(2, 4);
   const board = () => positions.board(turn.fenAfter);
   const put = (m, via, coordinated = false) => {
@@ -168,29 +187,35 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
     put(m, move && move.from + ' can now play ' + move.san);
   }
   for (const m of text.matchAll(guard)) {
+    // A linked predicate, including a rejected one, already used the
+    // position selected by its line. Never retry it on the base turn.
+    if (relations.some(([a, b]) => a <= m.index && m.index + m[0].length <= b)) continue;
     const where = /([a-h][1-8]),? where (?:only )?$/i.exec(text.slice(0, m.index));
     const list = /\b(?:(my|your|the) )?([a-h][1-8])[- ](pawn|bishop|knight|rook|queen) has ((?:[a-h][1-8],? )+)and $/i.exec(text.slice(0, m.index));
-    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? where?.[1] ?? list?.[2] ?? square;
+    // A count introduces its own target for the coordinated defense.
+    const counted = /guarding it$/i.test(m[0]) && pressure.exec(text.slice(0, m.index));
+    const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? (counted ? counted[1] : where?.[1]) ?? list?.[2] ?? square;
     const color = owner(m[1], voss, turn.color);
-    const guards = board().attackers(target, color);
+    if (counted && !counts.has(counted.index + counted[0].length)) {
+      const attackers = board().attackers(target, other(color));
+      const n = /^no$/i.test(counted[2]) ? 0 : numOf(counted[2]);
+      put(counted, board().get(target)?.color === color && attackers.length === n &&
+        (attackers.join(' and ') || 'no attackers') + ' against ' + target);
+    }
     const sources = list?.[4].match(/[a-h][1-8]/g) ?? [];
-    const found = new Set(sources);
+    const { guards, found } = guardSources(board(), target, color, m, sources);
     if (list) {
       m[0] = list[0] + m[0];
       m.index = list.index;
       if (owner(list[1], voss, color) !== color || board().get(target)?.type !== type(list[3]) ||
-          sources.length !== found.size || sources.some(s => !guards.includes(s))) {
+          sources.length !== new Set(sources).size || sources.some(s => !guards.includes(s))) {
         put(m, false);
         continue;
       }
     }
-    for (const [sq, name] of [[m[2], m[3]], [m[4], m[5]]]) {
-      if (!name) continue;
-      const from = guards.find(s => !found.has(s) && (!sq || sq === s) && board().get(s).type === type(name));
-      if (from) found.add(from);
-    }
     const ok = board().get(target)?.color === color && found.size === sources.length + (m[5] ? 2 : 1) &&
-      (!where || !/only/i.test(where[0]) || guards.length === 1);
+      (!where || !/only/i.test(where[0]) || guards.length === 1) &&
+      (!counted || !counted[3] || guards.length === found.size);
     put(m, ok && [...found].join(' and ') + ' defend ' + target);
   }
   for (const m of text.matchAll(exchange)) {
@@ -387,11 +412,61 @@ export function effectChecks(text, { turn, history, positions, voss, refs, links
   }
 }
 
+// When a failed attack precedes an independent count and defense,
+// keep the latter only on its own board. The retained clause still
+// passes through the normal verifier and gets its own receipt spans.
+export function narrowPressure(text, context) {
+  if (!context.turn?.fenAfter || !context.voss) return text;
+  const join = /(?:, [a-z]+)?[,;] (?:but|and|yet) (?=[a-h][1-8] )/i.exec(text);
+  if (!join) return text;
+  const tail = text.slice(join.index + join[0].length);
+  const defense = tail.matchAll(guard).next().value;
+  if (!defense || !/guarding it$/i.test(defense[0]) || !/^[.!]?$/.test(tail.slice(defense.index + defense[0].length)) ||
+      pressure.exec(tail.slice(0, defense.index))?.index !== 0) return text;
+  let failed = false;
+  geometry(text.slice(0, join.index), context, (m, ok) => {
+    if (!ok && !m.index && m[0].length === join.index) failed = true;
+  });
+  return failed ? tail : text;
+}
+
 // Only cut a trailing clause with a failed board check.
 // The retained text goes through normal verification and receipt mapping.
 export function narrowEffect(text, history, voss, positions) {
   const turn = history.at(-1);
   if (!turn?.fenAfter || !turn.uci || /\b(?:last game|earlier game|game \d|if|would|could|false|not true)\b/i.test(text)) return text;
+  // A possessive inside a line description names the attacker, not
+  // the loose unit. Resolve the moved pawn and its attacker separately.
+  const loose = /\bthat pawn(?:'s| is) (?:sitting |standing )?on (my|your) ([a-h][1-8]) bishop's diagonal (unguarded|undefended)\b/i.exec(text);
+  if (loose && moverType(turn) === 'p') {
+    const b = positions.board(turn.fenAfter), sq = turn.uci.slice(2, 4);
+    const side = actorColor(loose[1], voss);
+    if (side !== turn.color && b.get(sq)?.type === 'p' && b.get(loose[2])?.type === 'b' &&
+        b.attackers(sq, side).includes(loose[2]) && !b.attackers(sq, turn.color).length) {
+      return text.replace(loose[0], 'the ' + sq + ' pawn is ' + loose[3] + ' on ' + loose[1] + ' ' + loose[2] + " bishop's diagonal");
+    }
+  }
+  // Narrow a reversed attack to the independently attested move and
+  // a legal ray, without attributing that ray to its target.
+  const meeting = /^(Bishop|Rook|Queen) (?:moves? )?to ([a-h][1-8])[,;] (?:and )?(?:now )?(my|your) (rook|bishop|queen) (?:on|at) ([a-h][1-8]) (?:is )?(?:staring (?:at|down)|facing) (my|your) (rook|bishop|queen)(?: too)?[.!]?$/i.exec(text);
+  if (meeting && moverType(turn) === type(meeting[1]) && type(meeting[7]) === moverType(turn) &&
+      turn.uci.slice(2,4) === meeting[2] && turn.color === actorColor(meeting[6], voss)) {
+    const b = positions.board(turn.fenAfter), target = b.get(meeting[5]);
+    if (target?.color === actorColor(meeting[3], voss) && target.type === type(meeting[4]) &&
+        target.color !== turn.color && b.attackers(meeting[5], turn.color).includes(meeting[2]) &&
+        !b.attackers(meeting[2], target.color).includes(meeting[5])) {
+      return meeting[1] + ' to ' + meeting[2] + ', attacking ' + meeting[3] + ' ' + meeting[4] + ' on ' + meeting[5] + '.';
+    }
+  }
+  const trapped = /\b(?:that|the) ([a-h][1-8]) pawn is (?:looking at|facing) a (?:brand-new )?queen with nowhere to (?:go|hide)\b/i.exec(text);
+  if (trapped && turn.uci[4] === 'q') {
+    const b = positions.board(turn.fenAfter), pawn = b.get(trapped[1]);
+    if (pawn?.type === 'p' && pawn.color !== turn.color &&
+        b.attackers(trapped[1], turn.color).includes(turn.uci.slice(2,4)) &&
+        !positions.legal(turn.fenAfter,'p').some(m => m.from === trapped[1])) {
+      return text.replace(trapped[0], 'the ' + trapped[1] + " pawn can't move");
+    }
+  }
   // Preserve a destination without a false implication that this
   // particular unit has visited it before.
   const back = /^(king|knight|rook|bishop|queen)('s| is)? back (on|to) ([a-h][1-8]),/i.exec(text);

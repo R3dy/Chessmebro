@@ -1,4 +1,7 @@
-import { narrowEffect, recordedObservation } from './verify-effects.js';
+import { recentMoves, narrowOrder } from './verify-sequence.js';
+import { branchChecks } from './verify-branches.js';
+import { attackPosition, narrowGeometry } from './verify-geometry.js';
+import { narrowEffect, narrowPressure, recordedObservation } from './verify-effects.js';
 // Comparisons need a single witness for the move, the occupant and its fate.
 // Follow both armies, retaining the starting square even across captures.
 import { boardEvidence, moveReferences } from './verify-consequences.js';
@@ -2069,9 +2072,38 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous, cut) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous, cut, positions = boardEvidence()) {
   text = recordedObservation(text, history, voss, review, reviewLinks);
-  if (!review) text = narrowEffect(text, history, voss, boardEvidence());
+  text = narrowOrder(text, history, voss, reviewLinks);
+  const turn = history.at(-1);
+  if (!review || /\b(?:only|one) square\b/i.test(text)) {
+    branchChecks(text, { turn, history, positions, voss, links: reviewLinks }, (m, ok, via, edit) => {
+      if (!ok && edit) text = edit;
+    });
+  }
+  if (/\b(?:attackers?|hits|attacks|swings at|just (?:moved|played))\b/i.test(text)) {
+    const link = reviewLinks?.length === 1 && reviewLinks[0];
+    const boardTurn = !review ? turn : !reviewLinks?.length ? attackPosition(text, history) : link && history.find(h => h.ply === link.ply &&
+      (!link.label || h.label === link.label) && (!link.fenBefore || h.fenBefore === link.fenBefore));
+    if (boardTurn) {
+      // Remove a false timing claim only when the remaining static
+      // assertion has its own subject. It still goes through all checks.
+      recentMoves(text, history, boardTurn, voss, (claim, event, proof) => {
+        if (proof.ok || proof.span[0] !== 0 || !/^(?:I|you|white|black) (?:have |has )?just /i.test(claim)) return;
+        const tail = text.slice(proof.span[1]).replace(/^,? and /i, '');
+        if (/^(?:\w+(?: \w+){0,3} that )?(?:my |your )?[KQRBN][a-h][1-8] (?:attacks|hits|swings at) /i.test(tail)) {
+          text = tail[0].toUpperCase() + tail.slice(1);
+        }
+      }, reviewLinks);
+      const ctx = { turn: boardTurn, history, positions, voss };
+      if (review && /\b(?:hits|attacks|swings at)\b/i.test(text)) text = narrowGeometry(text, ctx, true);
+      text = narrowPressure(text, ctx);
+    }
+  }
+  if (!review) {
+    text = narrowGeometry(text, { turn, history, positions, voss });
+    text = narrowEffect(text, history, voss, positions);
+  }
   text = narrowObservation(text, history, voss, engine);
   // An impossible numbered premise can remove the question itself.
   // Do not reinterpret its answer as an independent live announcement.

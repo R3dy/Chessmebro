@@ -189,10 +189,6 @@ export function positionFacts(text, h, voss, positions, add, refs = [], previous
     check(m, board().findPiece({ color: side, type: types[m[4].toLowerCase()] })
       .some(s => attacks(m[1], side, s, m[2])), 'support from ' + m[2], true);
   }
-  for (const m of text.matchAll(/\b(I|you) just played ([KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?)(?!\w)/gi)) {
-    check(m, h.color === color(m[1]) && h.san === m[2].replace(/[+#]$/, '') &&
-      (!/[+#]$/.test(m[2]) || h.label?.endsWith(m[2].at(-1))), 'last recorded move ' + h.label);
-  }
   for (const m of text.matchAll(/\b(my|your) ([a-h][1-8]) (pawn|rook|bishop|knight|queen)(?:'s| is) (?:dangling|hanging|loose) now\b/gi)) {
     const side = color(m[1]);
     check(m, has(m[2], m[3], side) && board().isAttacked(m[2], other(side)) &&

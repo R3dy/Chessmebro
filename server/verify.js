@@ -1,3 +1,4 @@
+import { narrowInterval, narrowThen } from './verify-sequence.js';
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
@@ -241,6 +242,11 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
       bad.push(t.raw);
       continue;
     }
+    // The named capture and subsequent occupants belong to the proposal.
+    // Its dated receipt already covers this occurrence, even in a review
+    // where the final position or move history does not contain it.
+    if (more.checked.some(c => c.proposedToken === t.raw && c.span[0] <= tokenStart &&
+        c.span[1] >= tokenStart + t.raw.length)) continue;
     const predicted = more.checked.some(c => c.prediction === t.raw);
     const span = scoped.size || live || predicted ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);
@@ -503,7 +509,9 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
     checked.push({ ...span, token: shown, ok, via: legal.has(san) ? 'legal' : inLines.has(san) ? 'line' : hist.has(san) ? 'history' : inPast ? 'earlier game record' : here ? 'piece stands there' : isThreat ? 'threat (legal for the side not to move)' : null });
     if (!ok) bad.push(shown);
   }
-  const mat = verifyMaterial(text, { fens, lines, voss, answer, branches, history });
+  const captures = more.checked.filter(c => c.outcomes);
+  const mat = verifyMaterial(text, { fens, lines, voss, answer, branches, history, captures });
+  for (const c of captures) delete c.outcomes;
   checked.push(...mat.checked); bad.push(...mat.bad);
   // Resolve a coordinated subject once. Reading the second piece in
   // isolation would discard its owner and could bind it to a later move.
@@ -716,8 +724,10 @@ export function recordSentence({ checks, removed, unchecked }, sentence, shownIn
 export function sentenceVerifier(ctx) {
   const moves = ctx?.review ? new Map() : null;
   let previous = '', priorPly, reviewTurn = null, cut;
+  let interval;
   function verify(raw, current = ctx) {
     const sentence = verify.prepare(raw, current);
+    interval = raw;
     const result = verifyText(sentence, { ...current, previous, priorPly, reviewTurn, [reviewMoves]: current?.review ? moves : null });
     if (result.ok) {
       previous = sentence;
@@ -740,7 +750,8 @@ export function sentenceVerifier(ctx) {
     return phraseStreak(raw, current, link, previous, cut);
   };
   verify.prepare = (raw, current = ctx) => {
-    const text = narrowTarget(nameAfterCut(raw, cut), previous);
+    const dated = narrowThen(raw, interval, current?.history ?? []);
+    const text = narrowInterval(narrowTarget(nameAfterCut(dated, cut), previous), current?.history ?? [], current?.voss);
     return parryDetail(text, current?.history ?? [], current?.voss, current?.reviewLinks, priorPly)?.narrow ?? text;
   };
   verify.skip = raw => { previous = ''; priorPly = rankPly(raw, undefined, priorPly); cut = raw; };
@@ -1230,7 +1241,7 @@ function variationAt(branches, at) {
   return { origin: prefix[0].origin, moves: prefix.map(step => step.san), fen: prefix.at(-1).fen };
 }
 
-export function verifyMaterial(text, { fens = [], lines = [], voss = null, answer = null, history = [], branches = answer ? answerVariations(text, answer, voss, history) : [] } = {}) {
+export function verifyMaterial(text, { captures = [], fens = [], lines = [], voss = null, answer = null, history = [], branches = answer ? answerVariations(text, answer, voss, history) : [] } = {}) {
   const checked = [], bad = [];
   if (!voss || !fens.length) return { checked, bad };
   const claims = materialClaims(text);
@@ -1261,6 +1272,10 @@ export function verifyMaterial(text, { fens = [], lines = [], voss = null, answe
       later ??= linePositions(boards, lines).map(fenMaterial);
       ok = later.some(holds);
     }
+    // A conditional capture supplies its own positions, distinct from
+    // either the present board or an unrelated candidate line.
+    const capture = captures.find(x => x.span[0] <= c.span[0] && x.span[1] >= c.span[1]);
+    if (capture && !variation) ok = capture.ok && capture.outcomes.every(f => holds(fenMaterial(f)));
     checked.push({ token: c.phrase, span: c.span, ok, via: ok ? 'material on the board' : null,
       ...(ok && variation?.moves?.length && { variation }) });
     if (!ok) bad.push(c.phrase);

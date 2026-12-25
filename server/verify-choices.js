@@ -1,3 +1,4 @@
+import { datedTurn as namedTurn } from './verify-sequence.js';
 // Engine rank belongs to one position. A score gap between sampled moves
 // is never a certificate about all legal alternatives.
 import { winChances } from './engine.js';
@@ -644,10 +645,10 @@ export function choiceChecks(text, context) {
     span: [m.index, m.index + m[0].length] });
   const assessment = rankAssessment(text, context.history, voss, context.written, links);
   if (assessment) {
-    const { claim, turn, ok } = assessment;
+    const { claim, turn, ok, evidence } = assessment;
     const index = text.lastIndexOf(claim);
     add(claim, turn, { ok, span: [index, index + claim.length],
-      ...(ok ? { datedEvaluation: true, via: turn.label + ', recorded evaluation ' + turn.playedCpHuman + ' cp for you' }
+      ...(evidence ? { via: evidence } : ok ? { datedEvaluation: true, via: turn.label + ', recorded evaluation ' + turn.playedCpHuman + ' cp for you' }
         : { why: 'no matching recorded evaluation' }) });
   }
   const covered = /\b(?:unlike|in contrast to|first|second|top|best move)\b/i.test(text) && checkContrasts(text, context, put);
@@ -1173,6 +1174,16 @@ export function rankPly(text, checks, priorPly, context) {
 }
 
 export function parryDetail(text, history, voss, links, priorPly) {
+  const prefix = /^(before|after) (\d+\.+[^ ,]+),? (?=(?:you|I|we|white|black) (?:kept|keep) parrying threats\b)/i.exec(text);
+  if (prefix) {
+    const h = namedTurn(history, prefix[2]);
+    const claim = text.slice(prefix[0].length);
+    const cutoff = /^before$/i.test(prefix[1]) ? { before: h?.ply } : h?.ply;
+    const result = h && parryDetail(claim, history, voss, links, cutoff);
+    if (result?.narrow) return { narrow: prefix[0] + result.narrow };
+    if (result?.evaluation) result.evaluation.span = result.evaluation.span.map(i => i + prefix[0].length);
+    return { ...result, claim };
+  }
   if (!parry.test(text)) return;
   if (priorPly === null || priorPly === discardedTime) return {};
   const effort = activity.exec(text);
@@ -1202,7 +1213,7 @@ export function parryDetail(text, history, voss, links, priorPly) {
 export function repeatedParries(text, history, voss, review, links, detail) {
   if (!/parrying threats/i.test(text)) return;
   const tail = choiceTail(text);
-  const claim = tail?.claim ?? text;
+  const claim = detail?.claim ?? tail?.claim ?? text;
   const m = parry.exec(claim);
   if (!m) return;
   const subject = tail && rankedSubject(text, tail, history, review, links);
@@ -1259,6 +1270,17 @@ function rankAssessment(text, history, voss, review, links) {
   const turn = subject?.turn;
   if (!turn || !voss || turn.color === voss || subject.token !== (turn.recordedSan ?? turn.san) ||
       !Number.isFinite(turn.playedCpHuman) || turn.bestCpHuman !== turn.playedCpHuman) return { claim, turn, ok: false };
+  // Answering a check is a fact about the incoming position and
+  // legal reply. A score (even the highest score) cannot show it.
+  if (!effort && /^it was an? (?:calm |good |quiet |direct )?(?:answer|reply|response) to (?:a|the) check$/i.test(claim)) {
+    const before = turn.fenBefore && new Chess(turn.fenBefore);
+    const legal = before && before.turn() === turn.color && before.inCheck() &&
+      before.moves({ verbose: true }).some(m => m.lan === turn.uci && m.after === turn.fenAfter &&
+        m.san === (turn.recordedSan ?? turn.san) && (!/quiet/i.test(claim) || !m.captured && !/[+#]/.test(m.san)));
+    const ok = !!legal && (!links?.length || links.every(l => l.ply === turn.ply &&
+      (!l.label || l.label === turn.label) && (!l.fenBefore || l.fenBefore === turn.fenBefore)));
+    return { claim, turn, ok, evidence: ok && turn.label + ' legally answers check' };
+  }
   const cp = turn.playedCpHuman;
   if (effort) return { claim, turn, ok: !!effortAssessment(claim, effort[1], cp, turn.color) };
   const state = claim.replace(/^(?:(?:it|this|that|the move) )?(?:kept|keeps?) |^(?:it|the game|the position) (?:is|was) /i, '');

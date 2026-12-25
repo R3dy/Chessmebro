@@ -1,3 +1,6 @@
+import { NAMES, nullMoveFen } from './chess/board.js';
+import { moverType } from './verify-motion.js';
+import { narrowInterval, narrowThen } from './verify-sequence.js';
 import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
@@ -27,6 +30,19 @@ export function checkReview(review, ctx) {
   // Rebuild only the details the author actually cited. The normal
   // consequence checks below still have to prove the resulting sentence.
   function reviewDetail(raw, sentence, links) {
+    // Linked lists can establish the cited first choices independently
+    // of a collective assertion about the threats each move answered.
+    if (links?.length > 1 && /^\d+\./.test(raw) && /\b(?:all|each)\b.*\bthreat\w*\b.*\b(?:top|first) choice/i.test(raw)
+        && !/\b(?:never|not|neither|none|no|if|would)\b/i.test(raw)) {
+      const group = raw.match(/\b\d+\.+[KQRBN]?[a-h1-8]?x?[a-h][1-8][+#]?/g) ?? [];
+      const turns = group.map(label => history.find(h => h.label === label));
+      if (turns.length === links.length && turns.every((h, i) => h && h.color !== voss &&
+          (!i || h.ply > turns[i - 1].ply) && links.some(l => l.ply === h.ply &&
+          (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore)))) {
+        const proof = consequenceChecks(raw, { history, voss, links, written: true, positions, engine: ctx.engine });
+        if (proof.some(c => !c.ok)) return rankedGroup(group, turns.at(-1), links) ?? sentence;
+      }
+    }
     const rank = /^(\d+\.+\S+) was the engine's top choice\.$/.exec(sentence);
     if (!rank || sentence === raw) return sentence;
     const move = history.find(h => h.label === rank[1]);
@@ -70,7 +86,7 @@ export function checkReview(review, ctx) {
     const sentences = splitSentences(item[key]).flatMap(s => s.split(/(?<=\bply \d+\.)\s+|(?<=\d\.)\s+(?=[A-Z][a-z]{2,}\b)/i));
     const kept = [];
     let antecedents = [];
-    let prior, rankTurn, cut;
+    let prior, rankTurn, cut, lastRaw;
     for (let raw of sentences) {
       // Only adjacent accepted sentences can supply an implied subject.
       const previous = prior, priorPly = rankTurn, previousCut = cut;
@@ -92,7 +108,26 @@ export function checkReview(review, ctx) {
       }
       // A cut earlier sentence may have supplied the antecedents. Restore
       // explicit names from the two links, then check both recorded ranks.
-      let named = narrowTarget(nameAfterCut(raw, cut), previous);
+      const dated = narrowThen(raw, lastRaw, history);
+      lastRaw = raw;
+      let named = narrowInterval(narrowTarget(nameAfterCut(dated, cut), previous), history, voss);
+      const development = /^(\d+\.+Q[a-h][1-8][+#]? .+?) while (?:my|your) pieces were undeveloped[.!]?$/i.exec(named);
+      if (development && consequenceChecks(named, { history, voss, links, written: true, positions })
+          .some(c => !c.ok && /pieces were undeveloped/i.test(c.token))) named = development[1] + '.';
+      const stopped = /^(\d+\.+\S+) (?:stopped|answered|parried) my (\S+) (?:idea|threat) and cost you (?:very little|almost nothing)[.!]?$/i.exec(named);
+      if (stopped && linked?.label === stopped[1] && linked.color !== voss && linked.threat === stopped[2] &&
+          linked.fenBefore && linked.fenAfter && linked.uci && linked.realThreat &&
+          Number.isFinite(linked.bestCpHuman) && Number.isFinite(linked.playedCpHuman)) {
+        const from = linked.uci.slice(0, 2), to = linked.uci.slice(2, 4);
+        const reply = positions.legal(linked.fenAfter).find(m => m.san === stopped[2]);
+        const prior = nullMoveFen(linked.fenBefore);
+        const threat = prior && positions.legal(prior).find(m => m.san === stopped[2]);
+        // The reply may remain legal but lose its attack on this unit.
+        if (reply && threat && reply.lan === threat.lan && positions.board(threat.after).attackers(from, voss).includes(threat.to)
+            && !positions.board(reply.after).attackers(to, voss).includes(reply.to)) {
+          named = linked.label + ' moved your ' + NAMES[moverType(linked)] + ' out of the line of ' + reply.san + '.';
+        }
+      }
       cut = raw;
       if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
         const moves = links?.map(l => history.find(h => h.ply === l.ply));
@@ -108,7 +143,7 @@ export function checkReview(review, ctx) {
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
-      let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links }, adviceLink, previous, previousCut);
+      let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links }, adviceLink, previous, previousCut, positions);
       sentence = reviewDetail(raw, sentence, links);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.

@@ -144,7 +144,7 @@ export function eventTurn(text, m, history, current, refs, kind = 'position', ow
 
 // A promotion can complete a story about the pawn's earlier departure.
 // It cannot change the date of "just left" or a separate clause.
-export function movementChecks(text, history, turn, voss, refs, add) {
+export function movementChecks(text, history, turn, voss, refs, add, links) {
   if (!history.length || !turn) return;
   for (const m of text.matchAll(/\b(my|your|our)\s+(pawn|knight|bishop|rook|queen|king)\s+(?:has\s+)?(just\s+)?(?:left|(?:stepped|moved|came|went)\s+(?:off|from)|vacated)\s+([a-h][1-8])\b(?: (?:for|to) ([a-h][1-8])\b)?/gi)) {
     if (!voss) continue;
@@ -154,9 +154,14 @@ export function movementChecks(text, history, turn, voss, refs, add) {
     const color = /^your$/i.test(m[1]) ? other(voss) : voss;
     const date = eventDate(text, m.index, m.index + m[0].length, history, color, turn);
     const event = { index: m.index, 0: text.slice(m.index, date.end) };
-    const h = eventTurn(text, event, history, date.turn, refs, 'departure', color);
+    const citation = refs.find(r => r.t.numbered && r.start >= date.end &&
+      /^ (?:on|with) $/i.test(text.slice(date.end, r.start)));
+    const h = citation ? (!citation.invalid && (!m[3] || citation.move === turn) && citation.move)
+      : eventTurn(text, event, history, date.turn, refs, 'departure', color);
     const path = motion(h, piece);
-    const ok = h?.color === color && date.matches(h) && path?.from === m[4].toLowerCase() && (!m[5] || path.to === m[5].toLowerCase());
+    const linked = !citation || !links?.length || links.some(l => l.ply === h?.ply &&
+      (!l.label || l.label === h.label) && (!l.fenBefore || l.fenBefore === h.fenBefore));
+    const ok = linked && h?.color === color && date.matches(h) && path?.from === m[4].toLowerCase() && (!m[5] || path.to === m[5].toLowerCase());
     add(event[0], h, { ok, span: [m.index, date.end],
       ...(ok ? { via: 'departure on ' + h.label } : { why: 'no matching departure on this turn' }) });
   }

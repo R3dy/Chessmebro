@@ -19,7 +19,7 @@ const hypothetical = lead => /\b(?:if|could|would|might|never|not|don't|didn't)\
 export const positionDate = /\b(?:(?:right|immediately|even|just|directly)\s+)*(?:after (\d+\.(?:\.\.)?(?:O-O(?:-O)?|[KQRBN]?[a-h1-8]?x?[a-h][1-8](?:=[QRBN])?)[+#]?)|(?:at|on) (ply|move) (\d+))(?=[\s,])/gi;
 export const dateQualifier = /(?:,?\s+in (?:our game|this (?:position|game)|the game))?(?:,\s*however)?/;
 const denialPrefix = new RegExp(
-  String.raw`\bit(?: is|['’]s| isn['’]t) (?:false|not true|true) that\s+` +
+  String.raw`\bit( is|['’]s| isn['’]t) (?:(?:certainly|definitely|simply|clearly) )?(not )?(false|untrue|incorrect|wrong|true|correct) that,?\s+` +
   String.raw`(?:${positionDate.source}${dateQualifier.source},?\s+)?(?:the )?$`, 'i');
 
 // Include the outer denial in the receipt, even across an introductory
@@ -27,8 +27,55 @@ const denialPrefix = new RegExp(
 export function proposition(text, match, negative = false) {
   const prefix = denialPrefix.exec(text.slice(0, match.index));
   if (!prefix) return { claim: match, denied: negative };
-  const inverted = /false|not true/i.test(prefix[0]) !== /isn['’]t/i.test(prefix[0]);
+  const negated = /isn['’]t/i.test(prefix[1]) !== !!prefix[2];
+  const inverted = /^(false|untrue|incorrect|wrong)$/i.test(prefix[3]) !== negated;
   return { claim: { index: prefix.index, 0: prefix[0] + match[0] }, denied: inverted !== negative };
+}
+
+// An order or an attack can be proved in either direction. Walk out
+// through the words introducing it, preserving the original offsets.
+// Other checks may only have evidence for the affirmative.
+const frame = /\b(?:that said|in fact|having said that|(?:without a |no )doubt|in (?:this|our|the) (?:actual )?(?:game|position)|on this board|here|(?:right |even )?now|in reality),?\s+$/i;
+const affirmative = /\b(?:remember|note|recall|notice|observe|keep in mind|do(?: not|n['’]t) forget|(?:I (?:can )?)?(?:see|confirm|know)|the (?:point|fact) is|it is clear|I have no doubt) that,?\s+$/i;
+const qualifier = new RegExp(positionDate.source + String.raw`,?\s+$`, 'i');
+const deny = /\b(?:I deny|it(?: is not|['’]s not| isn['’]t) the case) that,?\s+$/i;
+export function assertionScope(text, match, turn, negative = false) {
+  let index = match.index, denied = negative, conflict = false;
+  const end = index + match[0].length;
+  let lead = text.slice(0, index);
+  while (lead) {
+    const denial = deny.exec(lead);
+    const date = qualifier.exec(lead);
+    const boundary = match.boundary;
+    const intro = date || denial || frame.exec(lead) || affirmative.exec(lead) ||
+      (boundary && boundary.index + boundary[0].length === index && boundary);
+    if (date) {
+      // A qualifier locates the subject event, not the second event
+      // or a later position where the predicate happens to hold.
+      const [, san, unit, n] = date;
+      conflict ||= san ? turn?.label !== san && norm(turn?.label) !== san
+        : (/ply/i.test(unit) ? turn?.ply : turn?.num) !== Number(n);
+    }
+    if (intro) {
+      if (denial) denied = !denied;
+      index = intro.index;
+    } else {
+      const outer = proposition(text, { index, 0: text.slice(index, end) }, denied);
+      if (outer.claim.index === index) break;
+      index = outer.claim.index;
+      denied = outer.denied;
+    }
+    lead = text.slice(0, index);
+  }
+  // An unresolved governing clause or qualification is not evidence
+  // of either polarity. A separate earlier objection has its own scope.
+  const prefix = lead.split(/;|,?\s+but\s+/i).at(-1);
+  const uncertain = conflict || /\b(?:if|unless|suppose|imagine|hypothetical|would|might|could|maybe|perhaps|possibly|probably|doubt|uncertain|unsure|suspect|supposing|allegedly)\b/i.test(prefix) ||
+    /\bthat(?=,|\s*$|\s+(?:before|after|in|on|at)\b)|\b(?:not|never|false|untrue|incorrect|deny|\w+n['’]t)\b/i.test(prefix);
+  // Withhold the qualifier along with its predicate rather than
+  // leaving an unfinished sentence when the claim is narrowed.
+  if (uncertain) index = lead.length - prefix.trimStart().length;
+  return { claim: { index, 0: text.slice(index, end) }, denied, uncertain };
 }
 
 export function actorColor(actor, voss) {
@@ -901,7 +948,7 @@ export function historyChecks(text, ctx) {
   defenseChecks(text, groups, ctx);
 }
 
-export function boardClaims(text, h, voss, add, boardAt) {
+export function boardClaims(text, h, voss, add, boardAt, counts) {
   if (!voss || !/\b(?:pawn|knight|bishop|rook|queen|king)\b/i.test(text)) return;
   if (!/\b(?:stuck|stranded|trapped|rooted|boxed|marooned|penned|off|eyeing|eyes|watching|watches|attacks?|attacking|staring|targeting|aimed|pinned|bodyguards?|defenders?|protectors?|attackers?|times)\b/i.test(text)) return;
   const board = boardAt(h.fenAfter);
@@ -942,6 +989,7 @@ export function boardClaims(text, h, voss, add, boardAt) {
   }
   const count = new RegExp("\\b(?:(my|your|that|the) )?(?:([a-h][1-8]) (pawn|queen|rook|bishop|knight)|(pawn|queen|rook|bishop|knight) on ([a-h][1-8]))(?:,? which)? (?:has|is|gets) (?:(hit|attacked|defended|guarded) )?(" + NW + ") (bodyguards?|defenders?|protectors?|attackers?|times)\\b", 'gi');
   for (const m of text.matchAll(count)) {
+    if (counts?.has(m.index + m[0].length)) continue;
     if (hypothetical(text.slice(0, m.index))) continue;
     const sq = m[2] || m[5], color = board.get(sq)?.color;
     const attacking = /hit|attack/i.test(m[6] || m[8]);
