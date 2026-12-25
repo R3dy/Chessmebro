@@ -5655,3 +5655,22 @@ test('upgrades retain the score without a dangling modifier or competing owners'
   assert.equal(verifyText(text, ctx).ok, false);
   assert.ok(!reverifyLine({ text }, ctx).text);
 });
+
+for (const store of [x => x, compact]) {
+  test('trailing conversation does not supply an event or erase a real order constraint', () => {
+    const ctx = lineContext(game(1, 'b', 'e4 c6 Nf3'), { kind: 'reaction', ply: 3 });
+    for (const [condition, ok] of [['', true], [' after e4', true], [' before e4', false], [' after d4', false]]) {
+      const text = 'What did Black play on move one' + condition + ', before we move on? c6, and this time watch the file.';
+      assert.equal(reverifyLine({ text }, ctx).text.includes('c6'), ok, text);
+    }
+  });
+
+  test('possessive move objects obey the same event order and seat', () => {
+    const prior = store(game(1, 'w', 'c4 e5 Nc3'));
+    const ctx = lineContext(game(2, 'b', 'e4 c6'), { kind: 'reaction', ply: 2 }, { others: [prior] });
+    for (const [owner, order, ok] of [['my', 'before', false], ['my', 'after', true], ['your', 'after', false]]) {
+      const text = 'Last game you played 2.Nc3 ' + order + ' ' + owner + ' 1...e5.';
+      assert.equal(verifyText(text, ctx).ok, ok, text);
+    }
+  });
+}

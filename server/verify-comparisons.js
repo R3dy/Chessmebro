@@ -352,6 +352,11 @@ function replyTiming(body) {
   };
 }
 
+// A detached clause with its own subject need not describe a board
+// event. Restrict this to the edges of a question. Leave dates, move
+// tokens, actions and game references for the ordinary premise checks.
+const conversation = /(?:^|, )before (?:I|we|you) ([a-z ]+)(?:,\s*(?=(?:in (?:reply|response|return), )?(?:what|which)\b)|(?=\?$))/gi;
+const eventWords = /\b(?:play\w*|mov(?!e on\b)\w*|push\w*|repl\w*|answer\w*|respond\w*|castl\w*|captur\w*|take\w*|game|turn|clock|time)\b/i;
 function moveQuestion(previous, facts) {
   if (!previous?.endsWith('?') || !moveInquiry.test(previous)) return;
   const excluded = questionAlternative(previous);
@@ -364,11 +369,8 @@ function moveQuestion(previous, facts) {
   if (!timing) return null;
   const { clause: untimed, limit } = timing;
   const adjacent = nextTurn.test(untimed);
-  // A conversational opening with its own subject is not a move
-  // relation. Keep chess references for the usual object checks.
   const question = untimed.replace(nextTurn, '')
-    .replace(/^before (?:I|we|you) ([a-z ]+),\s*(?=(?:in (?:reply|response|return), )?(?:what|which)\b)/i,
-      (intro, clause) => /\b(?:play\w*|mov\w*|push\w*|repl\w*|answer\w*|respond\w*|castl\w*|captur\w*|take\w*|game|turn|clock|time)\b/i.test(clause) ? intro : '')
+    .replace(conversation, (intro, clause) => eventWords.test(clause) ? intro : '')
     .replace(/\bafter all(?=\s*[,?])/gi, '')
     .replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
   const [number, extraDate] = question.matchAll(askedMove);
@@ -1447,7 +1449,7 @@ function mateCount(match, { list }, facts) {
   return c;
 }
 
-const ordered = /\b(you|I) played (\d+)(\.{3}|\.)(\S+) (before|after) (you|I) played (\d+)(\.{3}|\.)([KQRBNa-h][a-h1-8x=QRBN+#]*)/i;
+const ordered = /\b(you|I) played (\d+)(\.{3}|\.)([KQRBNa-h][a-h1-8x=QRBN+#]*),? (before|after) (you played|I played|my|your) (\d+)(\.{3}|\.)([KQRBNa-h][a-h1-8x=QRBN+#]*)/i;
 const runningMove = new RegExp(String.raw`\b(?:(?:your|that|the) )(knight|bishop|rook|queen) (?:moves|jumps|goes|lands) (?:to|on) ([a-h][1-8]) for the (${OW}) game (?:running|in a row|straight)\b`, 'i');
 const repeatedTurn = new RegExp(String.raw`\b(?:exact )?same (${OW}) move as last game\b`, 'i');
 const swapped = /\b(you|I) (?:played|pushed|shoved) ([a-h][1-8]) as (White|Black) last game,? now ([a-h][1-8]) as (White|Black)\b/i;
