@@ -157,7 +157,8 @@ test('the earlier a5 bishop escaped while a different piece was captured', async
   const yes = "Last game your bishop wandered to a5 and got lucky; d6 won't be so forgiving.";
   const no = yes.replace('got lucky', 'got taken');
   for (const others of [[previous], [compact(previous)]]) {
-    expect(current, others, [yes], [no, 'Last game I took your bishop on a5.']);
+    const escape = 'Last game your bishop hung on a5 and escaped.';
+    expect(current, others, [yes, escape], [no, escape.replace('escaped', 'was taken'), 'Last game I took your bishop on a5.']);
     const g = new Game(current);
     const ctx = lineContext(current, { kind: 'reaction', ply: 24 }, { others });
     let text;
@@ -1724,6 +1725,9 @@ for (const side of ['w', 'b']) for (const format of ['full', 'compact']) {
     await surfaces(t, current, prior(last), 'review', [[text, text], [tail, tail], [split, split],
       [text.replace('I easily beat you', 'you just beat me'), ''], [text.replace('resignation', 'checkmate'), ''],
       [tail.replace('this', 'last'), ''], [split.replace('checkmate', 'resignation'), '']]);
+    const resigned = 'Last game you resigned.';
+    paired(lineContext(current, { kind: 'review' }, { others: prior(last) }), [resigned], ['Last game I resigned.']);
+    paired(lineContext(current, { kind: 'review' }, { others: prior(win(1, other)) }), [], [resigned, 'I resigned last game.']);
     delete last.termination;
     await surfaces(t, current, prior(last), 'review', [[text, ''], [tail, tail]]);
   });
@@ -2951,9 +2955,11 @@ for (const format of ['compact', 'full']) {
       });
       return lineContext(game(5, 'b', 'e4 e5'), { kind: 'review', ply: 2 }, { others: records(games) });
     };
-    const rates = ['You handled most of my serious threats.', 'You stopped the majority of my serious threats.',
+    const rates = ['You thwarted most of my threats.', 'You handled the bulk of my threats.',
+      'You fended off most of my threats.', 'You parried over half of my direct threats.',
+      'More often than not, you stopped my threats.', 'You handled most of my serious threats.', 'You stopped the majority of my serious threats.',
       'You managed to parry most of my serious threats.', 'Most of my serious threats were successfully parried by you.',
-      'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
+      'You usually spot my threats.', 'You routinely stopped my serious threats.', "You've done this before too: when you see the threat, you usually parry it."];
     const zero = 'You never parried my serious threats.';
     paired(context(0), [zero], rates);
     paired(context(3), ['You parried most of my serious threats as White.'],
@@ -4169,3 +4175,1209 @@ for (const format of ['full', 'compact']) {
     paired(ctx(), [], [two, 'you did not parry any threats on move one', 'you never parry my threats'].map(claim));
   });
 }
+
+for (const format of ['full', 'compact']) {
+  const ctx = (now, ...games) => lineContext(now, { kind: 'reaction', ply: now.moves.length },
+    { others: format === 'compact' ? games.map(compact) : games });
+
+  test(format + ' a past placement follows its seat across a color change', () => {
+    const first = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const now = game(2, 'b', 'h3 d5 a3 Bg4', 'Bg4');
+    const c = ctx(now, first);
+    const line = 'Game one, your bishop sat hanging on g5; tonight it\'s g4.';
+    const past = 'Last game your bishop sat hanging on g5 too.';
+    paired(c, [line, past], [line.replace('g5', 'f4'), line.replace('g4', 'f5'),
+      past.replace('your', 'my'), past.replace('bishop', 'queen')]);
+    paired(ctx(now, game(1, 'w', 'd4 d5 Bg5')), [], [past]);
+  });
+
+  test(format + ' an exact opening compares the move and the individual journeys on both boards', () => {
+    const moves = 'e4 e5 Nf3 h6 Ng5';
+    const c = ctx(game(2, 'w', moves), game(1, 'w', moves));
+    const line = 'Last game you played this exact 3.Ng5 too, knight hopping twice while b1 and c1 sit at home.';
+    paired(c, [line], [line.replace('twice', 'thrice'), line.replace('b1', 'g1'), line.replace('you', 'I')]);
+    const push = 'a5, the exact same second move you tried last game.';
+    const black = game(2, 'b', 'e4 e5 d4 a5');
+    paired(ctx(black, game(1, 'b', 'd4 d5 e4 a5')), [push], [push.replace('second', 'first'), push.replace('you', 'I')]);
+    paired(ctx(black, game(1, 'w', 'd4 d5 e4 a5')), [], [push]);
+    const repeat = 'Bg4 straight into my h3 pawn, the exact square you parked that bishop on last game.';
+    const pos = game(2, 'b', 'h3 d5 a3 Bg4');
+    paired(ctx(pos, game(1, 'b', 'e4 d5 h3 Bg4')), [repeat], [repeat.replace('h3', 'a3'), repeat.replace('my', 'your')]);
+  });
+}
+
+for (const format of ['full', 'compact']) test(format + ' a named current capturer does not own the earlier victim', () => {
+  const prior = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+  const now = game(2, 'w', 'd4 d5 Bg5 Qd6 Bf4 Qxf4');
+  const c = lineContext(now, { kind: 'review', ply: 6 }, { others: [format === 'full' ? prior : compact(prior)] });
+  const text = 'This happened last game too: 2.Bg5 went the same way.';
+  const previous = '3.Bf4 put the bishop where my queen just took it.';
+  assert.equal(verifyText(text, { ...c, previous }).ok, true);
+  for (const wrong of ['your queen', 'my rook']) {
+    assert.equal(verifyText(text, { ...c, previous: previous.replace('my queen', wrong) }).ok, false);
+  }
+});
+
+for (const format of ['full', 'compact']) {
+  const ctx = (now, ...games) => lineContext(now, { kind: 'reaction', ply: now.moves.length },
+    { others: format === 'compact' ? games.map(compact) : games });
+
+  test(format + ' count offers once, distinguish escape, and date both endpoints', () => {
+    const first = game(1, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const second = game(2, 'w', 'e4 d5 Bb5+ c6 Ba6 bxa6', 'Ba6');
+    const current = game(3, 'b', 'h3 d5 a3 Bg4', 'Bg4');
+    const c = ctx(current, first, second);
+    const line = 'Hanging pieces have appeared in every game, from the bishop on g5 two games ago to the bishop on a6 last game.';
+    const count = 'Three bishops now gifted across three games, after a6 last game and g5 two games ago.';
+    const offer = count.replace('gifted', 'offered');
+    assert.equal(verifyText(count, c).ok, false);
+    assert.equal(scrubText(count, c).text, offer);
+    paired(c, [line, offer], [line.replace('g5', 'b5'), line.replace('bishop', 'rook'),
+      line.replace('two games ago', 'last game'), offer.replace('Three', 'Two'), offer.replace('three games', 'two games')]);
+    const escaped = ctx(game(3, 'b', 'h3 d5 a3 Bg4 a4 Bf5', 'Bg4'), first, second);
+    assert.equal(verifyText(count, escaped).ok, false);
+    assert.equal(verifyText(offer, escaped).ok, true);
+    paired(ctx(current, second), [], [line, offer]);
+  });
+
+  test(format + ' an insufficient pawn defender still guards the landing square', () => {
+    const first = game(1, 'w', 'e4 e5 Nf3 h6 h4 a6 Ng5 hxg5');
+    const c = ctx(game(2, 'b', 'e4 c5'), first);
+    const line = "Last game's 4.Ng5, where that knight was defended by your h4 pawn.";
+    paired(c, [line], [line.replace('your', 'my'), line.replace('h4', 'a2'),
+      line.replace('defended by your h4 pawn', 'undefended')]);
+  });
+
+  test(format + ' rook file and castling loss have different witnesses', () => {
+    const score = (n, rook) => game(n, 'w', 'Ke2', undefined, 'k' + (rook ? '3r3' : '2r4') + '/8/8/8/8/4P3/8/4K2R w K - 0 1');
+    const now = score(2, true);
+    const line = "Straight onto my rook's file, castling gone, the same trick as 1.Ke2 in game one.";
+    const c = ctx(now, score(1, false));
+    assert.equal(verifyText(line, c).ok, false);
+    assert.equal(scrubText(line, c).text, line.replace('trick', 'loss of castling rights'));
+    assert.equal(scrubText(line, ctx(now, score(1, true))).text, line);
+    assert.equal(scrubText(line, ctx(score(2, false), score(1, true))).text, '');
+  });
+}
+
+for (const format of ['full', 'compact']) {
+  function context(now, ...games) {
+    return lineContext(now, { kind: 'reaction', ply: now.moves.length },
+      { others: format === 'compact' ? games.map(compact) : games });
+  }
+  test(format + ' openings count only the named turn for the human in each game', () => {
+    const opening = 'd4 d5 a4';
+    const first = game(1, 'w', opening);
+    const now = game(3, 'w', opening);
+    const line = 'Third game with 2.a4.';
+    const list = 'You chose 2.a4 in game one and game two.';
+    paired(context(now, first, game(2, 'w', opening)), [line, list], [line.replace('Third', 'Second')]);
+    paired(context(now, first, game(2, 'b', opening + ' a5')), [], [line, list]);
+    paired(context(now, first), [], [line, list]);
+  });
+  test(format + ' a scoreboard and the recent finishing methods need independent evidence', () => {
+    const first = game(1, 'w', 'e4 e5');
+    const last = { ...game(2, 'w', 'f3 e5 g4 Qh4#'), termination: 'checkmate' };
+    const c = lineContext(game(3, 'w', 'a4'), { kind: 'intro', ply: 0 },
+      { others: format === 'compact' ? [first, last].map(compact) : [first, last] });
+    const line = 'The scoreboard reads two for me, zero for you.';
+    paired(c, [line, 'Last time I got to finish it with checkmate.'], [
+      line.replace('two', 'one'), line.replace('zero', 'one'), 'The last two ending in checkmate.']);
+  });
+  test(format + ' distinguish the current piece from the earlier piece in a single comparison', () => {
+    const c = context(game(2, 'w', 'Nf3 d5 Ng5'), game(1, 'w', 'Nc3 d5'));
+    const line = 'From the g5 knight tonight to the c3 knight last game.';
+    const r = verifyText(line, c);
+    assert.equal(r.ok, true);
+    assert.ok(r.checked.some(check => check.token === 'the g5 knight' && check.ply === 3));
+    assert.equal(verifyText(line.replace('g5', 'c3'), c).ok, false);
+    assert.equal(verifyText(line.replace('c3', 'g5'), c).ok, false);
+  });
+}
+
+for (const format of ['full', 'compact']) test(format + ' pawn citations reuse a comparison replay only within the pass', async () => {
+  const { withResults } = await import('../server/verify-comparisons.js');
+  const g = game(1, 'w', 'e4 d5 exd5 c6 dxc6');
+  const ctx = lineContext(game(2, 'b', 'a4'), { kind: 'reaction', ply: 1 },
+    { others: [format === 'full' ? g : compact(g)] });
+  const earlier = ctx.past.callbacks.games[0];
+  const pass = withResults(ctx);
+  const score = pass.replay.game(earlier);
+  let calls = 0;
+  const replay = { ...pass.replay, game(record) {
+    calls++;
+    assert.equal(record, earlier);
+    return pass.replay.game(record);
+  } };
+  const line = 'Last game you played 3.dxc6.';
+  const result = verifyText(line, { ...pass, replay });
+  assert.ok(result.checked.some(c => c.record?.origin === 'e2'));
+  assert.ok(calls > 0);
+  assert.equal(pass.replay.game(earlier), score);
+  earlier.rec.humanMoves[0].san = 'a3';
+  assert.equal(withResults(ctx).replay.game(earlier), null);
+});
+
+for (const format of ['full', 'compact']) test(format + ' both seats, eventual captures and the first preboard are separate evidence', () => {
+  function context(now, previous) {
+    return lineContext(now, { kind: 'reaction', ply: now.moves.length },
+      { others: [format === 'full' ? previous : compact(previous)] });
+  }
+  const prior = game(1, 'b', 'e4 e5 d4 Ke7');
+  const seats = 'Last game 2...Ke7 gave up castling too, same move number, both as Black.';
+  const here = context(game(2, 'b', 'd4 d5 e4 Kd7'), prior);
+  paired(here, [seats], [seats.replace('Black', 'White')]);
+  paired(context(game(2, 'w', 'e4 e5 Ke2'), prior), [seats.replace('both as Black', 'opposite color')], [seats]);
+  const opening = 'Last game I played 1.e4.';
+  paired(here, [opening], [opening.replace('I', 'you'), opening.replace('e4', 'a4')]);
+  if (format === 'compact') {
+    assert.ok(verifyText(opening, here).checked.some(x => x.record?.inferred && x.record.from === 'e2'));
+    delete here.past.callbacks.games[0].rec.humanMoves[0].fenBefore;
+    assert.equal(verifyText(opening, here).ok, false);
+  }
+  const capture = 'Last game I eventually bagged your bishop on g4.';
+  const now = game(2, 'w', 'e4');
+  const immediate = capture.replace('eventually', 'immediately');
+  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 hxg4', 'Bg4')), [immediate], [capture]);
+  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 a4 a5 hxg4', 'Bg4')), [capture], [
+    immediate, capture.replace('your', 'my')]);
+  paired(context(now, game(1, 'b', 'h3 d5 a3 Bg4 a4 Bf5')), [], [capture]);
+});
+
+test('a legacy move window witnesses a placement only while its own row replays', () => {
+  const old = compact(game(1, 'w', 'd4 h6 Bg5 hxg5 e4 e5'));
+  delete old.scorePlies;
+  old.humanMoves.shift();
+  const read = () => lineContext(game(2, 'b', 'd4'), { kind: 'intro', ply: 0 }, { others: [old] });
+  const line = 'Last game your bishop was hanging on g5.';
+  assert.ok(verifyText(line, read()).checked.some(c => c.ok && c.witnesses?.[0].ply === 3));
+  old.humanMoves[0].fenBefore = new Chess().fen();
+  assert.equal(verifyText(line, read()).ok, false);
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' hanging comparisons use the linked board and reject disputed scores', () => {
+  const first = game(1, 'w', 'd4 h6 Bg5 hxg5');
+  const now = game(2, 'b', 'h3 d5 a3 Bg4 hxg4');
+  const context = (...prior) => lineContext(now, { kind: 'review', ply: 5 },
+    { others: fmt === 'compact' ? prior.map(compact) : prior });
+  const link = { ply: 4, label: '2...Bg4' };
+  const ctx = context(first);
+  const linked = (text, refs) => {
+    const item = { text, refs };
+    checkReview({ strengths: [item] }, ctx);
+    return item.text;
+  };
+  const lead = 'Game one, your bishop stood en prise on g5; ';
+  for (const cue of ["now it's ", "tonight it's ", 'this time it is ', "tonight it's your bishop on "]) {
+    const text = lead + cue + 'g4.';
+    const verdict = verifyText(text, { ...ctx, reviewLinks: [link] });
+    assert.ok(verdict.ok, JSON.stringify(verdict.checked));
+    const proof = verdict.checked.find(c => c.witnesses);
+    assert.deepEqual(proof.span, [0, text.length]);
+    assert.deepEqual(proof.witnesses.map(w => w.ply), [3, 4]);
+    assert.equal(linked(text, [link]), text);
+    for (const refs of [[], [link, { ply: 5 }], [{ ...link, label: '2...Bh3' }], [{ ...link, id: 'foreign' }], [{ ...link, fenAfter: 'stale' }]]) {
+      assert.equal(linked(text, refs), '');
+    }
+    const conflict = { text, ply: 4, refs: [{ ply: 3 }] };
+    checkReview({ strengths: [conflict] }, ctx);
+    assert.equal(conflict.text, '');
+    for (const bad of ['f4.', 'g4 and g2.', 'my rook on g4.', 'my bishop on g4.']) {
+      assert.equal(linked(lead + cue + bad, [link]), '');
+    }
+    const other = { ...game(1, 'w', 'd4 d5 Bg5'), id: 'conflict' };
+    for (const prior of [[other], [first, other], [other, first]]) {
+      assert.equal(verifyText(text, { ...context(...prior), reviewLinks: [link] }).ok, false);
+    }
+  }
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a lesson retains advice when its count or analogy loses evidence', async () => {
+  const { checkedLesson } = await import('../server/verify-lessons.js');
+  for (const [tail, altered] of [
+    ['Second time a piece was left hanging.', 'First time a piece was left hanging.'],
+    ['Repeat of 2.Bg5 last game.', 'Repeat of 2.Bf4 last game.'],
+    ['A repeat from last game: watch the diagonals.', 'A repeat from last game: watch the diagonals.'],
+  ]) for (const prior of [true, false]) {
+    const g = game(2, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+    const old = game(1, 'w', prior ? 'd4 h6 Bg5 hxg5' : 'e4 e5', 'Bg5');
+    const others = [fmt === 'compact' ? compact(old) : old];
+    const advice = 'Watch pawns: Check attacks.';
+    const text = advice + ' ' + tail;
+    const entry = { kind: 'lesson', speaker: 'system', ply: 4, text };
+    const live = checkedLesson({ ...entry }, g, others);
+    assert.equal(live.verification.checks[0].ok, prior, text);
+    assert.equal(live.text.includes(tail), prior);
+    assert.ok(live.text.startsWith(advice));
+    g.transcript = [entry];
+    reverifyRecord(g, { others });
+    assert.equal(entry.text, live.text);
+    assert.deepEqual(entry.verification, live.verification);
+    if (prior && tail.startsWith('A repeat')) {
+      assert.deepEqual(live.verification.checks[0].witnesses.map(w => w.reply), ['hxg5', 'hxg5']);
+      const different = game(1, 'w', 'e4 d5 exd5');
+      assert.equal(checkedLesson({ ...entry }, g, [fmt === 'full' ? different : compact(different)]).text.includes(tail), false);
+    }
+    if (prior && altered !== tail) {
+      assert.equal(checkedLesson({ ...entry, text: advice + ' ' + altered }, g, others).text, advice);
+    }
+  }
+});
+
+for (const format of ['full', 'compact']) test(format + ' an unbeaten run, a perfect record and a seat need separate support', () => {
+  const current = game(4, 'w', 'a4 h6');
+  const games = [1, 2, 3].map(n => game(n, 'w', 'e4 e5'));
+  const verdict = s => verifyText(s, lineContext(current, { kind: 'intro', ply: 0 },
+    { others: format === 'compact' ? games.map(compact) : games })).ok;
+  const seat = "I've got Black again, the streak is mine to lose.";
+  assert.ok(verdict(seat));
+  assert.ok(!verdict(seat.replace('Black', 'White')));
+  assert.ok(verdict('That perfect record looks good.'));
+  assert.ok(!verdict('Your perfect record looks good.'));
+  Object.assign(games[0], { result: '1-0', termination: 'resignation (AI)' });
+  assert.ok(!verdict('My perfect record looks good.'));
+  assert.ok(verdict(seat));
+  games.pop();
+  assert.ok(!verdict(seat));
+});
+
+for (const format of ['full', 'compact']) test(format + ' passive capture timing follows the cited mover', () => {
+  const current = game(2, 'w', 'e4 e5');
+  for (const [line, delayed] of [['hxg5', false], ['a5 a4 hxg5', true], ['a5 Bf4', false]]) {
+    const prior = game(1, 'w', 'd4 h6 Bg5 ' + line, 'Bg5');
+    const ctx = lineContext(current, { kind: 'intro', ply: 0 }, { others: [format === 'full' ? prior : compact(prior)] });
+    const text = 'Last game 2.Bg5 was eventually taken.';
+    const result = verifyText(text, ctx);
+    assert.equal(result.ok, delayed, JSON.stringify(result.checked));
+    assert.ok(result.checked.some(c => c.token === 'was eventually taken' && c.ok === delayed));
+    assert.equal(verifyText(text.replace('eventually ', ''), ctx).ok, line.includes('hxg5'));
+  }
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a list of offered pieces binds the last type to this move', () => {
+  const bishop = n => game(n, 'w', 'd4 h6 Bg5 hxg5', 'Bg5');
+  const knight = game(3, 'w', 'Nf3 e5 Ng5 Qxg5', 'Ng5');
+  const current = game(4, 'w', 'e4 e5 Qh5 g6 Qxg6', 'Qxg6');
+  for (const [g, type] of [[knight, 'knight'], [current, 'queen']]) {
+    const tag = g.humanMoves.at(-1).tags[0];
+    tag.detail = tag.detail.replace('bishop', type);
+  }
+  const prior = [bishop(1), bishop(2), knight];
+  const at = ply => lineContext(current, { kind: ply ? 'reaction' : 'intro', ply },
+    { others: fmt === 'full' ? prior : prior.map(compact) });
+  const text = 'Bishops, a knight, and now the queen joins the club.';
+  const claim = 'Your bishops are the most generous donors.';
+  for (const [ctx, yes, no] of [[at(0), claim, claim.replace('bishops', 'knights')],
+    [at(5), text, text.replace('queen', 'rook')]]) {
+    const v = verifyText(yes, ctx);
+    assert.ok(v.ok && v.checked.some(c => c.witnesses?.length >= 3), JSON.stringify(v.checked));
+    assert.equal(verifyText(no, ctx).ok, false);
+  }
+  prior[2] = bishop(3);
+  assert.equal(verifyText(text, at(5)).ok, false);
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a dated exposure and an advised comparison share no board', () => {
+  const old = game(1, 'w', 'd4 h6 Bg5 hxg5');
+  const live = game(2, 'b', 'h3 d5 a3 Bg4');
+  const ctx = lineContext(live, { kind: 'reaction', ply: 4 }, { others: [fmt === 'full' ? old : compact(old)] });
+  const claim = "your bishop was hanging on g5; now it's your bishop on g4";
+  const advice = ', so mind the diagonal.';
+  for (const lead of ['On move two in game one', 'In game 1 on move 2', 'As White in game one',
+    'Last game after 2.Bg5', 'In game one, after 2.Bg5']) {
+    const assertion = lead + ', ' + claim;
+    const text = assertion + advice;
+    const v = verifyText(text, ctx);
+    assert.ok(v.ok, text + JSON.stringify(v.checked));
+    const c = v.checked.find(c => c.witnesses);
+    assert.deepEqual(c.span, [0, assertion.length]);
+    assert.deepEqual(c.witnesses.map(w => [w.game, w.human, w.ply]), [[1, 'w', 3], [2, 'b', 4]]);
+    assert.deepEqual(c.witnesses.map(w => [w.square, w.reply]), [['g5', 'hxg5'], ['g4', 'hxg4']]);
+    assert.equal(reverifyLine({ text }, ctx)?.text ?? text, text);
+  }
+  for (const lead of ['On move one in game one', 'In game one on move 1', 'As Black in game one',
+    'As White in game one as Black', 'In game one, after 1.d4', 'Last game after 2.Bh6',
+    'On move one in game one after 2.Bg5']) {
+    const v = verifyText(lead + ', ' + claim + advice, ctx);
+    assert.equal(v.ok, false, lead);
+    assert.ok(!v.checked.some(c => c.ok && c.witnesses), lead);
+  }
+  const safe = game(1, 'w', 'd4 d5 Bg5');
+  const safeCtx = lineContext(live, { kind: 'reaction', ply: 4 }, { others: [fmt === 'full' ? safe : compact(safe)] });
+  const denied = 'On move two last game your bishop was not hanging on g5.';
+  paired(safeCtx, [denied], [denied.replace('not ', ''), denied.replace('two', 'one')]);
+  const line = 'Last game ' + claim;
+  const plain = "Last game it was the bishop on g5, this time it's g4";
+  const named = "Last game it was the bishop on g5, now it's the bishop.";
+  const aside = 'Quite the gamble: last game your bishop sat hanging on g5 too.';
+  const reminder = '; before a capture, check what the move threatens.';
+  paired(ctx, [plain + advice, line + advice, named, aside, plain + reminder], [
+    plain.replace('g4', 'h3') + reminder, plain + reminder.slice(0, -1) + ' on a4.',
+    aside.replace('Quite the gamble', 'As Black'), named.replace('the bishop.', 'the queen.'),
+    ...['was not hanging', "wasn't hanging", 'never hung', 'was never hanging'].map(s =>
+      line.replace('was hanging', s) + advice),
+    line.replace('your bishop', 'my bishop') + advice, line.replace('g4', 'f4') + advice,
+    line + ', so mind the diagonal and your queen is on e4.',
+    plain.replace('g4', 'd5') + advice, plain.replace('g5', 'h6') + advice,
+  ]);
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' concrete comparisons bind coordinated and implicit endpoints', () => {
+  const old = game(1, 'w', 'd4 h6 Bg5 hxg5');
+  const current = game(2, 'b', 'h3 d5 a3 Bg4 hxg4');
+  const opts = { others: [fmt === 'compact' ? compact(old) : old] };
+  const ctx = lineContext(current, { kind: 'reaction', ply: 4 }, opts);
+  const end = lineContext(current, { kind: 'review', ply: 5 }, opts);
+  const linked = { ...end, reviewLinks: [{ ply: 4, label: '2...Bg4' }] };
+  const plain = 'Last game it was the bishop on g5, ';
+  const dated = 'Back in game one on move two, your bishop was left hanging on g5, ';
+  for (const assertion of [plain + "tonight it's g4", plain + "and tonight it's on g4",
+    plain + "but now it's your bishop", plain + "tonight it's the black bishop",
+    plain + "tonight it's your black bishop on g4", plain + "this time it's the bishop on g4",
+    dated + "tonight it's your bishop on g4", plain + "tonight it's the bishop, gift-wrapped"]) {
+    const text = assertion + '; count the attackers.';
+    for (const field of [ctx, linked]) {
+      const v = verifyText(text, field);
+      assert.ok(v.ok, text + JSON.stringify(v.checked));
+      const check = v.checked.find(c => c.witnesses);
+      assert.deepEqual(check.span, [0, assertion.length]);
+      assert.deepEqual(check.witnesses.map(w => [w.game, w.ply, w.square]), [[1, 3, 'g5'], [2, 4, 'g4']]);
+    }
+    assert.equal(verifyText(text, end).ok, false);
+  }
+  for (const suffix of ["and tonight it's on h4", "but tonight it's g5", "now it's your rook",
+    "tonight it's my bishop", "tonight it's the white bishop", "tonight it's your white bishop on g4",
+    "tonight it's not g4", "tonight it's g4 and the queen on b2",
+    "tonight it's g4; count the attackers and your queen is on h4"]) {
+    for (const field of [ctx, linked]) assert.equal(verifyText(plain + suffix + '.', field).ok, false, suffix);
+  }
+  paired(ctx, [dated + "now it's g4."], [dated.replace('two', 'one') + "now it's g4."]);
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' advice does not establish the stated opening', () => {
+  const old = game(1, 'w', 'e4 c5');
+  const current = game(2, 'b', 'c4 e5');
+  const ctx = lineContext(current, { kind: 'move', ply: 1 }, { others: [fmt === 'full' ? old : compact(old)] });
+  const advice = ', but this time develop your knights.';
+  const v = verifyText('c4' + advice, ctx);
+  assert.ok(v.ok);
+  const c = v.checked.find(x => x.kind === 'opening');
+  assert.deepEqual(c.span, [0, 2]);
+  assert.deepEqual(c.witnesses.map(w => [w.game, w.ply, w.san]), [[2, 1, 'c4']]);
+  assert.equal(verifyText('e4' + advice, ctx).ok, false);
+  assert.equal(reverifyLine({ text: 'e4' + advice }, ctx)?.text, 'This time develop your knights.');
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' an imperative does not date the preceding move', () => {
+  const prior = game(1, 'b', 'a4 e5');
+  const others = [fmt === 'full' ? prior : compact(prior)];
+  for (const [human, kind, san, ply] of [
+    ['w', 'reaction', 'b4 e6 a4 d5', 3], ['b', 'move', 'b4 e6 a4 d5', 3],
+    ['b', 'reaction', 'b4 e6 a4 d5', 4], ['w', 'move', 'b4 e6 a4 d5', 4],
+  ]) {
+    const g = game(2, human, ply === 4 ? san + ' h3' : san);
+    const live = lineContext(g, { kind, ply }, { others });
+    const end = lineContext(g, { kind: 'review', ply: g.moves.length }, { others });
+    const turn = g.moves[ply - 1], ref = { ply, label: turn.label };
+    const linked = { ...end, reviewLinks: [ref] };
+    for (const command of ['watch the center', 'check the file', 'develop your knights', 'get those rooks out']) {
+      const tail = ', and this time ' + command + '.';
+      const text = turn.san + tail, wrong = 'b4' + tail;
+      for (const ctx of [live, linked]) {
+        const verdict = verifyText(text, ctx);
+        assert.ok(verdict.ok, text);
+        const c = verdict.checked.find(c => c.witnesses);
+        assert.deepEqual(c.span, [0, 2]);
+        assert.deepEqual(c.witnesses.map(w => [w.game, w.ply, w.human, w.san]), [[2, ply, human, turn.san]]);
+        assert.equal(verifyText(wrong, ctx).ok, false);
+      }
+      const advice = 'This time ' + command + '.';
+      assert.equal(reverifyLine({ text: wrong }, live)?.text, advice);
+      for (const refs of [[ref], [], [ref, { ply: 1 }], [{ ...ref, label: '1.b4' }],
+        [{ ...ref, fenAfter: 'stale' }], [{ ...ref, game: 1 }]]) {
+        const item = { text, refs };
+        const review = { summary: text, strengths: [item] };
+        checkReview(review, end);
+        assert.equal(item.text, refs[0] === ref && refs.length === 1 ? text : advice);
+        assert.equal(review.summary, advice);
+      }
+      const first = verifyText('1.b4' + tail, end);
+      assert.ok(first.ok);
+      assert.equal(first.checked.find(c => c.witnesses).witnesses[0].ply, 1);
+      assert.equal(verifyText('1.a4' + tail, end).ok, false);
+    }
+  }
+});
+
+for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no number or extra placement', () => {
+  const white = 'd4 h6 Bg5 hxg5', black = 'h3 d5 a3 Bg4 hxg4';
+  for (const color of ['w', 'b']) {
+    const w = color === 'w';
+    const past = game(1, w ? 'b' : 'w', w ? black : white);
+    const g = game(2, color, w ? white : black);
+    const ply = g.moves.length - 1, opts = { others: [fmt === 'full' ? past : compact(past)] };
+    const live = lineContext(g, { kind: 'reaction', ply }, opts);
+    const end = lineContext(g, { kind: 'review', ply: ply + 1 }, opts);
+    const ref = { ply, label: g.moves[ply - 1].label };
+    const lead = 'Last game it was the bishop on ' + (w ? 'g4' : 'g5') + ", and now it's ";
+    const claim = lead + (w ? 'g5' : 'g4');
+    for (const tail of ['; count the attackers.', '; count the defenders.', ', so check your defenders.']) {
+      const text = claim + tail;
+      for (const ctx of [live, { ...end, reviewLinks: [ref] }]) {
+        const v = verifyText(text, ctx);
+        assert.ok(v.ok, text + JSON.stringify(v.checked));
+        const c = v.checked.find(c => c.witnesses);
+        assert.deepEqual(c.span, [0, claim.length]);
+        assert.deepEqual(c.witnesses.map(m => m.ply), [w ? 4 : 3, ply]);
+        for (const bad of [lead + 'h5' + tail, lead + 'h4' + tail, text.slice(0, -1) + ' and my rook sits on f3.']) {
+          assert.equal(verifyText(bad, ctx).ok, false, bad);
+        }
+      }
+      for (const refs of [[ref], [], [{ ...ref, label: '1.e4' }], [ref, { ply: 1 }]]) {
+        const item = { text, refs };
+        checkReview({ strengths: [item] }, end);
+        assert.equal(item.text, refs.length === 1 && refs[0] === ref ? text : '');
+      }
+    }
+  }
+});
+
+for (const format of ['full', 'compact']) test(format + ' dated reply modifiers follow the action across word orders', () => {
+  for (const human of ['w', 'b']) {
+    const rec = game(2, human, 'd4 e5 dxe5 Nc6');
+    const prior = game(1, 'w', 'd4 c5');
+    const others = [format === 'full' ? prior : compact(prior)];
+    const start = Date.parse('2026-01-01T00:00:00Z');
+    rec.moves.slice(0, 2).forEach((m, i) => { m.at = new Date(start + i * 1000).toISOString(); });
+    const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });
+    const actor = human === 'b' ? 'you' : 'I';
+    function check(previous, san, expected, elapsed) {
+      const answer = san + ', and this time watch the file.';
+      const result = verifyText(answer, { ...ctx, previous });
+      const message = previous + ' ' + san;
+      assert.equal(result.ok, !!expected, message);
+      assert.deepEqual(result.checked.filter(c => c.ok).map(c => [
+        c.witnesses?.[0]?.game, c.witnesses?.[0]?.ply, c.token, c.span, c.interval?.elapsedMs,
+      ]), expected ? [[...expected, san, [0, san.length], elapsed]] : [], message);
+    }
+    for (const relation of ['in reply', 'in response', 'in return']) {
+      const front = relation[0].toUpperCase() + relation.slice(1);
+      for (const [who, date, san, wrong, expected] of [
+        [actor, 'on move one', 'e5', 'c5', [2, 2]],
+        ['White', 'on move two', 'dxe5', 'c4', [2, 3]],
+        ['Black', 'on move two', 'Nc6', 'Nf6', [2, 4]],
+        ['Black', 'in game one on move one', 'c5', 'e5', [1, 2]],
+        ['Black', 'on move one of game one', 'c5', 'e5', [1, 2]],
+        ['Black', 'on move one of game two', 'e5', 'c5', [2, 2]],
+        ['White', 'on move one', 'd4', 'e4', null],
+      ]) {
+        const action = 'what did ' + who + ' play';
+        for (const question of [
+          front + ', ' + action + ' ' + date,
+          'what did ' + who + ', ' + relation + ', play ' + date,
+          date + ', ' + relation + ', ' + action,
+          action + ' ' + relation + ' ' + date,
+          action + ' ' + date + ' ' + relation,
+        ]) {
+          check(question + '?', san, expected);
+          check(question + '?', wrong, null);
+        }
+      }
+      const q = front + ', what did Black play on move one';
+      check(q + ' after d4 within 1s?', 'e5', [2, 2], 1000);
+      for (const suffix of [' after e4', ' under 1s', ' within 1s from game creation', ' as White',
+        ' illegally', ' with check', ' on move two', ' in response']) check(q + suffix + '?', 'e5', null);
+      check(front + ' with check, what did Black play on move one?', 'e5', null);
+      check(front + ', what did Black illegally play on move one?', 'e5', null);
+    }
+    check('What did White play on move one?', 'd4', [2, 1]);
+    check('In reply to d4, what did Black play on move one?', 'e5', [2, 2]);
+    check('In reply to e4, what did Black play on move one?', 'e5', null);
+    check('In reply, what did Black play in game three on move one?', 'e5', null);
+    const incomplete = lineContext(game(2, human, 'd4'), { kind: 'review', ply: 1 }, { others });
+    const absent = verifyText('e5, and this time watch the file.', {
+      ...incomplete, previous: 'In reply, what did Black play on move one?',
+    });
+    assert.equal(absent.ok, false);
+    assert.ok(!absent.checked.some(c => c.ok));
+    const saved = reverifyLine({ text: 'In response, what did Black play on move one? c5, and this time watch the file.' }, ctx);
+    assert.equal(saved.text, 'In response, what did Black play on move one? This time watch the file.');
+  }
+});
+
+test('dated reply checks a capture or piece move once on its recorded turn', () => {
+  for (const human of ['w', 'b']) {
+    const rec = game(1, human, 'd4 e5 dxe5 Nc6');
+    const ctx = lineContext(rec, { kind: 'review', ply: 4 });
+    for (const [actor, answer, ply] of [['White', 'dxe5', 3], ['Black', 'Nc6', 4]]) {
+      const previous = 'What did ' + actor + ' play in reply on move two?';
+      for (const san of [answer, 'Nf3', 'exd4']) {
+        const text = san + ', and this time watch the file.';
+        const v = verifyText(text, { ...ctx, previous });
+        assert.equal(v.ok, san === answer, previous + ' ' + san);
+        assert.deepEqual(v.checked.filter(c => c.ok).map(c => [c.span, c.witnesses?.[0]?.ply]),
+          san === answer ? [[[0, san.length], ply]] : []);
+        const line = reverifyLine({ text: previous + ' ' + text }, ctx);
+        assert.equal(line.text, previous + ' ' + (san === answer ? text : 'This time watch the file.'));
+      }
+    }
+  }
+});
+
+for (const fmt of ['full', 'compact']) {
+  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate', 'next', 'recollection', 'fronted premise', 'action qualifiers', 'supplied reply object', 'dated reply']) test(fmt + ' reply question ' + kind, () => {
+    for (const human of ['w', 'b']) {
+      const rec = game(2, human, 'b4 e6 a4 d5');
+      const old = game(1, 'b', 'h4 c5');
+      const others = [fmt === 'full' ? old : compact(old)];
+      const ctx = () => lineContext(rec, { kind: 'review', ply: 4 }, { others });
+      const actor = human === 'w' ? 'I' : 'you';
+      function check(question, ok, elapsed, retainQuestion = true, operator) {
+        const answer = 'e6, and this time watch the file.';
+        const v = verifyText(answer, { ...ctx(), previous: question });
+        assert.equal(v.ok, ok, question);
+        const yes = v.checked.filter(c => c.ok);
+        assert.equal(yes.length, Number(ok), question);
+        if (ok) {
+          assert.deepEqual(yes[0].span, [0, 2]);
+          assert.deepEqual(yes[0].witnesses.map(w => [w.game, w.ply, w.san]), [[2, 2, 'e6']]);
+          assert.equal(yes[0].interval?.elapsedMs, elapsed);
+          if (elapsed !== undefined) {
+            assert.equal(!!yes[0].interval.strict, operator ? operator.length === 1 : /under|less than/.test(question));
+          }
+        }
+        const line = reverifyLine({ text: question + ' ' + answer }, ctx());
+        assert.equal(line.text, (retainQuestion ? question + ' ' : '') + (ok ? answer : 'This time watch the file.'), question);
+        const positive = line.verification.checks.filter(c => c.ok && c.token === 'e6');
+        assert.equal(positive.length, Number(ok), question);
+        if (ok && operator) {
+          const start = Date.parse(rec.moves[0].at);
+          const expected = { start, end: start + elapsed, elapsedMs: elapsed, limitMs: 1000, operator,
+            ...(operator.length === 1 && { strict: true }) };
+          assert.deepEqual(yes[0].interval, expected);
+          assert.deepEqual(positive[0].interval, expected);
+        }
+      }
+      const stem = 'What did ' + actor + ' play ';
+      if (kind === 'aside') {
+        check(stem + 'on move one, after all?', true);
+        check('After all, ' + stem + 'after b4 on move one?', true);
+        check(stem + 'after h4 on move one, after all?', false);
+        check(stem + 'after b4 on move one, after h4?', false);
+        continue;
+      }
+      if (kind === 'qualifiers') {
+        for (const ref of ['in game two', 'in this game']) {
+          for (const date of [ref + ' on move one', 'on move one ' + ref]) {
+            check(stem + 'after b4 ' + date + '?', true);
+            check(stem + 'after h4 ' + date + '?', false);
+            check(stem + 'instead of e6 after b4 ' + date + '?', false);
+          }
+          check(stem + 'after b4 ' + ref + ' on move two?', false);
+        }
+        check(stem + 'after b4 in game one on move one?', false);
+        check(stem + 'after b4 in game two on move one in game one?', false);
+        continue;
+      }
+      if (['next', 'recollection', 'fronted premise', 'action qualifiers', 'supplied reply object', 'dated reply'].includes(kind)) {
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.moves[0].at = new Date(start).toISOString();
+        rec.moves[1].at = new Date(start + 1000).toISOString();
+        const reply = 'What did ' + actor + ' reply with ';
+        if (kind === 'dated reply') {
+          function dated(previous, san, expected) {
+            const v = verifyText(san + ', and this time watch the file.', { ...ctx(), previous });
+            assert.equal(v.ok, !!expected, previous);
+            assert.deepEqual(v.checked.filter(c => c.ok).map(c =>
+              [c.witnesses[0].game, c.witnesses[0].ply, c.witnesses[0].san, c.interval]),
+            expected ? [[...expected, san, undefined]] : [], previous);
+          }
+          for (const relation of ['in reply', 'in response', 'in return']) {
+            check(stem + relation + ' on move one?', true);
+            check(stem + 'on move one ' + relation + '?', true);
+            check('On move one, ' + stem + relation + ' in game two?', true);
+            check(stem + relation + ' on move one after b4?', true);
+            check(stem + relation + ' on move one after h4?', false);
+            check(stem + 'on move one ' + relation + ' on move two?', false);
+            check(stem + 'on move one ' + relation + ' illegally?', false);
+            check(stem + relation + ' on move one within 1s?', true, 1000, true, '<=');
+            check(stem + 'on move one ' + relation + ' under 1s?', false);
+            check(stem + relation + ' on move one within 1s from game creation?', false);
+            const white = 'What did White play on move one';
+            dated(white + '?', 'b4', [2, 1]);
+            dated(white + ' ' + relation + '?', 'b4');
+            dated('What did White play ' + relation + ' on move two?', 'a4', [2, 3]);
+            dated('What did Black play ' + relation + ' on move two?', 'd5', [2, 4]);
+            const past = 'In game one, what did Black play ' + relation + ' on move one?';
+            dated(past, 'c5', [1, 2]);
+            dated(past, 'e6');
+          }
+          check(reply + 'on move one?', true);
+          check(reply + 'on move one with check?', false);
+          dated('What did White reply with on move one?', 'b4');
+          continue;
+        }
+        if (kind === 'supplied reply object') {
+          const ask = 'What did ' + actor + ' ';
+          rec.moves[2].at = new Date(start + 2000).toISOString();
+          check('After b4, what did Black play in reply to h4?', false);
+          for (const relation of ['in reply', 'in response', 'in return']) {
+            const front = 'After b4, what did ' + actor + ' play ' + relation;
+            check(front + '?', true);
+            check(stem + relation + ' after b4?', true);
+            check(stem + 'after b4 ' + relation + '?', true);
+            check('After b4, what did ' + actor + ' legally play next ' + relation + ' within 1s?', true, 1000, true, '<=');
+            check(ask + 'actually play ' + relation + ' next after b4 within 1s, if you recall?', true, 1000, true, '<=');
+            check(front + ' under 1s?', false);
+            check(stem + relation + '?', false);
+            check(front + ' on move two?', false);
+            check(front + ' within 1s from game creation?', false);
+            check(front.replace('play', 'illegally play') + '?', false);
+            check(front.replace(actor + ' play', 'White play') + '?', false);
+            check(front.replace('b4', 'h4') + '?', false);
+            for (const extra of [' to h4', ' after h4', ' with check', ' instantly', ' in reply']) {
+              check(front + extra + '?', false);
+            }
+            const previous = 'After e6, what did White play ' + relation + ' within 1s?';
+            const white = verifyText('a4, and this time watch the file.', { ...ctx(), previous });
+            assert.equal(white.ok, true, previous);
+            assert.equal(white.checked.find(c => c.ok).witnesses[0].ply, 3);
+            const wrong = verifyText('c5, and this time watch the file.', { ...ctx(), previous: front + '?' });
+            assert.equal(wrong.ok, false);
+            assert.ok(!wrong.checked.some(c => c.ok));
+          }
+          continue;
+        }
+        if (kind === 'action qualifiers') {
+          for (const [word, ok] of [['illegally', false], ['legally', true], ['actually', true],
+            ['instantly', false], ['deliberately', false], ['reluctantly', false]]) {
+            const ask = 'What did ' + actor + ' ';
+            for (const action of [word + ' play', 'play ' + word, word + ' play next', 'play next ' + word]) {
+              for (const phrase of [ask + action + ' after b4', 'After b4, ' + ask + action]) {
+                check(phrase + ' within 1s, if you recall?', ok, 1000, true, '<=');
+              }
+            }
+            check(ask + word + ' play after b4?', ok);
+            check(ask + 'play ' + word + ' after b4?', ok);
+            check(ask + word + ' play next, if you recall, after b4 within 1s?', ok, 1000, true, '<=');
+          }
+          for (const phrase of ['White legally play', actor + ' actually illegally play', actor + ' legally play illegally']) {
+            check('What did ' + phrase + ' after b4 within 1s?', false);
+          }
+          rec.moves[2].at = new Date(start + 2000).toISOString();
+          for (const [word, answer, supported] of [['legally', 'a4', true], ['illegally', 'a4', false],
+            ['legally', 'a3', false], ['automatically', 'a4', false]]) {
+            const previous = 'After e6, what did White ' + word + ' play next within 1s?';
+            const result = verifyText(answer + ', and this time watch the file.', { ...ctx(), previous });
+            assert.equal(result.ok, supported, previous);
+            assert.deepEqual(result.checked.filter(c => c.ok).map(c => c.witnesses[0].ply), supported ? [3] : []);
+          }
+          check(stem + 'legally after a3 within 1s?', false);
+          check(stem + 'legally after b4 under 1s?', false);
+          check(stem + 'legally after b4 within 1s from game creation?', false);
+          continue;
+        }
+        const questions = {
+          next: [stem + 'next after b4 within 1s', reply + 'next within 1s after b4',
+            stem + 'after b4 on the next turn within 1s', 'What did ' + actor + ' next play after b4 within 1s'],
+          recollection: [stem + 'after b4 within 1s, if you recall',
+            reply + 'within 1s after b4, as I remember', stem + 'next after b4 within 1s, if I recall correctly', 'If you recall, ' + stem + 'after b4 within 1s'],
+          'fronted premise': ['After b4, ' + stem + 'next within 1s',
+            'After b4, ' + reply + 'next within 1s, if you recall'],
+        };
+        for (const phrase of questions[kind]) {
+          check(phrase + '?', true, 1000, true, '<=');
+          check(phrase.replace('within', 'under') + '?', false);
+          check(phrase.replace('b4', 'a3') + '?', false);
+          check(phrase + ', measured from game creation?', false);
+        }
+        for (const extra of ['if you recall from game creation', 'if you recall, on the clock',
+          'if you recall, after h4', 'next week', 'if you recall, in under 1 second']) {
+          check(stem + 'next after b4 within 1s, ' + extra + '?', false);
+        }
+        continue;
+      }
+      if (kind === 'origin' || kind === 'predicate') {
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.createdAt = new Date(start - 500).toISOString();
+        rec.moves[0].at = new Date(start).toISOString();
+        rec.moves[1].at = new Date(start + 900).toISOString();
+        const q = 'What did ' + actor + ' reply with ';
+        if (kind === 'predicate') {
+          for (const form of [q + 'in under 1s after b4', q + 'after b4 in under 1s',
+            'In under 1s, ' + q + 'after b4', q + 'after b4, after all, under 1s',
+            q + 'after all, in under 1s after b4', q + 'in under 1s, after 1.b4 on move one',
+            stem + 'after b4 as Black under 1s', stem + 'after b4 under 1s as Black']) {
+            check(form + '?', true, 900, true, '<');
+            check(form.replace('1s', '900ms') + '?', false);
+          }
+          for (const bad of ['roughly under 1s after b4', 'under 1s after h4',
+            'under 1s after b4 as White', 'under 1s after b4, unless I am wrong about the clock']) {
+            check(q + bad + '?', false);
+          }
+        } else {
+          const reply = stem + 'after b4, at most 1s';
+          for (const origin of ['measured from game creation', 'timed from when the game was created',
+            'from the start of the game', 'counting from the first move and from game creation',
+            'measured from my clock', 'measured from the last move']) {
+            check(reply + ', ' + origin + '?', false);
+            check(origin + ', ' + reply + '?', false);
+          }
+          check(reply + ', measured from the first move?', true, 900, true, '<=');
+          check('Timed from the first move, ' + reply + '?', true, 900, true, '<=');
+          check(reply + ', measured from the first move, from the first move?', false);
+          check(stem + 'after b4, more than 1s, measured from game creation?', false);
+          rec.moves[2].at = new Date(start + 1500).toISOString();
+          rec.moves[3].at = new Date(start + 1900).toISOString();
+          const later = q + 'within 1s after a4';
+          const answer = 'd5, and this time watch the file.';
+          const adjacent = verifyText(answer, { ...ctx(), previous: later + '?' });
+          assert.equal(adjacent.ok, true);
+          assert.equal(adjacent.checked[0].interval.start, start + 1500);
+          const different = verifyText(answer, { ...ctx(), previous: later + ', measured from the first move?' });
+          assert.equal(different.ok, false);
+          assert.ok(!different.checked.some(c => c.ok));
+        }
+        continue;
+      }
+      if (kind === 'polarity') {
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.moves[0].at = new Date(start).toISOString();
+        const q = stem + 'after b4 on the next turn, ';
+        for (const ms of [999, 1000, 1001]) {
+          rec.moves[1].at = new Date(start + ms).toISOString();
+          for (const [operator, ok, forms] of [
+            ['>=', ms >= 1000, ['in no less than one second', 'at least 1s', 'not less than 1000 ms', 'not under 1000ms']],
+            ['<=', ms <= 1000, ['in no more than 1000 milliseconds', 'at most 1 sec', 'within 1000ms', 'not over 1 second']],
+            ['<', ms < 1000, ['in less than 1s', 'under 1000 msec']],
+            ['>', ms > 1000, ['more than 1 second', 'over 1000 ms']],
+          ]) {
+            for (const form of forms) check(q + form + '?', ok, ms, true, operator);
+          }
+          check(stem + 'instead of c5 at most 1s after b4?', ms <= 1000, ms, true, '<=');
+          check('No less than 1s, ' + stem + 'after b4?', ms >= 1000, ms, true, '>=');
+        }
+        for (const invalid of ['almost under 2s', 'not quite less than ten seconds', 'not within 10s', 'within 1s, or more',
+          'having spent less than ten seconds', 'under 10s remaining', 'at least 1s, within 10s',
+          'no less than 1s on the clock', 'over 1s of thinking', 'roughly, within ten seconds']) {
+          check(q + invalid + '?', false);
+        }
+        continue;
+      }
+      if (kind === 'bounds') {
+        const q = stem + 'after b4 on the next turn, ';
+        check(q + 'in under 1 sec?', false);
+        const start = Date.parse('2026-01-01T00:00:00Z');
+        rec.moves[0].at = new Date(start).toISOString();
+        for (const ms of [1001, 1000, 999]) {
+          rec.moves[1].at = new Date(start + ms).toISOString();
+          for (const unit of ['one second', '1 sec', '1s', '1000 ms']) {
+            check(q + 'in under ' + unit + '?', ms < 1000, ms);
+            check(q + 'within ' + unit + '?', ms <= 1000, ms);
+          }
+          check('In less than 10s, ' + stem + 'after b4?', true, ms);
+        }
+        for (const invalid of ['in under a tick', 'in 1s', 'in 1second', 'in about 1 sec', 'after 1s',
+          'within 2s of thinking', 'within 2s on the clock', 'within 2s, in under 1s']) {
+          check(q + invalid + '?', false);
+        }
+        delete rec.moves[0].at;
+        check(q + 'in under 10s?', false);
+        check(stem + 'after b4?', true);
+        continue;
+      }
+      if (kind === 'conditions') {
+        for (const cue of ['instead of', 'rather than']) {
+          const q = 'What did ' + actor + ' play ' + cue + ' ';
+          for (const date of ['after b4 on move one', 'on move one after b4', 'after 1.b4']) {
+            check(q + 'd5 ' + date + '?', true);
+            check(q + '1...d5 ' + date + '?', true);
+            check(q + 'e6 ' + date + '?', false);
+          }
+          check(q + 'd5 after 1...b4?', false, undefined, false);
+          check('What did White play ' + cue + ' d5 after b4 on move one?', false);
+          for (const suffix of ['d5 after h4', 'd5 on move one after h4', 'd5 after b4 on move two',
+            'd5 after b4 on move one on move two', 'a2 after b4', 'd5 after b4 in game one',
+            'd5 after b4 after h4', "d5 after Black's b4"]) {
+            check(q + suffix + '?', false);
+          }
+        }
+        continue;
+      }
+      const q = 'What did Black play in response to b4 on the next turn';
+      check(q + '?', true);
+      check(q + ', within one second?', false);
+      rec.moves[0].at = '2026-01-01T00:00:01.000Z';
+      rec.moves[1].at = '2026-01-01T00:00:02.001Z';
+      check(q + ', within one second?', false);
+      check(q + ', within ten seconds?', true, 1001);
+      check('Within 10 seconds, what did Black play after b4?', true, 1001);
+      check('What did Black play rather than d5 within ten seconds after b4?', true, 1001);
+      check(q + ', within ten seconds of thinking?', false);
+      check(q + ', within one second, within ten seconds?', false);
+      check(q + ', within a minute?', false);
+      rec.moves[1].at = '2026-01-01T00:00:02.000Z';
+      check(q + ', within one second?', true, 1000);
+      const saved = rec.moves[0].fenAfter;
+      rec.moves[0].fenAfter = rec.moves[1].fenAfter;
+      check(q + ', within ten seconds?', false);
+      rec.moves[0].fenAfter = saved;
+      for (const at of ['invalid', '2026-01-01T00:00:00.999Z', undefined]) {
+        rec.moves[1].at = at;
+        check(q + ', within one second?', false);
+        check(q + '?', true);
+      }
+    }
+  });
+}
+
+for (const fmt of ['full', 'compact']) {
+  for (const kind of ['chronology', 'exclusion']) test(fmt + ' reply question ' + kind, () => {
+    for (const human of ['w', 'b']) {
+      const old = game(1, 'w', 'b4 d5 a4');
+      const others = [fmt === 'full' ? old : compact(old)];
+      const at = ply => lineContext(game(2, human, 'b4 e6 a4 d5'), { kind: 'review', ply }, { others });
+      const stale = { ...at(4), reviewLinks: [{ ply: 3, fenAfter: 'stale' }] };
+      const tail = ', and this time watch the file.';
+      const advice = 'This time watch the file.';
+      const actor = human === 'w' ? 'I' : 'you';
+      const check = (q, token, ply, ctx = stale, num = 2) => {
+        const answer = token + tail;
+        const result = verifyText(answer, { ...ctx, previous: q });
+        assert.equal(result.ok, !!ply, q + ' ' + token);
+        const yes = result.checked.filter(c => c.ok);
+        assert.equal(yes.length, Number(!!ply), q);
+        if (!ply) return;
+        assert.deepEqual(yes[0].span, [0, token.length]);
+        assert.deepEqual(yes[0].witnesses.map(w => [w.game, w.ply, w.san]),
+          [[num, ply, token.split('.').at(-1)]]);
+      };
+      if (kind === 'chronology') {
+        for (const time of ['on the next turn', 'on the very next move']) {
+          for (const action of ['answer', 'reply to', 'respond to']) {
+            const q = 'Which opening move did ' + actor + ' ' + action + ' ' + time + '?';
+            check(q, 'b4', 1);
+            check(q, 'e6', 0);
+            check(q, 'b4', 0, at(1));
+          }
+          const q = 'What did Black play in response to b4 ' + time + '?';
+          check(q, 'e6', 2);
+          check(q, 'b4', 0);
+          check('What did White play ' + time + ' in reply to 1...e6?', 'a4', 3);
+          check('What did Black play in reply to b4 ' + time + ' on move two?', 'd5', 0);
+        }
+        continue;
+      }
+      for (const cue of ['instead of', 'rather than']) {
+        check('What did Black play ' + cue + ' 1...d5?', 'e6', 2);
+        check('What did Black play ' + cue + ' 1...e6?', 'e6', 0);
+        check('What did Black play ' + cue + ' d5 in response to b4?', 'e6', 0, at(1));
+        check('What did Black play ' + cue + ' e6 in response to b4 on move two?', 'd5', 0);
+        check('What did Black play ' + cue + ' e6 in response to h4?', 'd5', 0);
+        check('In response to b4, what did Black play ' + cue + ' d5 on move one?', 'e6', 2);
+        for (const named of ['b4', '1.b4']) {
+          for (const alt of ['e6', '1...e6', 'd5', '1...d5']) {
+            const actual = alt.endsWith('e6');
+            const q = 'What did Black play ' + cue + ' ' + alt + ' in response to ' + named + '?';
+            check(q, 'e6', actual ? 0 : 2);
+            check('What did ' + actor + ' play in reply to ' + named + ' ' + cue + ' ' + alt + ' on the next turn?',
+              '1...e6', actual ? 0 : 2);
+            const line = reverifyLine({ text: q + ' e6' + tail }, stale);
+            assert.equal(line.text, q + ' ' + (actual ? advice : 'e6' + tail), q);
+            const raw = verifyText(q + ' e6' + tail, stale);
+            assert.equal(raw.ok, !actual, q);
+            const answer = raw.checked.filter(c => c.ok && c.span?.[0] > q.length);
+            assert.equal(answer.length, Number(!actual), q);
+            if (!actual) assert.deepEqual(answer[0].span, [q.length + 1, q.length + 3]);
+            const receipts = line.verification.checks.filter(c => c.ok);
+            assert.deepEqual(receipts.map(c => c.witnesses?.[0].ply),
+              [...(named === 'b4' ? [] : [1]), ...(actual ? [] : [2])], q);
+          }
+        }
+        check('What did White play ' + cue + ' a4 on move two?', 'a4', 0);
+        check('What did White play ' + cue + ' h4 on move two?', 'a4', 3);
+        check('What did Black play ' + cue + ' e6 in reply to b4 in game one?', 'd5', 2, stale, 1);
+        for (const alt of ['that', '1.d5', '2...d5', 'h2', 'd5 or e6']) {
+          check('What did Black play ' + cue + ' ' + alt + ' in response to b4?', 'e6', 0);
+        }
+      }
+    }
+  });
+}
+
+for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects the turn and player for move advice', () => {
+  for (const human of ['w', 'b']) {
+    const prior = game(1, 'w', 'h4 d5 b4');
+    const others = [fmt === 'full' ? prior : compact(prior)];
+    const g = game(2, human, 'b4 e6 a4 d5');
+    const live = lineContext(g, { kind: human === 'w' ? 'reaction' : 'move', ply: 3 }, { others });
+    const end = lineContext(g, { kind: 'review', ply: 4 }, { others });
+    const ref = { ply: 3, label: '2.a4' };
+    const first = 'What was the first move of this game?';
+    const latest = 'What did White just play?';
+    const tail = ', and this time check the file.';
+    const advice = 'This time check the file.';
+    for (const [question, token, ply, num = 2] of [
+      [first, 'b4', 1], [first, 'a4', 0], [first, '2.a4', 0], [first, '1.b4', 1],
+      [latest, 'a4', 3], [latest, 'b4', 0], [latest, '1.b4', 0],
+      ['What did Black just play?', 'a4', 0],
+      ['What did White open with?', 'b4', 1], ['What was Black’s first move?', 'b4', 0],
+      ['What was Black’s first move?', 'e6', 2], ['What was my first move?', 'b4', human === 'b' ? 1 : 0],
+      ['What did you play on move one?', 'e6', human === 'b' ? 2 : 0],
+      ['What did I play on move one?', 'b4', human === 'b' ? 1 : 0],
+      ['What was the first move of game one?', 'h4', 1, 1],
+      ['What was the first move of game one?', 'b4', 0], ['What was the first move of game nine?', 'b4', 0],
+      ...['if you recall', 'if I may ask', 'can you remember', 'as I understand it', 'as you recall', 'as you know'].flatMap(aside => [
+        [`What was the first move of this game, ${aside}?`, 'b4', 1],
+        [`What was the first move of this game, ${aside}?`, 'e6', 0],
+        [`What did White open with, ${aside}?`, 'b4', 1],
+        [`What did Black open with, ${aside}?`, 'e6', 2],
+        [`What was Black's first move, ${aside}?`, '1...e6', 2],
+        [`What was the first move, ${aside}?`, '1...e6', 0],
+        [`What did White just play, ${aside}?`, 'a4', 3],
+        [`What was my first move, ${aside}?`, 'e6', human === 'w' ? 2 : 0],
+        [`What was your first move, ${aside}?`, 'e6', human === 'b' ? 2 : 0],
+      ]),
+      ...['Black’s', 'White’s', 'my', 'your'].flatMap(owner => {
+        const black = owner === 'Black’s' || owner === (human === 'b' ? 'your' : 'my');
+        return ['', 'very ', 'absolute '].flatMap(modifier => {
+          const q = `What was ${owner} ${modifier}first move, as you remember it?`;
+          return [[q, 'b4', black ? 0 : 1], [q, 'e6', black ? 2 : 0]];
+        });
+      }),
+      ...['your', 'my', 'Black’s', 'White’s'].flatMap(owner => {
+        const black = owner === 'Black’s' || owner === (human === 'b' ? 'your' : 'my');
+        return [
+          [`What was listed on ${owner} score sheet as the first move of this game?`, false],
+          [`What was ${owner} recollection of the first move?`, false],
+          [`What did ${owner} notes say was the first move?`, false],
+          [`What was ${owner} very first move on my scoresheet?`, black],
+          [`What was ${owner} record of Black’s first move?`, true],
+        ].flatMap(([q, reply]) => [[q, 'b4', reply ? 0 : 1], [q, 'e6', reply ? 2 : 0]]);
+      }),
+      ...['my opponent', 'your opponent', 'Black', 'White', 'Pat'].flatMap(player => {
+        const black = player === 'Black' || player === (human === 'b' ? 'my opponent' : 'your opponent');
+        return [
+          `What was ${player}’s choice of opening move?`,
+          `What was ${player}’s very first move?`,
+          `What did ${player} choose on move one?`,
+          `What was the opening move that ${player} chose?`,
+          `What was the first move which ${player} actually made?`,
+          `What was the first move ${player} picked?`,
+          `What was the opening move selected by ${player}?`,
+        ].flatMap(q => [[q, 'b4', black || player === 'Pat' ? 0 : 1], [q, 'e6', black ? 2 : 0]]);
+      }),
+      ...['Black', 'White', 'my opponent', 'your opponent', 'Pat'].flatMap(actor => {
+        const black = actor === 'Black' || actor === (human === 'b' ? 'my opponent' : 'your opponent');
+        const played = actor === 'Pat' ? 0 : black ? 2 : 1;
+        // White's first turn has no predecessor. An answer also needs a
+        // recorded reply, even when the candidate has the right date.
+        return [
+          ['chose', played], ['chose to play', played], ['chose not to play', 0],
+          ['decided to avoid', 0], ['did not play', 0], ['chose to consider', 0],
+          ['chose to answer', black ? 1 : 0], ['chose to defend against', black ? 1 : 0],
+          ['replied to', black ? 1 : 0], ['replied with', black ? 2 : 0],
+          ['chose to reply', 0],
+        ].flatMap(([verb, expected]) => {
+          const q = `What was the opening move that ${actor} ${verb}?`;
+          return [[q, 'b4', expected === 1 ? 1 : 0], [q, 'e6', expected === 2 ? 2 : 0]];
+        });
+      }),
+      ['What did Black choose not to play on move one?', 'e6', 0],
+      ['What was the opening move Black chose not to play?', '1...e6', 0],
+      ['What did Black reply with?', 'a4', 0],
+      ['Which opening move did Black choose to answer?', 'b4', 1],
+      ['Which opening move did Black choose to answer with?', 'e6', 2],
+      ['What did Black avoid on move one?', 'e6', 0],
+      ['What was the opening move Black chose to answer or play?', 'b4', 0],
+      ['What was the opening move that Pat wanted to answer?', 'b4', 0],
+      ['Which move did White just answer?', 'e6', 2],
+      ['Which move did White just reply with?', 'a4', 3],
+      ['What did Black choose to answer on move one?', 'b4', 1],
+      ['What did Black reply with on move one?', 'e6', 2],
+      ['Which move did White reply to on move two?', '1...e6', 2],
+      ['Which move did White reply with on move two?', 'a4', 3],
+      ['What was the first move Black played in reply to?', 'b4', 1],
+      ...['Black', human === 'b' ? 'you' : 'I', human === 'b' ? 'my opponent' : 'your opponent'].flatMap(actor =>
+        ['in reply to', 'in response to'].flatMap(relation => [
+          [`What was the opening move that ${actor} played ${relation}?`, 'b4', 1],
+          [`What was the opening move that ${actor} played ${relation} b4?`, 'b4', 0],
+          [`What did ${actor} play ${relation} b4 on move one?`, 'e6', 2],
+          [`What did ${actor} play ${relation} h4 on move one?`, 'e6', 0],
+          [`What did ${actor} play ${relation} h4 on move one?`, 'b4', 0],
+          [`${relation} 1.b4, what did ${actor} play on move one?`, '1...e6', 2],
+          [`${relation} h4, what did ${actor} play on move one?`, '1...e6', 0],
+        ])),
+      ['What did Black play in response to White’s 1.b4?', 'e6', 2],
+      ['What did Black play in response to Black’s b4 on move one?', 'e6', 0],
+      ['What did Black play in response to b4 or h4 on move one?', 'e6', 0],
+      ['What did Black play in response to that on move one?', 'b4', 0],
+      ['In response to b4, or h4, what did Black play on move one?', 'e6', 0],
+      ['What did Black play in response to b4 on move one in game one?', 'd5', 0],
+      ['What did your opponent play in response to your 1.h4 in game one?', 'd5', 2, 1],
+      ['What did White play in response to 1...e6 on move two?', 'a4', 3],
+      ['What did White play in response to 1...e6 on move two?', 'e6', 0],
+      ['What did White just play in response to e6?', 'a4', 3],
+      ['What did White just play in response to b4?', 'a4', 0],
+      ['What did Black reply to b4 with on move one?', 'e6', 2],
+      ['What did Black reply with to h4 on move one?', 'e6', 0],
+      ['What was Black’s response to 1.b4?', 'e6', 2],
+      ['What was Black’s response to h4?', 'e6', 0],
+      ['What did Pat play in reply to b4 on move one?', 'e6', 0],
+      ['What did Black play as White in reply to b4 on move one?', 'e6', 0],
+      ['What was the first move Black replied to b4 with?', 'e6', 2],
+      ['What was White’s opening move that Black answered?', 'b4', 1],
+      ['What was Black’s opening move that Black answered?', 'b4', 0],
+      ['What was the opening move that Black chose to answer as White?', 'b4', 0],
+      ['What was the opening move that Black chose to answer?', '1...e6', 0],
+      ['What was the first move your opponent answered in game one?', 'h4', 1, 1],
+      ['What was the first move my opponent answered in game one?', 'h4', 0, 1],
+      ['What was my opponent’s choice of opening move in game one?', 'h4', 1, 1],
+      ['What was the first move that your opponent chose in game one?', 'd5', 2, 1],
+      ['What was White’s first move that Black chose?', 'b4', 0],
+      ['What was my opponent’s first move as Black?', 'e6', human === 'b' ? 2 : 0],
+      ['What was listed on my opponent’s score sheet as the opening move?', 'b4', 1],
+      ['What was the opening move decided on by Black?', 'e6', 2],
+      ['What was the first move that Black chose?', '1.b4', 0],
+      ...['White’s', 'Black’s', 'my', 'your', 'their', 'Pat’s', 'your opponent’s'].flatMap(owner => {
+        const unknown = owner === 'Pat’s' || owner === 'their';
+        const black = owner === 'Black’s' || (owner === 'your' ? human === 'b'
+          : (owner === 'my' || owner === 'your opponent’s') && human === 'w');
+        return ['choice of opening move', 'choice for the first move', 'selection for the opening move',
+          'pick as a first move', 'very first choice of move on move one'].flatMap(phrase => {
+          const q = `What was ${owner} ${phrase}?`;
+          return [[q, 'b4', unknown || black ? 0 : 1], [q, 'e6', black ? 2 : 0]];
+        });
+      }),
+      ['What was Black’s choice of opening move in game one?', 'd5', 2, 1],
+      ['What was your selection for the first move in game one?', 'h4', 1, 1],
+      ['What was my choice of opening move in game one?', 'h4', 0],
+      ['What was Black’s recollection of the first move?', 'b4', 1],
+      ['What was listed in Black’s notes as the opening move?', 'e6', 0],
+      ['What was your record of Black’s choice of opening move?', 'e6', 2],
+      ['What was Black’s choice for the first move as White?', 'b4', 0],
+      ['What was Black’s choice of White’s opening move?', 'b4', 0],
+      ['What was the choice by Pat for the opening move?', 'b4', 0],
+      ['What was the first move chosen by Pat?', 'b4', 0],
+      ['What was the first move selected by the player with Black?', 'e6', 2],
+      ['What was White’s selection for the opening move?', '1...e6', 0],
+      ['What was Black’s choice of opening move on move two?', 'e6', 0],
+      ...['White', 'Black', 'I', 'you', 'Pat'].flatMap(player => {
+        const black = player === 'Black' || player === (human === 'b' ? 'you' : 'I');
+        return [
+          `What did ${player} choose on move one?`,
+          `What move did ${player} make on move one?`,
+          `What did ${player} choose as an opening move?`,
+          `What did ${player} select as the first move, as you recall?`,
+          `What did ${player} play on move one?`,
+        ].flatMap(q => [[q, 'b4', black || player === 'Pat' ? 0 : 1], [q, 'e6', black ? 2 : 0]]);
+      }),
+      ...['White', 'Black'].flatMap(color =>
+        [`by the player with ${color}`, `for the ${color} pieces`, `by the ${color} player`].flatMap(agent => [
+          [`What was the first move ${agent}?`, 'b4', color === 'White' ? 1 : 0],
+          [`What was the first move ${agent}?`, 'e6', color === 'Black' ? 2 : 0],
+        ])),
+      ['What was the first move by the player with Pat?', 'b4', 0],
+      ['What was White’s first move for the Black pieces?', 'b4', 0],
+      ['What was your answer to White’s first move?', 'b4', 0],
+      ['What was the first move for this game?', 'b4', 1],
+      ...['for', 'by', 'as'].flatMap(prep => [
+        [`What was the first move ${prep} Black?`, 'e6', 2],
+        [`What was the first move ${prep} Black?`, 'b4', 0],
+      ]),
+      ['What was the first move for you?', 'e6', human === 'b' ? 2 : 0],
+      ['What was your very first move as Black?', 'e6', human === 'b' ? 2 : 0],
+      ['What was your very first move in game one?', 'h4', 1, 1],
+      ['What was Black’s very first move, if I may ask?', '1.b4', 0],
+      ['What was Black’s very first move, if you recall?', '1...e6', 2],
+      ['What was White’s very last move?', 'a4', 3],
+      ['What was Black’s very last move?', 'a4', 0],
+      ["What was the game's very first move, for example?", 'b4', 1],
+      ['For Black, what was the very first move?', 'e6', 2],
+      ['What was the first move made by Black?', 'e6', 2],
+      ['What was their very first move?', 'b4', 0],
+      ['What was Pat’s very first move?', 'b4', 0],
+      ['What did Pat open with?', 'b4', 0],
+      ['What did your opponent open with?', 'e6', human === 'w' ? 2 : 0],
+      ['What was the first move by Pat?', 'b4', 0],
+      ['What did Black actually open with, if you recall?', 'e6', 2],
+      ['What was the first move after the opening?', 'b4', 0],
+      ['What was the first move you made, if I may ask?', 'e6', human === 'b' ? 2 : 0],
+      ['What did you play on move one last game, if I may ask?', 'h4', 1, 1],
+      ['What was the first move by Black in game one, if you recall?', 'd5', 2, 1],
+      ['What was the first move of game one in this game?', 'b4', 0],
+      ['What did White play on move one, on move two?', 'b4', 0],
+      ['What was Black’s first move as White?', 'e6', 0],
+      ['Ready?', 'a4', 3],
+    ]) {
+      const answer = token + tail;
+      for (const ctx of [live, { ...end, reviewLinks: [ref] }]) {
+        const result = verifyText(answer, { ...ctx, previous: question });
+        assert.equal(result.ok, !!ply, question + ' ' + answer);
+        if (!ply && question.includes('chose')) assert.ok(!result.checked.some(c => c.ok), question);
+        if (ply) {
+          const proof = result.checked.find(c => c.witnesses);
+          assert.deepEqual(proof.span, [0, token.length]);
+          assert.deepEqual(proof.witnesses.map(w => [w.game, w.ply, w.san]), [[num, ply, token.split('.').at(-1)]]);
+        }
+      }
+      if (num === 2 && !question.includes('game one') && !question.includes('nine')) {
+        const line = reverifyLine({ text: question + ' ' + answer }, live);
+        assert.equal(line.text, question + ' ' + (ply ? answer : advice));
+      }
+    }
+    // Even if the question is cut for impossible notation, a real
+    // current move cannot become the answer in its place.
+    for (const premise of ['1...b4', '2.b4']) {
+      const q = 'What did Black play in response to ' + premise + ' on move one?';
+      for (const token of ['e6', 'a4']) {
+        const raw = verifyText(token + tail, { ...live, previous: q });
+        assert.ok(!raw.ok && !raw.checked.some(c => c.ok));
+        const line = reverifyLine({ text: q + ' ' + token + tail }, live);
+        assert.equal(line.text, advice);
+        assert.ok(!line.verification.checks.some(c => c.ok));
+        const review = { summary: q + ' ' + token + tail, strengths: [{ text: q + ' ' + token + tail, refs: [ref] }] };
+        checkReview(review, end);
+        assert.ok(!review.strengths[0].text.includes(token + tail));
+        assert.ok(!review.summary.includes(token + tail));
+      }
+    }
+    const stale = { ...end, reviewLinks: [{ ...ref, fenAfter: 'stale' }] };
+    const q = 'In response to 1.b4, what did Black play on move one?';
+    const supplied = verifyText(q + ' e6' + tail, stale);
+    assert.deepEqual(supplied.checked.filter(c => c.witnesses).map(c =>
+      [c.token, c.span, c.witnesses[0].ply]), [['1.b4', [15, 19], 1], ['e6', [q.length + 1, q.length + 3], 2]]);
+    const latestReply = verifyText('a4' + tail, { ...stale, previous: 'What did White just play in response to e6?' });
+    assert.ok(!latestReply.ok && !latestReply.checked.some(c => c.ok));
+    const question = 'What was the opening move that Black chose to answer?';
+    const pending = lineContext(game(2, human, 'b4'), { kind: 'review', ply: 1 }, { others });
+    for (const context of [pending, end]) {
+      const review = { summary: question + ' b4' + tail, strengths: [
+        { text: question + ' b4' + tail, refs: [{ ...ref, fenAfter: 'stale' }] },
+      ] };
+      checkReview(review, context);
+      const expected = question + ' ' + (context === pending ? advice : 'b4' + tail);
+      assert.equal(review.summary, expected);
+      assert.equal(review.strengths[0].text, expected);
+    }
+    const text = first + ' b4' + tail;
+    const review = { headline: first, summary: text, strengths: [
+      { text: 'b4' + tail, refs: [ref] }, { text, refs: [ref] },
+      ...[[ref, { ply: 1 }], [{ ...ref, fenAfter: 'stale' }]].map(refs => ({ text: latest + ' a4' + tail, refs })),
+    ] };
+    checkReview(review, end);
+    assert.equal(review.summary, text);
+    assert.deepEqual(review.strengths.map(s => s.text), [advice, text, latest + ' ' + advice, latest + ' ' + advice]);
+    for (const gap of ['Ready?', latest, 'Keep looking.', 'Did you like the first move?']) {
+      const line = first + ' ' + gap + ' a4' + tail;
+      assert.equal(reverifyLine({ text: line }, live).text, line);
+    }
+    const cut = reverifyLine({ text: first + ' Notation 78.Qxa8#. a4' + tail }, live);
+    assert.equal(cut.text, first + ' a4' + tail);
+    assert.equal(reverifyLine(cut, live), null);
+    assert.equal(verifyText('b4' + tail, { ...live, previous: first, history: [] }).ok, false);
+    const proof = verifyText(text, live).checked.find(c => c.witnesses);
+    assert.deepEqual(proof.span, [first.length + 1, first.length + 3]);
+    assert.equal(proof.witnesses[0].ply, 1);
+  }
+});

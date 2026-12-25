@@ -13,16 +13,24 @@ const explicitOwner = String.raw`(?:(?:for|by) (?:me|you)|on (?:my|your) side)`;
 const tailOwner = String.raw`(?:,? (?<owner>${explicitOwner}))?`;
 const modifiers = String.raw`(?:['’]ve| have| had)?(?:,? (?:now|already|somehow|myself|yourself|too|also|just|still|even|very|really|once|again|[a-z]+ly))*`;
 const castles = new RegExp(String.raw`\b(${NW}) games,? (no|zero|${NW}) castles? by move (?:ten|10)${tailOwner}\b`, 'i');
-const defense = /managed to parry|handled|parried|stopped|defused|dealt with|answered|neutralized|defended against/;
-const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|(?:a|the) majority|more than half|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your opponent's|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
+const defense = /managed to parry|thwarted|fended off|handled|parried|stopped|defused|dealt with|answered|neutralized|defended against/;
+const amount = String.raw`(?:(?:at least|at most|more than|fewer than) )?(most|(?:a|the) majority|the bulk|(?:more than|over) half|all|every|both|zero|no|${NW})(?:(?: (?:out )?of |\/)(${NW}))? (?:of )?(?:(?:the|my|your opponent's|your|those|our|serious|direct|real|immediate) )*(?:threats?|ones?)`;
 const active = new RegExp(String.raw`\b(?:${defense.source}) ${amount}\b`, 'i');
 const continuedDefense = new RegExp(String.raw`\b(?:${defense.source}) (one)(?= on move\b)`, 'i');
 const passive = new RegExp(String.raw`\b${amount} (?:(?:were|was|(?<subject>you|I))${modifiers} )?(?:${defense.source})\b`, 'i');
-const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|defuse|defused|find a sound answer)(?: (it|(?:my |your )?(?:(?:serious|direct) )?threats?))?\b/i;
+const frequency = /\b(I|you) (usually|routinely|always|never) (?:parry|parried|stop|stopped|handle|handled|spot|defuse|defused|find (?:a sound|the) answer)(?: (it|(?:my |your )?(?:(?:serious|direct) )?threats?))?\b/i;
 const negativeRate = /\b(I|you) (?:did not|didn't) (?:parry|stop|handle|defuse) (any|all)(?: of)? (?:the |my |your )?(?:(?:direct|serious) )?threats?\b/gi;
 function* defenseRates(text) {
   yield* text.matchAll(negativeRate);
+  for (const m of text.matchAll(new RegExp(String.raw`\bmore often than not,? (you|I) (?:${defense.source}) (?:my |your )?(?:serious |direct )?threats\b`, 'gi'))) {
+    m[2] = 'usually';
+    yield m;
+  }
   if (!/\bthreats?\b/i.test(text)) return;
+  for (const m of text.matchAll(/\b(you|I)(?:'ve| have) (?:parried|stopped|handled) (?:serious )?threats over and over in earlier games\b/gi)) {
+    m[2] = /\bexception\b/i.test(text) ? 'usually' : 'repeated';
+    yield m;
+  }
   for (const m of text.matchAll(new RegExp(frequency, 'gi'))) {
     if (m[3] || /answer$/i.test(m[0])) yield m;
   }
@@ -946,7 +954,7 @@ function scopedDefenses(text, m, facts, history, replay, windowFor, dates, moves
   // but never its narrower turn filter or examples.
   if (window === undefined) window = windows.get(start);
   if (detail.next != null) windows.set(detail.next, window);
-  const rows = defenseTotals(facts, history, replay, window, seats);
+  const rows = defenseTotals(facts, /\bearlier games\b/i.test(clause) ? [] : history, replay, window, seats);
   if (!rows || rows.some(r => !r)) return null;
   // History is newest first, but each score runs forward.
   let events = rows.reverse().flat();
@@ -978,7 +986,7 @@ function supported(m, events) {
   const total = events.length, stopped = events.filter(e => e.stopped).length, denominator = numOf(m[2]);
   if (m[1] === 'not all') return events.some(e => e.missed);
   if (denominator != null && denominator !== total) return false;
-  if (/^(?:most|(?:a|the) majority|more than half)$/i.test(m[1])) return stopped * 2 > total;
+  if (/^(?:most|(?:a|the) majority|the bulk|(?:more than|over) half)$/i.test(m[1])) return stopped * 2 > total;
   if (/^(all|every|both)$/i.test(m[1])) return stopped === total && (!/^both$/i.test(m[1]) || total === 2);
   const n = numOf(m[1]) ?? 0;
   const upper = stopped + events.filter(e => e.stopped == null).length;
@@ -1018,7 +1026,9 @@ export function tallyChecks(text, facts, history, replay = evidence(facts, histo
     if (!pattern) {
       const quantity = /always/i.test(m[2]) ? 'all' : /never|any/i.test(m[2]) ? 'zero'
         : /^all$/i.test(m[2]) ? 'not all' : 'most';
-      record(m, /^you$/i.test(m[1]) && supported([m[0], quantity], totals(m)));
+      const events = totals(m);
+      record(m, /^you$/i.test(m[1]) && (m[2] === 'repeated'
+        ? events?.filter(e => e.stopped).length >= 2 : supported([m[0], quantity], events)));
       continue;
     }
     // "You parried one threat ... and you parried one on move N."

@@ -1,7 +1,7 @@
 import { nullMoveFen } from './chess/board.js';
 import { nameAfterCut } from './verify-position.js';
 import { namesEngineRank, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
-import { narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
+import { narrowTarget, phraseStreak, questionAlternative, withResults } from './verify-comparisons.js';
 // Fact-checking of generated speech: every move token must be legal somewhere relevant,
 // appear in a verified line, or exist in the game history (with the right move number),
 // every stated material balance must match the board (see verifyMaterial below), and every stated
@@ -10,7 +10,7 @@ import { Chess } from 'chess.js';
 import { extractSanTokens } from './chess/motifs.js';
 import { boardOf, attacksSquare } from './verify-board.js';
 import { threatToken, reviewSubject, retainedTurn, moveReferences, INVALID_PROPOSAL, REPLY_LIMIT } from './verify-consequences.js';
-import { verifyClaims, currentClauses } from './verify-claims.js';
+import { linkedTurn, verifyClaims, currentClauses } from './verify-claims.js';
 import { recordedRank, verifyEngineClaims } from './verify-engine.js';
 import { callbackTallies, verifyCallbacks, REF_RE, resolveRef } from './verify-callbacks.js';
 import { pastMoves } from './verify-past-moves.js';
@@ -37,7 +37,7 @@ export function buildHistory(rec) {
     onlyMoveGap: grades.get(m.ply)?.onlyMoveGap, tags: grades.get(m.ply)?.tags, ...(grades.get(m.ply)?.tagsUnknown && { tagsUnknown: true }),
     worries: worries.get(m.ply), bestCpHuman: grades.get(m.ply)?.bestCpHuman, playedCpHuman: grades.get(m.ply)?.playedCpHuman,
     // Keep an explicit check suffix for replay even though token matching ignores it.
-    recordedSan: m.san, label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
+    at: m.at, recordedSan: m.san, label: m.label, san: norm(m.san), num: Number(m.label.match(/^(\d+)/)[1]), color: m.color, uci: m.uci || null,
     ply: m.ply ?? null, captured: capturedBy(m) }));
 }
 // The piece type a recorded move captured ('p', 'n', ...), or null; read from the position before it.
@@ -122,9 +122,11 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
   const steps = new Map(branches.flatMap(b => b.steps.map(step => [step.index, step])));
   const hist = new Set(history.map((h) => h.san));
   const checked = [], bad = [];
-  const tokens = extractSanTokens(text);
+  const extracted = extractSanTokens(text);
+  const excluded = past?.callbacks && questionAlternative(text);
+  const tokens = excluded ? extracted.filter(t => t.index + t.token.length !== excluded.end) : extracted;
   const tallies = callbackTallies(text, past?.callbacks, history, replay);
-  const { scoped, priorBoards, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves);
+  const { scoped, priorBoards, present, priorRanks = [], scopedPlays = [] } = pastMoves(text, tokens, past?.callbacks, history, tallies.moves, replay?.game);
   const unsupported = [];
   // A live option's rank or exclusivity must not be reinterpreted as
   // a verdict on the last recorded turn or on the preceding SAN.
@@ -184,12 +186,18 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
     if (parries.ok && detail?.evaluation) checked.push(detail.evaluation);
     if (!parries.ok) bad.push(parries.token);
   }
-  const callbacks = verifyCallbacks(text, { tallies, scoped, present, review, readResults, replay, previous, history, past, voss, fens });
+  const callbacks = verifyCallbacks(text, {
+    link: review && reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined,
+    tallies, scoped, present, review, readResults, replay, previous, history, past, voss, fens });
   const continuations = new Map(), replacements = new Set();
   let anchor = null; // the last numbered move this sentence took from an earlier game ("your 8.Nd5 ... cxd5")
   for (const t of tokens) {
     const san = norm(t.token);
     const tokenStart = t.index + t.token.length - t.raw.length;
+    // A real move may still be the wrong answer. Its scoped
+    // check already verifies the SAN, turn and actor for this occurrence.
+    if (callbacks.some(c => (c.kind === 'opening' || c.kind === 'move') &&
+        c.span?.[0] === tokenStart && c.token === t.raw)) continue;
     // A scoped proposal that fails on its selected board cannot earn
     // an independent live receipt for the same occurrence.
     if (more.checked.some(c => (c.why === REPLY_LIMIT || c.why === INVALID_PROPOSAL) &&
@@ -457,7 +465,12 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
     // a bare move named after a numbered move of an earlier game is read as what followed it there: it must have been
     // played within the next two plies of a game that has that move ("8.Nd5 ... take it with cxd5" when 8...a5 was
     // played and cxd5 only came at move 14 does not verify)
-    const inPast = !live && !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
+    // A list of home squares before a comparison is a placement on
+    // this board. An identically spelled move in a prior score cannot
+    // supply that location.
+    const atHome = !t.numbered && /^[KQRBN][a-h][18]$/.test(t.token) &&
+      /^(?:,? (?:and )?[KQRBN][a-h][18])* (?:still )?(?:sit|remain|stand) at home\b/.test(text.slice(t.index + t.token.length));
+    const inPast = !atHome && !live && !!past?.sans?.has(san) && (!anchor || followsIn(past.games, anchor, san));
     const own = ownerOf(text, t.index, voss);
     if (own) {
       // "my Ne6 idea": that side can play it, it is in a line on that side's turn, that side played it here, or that
@@ -721,6 +734,11 @@ export function sentenceVerifier(ctx) {
     } else verify.skip(raw);
     return { ...result, sentence };
   }
+  verify.phrase = (raw, current = ctx) => {
+    const { review, reviewLinks, history, past } = current;
+    const link = review && reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined;
+    return phraseStreak(raw, current, link, previous, cut);
+  };
   verify.prepare = (raw, current = ctx) => {
     const text = narrowTarget(nameAfterCut(raw, cut), previous);
     return parryDetail(text, current?.history ?? [], current?.voss, current?.reviewLinks, priorPly)?.narrow ?? text;
@@ -735,7 +753,7 @@ export function scrubText(text, ctx) {
   const kept = [], removed = [], checks = [], unchecked = [];
   const verify = sentenceVerifier(ctx);
   for (const raw of splitSentences(text)) {
-    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
+    const v = verify(verify.phrase(raw)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, kept.length, v)) kept.push(s);
   }
   return { text: kept.join(' '), removed, checks, unchecked };
