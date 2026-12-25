@@ -4667,6 +4667,8 @@ for (const format of ['full', 'compact']) test(format + ' dated reply modifiers 
         ['White', 'on move two', 'dxe5', 'c4', [2, 3]],
         ['Black', 'on move two', 'Nc6', 'Nf6', [2, 4]],
         ['Black', 'in game one on move one', 'c5', 'e5', [1, 2]],
+        ['Black', 'on move one of game one', 'c5', 'e5', [1, 2]],
+        ['Black', 'on move one of game two', 'e5', 'c5', [2, 2]],
         ['White', 'on move one', 'd4', 'e4', null],
       ]) {
         const action = 'what did ' + who + ' play';

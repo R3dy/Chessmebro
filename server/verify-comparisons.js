@@ -393,8 +393,15 @@ function moveQuestion(previous, facts) {
   // Consume the preposition with its resolved game even in the middle
   // of the question. Leave the actual premise and turn for their checks.
   const [reference] = refs;
-  const local = reference ? question.slice(0, reference.index).replace(/\bin\s+$/i, '') +
-    ' ' + question.slice(reference.index + reference[0].length) : question;
+  let local = question;
+  if (reference) {
+    const before = question.slice(0, reference.index);
+    // Only consume "of" when it attaches the game to the numbered turn.
+    const turnEnd = number && number.index + number[0].length;
+    const prefix = turnEnd && /^ of $/i.test(before.slice(turnEnd))
+      ? before.slice(0, turnEnd) : before.replace(/\bin\s+$/i, '');
+    local = prefix + ' ' + question.slice(reference.index + reference[0].length);
+  }
   const normalized = local.replace(/\s+/g, ' ').replace(/\bgame's\b/gi, ' ')
     .replace(/\b(my|your) opponent('s)?\b/gi, (_, owner, possessive) =>
       owner.toLowerCase() === 'my' ? (possessive ? 'your' : 'you') : (possessive ? 'my' : 'I'))
