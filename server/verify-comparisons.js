@@ -586,7 +586,7 @@ function advisedTurn(text, replay, link, previous, facts) {
   // Older saves may already have lost the question. For a standalone
   // answer, withhold a recorded move that occurs only beyond this board.
   // A repeated SAN with a visible occurrence is not uniquely in the future.
-  if (link && asked === undefined && /^(?:$|\s*[,;:—–.!?…(]| (?:was|is|or)\b)/i.test(text.slice(token.length))) {
+  if (link && asked === undefined && /^(?:$|\s*[,;:—–.!?…(]| (?:was (?:my|your|the|forced)|is what|or)\b)/i.test(text.slice(token.length))) {
     const index = replay.current.findIndex(m => m.san === san &&
       (!number || (m.color === (dots === '.' ? 'w' : 'b') && Number(m.before.split(' ')[5]) === Number(number))));
     if (index >= link.ply) return { token, advice, ok: false };
@@ -1633,7 +1633,10 @@ function seriesScope(text, match, actor) {
   const prefix = text.slice(0, start).split(/[.!?;]/).at(-1).trimStart();
   const suffix = text.slice(end).replace(seriesAdvice, '');
   if (prefix && !observer.test(prefix) && !/^(?:remember,|didn['’]t (?:see|expect) (?:it|that)(?: coming)?, but) $/i.test(prefix)) return;
-  if (!/^(?: now)?(?:, huh)?[.!?]?$/i.test(suffix)) return;
+  // A separately dated square comparison gets its own move and
+  // square checks. It does not extend the rolling window.
+  const square = /^, (?:the )?same square as \d+\.{1,3}K[a-h][1-8][+#]? last game(?:, and (?:this|that|the) (?:king|square)\b[^.!?;]*)?[.!?]?$/i;
+  if (!/^(?: now)?(?:, huh)?[.!?]?$/i.test(suffix) && !square.test(suffix)) return;
   const place = lead || tail;
   const owner = place && (/^your$/i.test(place[1]) ? 'you' : 'I');
   if (lead && tail || owner && actor && owner.toLowerCase() !== actor.toLowerCase()) return;

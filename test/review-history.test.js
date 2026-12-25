@@ -6041,6 +6041,25 @@ for (const store of [x => x, compact]) {
     }
   });
 
+  test('series scope preserves independently dated squares and linked threat descriptions', async () => {
+    const { checkReview } = await import('../server/verify-review.js');
+    const g = game(2, 'w', 'e4 c6 Ke2');
+    const ctx = lineContext(g, { kind: 'reaction', ply: 3 }, { others: [store(game(1, 'w', 'e4 c5 Ke2'))] });
+    const core = "You've now given up castling in each of the last two games";
+    const text = core + ', same square as 2.Ke2 last game.';
+    const line = reverifyLine({ text }, ctx);
+    assert.equal(line.text, text);
+    assert.equal(line.verification.checks.find(c => c.kind === 'count').token, core);
+    assert.equal(reverifyLine({ text: text.replace('2.Ke2', '2.Kd2') }, ctx).text, '');
+
+    const rec = game(1, 'b', 'd4 e5 dxe5 Nc6 Nf3');
+    rec.humanMoves.at(-1).aiThreatBefore = { san: 'Nf3', real: true };
+    const comment = 'Nf3 was already threatened, and it still worked afterwards.';
+    const review = { keyMoments: [{ ply: 4, comment }] };
+    checkReview(review, lineContext(rec, { kind: 'review', ply: 5 }));
+    assert.equal(review.keyMoments[0].comment, comment);
+  });
+
   test('series scope proves the board half on every date for either actor', () => {
     for (const side of ['w', 'b']) {
       const actor = side === 'b' ? 'you' : 'I';
