@@ -6109,3 +6109,11 @@ test('a failed capture premise still withholds its dependent reply on replay', a
   assert.equal(review.keyMoments[0].comment, review.summary);
   assert.equal(reverifyLine({ text }, ctx).text, review.summary);
 });
+
+test('a number beside a method needs a result antecedent to be a subset', async () => {
+  const { mentionsResults } = await import('../server/verify-comparisons.js');
+  assert.equal(mentionsResults('Try four mate-in-two puzzles.'), false);
+  assert.equal(mentionsResults('I won this one with mate on move ten.'), false);
+  assert.equal(mentionsResults('Two wins for me, both by mate.'), true);
+  assert.equal(mentionsResults('One of them was a resignation.'), true);
+});

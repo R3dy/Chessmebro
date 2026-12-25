@@ -1525,7 +1525,7 @@ function patternChecks(text, facts, replay, games) {
 // the subset against the same completed games as the enclosing score.
 const subsetAmount = String.raw`(?:(?<negative>not|no) )?(?:(?<comparison>at least|at most|more than|less than|fewer than|over|under|exactly|only|just|merely|all) )?(?<amount>both|neither|none|all|${NW})`;
 const subsetSubject = String.raw`\b${subsetAmount}(?: of (?:those(?: games)?|them)| games?)? `;
-const subsetPredicate = /(?:(?<actor>I|you) (?:finished|ended|won) (?:with|by) |(?:(?:was|were) (?:won )?|ended )?(?:in |by |with |a )?)(?<method>(?:check)?mates?|resignations?)(?: for (?<winner>you|me))?\b/;
+const subsetPredicate = /(?:(?<actor>I|you) (?:finished|ended|won) (?:with|by) |(?:(?:was|were) (?:won )?|ended )?(?:in |by |with |a )?)(?<method>(?:check)?mates?|resignations?)(?!-)(?: for (?<winner>you|me))?\b/;
 // Also detect an unsupported result continuation. It must not inherit
 // the receipt for a preceding, independently verifiable predicate.
 const resultSubset = new RegExp(subsetSubject + '(?:' + subsetPredicate.source +
@@ -2130,7 +2130,10 @@ const finishedMate = /\blast (?:time|game) I (?:didn't even need your resignatio
 const resigned = /\b(?:(?:last|previous) game,? (I|you) resigned|(I|you) resigned (?:last|previous) game)\b/i;
 
 export function mentionsResults(text) {
-  if (resultSubset.test(text) || recordRun.test(text) || resigned.test(text) || recentMates.test(text) || scoreboard.test(text) || finishedMate.test(text)) return true;
+  // Without a score, only an explicit back-reference introduces a
+  // subset. A puzzle count or "this one with mate" has no such ledger.
+  if (/\bof (?:them|those)\b/i.test(text) && resultSubset.test(text)) return true;
+  if (recordRun.test(text) || resigned.test(text) || recentMates.test(text) || scoreboard.test(text) || finishedMate.test(text)) return true;
   return streakGoal.test(text) || bareRun.test(text) || mateRun.test(text) || perfect.test(text) || mates.test(text) || streak.test(text) || gameResult.test(text) || gameCount.test(text)
     || (parallelScore.test(text) && namedOutcome.test(text))
     || [...occurrences(text, score)].some(m => !prospective(text, m));
@@ -2556,7 +2559,7 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   text = narrowHistory(text, past?.callbacks, replay || evidence(past?.callbacks, history));
   // Older saves can end at the modifier where a subset was withheld.
   text = text.replace(/(\bwins?(?: for (?:me|you))?),? (?:and|but|yet) (?:only|just|merely)[.!]?$/i, '$1.');
-  if (resultSubset.test(text)) {
+  if (resultSubset.test(text) && mentionsResults(text)) {
     const claims = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));
     for (const { check, cut } of resultClauses(text, claims, past?.callbacks)) {
       if (!check.ok) {
