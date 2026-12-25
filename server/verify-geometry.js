@@ -19,7 +19,7 @@ const attack = new RegExp(String.raw`\b(?:${owner} )?([KQRBN][a-h][1-8]) ` +
 const victim = new RegExp(String.raw`^(?:${owner} |the )?(?:(undefended|unprotected|unguarded) )?(?:${cell} ${pieceName}s?|${pieceName}(s?) (?:on|at) ${cell})\b`, 'i');
 // Keep repeated predicates with their subject. A new subject can
 // start its own check, but a connector alone cannot end a target list.
-const denial = '(?:(?:certainly|definitely|clearly|absolutely|really|still|also|indeed) )?not ';
+const denial = '(?:(?:surely|certainly|definitely|clearly|absolutely|really|still|also|indeed) )?not ';
 const join = new RegExp(String.raw`^(?:,? (and|or|as well as|but(?= ${denial})) |, )(${denial})?(?:it (?=(?:also )?${hit} ))?(?:(?:also|even|indeed) )?(?:${hit} )?`, 'i');
 // Aspect and emphasis qualify the same relation. Parse them on both
 // sides of the auxiliary without absorbing negation or speculation.
@@ -72,6 +72,19 @@ export function guardSources(board, target, color, group, sources = []) {
 
 const attackCount = new RegExp(String.raw`^(?:now )?(?:it|(?:${owner} |the )?(?:${cell}(?: ${pieceName})?|${pieceName} on ${cell})) (?:still )?(?:has (no|${NW}) (attackers?|defenders?)|is attacked (once|twice))\b`, 'i');
 
+// A shortened object still needs an identifiable occupant. Resolve a
+// bare name only when the expected side has exactly one such piece.
+const abbreviated = new RegExp(String.raw`^(?:${owner} |the )?(?:([KQRBN])${cell}|${pieceName})\b`, 'i');
+const targetEnd = /^(?:[.!?]?$|[,;]? (?:and|or|but|with|while|whereas|yet|though|although|as well as|because) |, )/i;
+function abbreviatedTarget(text, { board, color }) {
+  const m = abbreviated.exec(text);
+  if (!m) return;
+  const [words, side, letter, at, name] = m;
+  const kind = name || NAMES[letter.toLowerCase()];
+  const squares = at ? [at] : board.findPiece({ type: unit(kind), color });
+  return { words, side: side || 'the', kind, square: squares.length === 1 ? squares[0] : undefined };
+}
+
 // Consume the object list before applying polarity. Every object must
 // resolve even if a single witness would decide a logical disjunction.
 function attackTargets(text, start, quantifier, relationContext) {
@@ -82,16 +95,17 @@ function attackTargets(text, start, quantifier, relationContext) {
     const m = victim.exec(tail);
     const short = !m && (shared || relationContext) && /^[a-h][1-8]\b/.exec(tail);
     const pronoun = !m && relationContext && /^it\b/i.exec(tail);
-    if (!m && !short && !pronoun) return;
+    const named = !m && relationContext && targets.length ? abbreviatedTarget(tail, relationContext) : null;
+    if (!m && !short && !pronoun && !named) return;
     if (m) {
       side = m[1] || (/^the /i.test(tail) ? 'the' : side);
       shared = m[6] ? m[5] : null;
     }
-    const words = (m || short || pronoun)[0];
-    targets.push({ side, negated, words, pronoun: !!pronoun,
+    const words = named ? named.words : (m || short || pronoun)[0];
+    targets.push({ side, negated, words, end: end + words.length, pronoun: !!pronoun,
       inherited: !m ? !!shared : !m[1] && side && side !== 'the',
       square: m ? m[3] || m[7] : short ? short[0] : relationContext.previous,
-      kind: m ? m[4] || m[5] : shared, loose: m?.[2] });
+      kind: m ? m[4] || m[5] : shared, loose: m?.[2], ...named });
     end += words.length;
     const rest = text.slice(end), separator = join.exec(rest);
     if (/^,? (?:and|or|as well as)(?: also)?\s*[.!?]?$/i.test(rest)) return;
@@ -104,7 +118,15 @@ function attackTargets(text, start, quantifier, relationContext) {
     if (relationContext && /^never /i.test(next) && /^and$/i.test(separator[1])) break;
     if (relationContext && (nextRelation(next) || newSubject.test(next) || attackCount.test(next) ||
         /^(?:while|yet|although|though|whereas) /i.test(next))) break;
-    if (!victim.test(next) && !(relationContext && /^(?:[a-h][1-8]|it)\b/i.test(next)) && !(shared && /^[a-h][1-8]\b/.test(next))) {
+    // A trailing qualification changes the assertion. Leave the entire
+    // continuation outside the proved prefix until it can be checked.
+    const object = victim.exec(next) || (relationContext && (abbreviated.exec(next) || /^(?:[a-h][1-8]|it)\b/i.exec(next)));
+    if (relationContext && !/^or$/i.test(separator[1])) {
+      const modifier = object && next.slice(object[0].length);
+      if (modifier && !targetEnd.test(modifier) && !/^ from [a-h][1-8]\b/i.test(modifier)) break;
+      if (!object && (separator[2] || /\b(?:never|not)\b/i.test(next.split(transition, 1)[0]))) break;
+    }
+    if (!object && !(shared && /^[a-h][1-8]\b/.test(next))) {
       // A separate clause has its own verifier. An unfinished list or
       // competing subject under "or" cannot be proved by the first hit.
       if (separator[1] && /^(?:\w+ ){1,3}(?:my|your|the|white['’]s|black['’]s) (?:[a-h][1-8] |\w+ (?:on|at) [a-h][1-8])/i.test(next)) return;
@@ -243,7 +265,7 @@ function namedRelation(tail, m, board, voss, previous) {
   const defending = /guard|defend|protect|cover/i.test(verb);
   const start = m[0].length;
   const pair = /^(both|either) /i.exec(tail.slice(start));
-  const list = attackTargets(tail, start + (pair?.[0].length || 0), pair?.[1], { previous });
+  const list = attackTargets(tail, start + (pair?.[0].length || 0), pair?.[1], { previous, board, color: defending ? color : other(color) });
   const objects = list?.targets || [];
   const end = list?.end ?? tail.length;
   const location = /^ from ([a-h][1-8])\b/i.exec(tail.slice(end));
@@ -277,14 +299,29 @@ function namedRelation(tail, m, board, voss, previous) {
     const best = choices.sort((a, b) => b.supported.length - a.supported.length)[0];
     if (best) {
       const keep = best.supported.slice(best.supported.indexOf(first));
-      replacement = m[0] + keep.map((t, i) =>
-        (t.negated ? ' but not ' : i ? ' and ' : '') + t.words).join('');
+      replacement = keep.length > 1 && keep.every((t, i) => t === objects[i])
+        ? tail.slice(0, keep.at(-1).end)
+        : m[0] + keep.map((t, i) =>
+          (t.negated ? ' but not ' : i ? ' and ' : '') + t.words).join('');
     }
   }
   return { replacement, words: tail.slice(0, end + (location?.[0].length || 0)),
     via: witness && (defending ? 'defence' : 'attack') + ' by ' + piece + ' from ' + witness.origin,
     target: objects.length === 1 ? objects[0].square : undefined,
     defender: defending ? { color, type: unit(piece), from } : undefined };
+}
+
+// An imperative can mention a piece without making it an object of
+// the preceding predicate. Keep advice separate from board assertions.
+const advice = /^(?:(?:never|don['’]t|do not|always|please) )?(?:forget|remember|watch|consider|check|think|take care|keep an eye on)\b/i;
+const boardObject = /\b(?:[KQRBN]?[a-h][1-8]|pawn|knight|bishop|rook|queen|king)s?\b/i;
+function independentAdvice(clause) {
+  return advice.test(clause) && !spatial.test(clause) &&
+    !/\b(?:is|was|has|had|can|could|will|would|never|not)\b/i.test(clause.replace(advice, ''));
+}
+function ellipticalClaim(clause) {
+  return spatial.test(clause) || (!independentAdvice(clause) &&
+    (boardObject.test(clause) || /\b(?:never|not)\b.*\b(?:it|them|there)\b/i.test(clause)));
 }
 
 // Every continuation consumes its own words. Carry the current object
@@ -306,7 +343,7 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
     if (!sep || sep.index) {
       if (!proposal) return;
       const gap = text.slice(cursor, sep ? cursor + sep.index : text.length);
-      if (spatial.test(gap) || /\b[a-h][1-8]\b/i.test(gap)) {
+      if (ellipticalClaim(gap)) {
         check({ index: cursor, 0: text.slice(cursor), separate: true, relation: true, cut: end }, false);
         return;
       }
@@ -405,11 +442,11 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
       // Never send an unparsed spatial predicate in a variation to
       // the history scan. Its board is no longer the recorded turn.
       const clause = tail.split(transition, 1)[0];
-      // An elliptical contrast can consist of just a square. Leaving
-      // it outside the proof would silently endorse even "never X",
-      // which no single position establishes.
-      const boardClaim = spatial.test(clause) || /\b[a-h][1-8]\b/i.test(clause);
-      unresolved = (proposal && boardClaim) || /^never /i.test(clause);
+      unresolved = ellipticalClaim(clause) && (proposal || /\b(?:never|not)\b/i.test(clause));
+      if (proposal && independentAdvice(clause)) {
+        cursor = end = index + clause.length;
+        continue;
+      }
       if (!unresolved && proposal && clause.length && clause.length < tail.length &&
           !/\b(?:[a-h][1-8]|attacker|defender|recapture|pawn|knight|bishop|rook|queen|king)\b/i.test(clause)) {
         // Skip a non-board aside without moving the last safe cut.
@@ -632,6 +669,7 @@ export function narrowGeometry(text, ctx, linked = false) {
       // Removing a proposal would silently relocate its dependent facts.
       if (join && !m.namedCapture) {
         const tail = suffix.slice(join[0].length);
+        if (independentAdvice(tail) && !transition.test(tail)) result = prefix + suffix;
         // A participle qualifies the removed count and cannot be
         // spliced into the sentence as an independent assertion.
         const relation = nextRelation(tail);

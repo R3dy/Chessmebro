@@ -1385,3 +1385,39 @@ test('emphasis preserves polarity while an absolute needs more than one position
     }
   }
 });
+
+test('elliptical contrasts need the same board, referent and full proof as the fork', () => {
+  for (const [fen, move, side, bishop, here, queen, rook, safe, king] of [
+    ['3q2kr/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8', 'w', 'c4', 'f7', 'd8', 'h8', 'c3', 'f8'],
+    ['1n4k1/8/8/2b5/4n3/8/5PP1/3Q2KR w - - 0 1', 'Kf1', 'b', 'c5', 'f2', 'd1', 'h1', 'c6', 'f1'],
+  ]) {
+    const ctx = play(fen, move, side);
+    const lead = 'My B' + bishop + ' hits your ' + here + ' pawn, but after Nx' + here + ', your king cannot recapture there, and ';
+    const fork = 'my knight is now attacking both ' + queen + ' and ' + rook;
+    const color = side === 'w' ? 'Black' : 'White';
+    const check = (tail, kept = '', proved = kept) => {
+      const r = scrubText(lead + fork + tail + '.', ctx);
+      assert.equal(r.text, lead + fork + kept + '.', tail);
+      const proof = r.checks.find(c => c.ok && c.span?.[0] === lead.length);
+      assert.equal(r.text.slice(...proof.span), fork + proved);
+      assert.equal(proof.via, 'attack by knight from ' + here + ' after Nx' + here);
+    };
+    for (const target of ['your queen', 'the rook', color + '’s queen', 'Q' + queen, 'R' + rook,
+      'your rook on ' + rook, 'my king', 'Q' + safe]) {
+      check(' but certainly never ' + target);
+      check(' but surely not ' + target);
+      check(' but not ' + target);
+    }
+    for (const target of [safe, 'your king', 'K' + king]) {
+      const tail = ' but surely not ' + target;
+      check(tail, tail);
+      check(' but never ' + target);
+      check(tail + ' before the capture');
+    }
+    for (const advice of [' but never forget to check the board', ' but watch your clock', ' but don’t forget your king'])
+      check(advice, advice, '');
+    check(' but don’t forget your king is under attack');
+    check(' but watch your clock and absolutely never your rook', ' but watch your clock', '');
+    check(' but certainly never your queen and watch your clock', ' and watch your clock', '');
+  }
+});
