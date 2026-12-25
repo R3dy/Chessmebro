@@ -4642,6 +4642,25 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
   }
 });
 
+test('dated reply checks a capture or piece move once on its recorded turn', () => {
+  for (const human of ['w', 'b']) {
+    const rec = game(1, human, 'd4 e5 dxe5 Nc6');
+    const ctx = lineContext(rec, { kind: 'review', ply: 4 });
+    for (const [actor, answer, ply] of [['White', 'dxe5', 3], ['Black', 'Nc6', 4]]) {
+      const previous = 'What did ' + actor + ' play in reply on move two?';
+      for (const san of [answer, 'Nf3', 'exd4']) {
+        const text = san + ', and this time watch the file.';
+        const v = verifyText(text, { ...ctx, previous });
+        assert.equal(v.ok, san === answer, previous + ' ' + san);
+        assert.deepEqual(v.checked.filter(c => c.ok).map(c => [c.span, c.witnesses?.[0]?.ply]),
+          san === answer ? [[[0, san.length], ply]] : []);
+        const line = reverifyLine({ text: previous + ' ' + text }, ctx);
+        assert.equal(line.text, previous + ' ' + (san === answer ? text : 'This time watch the file.'));
+      }
+    }
+  }
+});
+
 for (const fmt of ['full', 'compact']) {
   for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate', 'next', 'recollection', 'fronted premise', 'action qualifiers', 'supplied reply object', 'dated reply']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {

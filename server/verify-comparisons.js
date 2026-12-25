@@ -495,12 +495,15 @@ function replyInterval(events, pair, { limitMs, operator, fromFirst }) {
   return { start, end, elapsedMs, limitMs, operator, ...(operator.length === 1 && { strict: true }) };
 }
 
-const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?([a-h][3-6])), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
+const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?((?:[a-h](?:x[a-h])?[1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?)[+#]?)), (?:and |but )?(this time (?:get|develop|bring|move|castle|watch|check|keep|count)\b.*)$/i;
 function advisedTurn(text, replay, link, previous, facts) {
   const match = moveAdvice.exec(text);
   if (!match) return;
   const [, token, number, dots, san, advice] = match;
   const asked = moveQuestion(previous, facts);
+  // Captures and piece moves have their own ordinary SAN checks. Only
+  // take over that occurrence when a retained question scopes the answer.
+  if (asked === undefined && !/^[a-h][3-6]$/i.test(san)) return;
   const game = asked?.game ?? facts?.current;
   const moves = game === facts?.current ? replay.current : replay.game(game);
   const color = number && (dots === '.' ? 'w' : 'b');
@@ -2065,7 +2068,7 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   }
   if (answer) {
     const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link, previous, past?.callbacks);
-    if (!advised.ok) text = advised.advice.replace(/^this/i, 'This');
+    if (advised && !advised.ok) text = advised.advice.replace(/^this/i, 'This');
   }
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.
