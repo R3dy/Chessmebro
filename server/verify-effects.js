@@ -109,7 +109,8 @@ export function effectChecks(text, { relations = [], counts = new Set(), turn, h
   const record = (m, ok, via, edit, event = turn, outcomes) => {
     // A named count may also be recognized by a shorter history
     // predicate. One occurrence owns one count, even with a modifier.
-    if (m.relation) relations.push([m.index, m.index + m[0].length]);
+    if (m.unresolvedTail) relations.push([m.index, text.length]);
+    else if (m.relation) relations.push([m.index, m.index + m[0].length]);
     if (m.count) counts.add(m.index + m[0].length);
     const { claim, denied } = proposition(text, m);
     ok = !!ok && !denied;

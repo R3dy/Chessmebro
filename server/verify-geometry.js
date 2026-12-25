@@ -73,27 +73,34 @@ const attackCount = new RegExp(String.raw`^(?:now )?(?:it|(?:${owner} |the )?(?:
 
 // Consume the object list before applying polarity. Every object must
 // resolve even if a single witness would decide a logical disjunction.
-function attackTargets(text, start, quantifier) {
+function attackTargets(text, start, quantifier, relationContext) {
   const targets = [];
   let end = start, connective, side, shared, pending = false, negated = false;
   while (end < text.length) {
     const tail = text.slice(end);
     const m = victim.exec(tail);
-    const short = !m && shared && /^[a-h][1-8]\b/.exec(tail);
-    if (!m && !short) return;
+    const short = !m && (shared || relationContext) && /^[a-h][1-8]\b/.exec(tail);
+    const pronoun = !m && relationContext && /^it\b/i.exec(tail);
+    if (!m && !short && !pronoun) return;
     if (m) {
       side = m[1] || (/^the /i.test(tail) ? 'the' : side);
       shared = m[6] ? m[5] : null;
     }
-    targets.push({ side, negated, square: m ? m[3] || m[7] : short[0], kind: m ? m[4] || m[5] : shared, loose: m?.[2] });
-    end += (m || short)[0].length;
+    const words = (m || short || pronoun)[0];
+    targets.push({ side, negated, words, pronoun: !!pronoun,
+      inherited: !m ? !!shared : !m[1] && side && side !== 'the',
+      square: m ? m[3] || m[7] : short ? short[0] : relationContext.previous,
+      kind: m ? m[4] || m[5] : shared, loose: m?.[2] });
+    end += words.length;
     const rest = text.slice(end), separator = join.exec(rest);
     if (/^,? (?:and|or|as well as)(?: also)?\s*[.!?]?$/i.test(rest)) return;
     if (!separator) break;
     const next = rest.slice(separator[0].length);
     if (separator[1]?.toLowerCase() === 'and' && !separator[2] &&
         (relation.test(next) || located.test(next) || newSubject.test(next) || sharedAttack(next) || attackCount.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
-    if (!victim.test(next) && !(shared && /^[a-h][1-8]\b/.test(next))) {
+    if (relationContext && (nextRelation(next) || newSubject.test(next) || attackCount.test(next) ||
+        /^(?:while|yet|although|though|whereas) /i.test(next))) break;
+    if (!victim.test(next) && !(relationContext && /^(?:[a-h][1-8]|it)\b/i.test(next)) && !(shared && /^[a-h][1-8]\b/.test(next))) {
       // A separate clause has its own verifier. An unfinished list or
       // competing subject under "or" cannot be proved by the first hit.
       if (separator[1] && /^(?:\w+ ){1,3}(?:my|your|the|white['’]s|black['’]s) (?:[a-h][1-8] |\w+ (?:on|at) [a-h][1-8])/i.test(next)) return;
@@ -231,49 +238,65 @@ function namedRelation(tail, m, board, voss, previous) {
   const color = actorColor(who, voss);
   const defending = /guard|defend|protect|cover/i.test(verb);
   const start = m[0].length;
-  const pronoun = /^it\b/i.exec(tail.slice(start));
-  const square = /^([a-h][1-8])\b(?! (?:pawn|bishop|rook|knight|king|queen))/i.exec(tail.slice(start));
-  const targets = pronoun || square ? null : attackTargets(tail, start);
-  const end = pronoun || square ? start + (pronoun || square)[0].length : targets?.end ?? tail.length;
+  const list = attackTargets(tail, start, null, { previous });
+  const objects = list?.targets || [];
+  const end = list?.end ?? tail.length;
   const location = /^ from ([a-h][1-8])\b/i.exec(tail.slice(end));
   const from = at || location?.[1];
   const origins = board.findPiece({ type: unit(piece), color }).filter(s => !from || from === s);
-  const objects = square ? [{ square: square[1] }] : pronoun && previous ? [{ square: previous }] : targets?.targets;
-  // Controlling a square need not defend its occupant. A guard of
-  // the named occupied target, however, must be on the same side.
-  const occupied = square && board.get(square[1]);
-  const resolved = (!occupied || !/guard|defend|protect/i.test(verb) || occupied.color === color) &&
-    objects && origins.length && (!location || location[1] === from) &&
-    (square || (pronoun ? board.get(previous)?.color === (defending ? color : other(color))
-      : objects.every(t => victimMatches(board, t, defending ? color : other(color), voss))));
   const witnesses = new Set();
-  const holds = t => {
+  const resolved = t => {
+    if (!t.square || !origins.length || (location && location[1] !== from)) return false;
+    if (t.kind) return victimMatches(board, t, defending ? color : other(color), voss);
+    const occupant = board.get(t.square);
+    if (t.pronoun) return occupant?.color === (defending ? color : other(color));
+    return !occupant || !/guard|defend|protect/i.test(verb) || occupant.color === color;
+  };
+  const supported = objects.filter(t => {
+    if (!resolved(t)) return false;
     const sources = board.attackers(t.square, color);
     for (const s of sources) if (origins.includes(s)) witnesses.add(s);
     return (!(only || alone) || sources.length === 1) && sources.some(s => origins.includes(s)) !== !!t.negated;
-  };
-  const ok = resolved && (targets?.connective === 'or' ? objects.some(holds) : objects.every(holds));
-  const first = targets?.connective === 'and' && !location && victim.exec(tail.slice(start));
-  const prefix = !ok && first && victimMatches(board, objects[0], defending ? color : other(color), voss) &&
-    holds(objects[0]) ? start + first[0].length : 0;
-  return { prefix, words: tail.slice(0, end + (location?.[0].length || 0)),
+  });
+  const ok = objects.length && (list.connective === 'or'
+    ? objects.every(resolved) && supported.length : supported.length === objects.length);
+  // Retain only independent conjuncts. Never detach a dependent
+  // shorthand, negation or location from the object that governed it.
+  const replacement = !ok && list?.connective === 'and' && !location && supported.length &&
+    objects.every(t => !t.negated && !t.inherited) ?
+    m[0] + supported.map(t => t.words).join(' and ') : undefined;
+  return { replacement, words: tail.slice(0, end + (location?.[0].length || 0)),
     via: ok && (defending ? 'defence' : 'attack') + ' by ' + piece + (witnesses.size ? ' from ' + [...witnesses].join(', ') : ''),
-    target: objects?.length === 1 ? objects[0].square : undefined,
+    target: objects.length === 1 ? objects[0].square : undefined,
     defender: defending ? { color, type: unit(piece), from } : undefined };
 }
 
 // Every continuation consumes its own words. Carry the current object
 // and only the immediately preceding subject or reply, never its verdict.
+const transition = /(?:,|;)? (?:and|but|with|while|whereas|yet|though|although|as well as) (?:also )?|,? (?=because )/i;
+const spatial = /\b(?:attacks?|attacking|hits?|guard(?:s|ing)|defend(?:s|ing)|protect(?:s|ing)|cover(?:s|ing)|eyeing|eyes|watching|watches|targeting|aimed at|staring at)\b/i;
+
 function followingRelation(text, list, board, voss, check, origin, positions, handled) {
   const original = board;
   let proposal;
   const seen = new Set([origin]);
   let target = list.targets.length === 1 ? list.targets[0].square : undefined;
   let defender, reply, continued = false, end = list.end;
-  while (end < text.length) {
-    const sep = /^,? (?:(?:and|but|with) (?:also )?|(?=because ))/i.exec(text.slice(end));
-    if (!sep) return;
-    let index = end + sep[0].length;
+  // A neutral interruption advances the parser but not the point at
+  // which an unsupported continuation can safely be removed.
+  let cursor = end;
+  while (cursor < text.length) {
+    const sep = transition.exec(text.slice(cursor));
+    if (!sep || sep.index) {
+      if (!proposal) return;
+      const gap = text.slice(cursor, sep ? cursor + sep.index : text.length);
+      if (spatial.test(gap) || /\b[a-h][1-8]\b/i.test(gap)) {
+        check({ index: cursor, 0: text.slice(cursor), separate: true, relation: true, cut: end }, false);
+        return;
+      }
+      if (!sep) return;
+    }
+    let index = cursor + sep.index + sep[0].length;
     // Ending a reason changes the predicate, not the board. Only a
     // return to the actual position restores the original occupants.
     const reset = /^(?:back (?:in|to) |in )the (?:original|actual|current) position,? /i.exec(text.slice(index));
@@ -296,7 +319,7 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
       (!m && reply?.causes.size && anotherReason.exec(tail));
     const counted = subjectCount.exec(tail);
     const defenders = defendersCount.exec(tail);
-    let words, via, nextDefender, nextReply, prefix, unresolved;
+    let words, via, nextDefender, nextReply, replacement, unresolved;
     if (shared && reply?.causes.size) {
       // Ellipsis following a reason refers to coverage after the
       // hypothetical capture, not to control of the original pawn.
@@ -341,7 +364,7 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
         const token = /\b[KQRBN][a-h][1-8]\b/.exec(m[0]);
         if (token) handled.add(index + token.index);
       }
-      ({ words, via, target, prefix, defender: nextDefender } = namedRelation(tail, m, board, voss, target));
+      ({ words, via, target, replacement, defender: nextDefender } = namedRelation(tail, m, board, voss, target));
     } else if (coordinated) {
       words = tail.slice(0, group.index + group[0].length);
       target = /[a-h][1-8]$/.exec(words)?.[0] || target;
@@ -365,8 +388,15 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
       // Non-board advice doesn't share this predicate.
       // Never send an unparsed spatial predicate in a variation to
       // the history scan. Its board is no longer the recorded turn.
-      const clause = tail.split(/,? (?:and|but) /i, 1)[0];
-      unresolved = proposal && /\b(?:attacks?|attacking|hits?|guard(?:s|ing)|defend(?:s|ing)|protect(?:s|ing)|cover(?:s|ing)|eyeing|eyes|watching|watches|targeting|aimed at|staring at)\b/i.test(clause);
+      const clause = tail.split(transition, 1)[0];
+      unresolved = proposal && spatial.test(clause);
+      if (!unresolved && proposal && clause.length && clause.length < tail.length &&
+          !/\b(?:[a-h][1-8]|attacker|defender|recapture|pawn|knight|bishop|rook|queen|king)\b/i.test(clause)) {
+        // Skip a non-board aside without moving the last safe cut.
+        cursor = index + clause.length;
+        continue;
+      }
+      if (proposal && !unresolved && spatial.test(tail)) unresolved = true;
       if (!unresolved) {
         if (tail.matchAll(attack).next().value?.index === 0 ||
             (newSubject.test(tail) && !/\b(?:recapture|take (?:it )?back|attackers?|defenders?)\b/i.test(tail))) return;
@@ -380,7 +410,10 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
     const occupant = proposal && m && /\b[KQRBN][a-h][1-8]\b/.exec(m[0])?.[0];
     check({ index, 0: words, separate: true, count: !!(total || counted), capture: action?.san,
       relation: !!m || !!coordinated || !!unresolved, proposedPiece: occupant,
-      namedCapture: action?.named, cut: prefix ? index + prefix : end }, !!via, via);
+      // On failure no subsequent text can be re-checked on the
+      // recorded board until narrowing has re-established its scope.
+      unresolvedTail: !via && (proposal || action?.named),
+      namedCapture: action?.named, replacement, cut: end }, !!via, via);
     if (!via) return;
     // A named capture sets the position for subsequent statements,
     // independently of how long the causal explanation continues.
@@ -392,7 +425,7 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
     continued = !!shared;
     defender = nextDefender;
     reply = nextReply;
-    end = index + words.length;
+    cursor = end = index + words.length;
   }
 }
 
@@ -569,13 +602,13 @@ export function narrowGeometry(text, ctx, linked = false) {
     const lead = text.slice(0, m.index);
     if (linked && !m.separate && !/\bjust (?:moved|played)\b/i.test(lead)) return;
     if (m.cut != null) {
-      const prefix = text.slice(0, m.cut);
+      const prefix = m.replacement ? text.slice(0, m.index) + m.replacement : text.slice(0, m.cut);
       result = prefix + '.';
       // Removing a bad middle clause must neither certify the rest
       // nor discard a separately provable subject. Check the splice
       // again with its new offsets and antecedent.
       const suffix = text.slice(m.index + m[0].length);
-      const join = /^,? (?:and|but) /i.exec(suffix);
+      const join = /^,? (?:and|but|while|yet|whereas) /i.exec(suffix);
       // Removing a proposal would silently relocate its dependent facts.
       if (join && !m.namedCapture) {
         const tail = suffix.slice(join[0].length);

@@ -1142,15 +1142,21 @@ test('a named hypothetical governs subsequent facts independently of its reason'
 
 test('intact reaction and linked review use the same capture and independent witnesses on upgrade', async () => {
   const { reverifyRecord } = await import('../server/saved-lines.js');
-  const startFen = '3q2k1/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1';
+  const startFen = '3q2kr/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1';
   const ctx = play(startFen, 'Kf8 Bxf7');
   const claim = 'My Bc4 hits your f7 pawn, and your king guards it but cannot recapture there because of Ne5';
   const line = 'My Bc4 hits your f7 pawn, but after 2.Nxf7, your king cannot recapture there';
-  for (const [lead, tail, valid] of [
+  for (const [lead, tail, valid, narrowed] of [
     [claim, 'your knight on c6 attacks e5', true], [claim, 'your knight on c6 attacks e4', false],
     [line, 'now it has one attacker', true], [line, 'now it has two attackers', false],
     [line, 'my knight on f7 attacks d8', true], [line, 'my knight on e5 attacks c6', false],
     [line, 'now my knight on f7 attacks d8', true], [line, 'now my knight on e5 attacks c6', false],
+    [line, 'my knight on f7 attacks c6 and h8', false, 'my knight on f7 attacks h8'],
+    [line, 'my bishop guards it while my knight on e5 attacks c6', false, 'my bishop guards it'],
+    [line, 'my knight on f7 attacks d8, and that helps, and my knight on e5 attacks c6', false, 'my knight on f7 attacks d8'],
+    [line, 'my knight on f7 attacks d8 as well as h8', true],
+    [line + ', and my bishop guards it', 'my knight on e5 attacks c6', false],
+    [line, 'my bishop guards it while my knight on f7 attacks d8', true],
     [line, 'my Nf7 covers d6', true], [line, 'now my Ne5 attacks c6', false],
     [line + ', and f7 has one attacker and my bishop guarding it', 'your king is also guarding it', false],
     [line + ', and f7 has one attacker and my bishop guarding it', 'my knight on e5 is still attacking c6', false],
@@ -1159,7 +1165,7 @@ test('intact reaction and linked review use the same capture and independent wit
     [line + ', and f7 has one attacker', 'only your king guarding it', false],
   ]) {
     const text = lead + ', and ' + tail + '.';
-    const expected = valid ? text : lead + '.';
+    const expected = valid ? text : lead + (narrowed ? ', and ' + narrowed : '') + '.';
     const game = { aiColor: 'w', moves: ctx.history, startFen, humanMoves: [], decisions: [],
       transcript: [{ speaker: 'ai', kind: 'reaction', ply: 1, text, verification: {} }],
       review: { keyMoments: [{ ply: 1, comment: text }] } };
@@ -1251,5 +1257,42 @@ test('modified predicates after a capture cannot revert to the earlier board', (
     assert.equal(scrubText(dangling, ctx).text, lead + '.');
     const reset = start + ', but back in the original position, ' + old + ' is still attacking ' + otherKnight + '.';
     assert.equal(scrubText(reset, ctx).text, reset);
+  }
+});
+
+test('all objects and interrupted clauses stay on the proposed board', () => {
+  for (const [fen, move, color, destination, end, old, bishop, bad] of [
+    ['3q2kr/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1', 'Kf8', 'w', 'f7', '8', 'e5', 'c4', 'c6'],
+    ['6k1/3p4/8/2b5/4n3/2N5/5PP1/3Q2KR w - - 9 12', 'Kf1', 'b', 'f2', '1', 'e4', 'c5', 'c3'],
+  ]) {
+    const ctx = play(fen, move, color);
+    const lead = 'My B' + bishop + ' hits your ' + destination + ' pawn, but after Nx' + destination + ', your king cannot recapture there, and ';
+    const attack = 'my knight on ' + destination + ' is now attacking ';
+    const queen = 'd' + end, rook = 'h' + end;
+    const gone = 'my knight on ' + old + ' is still attacking ' + bad;
+    for (const join of [' and ', ' as well as ']) {
+      for (const [a,b,c] of [[queen,rook,bad], ['your queen on ' + queen,'your rook on ' + rook,'your knight on ' + bad]]) {
+        for (const [words, kept] of [
+          [a + join + b, a + join + b], [a + join + c, a], [c + join + b, b],
+          [a + ', ' + c + ' and ' + b, a + ' and ' + b],
+        ]) {
+          const result = scrubText(lead + attack + words + '.', ctx);
+          assert.equal(result.text, lead + attack + kept + '.');
+          assert.ok(result.checks.some(x => x.ok && x.span && result.text.slice(...x.span) === attack + kept &&
+            x.via.includes('from ' + destination + ' after Nx' + destination)));
+        }
+      }
+    }
+    for (const join of [' while ', ', yet ', ', and this is important, and ']) {
+      const first = lead + attack + queen;
+      const guard = lead + 'my ' + bishop + ' bishop is still guarding it';
+      for (const [start,tail] of [[first,gone],[guard,gone],[guard,'my rook is also guarding it']]) {
+        const r = scrubText(start + join + tail + '.', ctx);
+        assert.equal(r.text, start + '.');
+        assert.ok(!r.checks.some(x => x.ok && x.via === 'direct attack on the board'));
+      }
+      const both = first + join + attack + rook + '.';
+      assert.equal(scrubText(both, ctx).text, both);
+    }
   }
 });
