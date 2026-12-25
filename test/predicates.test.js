@@ -1431,3 +1431,53 @@ test('elliptical contrasts need the same board, referent and full proof as the f
     check(' but certainly never your queen and watch your clock', ' and watch your clock', '');
   }
 });
+
+test('ordered alternatives and their qualifications share one attack witness', () => {
+  const ctx = play('3q2kr/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const lead = 'My Bc4 hits your f7 pawn, but after Nxf7, your king cannot recapture there, and ';
+  const subject = 'my knight on f7 is now attacking ';
+  function verify(pair, tail, supported) {
+    const claim = subject + pair;
+    const result = scrubText(lead + claim + tail + '.', ctx);
+    assert.equal(result.text, lead + claim + (supported ? tail : '') + '.', pair + tail);
+    const proof = result.checks.find(c => c.ok && c.span?.[0] === lead.length);
+    assert.equal(result.text.slice(...proof.span), claim + (supported ? tail : ''));
+    assert.equal(proof.via, 'attack by knight from f7 after Nxf7');
+  }
+  for (const [a, hitA] of [['your queen', true], ['Qd8', true], ['your king', false], ['c3', false]]) {
+    for (const reverse of [true, false]) {
+      const pair = 'either ' + (reverse ? 'your rook on h8 or ' + a : a + ' or your rook on h8');
+      verify(pair, '', true);
+      verify(pair, ', but not both', !hitA);
+      verify(pair, ' but exactly one', !hitA);
+      verify(pair, ' but just one', !hitA);
+      verify(pair, ' but not either', false);
+      verify(pair, ' but not earlier', false);
+      verify(pair, ' but not on this move', false);
+      verify(pair, ' but not ' + a, !hitA);
+      verify(pair, ' but only your rook on h8', !hitA);
+      verify(pair, ' but certainly not both at once', !hitA);
+      verify(pair, ', but not the former', !hitA && !reverse);
+      verify(pair, ' but surely not the latter', !hitA && reverse);
+      verify(pair, ' but only the latter is attacked', !hitA && !reverse);
+      verify(pair, ' though never both', false);
+      verify(pair, ', or both', true);
+    }
+  }
+  for (const tail of [' but only the latter is attacked', ' but not after the capture',
+    ' but not the former', ' but keep in mind that my knight misses h8'])
+    verify('both d8 and h8', tail, false);
+  for (const pair of ['either c3 or a3', 'either my queen or h8', 'either your king or c3'])
+    assert.equal(scrubText(lead + subject + pair + ', but not both.', ctx).text, lead.slice(0, -6) + '.');
+});
+
+test('independent imperatives do not extend the fork receipt', () => {
+  const ctx = play('3q2kr/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const fork = 'my knight is now attacking both d8 and h8';
+  for (const advice of ['keep your king safe', 'please watch your queen', 'keep an eye on your queen']) {
+    const text = 'My Bc4 hits your f7 pawn, but after Nxf7, your king cannot recapture there, and ' + fork + ' but ' + advice + '.';
+    const result = scrubText(text, ctx);
+    assert.equal(result.text, text);
+    assert.ok(result.checks.some(c => c.ok && c.token === fork && text.slice(...c.span) === fork));
+  }
+});

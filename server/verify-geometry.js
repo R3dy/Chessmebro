@@ -95,7 +95,7 @@ function attackTargets(text, start, quantifier, relationContext) {
     const m = victim.exec(tail);
     const short = !m && (shared || relationContext) && /^[a-h][1-8]\b/.exec(tail);
     const pronoun = !m && relationContext && /^it\b/i.exec(tail);
-    const named = !m && relationContext && targets.length ? abbreviatedTarget(tail, relationContext) : null;
+    const named = !m && relationContext && (targets.length || quantifier) ? abbreviatedTarget(tail, relationContext) : null;
     if (!m && !short && !pronoun && !named) return;
     if (m) {
       side = m[1] || (/^the /i.test(tail) ? 'the' : side);
@@ -113,6 +113,7 @@ function attackTargets(text, start, quantifier, relationContext) {
     const next = rest.slice(separator[0].length);
     if (separator[1]?.toLowerCase() === 'and' && !separator[2] &&
         (relation.test(next) || located.test(next) || newSubject.test(next) || sharedAttack(next) || attackCount.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
+    if (relationContext && targets.length >= 2 && /^(?:or )?both\b/i.test(next)) break;
     // A contrast after an alternative cannot become another disjunct.
     if (relationContext && connective === 'or' && separator[2]) break;
     // A bare object after a denial has ambiguous polarity. A repeated
@@ -263,6 +264,56 @@ function replyReason(m, reply, positions, voss) {
   return witnesses[0] + ' covers ' + reply.target + ' after ' + reply.san;
 }
 
+// Resolve ordered references before discarding any candidate source.
+// A qualification restricts the witnesses of the entire preceding list.
+// Unsupported time scopes and absolutes cannot follow from one board.
+const qualifier = /^(?:,? (and|but|yet|though|although|or) |, )/i;
+const qualifierLead = /^(?:(?:surely|certainly|definitely|clearly|really|absolutely|indeed|still) )*(?:(not|only) )?/i;
+const reference = /^(both|(?:the )?(?:former|latter|first|second)|(?:just |exactly )?one)(?: of (?:them|the two))?(?: (?:is|are) attacked)?(?: at (?:once|the same time)| simultaneously)?\b/i;
+
+function qualifyPair(tail, objects, end, candidates, { board, color, defending, resolved }) {
+  if (objects.length !== 2 || objects.some(t => t.negated)) return { end, candidates };
+  while (candidates.length) {
+    const prefix = qualifier.exec(tail.slice(end));
+    if (!prefix) break;
+    const lead = qualifierLead.exec(tail.slice(end + prefix[0].length));
+    const mode = lead[1];
+    const start = end + prefix[0].length + lead[0].length;
+    const rest = tail.slice(start);
+    const ref = reference.exec(rest);
+    const inclusive = /^or$/i.test(prefix[1]);
+    let words, matches;
+    if (ref) {
+      const both = /^both$/i.test(ref[1]);
+      if (inclusive && (!both || mode)) break;
+      if (defending && /attacked/i.test(ref[0])) break;
+      words = ref[0];
+      const index = /former|first/i.test(ref[1]) ? 0 : /latter|second/i.test(ref[1]) ? 1 : -1;
+      matches = ({ supported }) => inclusive || (index < 0 ? supported.length === (both ? 2 : 1) :
+        supported.includes(objects[index]) && (!/^only$/i.test(mode) || supported.length === 1));
+    } else {
+      if (!mode || inclusive) break;
+      const item = victim.exec(rest);
+      const square = /^[a-h][1-8]\b/.exec(rest);
+      const target = item ? { side: item[1] || 'the', loose: item[2], square: item[3] || item[7],
+        kind: item[4] || item[5], words: item[0] } : square ? { square: square[0], words: square[0] } :
+        abbreviatedTarget(rest, { board, color: defending ? color : other(color) });
+      if (!target || !resolved(target)) break;
+      words = target.words;
+      const hits = board.attackers(target.square, color);
+      matches = ({ origin, supported }) => hits.includes(origin) &&
+        (!/^only$/i.test(mode) || supported.every(t => t.square === target.square));
+    }
+    const nextEnd = start + words.length;
+    if (!targetEnd.test(tail.slice(nextEnd))) break;
+    const next = candidates.filter(c => matches(c) !== /^not$/i.test(mode));
+    if (!next.length) break;
+    candidates = next;
+    end = nextEnd;
+  }
+  return { end, candidates };
+}
+
 function namedRelation(tail, m, board, voss, previous) {
   const [, only, who, piece, at, alone, verb] = m;
   const color = actorColor(who, voss);
@@ -291,8 +342,11 @@ function namedRelation(tail, m, board, voss, previous) {
       (!(only || alone) || sources[i].length === 1) && sources[i].includes(origin) !== t.negated);
     return { origin, supported };
   });
-  const witness = candidates.find(({ supported }) => supported.length &&
+  const witnesses = candidates.filter(({ supported }) => supported.length &&
     (alternatives ? sources.every(Boolean) : supported.length === objects.length));
+
+  const qualified = qualifyPair(tail, objects, end + (location?.[0].length || 0), witnesses, { board, color, defending, resolved });
+  const witness = qualified.candidates[0];
 
   // Preserve the first provable object and any further conjuncts that
   // share its source. Never detach shorthand or promote a negation.
@@ -309,7 +363,7 @@ function namedRelation(tail, m, board, voss, previous) {
           (t.negated ? ' but not ' : i ? ' and ' : '') + t.words).join('');
     }
   }
-  return { replacement, words: tail.slice(0, end + (location?.[0].length || 0)),
+  return { replacement, words: tail.slice(0, qualified.end),
     via: witness && (defending ? 'defence' : 'attack') + ' by ' + piece + ' from ' + witness.origin,
     target: objects.length === 1 ? objects[0].square : undefined,
     defender: defending ? { color, type: unit(piece), from } : undefined };
@@ -317,15 +371,20 @@ function namedRelation(tail, m, board, voss, previous) {
 
 // An imperative can mention a piece without making it an object of
 // the preceding predicate. Keep advice separate from board assertions.
-const advice = /^(?:(?:never|don['’]t|do not|always|please) )?(?:forget|remember|watch|consider|check|think|take care|keep an eye on)\b/i;
+const advice = /^(?:(?:never|don['’]t|do not|always|please) )?(?:forget|remember|watch|consider|check|think|take care|keep an eye on|keep (?=(?:(?:my|your|the) )?(?:pawn|knight|bishop|rook|queen|king) safe\b))\b/i;
 const boardObject = /\b(?:(?:[KQRBN](?:[a-h1-8]?x)?)?[a-h][1-8]|pawn|knight|bishop|rook|queen|king)s?\b/i;
 function independentAdvice(clause) {
   return advice.test(clause) && !spatial.test(clause) &&
-    !/\b(?:is|was|has|had|can|could|will|would|never|not)\b/i.test(clause.replace(advice, ''));
+    !/\b(?:is|was|has|had|can|could|will|would|never|not|miss(?:es)?|threatens?|forks?|pins?|that)\b/i.test(clause.replace(advice, ''));
 }
+// A failed reference is still part of the claim, even without a
+// piece name. In particular, an unparsed time or scope after a denial
+// cannot silently turn the denial into an independent aside.
 function ellipticalClaim(clause) {
-  return spatial.test(clause) || (!independentAdvice(clause) &&
-    (boardObject.test(clause) || /\b(?:never|not (?:it|them|there|anymore|before|now|then|ever|again))\b/i.test(clause)));
+  if (independentAdvice(clause)) return false;
+  return spatial.test(clause) || boardObject.test(clause) ||
+    /\b(?:never|not|both|neither|former|latter)\b/i.test(clause) ||
+    reference.test(clause.replace(qualifierLead, ''));
 }
 
 // Every continuation consumes its own words. Carry the current object
