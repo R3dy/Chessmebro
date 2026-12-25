@@ -6204,6 +6204,22 @@ for (const store of [x => x, compact]) {
   });
 }
 
+test('SAN answers stay distinct from recommendations and a change of advice preserves opening proof', async () => {
+  const { checkReview } = await import('../server/verify-review.js');
+  const rec = game(1, 'b', 'e4 c5 d4 h5 Nf3 Nf6');
+  const review = { keyMoments: [{ ply: 4, comment: 'Nf6 was the move.' }, { ply: 4, comment: 'Nf6 was my move.' }] };
+  checkReview(review, lineContext(rec, { kind: 'review', ply: 6 }));
+  assert.deepEqual(review.keyMoments.map(m => m.comment), ['Nf6 was the move.', '']);
+  const ctx = lineContext(rec, { kind: 'move', ply: 1 });
+  const text = 'e4, and this time get those bishops out.';
+  const line = reverifyLine({ text }, ctx);
+  assert.equal(line.text, text);
+  const check = line.verification.checks.find(c => c.kind === 'opening');
+  assert.deepEqual(check?.span, [0, 2]);
+  assert.deepEqual(check.witnesses.map(w => [w.game, w.ply]), [[1, 1]]);
+  assert.equal(reverifyLine({ text: text.replace('e4', 'a4') }, ctx).text, 'This time get those bishops out.');
+});
+
 test('upgrades bound already detached SAN answers to the linked board', async () => {
   const { checkReview } = await import('../server/verify-review.js');
   for (const san of ['Nf3', 'Qxd7+']) {

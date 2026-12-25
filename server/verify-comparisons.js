@@ -565,7 +565,7 @@ function replyInterval(events, pair, { limitMs, operator, fromFirst }) {
 const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?((?:[a-h](?:x[a-h])?[1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?)[+#]?))(?=$|[.!?,;:—–…(\s])/i;
 // A dependent predicate cannot stand after cutting its SAN. Detach
 // only a complete instruction, with or without a conversational aside.
-const instruction = /(?:protect|guard) your king|keep your king safe|watch your kingside|(?:watch|check|mind) (?:the|this|that) (?:center|file|diagonal|rank|square)|develop your knights|get those rooks out|remember to castle/;
+const instruction = /(?:protect|guard) your king|keep your king safe|watch your kingside|(?:watch|check|mind) (?:the|this|that) (?:center|file|diagonal|rank|square)|develop your (?:knights|bishops|pieces)|get (?:those|your|the) (?:knights|bishops|pieces|rooks) out|remember to castle/;
 const command = '(?:(?:this time|now) )?(?:' + instruction.source + ')[.!]?';
 const independentAdvice = new RegExp('^' + command + '$', 'i');
 const seriesAdvice = new RegExp(', (?:so |and |but )?(' + command + ')$', 'i');
@@ -586,15 +586,18 @@ function advisedTurn(text, replay, link, previous, facts) {
   // Older saves may already have lost the question. For a standalone
   // answer, withhold a recorded move that occurs only beyond this board.
   // A repeated SAN with a visible occurrence is not uniquely in the future.
-  if (link && asked === undefined && /^(?:$|\s*[,;:—–.!?…(]| (?:was (?:my|your|the|forced)|is what|or)\b)/i.test(text.slice(token.length))) {
+  if (link && asked === undefined && /^(?:$|\s*[,;:—–.!?…(]| (?:was (?:my move|your move|the answer|forced)|is what|or)\b)/i.test(text.slice(token.length))) {
     const index = replay.current.findIndex(m => m.san === san &&
       (!number || (m.color === (dots === '.' ? 'w' : 'b') && Number(m.before.split(' ')[5]) === Number(number))));
     if (index >= link.ply) return { token, advice, ok: false };
   }
-  if (!advice && (!link || !previous?.endsWith('?'))) return;
+  // Recognize the opening contrast independently of whether the
+  // instruction is safe to detach when the opening fails.
+  const contrast = /^, (?:and |but )?this time /i.test(text.slice(token.length)) && /^[a-h][3-6]$/i.test(san);
+  if (!contrast && !advice && (!link || !previous?.endsWith('?'))) return;
   // Captures and piece moves have their own ordinary SAN checks. Only
   // take over that occurrence when a retained question scopes the answer.
-  if (asked === undefined && (!/^, (?:and |but )?this time /i.test(text.slice(token.length)) || !/^[a-h][3-6]$/i.test(san))) return;
+  if (asked === undefined && !contrast) return;
   const game = asked?.game ?? facts?.current;
   const moves = game === facts?.current ? replay.current : replay.game(game);
   const color = number && (dots === '.' ? 'w' : 'b');
