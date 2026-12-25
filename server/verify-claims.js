@@ -795,7 +795,12 @@ function captureChecks(text, voss, history, past, pos) {
   const pastText = PAST_GAME_RE.test(text) || !history?.length;
   for (const re of CAPTURE_RES) for (const m of text.matchAll(re)) {
     // "you hand me a bishop on the exact square you parked it twice last game": present tense, this game's move
-    const isPast = pastText && !(history?.length && /^(?:hand|hands|handing|give|gives|giving|gift|gifts|gifting|donate|donates|donating|present|presents|serves\s+up)\b/i.test(m[0]));
+    // An explicit analogy starts a new time scope after a dated handover.
+    // The comparison check separately replays both victims and any check.
+    const analogy = history?.length && /\d+\.+\S+ $/.test(text.slice(0, m.index)) &&
+      /^(?: with check)?, (?:and )?(?:that's|that is) the same (?:shape|pattern) as /i.test(text.slice(m.index + m[0].length)) &&
+      !PAST_GAME_RE.test(text.slice(0, m.index));
+    const isPast = pastText && !analogy && !(history?.length && /^(?:hand|hands|handing|give|gives|giving|gift|gifts|gifting|donate|donates|donating|present|presents|serves\s+up)\b/i.test(m[0]));
     if (/\b(?:if|would|could|almost|nearly|wanted|tried|trying|hoping|offer(?:ed|ing)?|not|n't|never)\b[^,;.]{0,25}$/i.test(text.slice(Math.max(0, m.index - 30), m.index))) continue;
     // the clause the claim is in: cited moves there are the ones it is about
     const starts = [...text.slice(0, m.index).matchAll(/[;:]|\bbut\b/gi)].map((x) => x.index + x[0].length);

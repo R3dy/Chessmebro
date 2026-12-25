@@ -2,7 +2,7 @@ import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
 import { defenseRate, mentionsTally } from './verify-tallies.js';
-import { mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
+import { moveQuestionField, mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
 // validate the prose attached to an arbitrary earlier ply of this game.
@@ -94,13 +94,18 @@ export function checkReview(review, ctx) {
       // explicit names from the two links, then check both recorded ranks.
       let named = narrowTarget(nameAfterCut(raw, cut), previous);
       cut = raw;
-      if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) choice[.!]?$/i.test(raw)) {
-        const moves = links?.map(l => history.find(h => h.ply === l.ply));
+      if (/^Both were the (?:engine|computer|stockfish)['’]s (?:first|top) (?:choice|move)(?:[.!]?$|, and )/i.test(raw)) {
+        const moves = links?.map(l => history.find(h => h.ply === l.ply &&
+          (!l.label || h.label === l.label) && (!l.fenBefore || h.fenBefore === l.fenBefore)));
         const labels = moves?.map(h => h?.label);
         if (labels?.length !== 2 || !labels.every(Boolean) || labels[0] === labels[1]) continue;
-        if (antecedents.length && (antecedents.length !== 2 ||
-            !moves.some((h, i) => matchesRankSubject(antecedents[0], h, voss) &&
-              matchesRankSubject(antecedents[1], moves[1 - i], voss)))) continue;
+        // The threatened replies in a worked example are not additional
+        // subjects when both defensive turns are explicitly dated.
+        const dated = previous && moveReferences(currentClauses(previous, past), history, voss).refs.filter(r => r.t.numbered);
+        const pair = dated?.length === 2 ? dated : antecedents;
+        if (pair.length && (pair.length !== 2 ||
+            !moves.some((h, i) => matchesRankSubject(pair[0], h, voss) &&
+              matchesRankSubject(pair[1], moves[1 - i], voss)))) continue;
         named = raw.replace(/^Both/i, labels.join(' and '));
       }
       // A recorded first place can support praise for finding a move,
@@ -109,6 +114,7 @@ export function checkReview(review, ctx) {
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
       let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links }, adviceLink, previous, previousCut);
+      if (!sentence) continue;
       sentence = reviewDetail(raw, sentence, links);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
@@ -150,7 +156,7 @@ export function checkReview(review, ctx) {
       if (datedExamples && (mentionsHistory(text.slice(examples + 1), past) ||
           !verifyText(sentence.slice(0, examples), ctx).ok ||
           resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
-      if (!datedExamples && mentionsHistory(text, past)) {
+      if (!datedExamples && (mentionsHistory(text, past) || moveQuestionField(text))) {
         // Full speech verification also checks the current clauses.
         const verdict = verifyText(sentence, { ...ctx, previous, priorPly, reviewTurn: subject, reviewLinks });
         if (!verdict.ok) continue;

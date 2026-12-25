@@ -9,7 +9,7 @@ import { repeatedDefense, tallyChecks } from './verify-tallies.js';
 //  - the board in that game: "4.Qa4+ from last game ... while your knights were still asleep" (2.Nf3 had been played)
 //  - which piece: "another quiet queen shuffle like 26.a3 and 20.Rac1" (neither is a queen move)
 // Each claim here is checked when it is parsed; a false one fails the sentence like an unverifiable move.
-import { evidence, gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
+import { results, evidence, gameCount, completeHistory, tripNumber, resultChecks, comparisonChecks, positionChecks, exposureChecks } from './verify-comparisons.js';
 import { verifiedGame, verifiedMove } from './verify-record.js';
 import { hangingOutcome, positionAt } from './callback-history.js';
 import { Chess } from 'chess.js';
@@ -188,13 +188,18 @@ function countClaims(text) {
   // bare counts (#78): "Ninth game uncastled", "uncastled in six games", "eight of our games", "Number seventeen",
   // "twenty-four hung pieces", "Twenty-five pieces left hanging now"
   for (const m of text.matchAll(new RegExp(`\\b(${OW})\\s+(?:straight\\s+|consecutive\\s+)?game\\s+(?:running\\s+|straight\\s+)?(?:(?:you(?:'ve|\\s+have)?\\s+)?(?:reached\\s+move\\s+(?:ten|10)\\s+)?(?:uncastled|without\\s+castling|not\\s+castled))\\b|\\b(?:uncastled|without\\s+castling)\\s+(?:for|in)\\s+the\\s+(${OW})\\s+(?:straight\\s+)?game\\b`, 'gi'))) {
+    if (/\b(?:you|I) reached move (?:10|ten) $/i.test(text.slice(0, m.index)) &&
+        /^ (?:running|straight|in a row)\b/i.test(text.slice(m.index + m[0].length))) continue;
     push(m, { n: numOf(m[1] || m[2]) });
   }
   for (const m of text.matchAll(new RegExp(`\\b(?:uncastled|without\\s+castling|not\\s+castled)\\b(?:\\s+[\\w']+){0,4}?\\s+in\\s+(${NW})\\s+(?:of\\s+(?:our|your|the|these)\\s+)?games\\b`, 'gi'))) {
     const at = m.index + m[0].search(/\bin\s+\S+\s+(?:of\s+\w+\s+)?games\b/i);
     push(m, { n: numOf(m[1]) }, [at, m.index + m[0].length], m[0].slice(at - m.index));
   }
-  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+of\\s+(?:our|your|the|these)\\s+games\\b`, 'gi'))) push(m, { games: numOf(m[1]), gamesOnly: true });
+  for (const m of text.matchAll(new RegExp(`\\b(${NW})\\s+of\\s+(?:our|your|the|these)\\s+games\\b`, 'gi'))) {
+    if (/\bmissing (?:my threats|what I'm threatening) [^.;]*?\bevery $/i.test(text.slice(0, m.index)) && numOf(m[1]) === 1) continue;
+    push(m, { games: numOf(m[1]), gamesOnly: true });
+  }
   for (const m of text.matchAll(new RegExp(`(?:^\\W*|[.!?]\\s+|\\b(?:that's|this\\s+is|and|it's)\\s+)number\\s+(${NW})(?![\\w-])`, 'gi'))) {
     const at = m.index + m[0].search(/number/i);
     if (numOf(m[1]) >= 2) push(m, { n: numOf(m[1]), ord: true }, [at, m.index + m[0].length], m[0].slice(at - m.index));
@@ -209,7 +214,7 @@ function countClaims(text) {
       && /^, (?:ask|check|look|consider)\b/i.test(text.slice(m.index + m[0].length))) continue;
     // An instruction's condition ("before moving a piece twice, ...")
     // sets a threshold for the advice, not a count of past moves.
-    if (/(?:^|[.!?,;:—–]|\bbut)\s*before\s+(?:moving|pushing|playing)\s+(?:it|(?:a|the|your|that)\s+(?:piece|knight|bishop|queen|king|rook|pawn))\s+$/i.test(text.slice(0, m.index))
+    if (/(?:^|[.!?,;:—–]|\bbut)\s*before\s+(?:moving|pushing|playing|you (?:move|push|play|send))\s+(?:it|(?:a|the|your|that)\s+(?:piece|knight|bishop|queen|king|rook|pawn))\s+$/i.test(text.slice(0, m.index))
         && /^\s*[,;:—–]/.test(text.slice(m.index + m[0].length))) continue;
     // "moved the same piece twice like this": what the move was, not a count (Arbiter 8409103, G8-W1)
     if (/^twice$/i.test(m[1]) && /\bsame\s+(?:piece|knight|bishop|rook|queen|king|pawn)\s+(?:(?:mov\w*|hop\w*|jump\w*|push\w*)\s+)?$/i.test(text.slice(0, m.index))) continue;
@@ -863,10 +868,19 @@ function drillDuration(text, match) {
     /\b(?:for|(?:in|over|for) (?:the |your )?next)$/i.test(lead);
 }
 
-function overFiveChecks(text) {
+function overFiveChecks(text, facts, history, readResults) {
   const out = [];
   for (const re of OVER_RES) for (const m of text.matchAll(re)) {
     if (drillDuration(text, m)) continue;
+    // An opening challenge can refer to the next win. This is a game
+    // ordinal only when the whole previous record establishes the run.
+    if (/^number /i.test(m[0]) && !history.length && /\bmake me (?:\w+ )+for $/i.test(text.slice(0, m.index)) &&
+        /^[.!?]*$/.test(text.slice(m.index + m[0].length))) {
+      const n = numOf(m[1]);
+      const ok = completeHistory(facts) && facts.current.num === n && (readResults ? readResults() : results(facts, history, false)).list.filter(g => g.human === false).length === n - 1;
+      out.push({ token: m[0], span: [m.index, m.index + m[0].length], kind: 'count', ok: !!ok, via: ok ? 'earlier game record' : null });
+      continue;
+    }
     const ns = [m[1], m[2], m[3]].filter(Boolean).map(numOf).filter((n) => n != null);
     if (!ns.some((n) => n > COUNT_CAP)) continue;
     if (/\b(?:move|moves|ply|game|round)\s+$/i.test(text.slice(Math.max(0, m.index - 12), m.index))) continue;
@@ -901,7 +915,7 @@ export function callbackTallies(sentence, facts, history, replay) {
 
 export function verifyCallbacks(sentence, { link, tallies, scoped, present, review, readResults, replay, previous = '', history = [], past = null, voss = null, fens = [] } = {}) {
   const text = String(sentence).replace(/[’]/g, "'");
-  const out = [...pieceChecks(text), ...overFiveChecks(text)];
+  const out = [...pieceChecks(text), ...overFiveChecks(text, past?.callbacks, history, readResults)];
   const facts = past?.callbacks;
   const { checks, dated } = tallies ?? callbackTallies(text, facts, history, replay);
   out.push(...resultChecks(text, facts, history, review, readResults), ...checks);
@@ -1709,7 +1723,7 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present, rep
   const positions = positionChecks(text, games, facts, history, namedGames);
   const offers = exposureChecks(text, facts, games, history);
   // A dated victim need not have moved on its exposure turn.
-  const examples = comparisons.filter(c => /^including /i.test(c.token));
+  const examples = comparisons.filter(c => c.kind === 'board event' || /^including /i.test(c.token));
   // A verified collection owns its entire quantity. In "every single
   // one in those four games", one is a pronoun, not a second tally.
   const quantities = [...positions, ...offers, ...comparisons].filter(p => p.kind === 'count');
