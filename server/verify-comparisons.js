@@ -1600,7 +1600,7 @@ function seriesScope(text, match, actor) {
   const end = match.index + match[0].length + (tailTurn?.[0].length || 0);
   const lead = text.slice(0, start).split(/[.!?;]/).at(-1);
   const tail = text.slice(end).split(/[.!?;]/)[0];
-  const restriction = /\b(?:white|black|whenever|when|always|including|excluding|except|only|games?|turns?|my|your|I|you|every time|each time)\b/i;
+  const restriction = /\b(?:white|black|whenever|when|always|including|excluding|except|only|games?|turns?|sides?|players?|my|your|I|you|every time|each time)\b/i;
   if (restriction.test(lead) || restriction.test(tail) ||
       !/^(?: now)?(?:$|, (?!even |all |as |with |playing |before |after |not |where |that |in which |\w+ play))/i.test(tail)) return;
   const turn = leadTurn || tailTurn;

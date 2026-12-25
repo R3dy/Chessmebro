@@ -5988,7 +5988,7 @@ for (const store of [x => x, compact]) {
     for (const ply of [3, 5]) for (const when of ['just', 'now']) {
       const ctx = lineContext(g, { kind: 'reaction', ply }, { others });
       const head = "you've " + when + ' given up castling for the second time in two games';
-      for (const qualifier of ['', 'including game one', 'on my turn', 'on your turn', 'always with Black']) {
+      for (const qualifier of ['', 'including game one', 'on our side', 'on my turn', 'on your turn', 'always with Black']) {
         for (const claim of qualifier ? [qualifier + ', ' + head, head + ', ' + qualifier] : [head]) {
           const line = reverifyLine({ text: claim + '. Protect your king.' }, ctx);
           const ok = ply === 3 && (!qualifier || qualifier === 'on your turn');
