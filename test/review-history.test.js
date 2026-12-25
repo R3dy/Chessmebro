@@ -5674,3 +5674,65 @@ for (const store of [x => x, compact]) {
     }
   });
 }
+
+for (const store of [x => x, compact]) {
+  for (const earlier of [true, false]) test('dated move order locates the named event separately from a reply ' + earlier, () => {
+    const score = game(earlier ? 1 : 2, 'b', 'c4 d5 cxd5 Nf6');
+    const other = game(earlier ? 2 : 1, 'w', 'c4 e6 Nc3 a6');
+    const ctx = lineContext(earlier ? other : score, { kind: 'review', ply: 4 }, { others: [store(earlier ? score : other)] });
+    const ask = earlier ? 'Last game, what' : 'What';
+    for (const [condition, ply] of [
+      ['before cxd5', 3], ['before 2.cxd5', 3], ['before White played 2.cxd5', 3],
+      ['immediately before 2.cxd5', 3], ['before Nf6', 4], ['before 2...Nf6', 4],
+      ["before Black's 2...Nf6", 4], ['before Black played 2...Nf6', 4],
+      ['immediately before Nf6'], ['right before 2...Nf6'], ['before 3.cxd5'],
+      ['before Black played 2.cxd5'], ['before c4'], ['before 1.c4'], ['after 1.c4', 1],
+      ['after 2.cxd5'], ['before 2...a6'], ['before 2.cxd5 in another game'],
+    ]) {
+      const question = ask + ' did Black play on move one ' + condition + '?';
+      const text = question + ' d5, and this time watch the file.';
+      const line = reverifyLine({ text }, ctx);
+      assert.equal(line.text.includes('d5, and'), !!ply, text);
+      assert.match(line.text, /watch the file/);
+      const yes = line.verification.checks.filter(c => c.ok && c.token === 'd5');
+      assert.equal(yes.length, Number(!!ply), text);
+      if (!ply) continue;
+      assert.equal(line.text, text);
+      assert.deepEqual(yes[0].span, [0, 2]);
+      assert.deepEqual(yes[0].witnesses.map(w => [w.game, w.ply, w.from, w.to]), [[score.num, 2, 'd7', 'd5']]);
+      if (condition.includes('.')) {
+        const event = line.verification.checks.find(c => c.ok && c.token.includes('.'));
+        assert.equal(question.slice(...event.span), event.token);
+        assert.deepEqual(event.witnesses.map(w => [w.game, w.ply]), [[score.num, ply]]);
+      }
+    }
+    for (const [relation, ok] of [['after 1.c4', true], ['immediately after 1.c4', false],
+      ['in response to 1.c4', false], ['after 2.cxd5', true], ['in reply to 2.cxd5', true]]) {
+      const text = ask + ' did Black play on move two ' + relation + '? Nf6, and this time watch the file.';
+      assert.equal(reverifyLine({ text }, ctx).text.includes('Nf6, and'), ok, text);
+    }
+  });
+}
+
+for (const store of [x => x, compact]) {
+  test('a date can disambiguate repeated events without borrowing a later game', () => {
+    const prior = store(game(1, 'w', 'd4 c6 Nf3 Nf6 Ng1 Ng8 Nf3'));
+    const ctx = lineContext(game(2, 'b', 'd4 c5 Nf3'), { kind: 'review', ply: 3 }, { others: [prior] });
+    for (const [question, ok] of [
+      ['Last game, what did Black play on move one before Nf3?', false],
+      ['Last game, what did Black play on move one before 4.Nf3?', true],
+      ['Last game, what did Black play on move one immediately before 2.Nf3?', true],
+      ['Last game, what did Black play on move one immediately before 4.Nf3?', false],
+      ['Last game, what did Black play on move one, before 4.Nf3?', true],
+      ['Before 4.Nf3, what did Black play on move one in game one?', true],
+      ['Before 4.Nf3, what did Black play on move one in game two?', false],
+      ['Last game, what did Black play on move one before 2...Nf3?', false],
+      ['Last game, what did Black play on move one before 3.Nf3?', false],
+    ]) {
+      const text = question + ' c6, and this time watch the center.';
+      const line = reverifyLine({ text }, ctx);
+      assert.equal(line.text.includes('c6, and'), ok, text);
+      if (ok) assert.equal(line.text, text);
+    }
+  });
+}

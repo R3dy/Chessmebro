@@ -211,25 +211,26 @@ export function questionAlternative(text) {
 // An explicit object supplies the other player's move. Remove it from
 // the actor clause so "White's e4" cannot make White the responder.
 function replyObject(clause) {
-  const [relation, extra] = clause.matchAll(/\b(?:before|after|in (?:reply|response) to|(?:response|answer) to|(?:repl(?:y|ied)|respond(?:ed)?)(?: with)? to|answer(?:ed)?|defend(?:ed)? against)\b/gi);
+  const [relation, extra] = clause.matchAll(/\b(?:(?:(?:immediately|directly|right) )?(?:before|after)|in (?:reply|response) to|(?:response|answer) to|(?:repl(?:y|ied)|respond(?:ed)?)(?: with)? to|answer(?:ed)?|defend(?:ed)? against)\b/gi);
   if (!relation) return { clause };
   if (extra) return null;
   const tail = clause.slice(relation.index + relation[0].length).trimStart();
   // A stranded preposition asks for the object itself.
-  const after = /^(?:before|after)$/i.test(relation[0]);
-  if (!after && /^(?:[?,]|on move\b|as (?:White|Black)\b|with\b)/i.test(tail)) return { clause };
-  const object = /^(?:(White's|Black's|my|your)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|on move\b|with\b|in (?:reply|response|return)\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
+  const ordered = /(?:before|after)$/i.test(relation[0]);
+  if (!ordered && /^(?:[?,]|on move\b|as (?:White|Black)\b|with\b)/i.test(tail)) return { clause };
+  const object = /^(?:(White's|Black's|my|your|(?:White|Black|I|you) played)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|on move\b|with\b|in (?:reply|response|return)\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
   if (!object || /\b(?:or|and)\b/i.test(clause)) return null;
   const [, owner, number, dots, san] = object;
   const before = clause.slice(0, relation.index);
   const noun = /(?:'s|\bmy|\byour|\btheir)\s+$/i.test(before);
   // Keep the grammatical subject available to the ordinary owner checks.
   const suffix = tail.slice(object[0].length);
-  const replacement = after || /^in /i.test(relation[0]) ? '' : noun ? 'move' : 'replied with';
+  const replacement = ordered || /^in /i.test(relation[0]) ? '' : noun ? 'move' : 'replied with';
   return {
     clause: before + replacement + ' ' + (replacement === 'replied with'
       ? suffix.replace(/^\s+with\b/i, '') : suffix),
-    premise: { following: /^before$/i.test(relation[0]), owner: owner?.replace(/'s$/i, ''), number, dots, san },
+    premise: { following: /before$/i.test(relation[0]), ordered: /^(?:before|after)$/i.test(relation[0]),
+      owner: owner?.replace(/(?:'s| played)$/i, ''), number, dots, san },
   };
 }
 
@@ -445,10 +446,16 @@ function moveQuestion(previous, facts) {
       (latest && (first || number || game !== facts.current)) ||
       (first && number && numOf(number[1]) !== 1)) return null;
   if ((premise || excluded) && !side) return null;
-  if (premise?.owner && namedSide(premise.owner, game.humanColor) !== other(side)) return null;
+  if (premise?.owner) {
+    premise.side = namedSide(premise.owner, game.humanColor);
+    if (!premise.side) return null;
+  }
   let turn = number ? numOf(number[1]) : first ? 1 : undefined;
   if (!turn && !latest && !premise && excluded?.number) turn = Number(excluded.number);
-  return { game, side, premise, excluded, limit, role: premise ? 'reply' : action.role, number: turn, latest };
+  // A dated action has its own anchor. Plain before/after constrains
+  // order only. A response, next move or timed reply needs adjacency.
+  const precedence = turn && premise?.ordered && !action.role && !adjacent && !limit && !/\bnext\b/i.test(clause);
+  return { game, side, premise, excluded, limit, precedence, role: premise ? 'reply' : action.role, number: turn, latest };
 }
 
 function matchesTurn(move, { number, dots }) {
@@ -457,7 +464,7 @@ function matchesTurn(move, { number, dots }) {
 }
 
 function matchesPremise(move, premise) {
-  return move.san === premise.san && matchesTurn(move, premise);
+  return (!premise.side || premise.side === move.color) && move.san === premise.san && matchesTurn(move, premise);
 }
 
 // A different legal option at the requested turn establishes a contrast,
@@ -483,16 +490,23 @@ function selectTurn(asked, moves, date, side, link) {
       ((!asked || asked.latest) && !date && link && (move.after !== link.fenAfter || move.before !== link.fenBefore))) {
     return;
   }
+  if (asked?.precedence) {
+    const index = moves.indexOf(move);
+    const events = moves.filter((m, i) => (asked.premise.following ? i > index : i < index) &&
+      matchesPremise(m, asked.premise));
+    if (events.length === 1) return { move, event: events[0] };
+    return;
+  }
   if (asked?.premise?.following) {
     const next = moves[moves.indexOf(move) + 1];
-    if (next && next.before === move.after && next.color !== move.color && matchesPremise(next, asked.premise)) return { move };
+    if (next && next.before === move.after && next.color !== move.color && matchesPremise(next, asked.premise)) return { move, event: next };
     return;
   }
   if (asked?.role) {
     const prior = moves[moves.indexOf(move) - 1];
     if (!prior || prior.after !== move.before || prior.color === move.color) return;
     if (asked.premise && !matchesPremise(prior, asked.premise)) return;
-    return { move: asked.role === 'preceding' ? prior : move, prior, reply: move };
+    return { move: asked.role === 'preceding' ? prior : move, prior, reply: move, event: prior };
   }
   return { move };
 }
@@ -560,12 +574,12 @@ function openingChecks(text, facts, replay, link, previous) {
       if (asked?.premise || asked === null) {
         const game = asked?.game;
         const moves = game === facts.current ? replay.current : game && replay.game(game);
-        const prior = asked && selectTurn(asked, moves, asked.number, asked.side, link)?.prior;
+        const event = asked && selectTurn(asked, moves, asked.number, asked.side, link)?.event;
         for (const { 0: token, index } of tokens) {
-          const ok = tokens.length === 1 && !!prior && !!asked.premise.number;
+          const ok = tokens.length === 1 && !!event && !!asked.premise.number;
           checks.push({ token, span: [index, index + token.length], kind: 'move', ok,
             via: ok ? game === facts.current ? 'game record' : 'earlier game record' : null,
-            ...(ok && { witnesses: [witness(game, prior)] }) });
+            ...(ok && { witnesses: [witness(game, event)] }) });
         }
       }
     }
