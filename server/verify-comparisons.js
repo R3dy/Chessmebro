@@ -218,7 +218,7 @@ function replyObject(clause) {
   // A stranded preposition asks for the object itself.
   const after = /^after$/i.test(relation[0]);
   if (!after && /^(?:[?,]|on move\b|as (?:White|Black)\b|with\b)/i.test(tail)) return { clause };
-  const object = /^(?:(White's|Black's|my|your)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|on move\b|with\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
+  const object = /^(?:(White's|Black's|my|your)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|on move\b|with\b|in (?:reply|response|return)\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
   if (!object || /\b(?:or|and)\b/i.test(clause)) return null;
   const [, owner, number, dots, san] = object;
   const before = clause.slice(0, relation.index);
@@ -274,8 +274,19 @@ function questionAction(clause, timed, premise) {
     const verb = pattern.exec(action);
     if (!verb) return false;
     const rest = action.slice(verb[0].length).replace(/[?,]+$/, '');
-    let adjacent = !!next;
-    for (const word of rest.trim().split(' ')) {
+    // "After X, ... play in reply" uses the same object as "play in
+    // reply to X". Consume only the relation, leaving every other
+    // modifier to be checked against the same recorded pair.
+    let adjacent = !!next, related = false;
+    const modifiers = rest.trim().split(' ');
+    for (let i = 0; i < modifiers.length; i++) {
+      const word = modifiers[i];
+      if (/^in$/i.test(word) && /^(?:reply|response|return)$/i.test(modifiers[i + 1])) {
+        if (!premise || related || !/^play(?:ed)?$/i.test(verb[0])) return false;
+        related = true;
+        i++;
+        continue;
+      }
       if (!word || /^(?:actually|really|legally)$/i.test(word)) continue;
       if (!timed && !premise) return !/ly\b/i.test(word);
       if (!premise || adjacent || !/^next$/i.test(word)) return false;
