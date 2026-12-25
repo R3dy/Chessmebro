@@ -578,8 +578,16 @@ function advisedTurn(text, replay, link, previous, facts) {
   if (!match) return;
   const [, token, number, dots, san] = match;
   const advice = answerAdvice(text, match);
-  if (!advice && (!link || !previous?.endsWith('?'))) return;
   const asked = moveQuestion(previous, facts);
+  // Older saves may already have lost the question. For a standalone
+  // answer, withhold a recorded move that occurs only beyond this board.
+  // A repeated SAN with a visible occurrence is not uniquely in the future.
+  if (link && !previous && /^(?:$|\s*[,;:—–.!?…(])/.test(text.slice(token.length))) {
+    const index = replay.current.findIndex(m => m.san === san &&
+      (!number || (m.color === (dots === '.' ? 'w' : 'b') && Number(m.before.split(' ')[5]) === Number(number))));
+    if (index >= link.ply) return { token, advice, ok: false };
+  }
+  if (!advice && (!link || !previous?.endsWith('?'))) return;
   // Captures and piece moves have their own ordinary SAN checks. Only
   // take over that occurrence when a retained question scopes the answer.
   if (asked === undefined && (!/^, (?:and |but )?this time /i.test(text.slice(token.length)) || !/^[a-h][3-6]$/i.test(san))) return;

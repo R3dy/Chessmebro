@@ -6048,3 +6048,23 @@ for (const store of [x => x, compact]) {
     }
   });
 }
+
+test('upgrades bound already detached SAN answers to the linked board', async () => {
+  const { checkReview } = await import('../server/verify-review.js');
+  for (const san of ['Nf3', 'Qxd7+']) {
+    const g = game(1, 'b', 'd4 e5 dxe5 Nc6 ' + san);
+    const ctx = lineContext(g, { kind: 'review', ply: 5 });
+    for (const token of [san, '3.' + san]) {
+      const text = token + ', and watch the file.';
+      const review = { summary: text, keyMoments: [3, 4, 5].map(ply => ({ ply, comment: text })) };
+      checkReview(review, ctx);
+      assert.equal(review.summary, text);
+      assert.deepEqual(review.keyMoments.map(m => m.comment), ['Watch the file.', 'Watch the file.', text]);
+      for (const ply of [3, 4]) {
+        const v = verifyText(text, { ...ctx, reviewLinks: [{ ply }] });
+        assert.equal(v.ok, false);
+        assert.ok(!v.checked.some(c => c.ok && c.token.includes(san)));
+      }
+    }
+  }
+});
