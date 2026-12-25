@@ -1,6 +1,6 @@
 import { NW, numOf } from './numwords.js';
 import { branchChecks } from './verify-branches.js';
-import { geometry, guard, pressure } from './verify-geometry.js';
+import { geometry, guard, guardSources, pressure } from './verify-geometry.js';
 import { choiceTail, rankPredicate } from './verify-choices.js';
 import { Chess } from 'chess.js';
 // Claims about a move's effect need both positions. Keep the actor and
@@ -106,9 +106,11 @@ function confirmsCapture(turn, predicate, voss) {
 export function effectChecks(text, { relations, counts = new Set(), turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const context = { turn, history, positions, voss, links };
+  const selected = [];
   const record = (m, ok, via, edit, event = turn, outcomes) => {
     // A named count may also be recognized by a shorter history
     // predicate. One occurrence owns one count, even with a modifier.
+    if (m.relation) selected.push([m.index, m.index + m[0].length]);
     if (ok && m.relation) relations?.push([m.index, m.index + m[0].length]);
     if (m.count) counts.add(m.index + m[0].length);
     const { claim, denied } = proposition(text, m);
@@ -186,13 +188,15 @@ export function effectChecks(text, { relations, counts = new Set(), turn, histor
     put(m, move && move.from + ' can now play ' + move.san);
   }
   for (const m of text.matchAll(guard)) {
+    // A linked predicate, including a rejected one, already used the
+    // position selected by its line. Never retry it on the base turn.
+    if (selected.some(([a, b]) => a <= m.index && m.index + m[0].length <= b)) continue;
     const where = /([a-h][1-8]),? where (?:only )?$/i.exec(text.slice(0, m.index));
     const list = /\b(?:(my|your|the) )?([a-h][1-8])[- ](pawn|bishop|knight|rook|queen) has ((?:[a-h][1-8],? )+)and $/i.exec(text.slice(0, m.index));
     // A count introduces its own target for the coordinated defense.
     const counted = /guarding it$/i.test(m[0]) && pressure.exec(text.slice(0, m.index));
     const target = /[a-h][1-8]$/.exec(m[0])?.[0] ?? (counted ? counted[1] : where?.[1]) ?? list?.[2] ?? square;
     const color = owner(m[1], voss, turn.color);
-    const guards = board().attackers(target, color);
     if (counted && !counts.has(counted.index + counted[0].length)) {
       const attackers = board().attackers(target, other(color));
       const n = /^no$/i.test(counted[2]) ? 0 : numOf(counted[2]);
@@ -200,20 +204,15 @@ export function effectChecks(text, { relations, counts = new Set(), turn, histor
         (attackers.join(' and ') || 'no attackers') + ' against ' + target);
     }
     const sources = list?.[4].match(/[a-h][1-8]/g) ?? [];
-    const found = new Set(sources);
+    const { guards, found } = guardSources(board(), target, color, m, sources);
     if (list) {
       m[0] = list[0] + m[0];
       m.index = list.index;
       if (owner(list[1], voss, color) !== color || board().get(target)?.type !== type(list[3]) ||
-          sources.length !== found.size || sources.some(s => !guards.includes(s))) {
+          sources.length !== new Set(sources).size || sources.some(s => !guards.includes(s))) {
         put(m, false);
         continue;
       }
-    }
-    for (const [sq, name] of [[m[2], m[3]], [m[4], m[5]]]) {
-      if (!name) continue;
-      const from = guards.find(s => !found.has(s) && (!sq || sq === s) && board().get(s).type === type(name));
-      if (from) found.add(from);
     }
     const ok = board().get(target)?.color === color && found.size === sources.length + (m[5] ? 2 : 1) &&
       (!where || !/only/i.test(where[0]) || guards.length === 1) &&

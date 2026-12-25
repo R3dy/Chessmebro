@@ -1150,6 +1150,10 @@ test('intact reaction and linked review use the same capture and independent wit
     [claim, 'your knight on c6 attacks e5', true], [claim, 'your knight on c6 attacks e4', false],
     [line, 'now it has one attacker', true], [line, 'now it has two attackers', false],
     [line, 'my knight on f7 attacks d8', true], [line, 'my knight on e5 attacks c6', false],
+    [line, 'now my knight on f7 attacks d8', true], [line, 'now my knight on e5 attacks c6', false],
+    [line, 'my Nf7 covers d6', true], [line, 'now my Ne5 attacks c6', false],
+    [line + ', and f7 has one attacker', 'only my bishop guarding it', true],
+    [line + ', and f7 has one attacker', 'only your king guarding it', false],
   ]) {
     const text = lead + ', and ' + tail + '.';
     const expected = valid ? text : lead + '.';
@@ -1176,4 +1180,39 @@ test('a Black alternative uses the right move number and the resulting colors', 
     assert.equal(scrubText(s, ctx).text, valid ? s : start + '.', s);
   }
   assert.equal(scrubText(start.replace('12...', '12.') + '.', ctx).text, 'My Bc5 hits your f2 pawn.');
+});
+
+test('a count and each named guard use the occupant of the selected line', () => {
+  const ctx = play('3q2k1/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1', 'Kf8');
+  const start = 'My Bc4 hits your f7 pawn, but after ';
+  for (const [san, name, source] of [['2.Nxf7', 'bishop', 'c4'], ['2.Bxf7', 'knight', 'e5']]) {
+    const lead = start + san + ', your king cannot recapture there';
+    const count = lead + ', and f7 has one attacker';
+    for (const verb of ['guarding', 'guards', 'is guarding']) {
+      for (const only of ['', 'only ']) {
+        for (const subject of ['my ' + name, 'your king', 'your ' + name]) {
+          const guard = only + subject + ' ' + verb + ' it';
+          const text = count + ' and ' + guard + '.';
+          const good = subject === 'my ' + name;
+          const result = scrubText(text, ctx);
+          assert.equal(result.text, good ? text : count + '.', text);
+          const evidence = result.checks.filter(c => c.ok && c.span);
+          assert.equal(evidence.filter(c => c.via.includes('attackers from f8')).length, 1);
+          if (good) assert.ok(evidence.some(c => text.slice(...c.span) === guard &&
+            c.via.includes(source) && c.via.includes(san.slice(2))), text);
+        }
+      }
+    }
+    for (const tail of ['only my bishop and knight guarding it', 'my bishop and your king guarding it', 'your king guarding f7']) {
+      assert.equal(scrubText(count + ' and ' + tail + '.', ctx).text, count + '.', tail);
+    }
+    const reset = lead + ', but back in the original position, f7 has two attackers and only your king guarding it.';
+    assert.equal(scrubText(reset, ctx).text, reset);
+    assert.equal(scrubText(count.replace('one attacker', 'two attackers') + ' and your king guarding it.', ctx).text, lead + '.');
+  }
+  const black = play('6k1/8/8/2b5/4n3/8/5PP1/3Q2K1 w - - 9 12', 'Kf1', 'b');
+  const line = 'My Bc5 hits your f2 pawn, but after 12...Nxf2, your king cannot recapture there, and f2 has one attacker';
+  const text = line + ' and only my bishop guarding it.';
+  assert.equal(scrubText(text, black).text, text);
+  assert.equal(scrubText(text.replace('my bishop', 'your king'), black).text, line + '.');
 });
