@@ -1,4 +1,5 @@
-import { phraseStreak, withResults } from './verify-comparisons.js';
+import { checkedLesson } from './verify-lessons.js';
+import { withResults } from './verify-comparisons.js';
 // Saved lines are re-checked with the current verifier when a game is loaded or resumed (issue #44).
 // A transcript line keeps the verification it was saved with, so a game saved before a verifier fix (#41: earlier-game
 // moves must have been played) would keep showing "✓ checked Rxd1 via earlier games" for a move that never happened.
@@ -100,7 +101,7 @@ export function lineContext(rec, e, { others = [], profileText = '', tendencyTex
         past: endPast(rec, () => others, over ? null : e.ply + 1), engine: reviewEngine(atEnd) };
     }
     default:
-      return null; // lessons and anything else are not fact-checked lines
+      return null; // lesson callbacks are checked separately from speech
   }
 }
 
@@ -163,7 +164,7 @@ export function reverifyLine(e, ctx) {
   for (const [i, raw] of splitSentences(e.text || '').entries()) {
     if (legacyRemoved.has(raw)) { verify.skip(raw); continue; }
     for (const index of cuts.get(i) ?? []) verify.skip(removed[index].sentence);
-    const v = verify(phraseStreak(raw, ctx)), s = v.sentence;
+    const v = verify(verify.phrase(raw)), s = v.sentence;
     if (recordSentence({ checks, removed, unchecked }, s, spoken.length, v, true)) spoken.push(s);
   }
   const text = spoken.join(' ').trim();
@@ -185,6 +186,12 @@ export function reverifyRecord(rec, opts = {}) {
   if (!rec || rec.verifiedWith === VERIFIER_STAMP) return 0;
   let changed = 0;
   for (const e of rec.transcript || []) {
+    if (e.kind === 'lesson') {
+      const before = e.text;
+      checkedLesson(e, rec, opts.others || [], rec.decisions?.find(d => d.ply === e.ply)?.lesson);
+      if (before !== e.text) changed++;
+      continue;
+    }
     if (e.speaker !== 'ai' || !e.verification) continue;
     const ctx = lineContext(rec, e, opts);
     if (!ctx) continue;

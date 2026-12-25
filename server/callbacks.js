@@ -43,6 +43,11 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
   const curNum = current ? nums.get(current.id) ?? (Math.max(0, ...nums.values()) + 1) : null;
   // Collision repair can put a second claimant after the current game,
   // outside the visible history. Explicit numbers take priority over dates.
+  const numbered = new Set(), disputed = new Set();
+  for (const g of all) if (g.num && played(g)) {
+    if (numbered.has(g.num)) disputed.add(g.num);
+    numbered.add(g.num);
+  }
   const ambiguousPrior = curNum > 1 && all.filter(g => g.num === curNum - 1 && played(g)).length > 1;
   const before = earlier.filter((g) => g && g.id !== current?.id && played(g) && nums.has(g.id)
     && (curNum == null || nums.get(g.id) < curNum || (nums.get(g.id) === curNum && String(g.createdAt) < String(current.createdAt))))
@@ -58,7 +63,7 @@ export function callbackFacts(earlier, current, { ply = null, tags = [], san = n
       moves.set(k, { label: mv.label, uci: mv.uci, san: mv.san, ply: mv.ply, piece: pieceOfSan(mv.san), fenBefore: mv.fenBefore || hm?.fenBefore || null,
         human: !!hm, tags: (hm?.tags || []).map((t) => t.tag) });
     }
-    return { id: g.id, num: nums.get(g.id), ago: i + 1, date: String(g.createdAt || '').slice(0, 10), humanColor: g.humanColor, moves, rec: g };
+    return { id: g.id, num: nums.get(g.id), disputed: disputed.has(g.num) || disputed.has(nums.get(g.id)), ago: i + 1, date: String(g.createdAt || '').slice(0, 10), humanColor: g.humanColor, moves, rec: g };
   });
 
   const repeats = { instances: [], turns: [], gaps: [], uncertain: false };

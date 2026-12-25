@@ -680,10 +680,12 @@ function hangingChecks(text, voss, pos, fens, history, past, consequences) {
     // "two games ago, when 17.Nc5 left your rook on d1 hanging": a clause citing a move this game does not have is
     // about the earlier game named before it in the sentence (#78)
     if (!sentenceRef && c.past) {
+      const date = /^game \w+(?=, (?:it was )?(?:my|your) )/i.exec(text);
+      if (date && !/\b(?:now|tonight|this game)\b/i.test(text.slice(0, c.at))) sentenceRef = date[0];
       const cited = [...clause.matchAll(/\b(\d+)\.(\.\.)?\s?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?|O-O(?:-O)?)/g)];
       const notHere = cited.some((t) => !(history || []).some((h) => h.num === Number(t[1]) && h.color === (t[2] ? 'b' : 'w') && h.san === t[3]));
       const ref = notHere ? [...text.slice(0, c.at).matchAll(new RegExp(EARLIER_GAME.source, 'gi'))].at(-1) : null;
-      if (ref) sentenceRef = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, ref.index) + 1)), ref.index + ref[0].length);
+      if (ref && !sentenceRef) sentenceRef = text.slice(Math.max(0, ...[',', ';', ':', '—', '–'].map((ch) => text.lastIndexOf(ch, ref.index) + 1)), ref.index + ref[0].length);
     }
     // "five bishops left hanging across our three games": a count over games (verify-callbacks.js checks it)
     if (!sentenceRef && /\b(?:across|in|over)\s+(?:(?:our|the|these|those|all)\s+)?(?:\w+\s+)?games\b/i.test(clause)) continue;
@@ -1000,12 +1002,12 @@ const PAST_GAME_RE = new RegExp(`\\b(?:last|previous|earlier|other)\\s+(?:game|t
 // "..., six games ago." (#83): a sentence that ends on a game reference alone is about that game throughout
 const TRAILING_REF = /[,;:—–]\s*((?:(?:that\s+was|this\s+was|all\s+the\s+way)\s+)?(?:back\s+)?(?:in\s+)?(?:(?:the\s+)?(?:last|previous|prior)\s+game|(?:the\s+)?game\s+before(?:\s+last)?|[\w-]+\s+games?\s+ago|game\s+[\w-]+))\s*[.!]*\s*$/i;
 export const trailingRef = (text) => TRAILING_REF.exec(text)?.[1] || null;
-function pastGameChecks(text, voss, past, scoped) {
+function pastGameChecks(text, voss, past, scoped, history) {
   const out = [];
   if (!(past?.text || past?.callbacks) || !PAST_GAME_RE.test(text)) return out;
   const names = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
   // only the clauses that talk about the earlier game: "that pawn on h6 just takes it, and that's ... last game"
-  const all = text.split(/[,;:—–]|\s+-\s+|\s+(?:but|and|while|whereas|unlike)\s+(?=(?:this|last|previous|prior) game\b|today\b|tonight\b|\w+ games ago\b)/i);
+  const all = text.split(/[,;:—–]|[.!?]\s+|\s+-\s+|\s+(?:but|and|while|whereas|unlike)\s+(?=(?:this|last|previous|prior) game\b|today\b|tonight\b|\w+ games ago\b)/i);
   const tr = trailingRef(text);
   let cursor = 0;
   for (const clause of all) {
@@ -1019,10 +1021,17 @@ function pastGameChecks(text, voss, past, scoped) {
       // current contrast) already have their own checks. Merely standing
       // on the square at some turn does not establish the move.
       if (scoped?.size && /\b[KQRBN][a-h][1-8]$/.test(np.text)) continue;
+      const start = offset + np.at;
+      if (/^\s+(?:tonight|today|this game)\b/i.test(clause.slice(np.end))) {
+        const turn = history?.findLast(h => h.fenAfter && boardOf(h.fenAfter)[np.sq]?.type === np.type &&
+          boardOf(h.fenAfter)[np.sq].color === (np.color || other(voss)));
+        out.push({ token: np.text, kind: 'position', span: [start, start + np.text.length], ok: !!turn,
+          ...(turn ? { via: 'game record', ply: turn.ply } : { why: 'no such placement in this game' }) });
+        continue;
+      }
       let ok = new RegExp(`\\b${names[np.type]}\\s+on\\s+${np.sq}\\b|\\b${np.sq}[- ]${names[np.type]}\\b`, 'i').test(past.text);
       // the earlier game's own moves (callback facts): "last game you ... dropped your bishop on a6"
       if (!ok && past.callbacks) ok = !!earlierStood(past.callbacks, { type: np.type, sq: np.sq, side: np.color ? (np.color === voss ? 'voss' : 'human') : null }, c, text);
-      const start = offset + np.at;
       out.push({ token: np.text, kind: 'earlier location', span: [start, start + np.text.length], ok, via: ok ? 'earlier game record' : null });
     }
   }
@@ -1124,13 +1133,14 @@ function enPriseCountChecks(text, voss, history, fens) {
 
 // A written field can point at one current-game turn. Its sentence
 // subject may instead be an earlier example or a retained antecedent.
-function linkedTurn(links, history, current) {
+export function linkedTurn(links, history, current) {
   if (links?.length !== 1) return;
   const [ref] = links;
   if (!ref?.ply || (ref.game != null && ref.game !== current?.recordedNum) ||
       (ref.id != null && ref.id !== current?.id)) return;
   return history.find(h => h.ply === ref.ply && h.fenAfter &&
-    (!ref.label || ref.label === h.label) && (!ref.fenBefore || ref.fenBefore === h.fenBefore));
+    (!ref.label || ref.label === h.label) && (!ref.fenBefore || ref.fenBefore === h.fenBefore) &&
+    (!ref.fenAfter || ref.fenAfter === h.fenAfter) && (!ref.uci || ref.uci === h.uci));
 }
 
 export function verifyClaims(sentence, { nominations, priorBoards, scoped, present, engine, links, previous = '', review = false, subject, fens = [], lines = [], history = [], past = null, voss = null } = {}) {
@@ -1185,7 +1195,7 @@ export function verifyClaims(sentence, { nominations, priorBoards, scoped, prese
       return move?.replyTo == null || c.token !== move.t.raw || c.span[1] !== move.end ||
         (c.why !== 'unavailable to the stated side' && c.via !== 'legal reply on this turn');
     }),
-    ...pastGameChecks(text, voss, past, scoped),
+    ...pastGameChecks(text, voss, past, scoped, history),
     // A resolved pronoun has a specific victim and a specific reply.
     ...captureChecks(text, voss, history, past, pos).filter(c => !consequences.some(r => r.captureSpan &&
       c.span[0] >= r.captureSpan[0] && c.span[1] <= r.captureSpan[1])),

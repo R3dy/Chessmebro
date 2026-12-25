@@ -12,12 +12,12 @@ import { mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults
 import { REF_RE, resolveRef } from './verify-callbacks.js';
 import { lowerPawnMoves, splitSentences, verifyText } from './verify.js';
 import { freeChecks, mentionsGainMove } from './verify-families.js';
-import { currentClauses } from './verify-claims.js';
+import { currentClauses, linkedTurn } from './verify-claims.js';
 import { boardEvidence, consequenceChecks, moveReferences, retainedTurn } from './verify-consequences.js';
 
 function mentionsHistory(text, past) {
   const named = [...text.matchAll(REF_RE)].some((m) => !resolveRef(m[0], past.callbacks, text)?.current);
-  return named || /both times a king move (?:ignored|stopped)|moving the same piece|castled yet again|different pawn this time|game after game|souvenirs from you|that pawn left [a-h][1-8] on move/i.test(text) || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
+  return named || /\bgame with \d+\./i.test(text) || /both times a king move (?:ignored|stopped)|moving the same piece|castled yet again|different pawn this time|game after game|souvenirs from you|that pawn left [a-h][1-8] on move/i.test(text) || mentionsTally(text) || repeatedOffer(text) || mentionsResults(text) || /\b(?:games|round|game (?:opening with|playing) it|(?:every|each|earlier) game|every time we meet|between us|previously|before last)\b/i.test(text);
 }
 
 // Walk the mapped fields once. Neither a current-game failure nor a
@@ -77,6 +77,9 @@ export function checkReview(review, ctx) {
     if (!item?.[key]) return;
     const ply = item.ply ?? (item.refs?.length === 1 ? item.refs[0].ply : null);
     const links = item.ply == null ? item.refs : [{ ply }];
+    const reviewLinks = !item.refs?.length ? links : item.ply == null || item.refs.every(r => r.ply === item.ply)
+      ? item.refs : [...links, ...item.refs];
+    const adviceLink = reviewLinks?.length ? linkedTurn(reviewLinks, history, past?.callbacks?.current) ?? null : undefined;
     const linked = ply == null ? null : history.find(m => m.ply === ply);
     let subject = linked;
     // Distinguish sentence endings like "at ply 24." from "24. Nc3".
@@ -86,7 +89,7 @@ export function checkReview(review, ctx) {
     let prior, rankTurn, cut, lastRaw;
     for (let raw of sentences) {
       // Only adjacent accepted sentences can supply an implied subject.
-      const previous = prior, priorPly = rankTurn;
+      const previous = prior, priorPly = rankTurn, previousCut = cut;
       rankTurn = rankPly(raw, undefined, priorPly);
       prior = undefined;
       // A narrowed or missing observation no longer supplies the
@@ -140,7 +143,7 @@ export function checkReview(review, ctx) {
       const praise = /^(\d+\.(?:\.\.)?\S+) was the only (?:good|reasonable|strong) (?:move|option)(?: in (?:the|this) position)?,? and (you|I) found it[.!]?$/.exec(named);
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
-      let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links });
+      let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links }, adviceLink, previous, previousCut);
       sentence = reviewDetail(raw, sentence, links);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
@@ -184,7 +187,7 @@ export function checkReview(review, ctx) {
           resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
       if (!datedExamples && mentionsHistory(text, past)) {
         // Full speech verification also checks the current clauses.
-        const verdict = verifyText(sentence, { ...ctx, previous, priorPly, reviewTurn: subject, reviewLinks: item.ply == null ? item.refs : links });
+        const verdict = verifyText(sentence, { ...ctx, previous, priorPly, reviewTurn: subject, reviewLinks });
         if (!verdict.ok) continue;
         checks = verdict.checked;
         // Only replies already verified on a hypothetical continuation
