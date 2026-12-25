@@ -236,9 +236,12 @@ function replyObject(clause) {
 // A move question can ask for the subject's action or its object. In
 // "chose to answer", the infinitive determines the role.
 function questionAction(clause, timed, premise) {
-  // A timed or anchored reply must account for the entire predicate.
+  // A date can locate a reply even when its object isn't supplied.
+  // Keep the relation so selectTurn must still prove both adjacent plies.
+  const response = /\b(?:in (?:reply|response|return)|(?:answer(?:ed)?|repl(?:y|ied)|respond(?:ed)?|defend(?:ed)?) with)\b/i.test(clause);
+  const strict = timed || premise || response;
   // Dates and seats are checked separately against the original clause below.
-  if (timed || premise) clause = clause.replace(askedMove, ' ').replace(/\bas (White|Black)\b/gi, ' ')
+  if (strict) clause = clause.replace(askedMove, ' ').replace(/\bas (White|Black)\b/gi, ' ')
     .replace(/[,?\s]+/g, ' ').trim();
   if (/\b(?:not|never|\w+n't)\b/i.test(clause)) return null;
   const direct = /\b(?:what|which)(?: (?:opening |first |last )?move)? did (the other side|(?:my|your|[\w-]+'s)\s+\w+|\w+)\b/i.exec(clause);
@@ -246,24 +249,24 @@ function questionAction(clause, timed, premise) {
   if (direct && relative) return null;
   const subject = direct || relative;
   if (!subject) {
-    if (timed) return null;
+    if (timed || response) return null;
     if (/\b(?:answer|reply|response) to\b/i.test(clause)) return null;
     // An unresolved relative subject cannot be replaced with the game opener.
     if (/\bmove (?:that|which)\b/i.test(clause) && !/\b(?:White|Black|I|you) played\b/i.test(clause)) return null;
     return {};
   }
-  if (timed && subject.index) {
+  if (strict && subject.index) {
     const prefix = clause.slice(0, subject.index).trim();
     if (direct || !/^(?:what|which)(?: was the)?(?: opening| first| last)?$/i.test(prefix)) return null;
   }
   const words = clause.slice(subject.index + subject[0].length).trim();
-  // A named premise already requires its immediate reply. Accept "next"
+  // A reply already requires an adjacent move. Accept "next"
   // as an adverb of the action, never as an arbitrary time qualifier.
   // Both currentMoves and verifiedGame replay the actual legal move.
   // Timing alone cannot establish any additional manner or intent.
   const prefix = /^(?:(?:just|first|originally|actually|really|legally|next)\s+)*/i.exec(words)[0];
   const next = prefix.match(/\bnext\b/gi);
-  if (next && (!premise || next.length !== 1)) return null;
+  if (next && (!(premise || response) || next.length !== 1)) return null;
   const predicate = words.slice(prefix.length);
   const action = predicate.replace(/^(?:choose|chose|decide[ds]?|pick(?:ed)?|select(?:ed)?)\s+to\s+/i, '');
   // Consume the response preposition before assigning a side. A bare
@@ -282,14 +285,14 @@ function questionAction(clause, timed, premise) {
     for (let i = 0; i < modifiers.length; i++) {
       const word = modifiers[i];
       if (/^in$/i.test(word) && /^(?:reply|response|return)$/i.test(modifiers[i + 1])) {
-        if (!premise || related || !/^play(?:ed)?$/i.test(verb[0])) return false;
+        if (related || !/^play(?:ed)?$/i.test(verb[0])) return false;
         related = true;
         i++;
         continue;
       }
       if (!word || /^(?:actually|really|legally)$/i.test(word)) continue;
-      if (!timed && !premise) return !/ly\b/i.test(word);
-      if (!premise || adjacent || !/^next$/i.test(word)) return false;
+      if (!strict) return !/ly\b/i.test(word);
+      if (!(premise || response) || adjacent || !/^next$/i.test(word)) return false;
       adjacent = true;
     }
     return true;
@@ -302,7 +305,7 @@ function questionAction(clause, timed, premise) {
   }
   if (action !== predicate && !/^(?:play|make)\b/i.test(action)) return null;
   if (!matches(/^(?:play(?:ed)?|make|made|open|choose|chose|pick(?:ed)?|select(?:ed)?|decide[ds]? on|move)\b/i)) return null;
-  return { actor };
+  return response ? { actor, role: 'reply' } : { actor };
 }
 
 // Only the immediately retained question can date an otherwise bare answer.

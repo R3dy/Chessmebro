@@ -4643,7 +4643,7 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
 });
 
 for (const fmt of ['full', 'compact']) {
-  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate', 'next', 'recollection', 'fronted premise', 'action qualifiers', 'supplied reply object']) test(fmt + ' reply question ' + kind, () => {
+  for (const kind of ['conditions', 'interval', 'aside', 'qualifiers', 'bounds', 'polarity', 'origin', 'predicate', 'next', 'recollection', 'fronted premise', 'action qualifiers', 'supplied reply object', 'dated reply']) test(fmt + ' reply question ' + kind, () => {
     for (const human of ['w', 'b']) {
       const rec = game(2, human, 'b4 e6 a4 d5');
       const old = game(1, 'b', 'h4 c5');
@@ -4697,11 +4697,44 @@ for (const fmt of ['full', 'compact']) {
         check(stem + 'after b4 in game two on move one in game one?', false);
         continue;
       }
-      if (['next', 'recollection', 'fronted premise', 'action qualifiers', 'supplied reply object'].includes(kind)) {
+      if (['next', 'recollection', 'fronted premise', 'action qualifiers', 'supplied reply object', 'dated reply'].includes(kind)) {
         const start = Date.parse('2026-01-01T00:00:00Z');
         rec.moves[0].at = new Date(start).toISOString();
         rec.moves[1].at = new Date(start + 1000).toISOString();
         const reply = 'What did ' + actor + ' reply with ';
+        if (kind === 'dated reply') {
+          function dated(previous, san, expected) {
+            const v = verifyText(san + ', and this time watch the file.', { ...ctx(), previous });
+            assert.equal(v.ok, !!expected, previous);
+            assert.deepEqual(v.checked.filter(c => c.ok).map(c =>
+              [c.witnesses[0].game, c.witnesses[0].ply, c.witnesses[0].san, c.interval]),
+            expected ? [[...expected, san, undefined]] : [], previous);
+          }
+          for (const relation of ['in reply', 'in response', 'in return']) {
+            check(stem + relation + ' on move one?', true);
+            check(stem + 'on move one ' + relation + '?', true);
+            check('On move one, ' + stem + relation + ' in game two?', true);
+            check(stem + relation + ' on move one after b4?', true);
+            check(stem + relation + ' on move one after h4?', false);
+            check(stem + 'on move one ' + relation + ' on move two?', false);
+            check(stem + 'on move one ' + relation + ' illegally?', false);
+            check(stem + relation + ' on move one within 1s?', true, 1000, true, '<=');
+            check(stem + 'on move one ' + relation + ' under 1s?', false);
+            check(stem + relation + ' on move one within 1s from game creation?', false);
+            const white = 'What did White play on move one';
+            dated(white + '?', 'b4', [2, 1]);
+            dated(white + ' ' + relation + '?', 'b4');
+            dated('What did White play ' + relation + ' on move two?', 'a4', [2, 3]);
+            dated('What did Black play ' + relation + ' on move two?', 'd5', [2, 4]);
+            const past = 'In game one, what did Black play ' + relation + ' on move one?';
+            dated(past, 'c5', [1, 2]);
+            dated(past, 'e6');
+          }
+          check(reply + 'on move one?', true);
+          check(reply + 'on move one with check?', false);
+          dated('What did White reply with on move one?', 'b4');
+          continue;
+        }
         if (kind === 'supplied reply object') {
           const ask = 'What did ' + actor + ' ';
           rec.moves[2].at = new Date(start + 2000).toISOString();
@@ -4714,7 +4747,7 @@ for (const fmt of ['full', 'compact']) {
             check('After b4, what did ' + actor + ' legally play next ' + relation + ' within 1s?', true, 1000, true, '<=');
             check(ask + 'actually play ' + relation + ' next after b4 within 1s, if you recall?', true, 1000, true, '<=');
             check(front + ' under 1s?', false);
-            check(stem + relation + ' on move one?', false);
+            check(stem + relation + '?', false);
             check(front + ' on move two?', false);
             check(front + ' within 1s from game creation?', false);
             check(front.replace('play', 'illegally play') + '?', false);
