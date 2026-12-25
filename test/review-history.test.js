@@ -6096,3 +6096,16 @@ test('a saved question cut does not erase an independently visible terminal answ
     assert.equal(saved?.text ?? text, ply === 4 ? 'Watch the file.' : text);
   }
 });
+
+test('a failed capture premise still withholds its dependent reply on replay', async () => {
+  const { checkReview } = await import('../server/verify-review.js');
+  const ctx = lineContext(game(1, 'b', 'd4 e5 dxe5 Nc6 Qxd7+ Bxd7'), { kind: 'review', ply: 6 });
+  const question = 'What did Black play on move two after 1.d4, before I took your pawn?';
+  const answer = 'Nc6, and this time watch the file.';
+  const text = question + ' ' + answer;
+  const review = { summary: text, keyMoments: [{ ply: 6, comment: text }] };
+  checkReview(review, ctx);
+  assert.equal(review.summary, 'This time watch the file.');
+  assert.equal(review.keyMoments[0].comment, review.summary);
+  assert.equal(reverifyLine({ text }, ctx).text, review.summary);
+});

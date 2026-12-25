@@ -2552,7 +2552,7 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous, cut) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks, verifiedQuestion }, link, previous, cut) {
   text = narrowHistory(text, past?.callbacks, replay || evidence(past?.callbacks, history));
   // Older saves can end at the modifier where a subset was withheld.
   text = text.replace(/(\bwins?(?: for (?:me|you))?),? (?:and|but|yet) (?:only|just|merely)[.!]?$/i, '$1.');
@@ -2574,7 +2574,8 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   if (answer && cut?.endsWith('?') && (link || answerAdvice(text, answer)) && moveQuestion(cut, past?.callbacks) !== undefined) {
     // A saved rejection can predate this verifier. Keep the answer
     // only if replay now proves it against that question and board.
-    const proof = advisedTurn(text, replay || evidence(past?.callbacks, history), link, cut, past?.callbacks);
+    const proof = cut === verifiedQuestion &&
+      advisedTurn(text, replay || evidence(past?.callbacks, history), link, cut, past?.callbacks);
     if (!proof?.ok) return answerAdvice(text, answer);
   }
   if (answer) {
