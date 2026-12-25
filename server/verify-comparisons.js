@@ -1555,8 +1555,12 @@ function subsetCount(match, claim, complete, facts) {
 // Keep the selected games through consecutive clauses. Only a new score
 // changes the antecedent. Never fall back to the entire result ledger.
 function* resultClauses(text, claims, facts) {
+  // A dated window has its own independent result check. Do not
+  // reinterpret its cardinal as a subset of the preceding score.
+  const windows = [...occurrences(text, mates)];
   let end = 0, claim, index = 0;
   for (const match of occurrences(text, resultSubset)) {
+    if (windows.some(w => w.index < match.index && w.index + w[0].length >= match.index + match[0].length)) continue;
     while (index < claims.length && claims[index].match.index < match.index) {
       claim = claims[index++];
       end = claim.match.index + claim.match[0].length;
@@ -2568,7 +2572,10 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   // Do not reinterpret its answer as an independent live announcement.
   const answer = moveAdvice.exec(text);
   if (answer && cut?.endsWith('?') && (link || answerAdvice(text, answer)) && moveQuestion(cut, past?.callbacks) !== undefined) {
-    return answerAdvice(text, answer);
+    // A saved rejection can predate this verifier. Keep the answer
+    // only if replay now proves it against that question and board.
+    const proof = advisedTurn(text, replay || evidence(past?.callbacks, history), link, cut, past?.callbacks);
+    if (!proof?.ok) return answerAdvice(text, answer);
   }
   if (answer) {
     const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link, previous, past?.callbacks);

@@ -6068,3 +6068,31 @@ test('upgrades bound already detached SAN answers to the linked board', async ()
     }
   }
 });
+
+test('a recent window has its own proof beside a larger score', () => {
+  for (const store of [x => x, compact]) {
+    const others = ['e4 c5', 'f3 e5 g4 Qh4#', 'f4 e6 g4 Qh4#'].map((moves, i) =>
+      store({ ...game(i + 1, 'w', moves), termination: i ? 'checkmate' : 'resignation' }));
+    const ctx = lineContext(game(4, 'w', 'c4'), { kind: 'intro', ply: 0 }, { others });
+    for (const amount of ['one', 'two', 'three']) {
+      const tail = 'last ' + amount + ' ended in checkmate';
+      const text = 'Three wins for me, and the ' + tail + '.';
+      const v = verifyText(text, ctx);
+      assert.equal(v.ok, amount !== 'three');
+      assert.equal(v.checked.find(c => c.token === tail)?.ok, amount !== 'three');
+      if (v.ok) assert.equal(reverifyLine({ text }, ctx).text, text);
+    }
+  }
+});
+
+test('a saved question cut does not erase an independently visible terminal answer', () => {
+  const ctx = lineContext(game(1, 'b', 'd4 e5 dxe5 Nc6 Qxd7+'), { kind: 'review', ply: 5 });
+  const sentence = 'What did White play on move three after the move 2...Nc6?';
+  const text = 'Qxd7+, and watch the file.';
+  const verification = { removed: [{ sentence, bad: ['2...Nc6'] }], unchecked: [],
+    checks: [{ token: '2...Nc6', ok: false, removedIndex: 0 }, { token: 'Qxd7+', ok: true, shownIndex: 0 }] };
+  for (const ply of [4, 5, undefined]) {
+    const saved = reverifyLine({ text, verification }, { ...ctx, reviewLinks: ply && [{ ply }] });
+    assert.equal(saved?.text ?? text, ply === 4 ? 'Watch the file.' : text);
+  }
+});
