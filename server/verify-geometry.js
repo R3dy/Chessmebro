@@ -244,7 +244,6 @@ function namedRelation(tail, m, board, voss, previous) {
   const location = /^ from ([a-h][1-8])\b/i.exec(tail.slice(end));
   const from = at || location?.[1];
   const origins = board.findPiece({ type: unit(piece), color }).filter(s => !from || from === s);
-  const witnesses = new Set();
   const resolved = t => {
     if (!t.square || !origins.length || (location && location[1] !== from)) return false;
     if (t.kind) return victimMatches(board, t, defending ? color : other(color), voss);
@@ -252,21 +251,33 @@ function namedRelation(tail, m, board, voss, previous) {
     if (t.pronoun) return occupant?.color === (defending ? color : other(color));
     return !occupant || !/guard|defend|protect/i.test(verb) || occupant.color === color;
   };
-  const supported = objects.filter(t => {
-    if (!resolved(t)) return false;
-    const sources = board.attackers(t.square, color);
-    for (const s of sources) if (origins.includes(s)) witnesses.add(s);
-    return (!(only || alone) || sources.length === 1) && sources.some(s => origins.includes(s)) !== !!t.negated;
+  // Bind the singular subject outside the object quantifier. A second
+  // piece cannot complete the conjunction or contradict a negative.
+  const sources = objects.map(t => resolved(t) ? board.attackers(t.square, color) : null);
+  const alternatives = list?.connective === 'or';
+  const candidates = origins.map(origin => {
+    const supported = objects.filter((t, i) => sources[i] &&
+      (!(only || alone) || sources[i].length === 1) && sources[i].includes(origin) !== t.negated);
+    return { origin, supported };
   });
-  const ok = objects.length && (list.connective === 'or'
-    ? objects.every(resolved) && supported.length : supported.length === objects.length);
-  // Retain only independent conjuncts. Never detach a dependent
-  // shorthand, negation or location from the object that governed it.
-  const replacement = !ok && list?.connective === 'and' && !location && supported.length &&
-    objects.every(t => !t.negated && !t.inherited) ?
-    m[0] + supported.map(t => t.words).join(' and ') : undefined;
+  const witness = candidates.find(({ supported }) => supported.length &&
+    (alternatives ? sources.every(Boolean) : supported.length === objects.length));
+
+  // Preserve the first provable object and any further conjuncts that
+  // share its source. Never detach shorthand or promote a negation.
+  let replacement;
+  if (!witness && list?.connective === 'and' && !location && !objects.some(t => t.inherited)) {
+    const first = objects.find(t => !t.negated && candidates.some(c => c.supported.includes(t)));
+    const choices = candidates.filter(c => c.supported.includes(first));
+    const best = choices.sort((a, b) => b.supported.length - a.supported.length)[0];
+    if (best) {
+      const keep = best.supported.slice(best.supported.indexOf(first));
+      replacement = m[0] + keep.map((t, i) =>
+        (t.negated ? ' but not ' : i ? ' and ' : '') + t.words).join('');
+    }
+  }
   return { replacement, words: tail.slice(0, end + (location?.[0].length || 0)),
-    via: ok && (defending ? 'defence' : 'attack') + ' by ' + piece + (witnesses.size ? ' from ' + [...witnesses].join(', ') : ''),
+    via: witness && (defending ? 'defence' : 'attack') + ' by ' + piece + ' from ' + witness.origin,
     target: objects.length === 1 ? objects[0].square : undefined,
     defender: defending ? { color, type: unit(piece), from } : undefined };
 }

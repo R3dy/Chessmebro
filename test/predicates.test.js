@@ -1151,6 +1151,9 @@ test('intact reaction and linked review use the same capture and independent wit
     [line, 'now it has one attacker', true], [line, 'now it has two attackers', false],
     [line, 'my knight on f7 attacks d8', true], [line, 'my knight on e5 attacks c6', false],
     [line, 'now my knight on f7 attacks d8', true], [line, 'now my knight on e5 attacks c6', false],
+    [line, 'my knight attacks d8 and a3', false, 'my knight attacks d8'],
+    [line, 'my knight attacks d8 but not a3', true],
+    [line, 'my knight attacks d8 but not h8', false, 'my knight attacks d8'],
     [line, 'my knight on f7 attacks c6 and h8', false, 'my knight on f7 attacks h8'],
     [line, 'my bishop guards it while my knight on e5 attacks c6', false, 'my bishop guards it'],
     [line, 'my knight on f7 attacks d8, and that helps, and my knight on e5 attacks c6', false, 'my knight on f7 attacks d8'],
@@ -1294,5 +1297,40 @@ test('all objects and interrupted clauses stay on the proposed board', () => {
       const both = first + join + attack + rook + '.';
       assert.equal(scrubText(both, ctx).text, both);
     }
+  }
+});
+
+test('a singular subject needs one witness for the entire coordinated claim', () => {
+  for (const [fen, move, side, bishop, here, other, queen, rook, far] of [
+    ['3q2kr/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8', 'w', 'c4', 'f7', 'b1', 'd8', 'h8', 'a3'],
+    ['1n4k1/8/8/2b5/4n3/8/5PP1/3Q2KR w - - 0 1', 'Kf1', 'b', 'c5', 'f2', 'b8', 'd1', 'h1', 'a6'],
+  ]) {
+    const ctx = play(fen, move, side);
+    const lead = 'My B' + bishop + ' hits your ' + here + ' pawn, but after Nx' + here + ', your king cannot recapture there, and ';
+    for (const verb of ['is attacking', 'guards']) {
+      const first = verb === 'guards' ? 'd' + (side === 'w' ? '6' : '3') : queen;
+      const next = verb === 'guards' ? 'h' + first[1] : rook;
+      const claim = 'my knight ' + verb + ' ';
+      for (const [objects, keep, source] of [
+        [first + ' and ' + far, first, here],
+        [far + ' and ' + first, far, other],
+        [first + ' but not ' + far, first + ' but not ' + far, here],
+        [first + ' but not ' + next, first, here],
+        [first + ', ' + far + ' and ' + next, first + ' and ' + next, here],
+        [first + ' or ' + far, first + ' or ' + far],
+      ]) {
+        const r = scrubText(lead + claim + objects + '.', ctx);
+        assert.equal(r.text, lead + claim + keep + '.');
+        const c = r.checks.find(c => c.ok && c.span?.[0] === lead.length);
+        assert.equal(r.text.slice(...c.span), claim + keep);
+        if (source) assert.ok(c.via.endsWith('from ' + source + ' after Nx' + here), c.via);
+      }
+    }
+    const named = lead + 'my knight on ' + other + ' attacks ';
+    assert.equal(scrubText(named + queen + ' and ' + far + '.', ctx).text, named + far + '.');
+    const wrong = lead + 'your knight on ' + here + ' attacks ' + queen + ' and ' + rook + '.';
+    assert.equal(scrubText(wrong, ctx).text, lead.slice(0, -6) + '.');
+    const separate = lead + 'my knight on ' + here + ' attacks ' + queen + ' and my knight on ' + other + ' attacks ' + far + '.';
+    assert.equal(scrubText(separate, ctx).text, separate);
   }
 });
