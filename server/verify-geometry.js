@@ -113,9 +113,12 @@ function attackTargets(text, start, quantifier, relationContext) {
     const next = rest.slice(separator[0].length);
     if (separator[1]?.toLowerCase() === 'and' && !separator[2] &&
         (relation.test(next) || located.test(next) || newSubject.test(next) || sharedAttack(next) || attackCount.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
-    // Leave historical contrasts to the continuation check. A board
-    // can prove "not" here, but never an assertion about all times.
-    if (relationContext && /^never /i.test(next) && /^and$/i.test(separator[1])) break;
+    // A contrast after an alternative cannot become another disjunct.
+    if (relationContext && connective === 'or' && separator[2]) break;
+    // A bare object after a denial has ambiguous polarity. A repeated
+    // verb or an explicit denial supplies the missing information.
+    if (relationContext && negated && !separator[2] && !spatial.test(separator[0]) &&
+        /^and$/i.test(separator[1])) break;
     if (relationContext && (nextRelation(next) || newSubject.test(next) || attackCount.test(next) ||
         /^(?:while|yet|although|though|whereas) /i.test(next))) break;
     // A trailing qualification changes the assertion. Leave the entire
@@ -123,7 +126,8 @@ function attackTargets(text, start, quantifier, relationContext) {
     const object = victim.exec(next) || (relationContext && (abbreviated.exec(next) || /^(?:[a-h][1-8]|it)\b/i.exec(next)));
     if (relationContext && !/^or$/i.test(separator[1])) {
       const modifier = object && next.slice(object[0].length);
-      if (modifier && !targetEnd.test(modifier) && !/^ from [a-h][1-8]\b/i.test(modifier)) break;
+      if (modifier && !targetEnd.test(modifier.replace(/^ from [a-h][1-8]\b/i, ''))) break;
+      if (separator[2] && connective === 'and' && /^ or /i.test(modifier)) break;
       if (!object && (separator[2] || /\b(?:never|not)\b/i.test(next.split(transition, 1)[0]))) break;
     }
     if (!object && !(shared && /^[a-h][1-8]\b/.test(next))) {
@@ -314,14 +318,14 @@ function namedRelation(tail, m, board, voss, previous) {
 // An imperative can mention a piece without making it an object of
 // the preceding predicate. Keep advice separate from board assertions.
 const advice = /^(?:(?:never|don['’]t|do not|always|please) )?(?:forget|remember|watch|consider|check|think|take care|keep an eye on)\b/i;
-const boardObject = /\b(?:[KQRBN]?[a-h][1-8]|pawn|knight|bishop|rook|queen|king)s?\b/i;
+const boardObject = /\b(?:(?:[KQRBN](?:[a-h1-8]?x)?)?[a-h][1-8]|pawn|knight|bishop|rook|queen|king)s?\b/i;
 function independentAdvice(clause) {
   return advice.test(clause) && !spatial.test(clause) &&
     !/\b(?:is|was|has|had|can|could|will|would|never|not)\b/i.test(clause.replace(advice, ''));
 }
 function ellipticalClaim(clause) {
   return spatial.test(clause) || (!independentAdvice(clause) &&
-    (boardObject.test(clause) || /\b(?:never|not)\b.*\b(?:it|them|there)\b/i.test(clause)));
+    (boardObject.test(clause) || /\b(?:never|not (?:it|them|there|anymore|before|now|then|ever|again))\b/i.test(clause)));
 }
 
 // Every continuation consumes its own words. Carry the current object

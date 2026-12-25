@@ -1416,6 +1416,16 @@ test('elliptical contrasts need the same board, referent and full proof as the f
     }
     for (const advice of [' but never forget to check the board', ' but watch your clock', ' but don’t forget your king'])
       check(advice, advice, '');
+    const denial = ' but not ' + safe;
+    check(denial + ' and your queen', denial);
+    check(' but never before');
+    check(' but not anymore');
+    check(' but not ' + safe + ' from ' + here + ' earlier');
+    check(' but surely not Qx' + queen + '+');
+    const choice = fork.replace('both ', 'either ').replace(' and ', ' or ');
+    const alternative = scrubText(lead + choice + ' but not your queen.', ctx);
+    assert.equal(alternative.text, lead + choice + '.');
+    assert.ok(alternative.checks.some(c => c.ok && c.token === choice && c.span[1] === lead.length + choice.length));
     check(' but don’t forget your king is under attack');
     check(' but watch your clock and absolutely never your rook', ' but watch your clock', '');
     check(' but certainly never your queen and watch your clock', ' and watch your clock', '');
