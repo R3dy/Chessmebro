@@ -1523,6 +1523,10 @@ function forkEvidence(match, facts, replay) {
 }
 
 function narrowHistory(text, facts, replay) {
+  // End-of-game contexts load prior scores lazily. A result about
+  // this game alone must not read any earlier records.
+  if (!(walks.test(text) || recurring.test(text) || landing.test(text) || rights.test(text) ||
+      analogy.test(text) || rescue.test(text) || /\b(?:across our games|every game|games ago)\b/i.test(text))) return text;
   if (!facts?.games) return text;
   if (/, and (?:spotting|recognizing) threats [^.;]*?\bevery game\b/i.test(text)) {
     return text.split(/, and (?:spotting|recognizing) threats /i)[0] + '.';
