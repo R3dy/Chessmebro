@@ -1334,3 +1334,36 @@ test('a singular subject needs one witness for the entire coordinated claim', ()
     assert.equal(scrubText(separate, ctx).text, separate);
   }
 });
+
+for (const pair of ['both', 'never']) {
+  test('coordinated targets keep their scope and witness with ' + pair, () => {
+    const ctx = play('3q2kr/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8', 'w');
+    const lead = 'My Bc4 hits your f7 pawn, but after Nxf7, your king cannot recapture there, and ';
+    for (const [a, b, source, same] of [
+      ['d8', 'h8', 'f7', true], ['h8', 'd8', 'f7', true],
+      ['d8', 'a3', 'f7', false], ['a3', 'd8', 'b1', false],
+    ]) {
+      for (const subject of ['my knight', 'my knight on ' + source]) {
+        const claim = subject + ' is now attacking ';
+        const both = 'both ' + a + ' and ' + b;
+        const cases = pair === 'both' ? [
+          [both, same ? both : a],
+          ['either ' + a + ' or ' + b, 'either ' + a + ' or ' + b],
+        ] : [
+          [a + ' but never ' + b, a],
+          [a + ' and never ' + b, a],
+          [a + ' and never your rook on h8', a],
+          [a + ' but not ' + b, same ? a : a + ' but not ' + b],
+        ];
+        for (const [words, kept] of cases) {
+          const result = scrubText(lead + claim + words + '.', ctx);
+          assert.equal(result.text, lead + claim + kept + '.');
+          const proof = result.checks.find(c => c.ok && c.span?.[0] === lead.length);
+          assert.equal(result.text.slice(...proof.span), claim + kept);
+          if (!words.startsWith('either') || subject.includes(' on '))
+            assert.equal(proof.via, 'attack by knight from ' + source + ' after Nxf7');
+        }
+      }
+    }
+  });
+}

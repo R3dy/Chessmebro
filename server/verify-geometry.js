@@ -98,6 +98,9 @@ function attackTargets(text, start, quantifier, relationContext) {
     const next = rest.slice(separator[0].length);
     if (separator[1]?.toLowerCase() === 'and' && !separator[2] &&
         (relation.test(next) || located.test(next) || newSubject.test(next) || sharedAttack(next) || attackCount.test(next) || /^(?:(?:my|your) )?[KQRBN][a-h][1-8] /i.test(next))) break;
+    // Leave historical contrasts to the continuation check. A board
+    // can prove "not" here, but never an assertion about all times.
+    if (relationContext && /^never /i.test(next) && /^and$/i.test(separator[1])) break;
     if (relationContext && (nextRelation(next) || newSubject.test(next) || attackCount.test(next) ||
         /^(?:while|yet|although|though|whereas) /i.test(next))) break;
     if (!victim.test(next) && !(relationContext && /^(?:[a-h][1-8]|it)\b/i.test(next)) && !(shared && /^[a-h][1-8]\b/.test(next))) {
@@ -238,7 +241,8 @@ function namedRelation(tail, m, board, voss, previous) {
   const color = actorColor(who, voss);
   const defending = /guard|defend|protect|cover/i.test(verb);
   const start = m[0].length;
-  const list = attackTargets(tail, start, null, { previous });
+  const pair = /^(both|either) /i.exec(tail.slice(start));
+  const list = attackTargets(tail, start + (pair?.[0].length || 0), pair?.[1], { previous });
   const objects = list?.targets || [];
   const end = list?.end ?? tail.length;
   const location = /^ from ([a-h][1-8])\b/i.exec(tail.slice(end));
@@ -400,7 +404,11 @@ function followingRelation(text, list, board, voss, check, origin, positions, ha
       // Never send an unparsed spatial predicate in a variation to
       // the history scan. Its board is no longer the recorded turn.
       const clause = tail.split(transition, 1)[0];
-      unresolved = proposal && spatial.test(clause);
+      // An elliptical contrast can consist of just a square. Leaving
+      // it outside the proof would silently endorse even "never X",
+      // which no single position establishes.
+      const boardClaim = spatial.test(clause) || /\b[a-h][1-8]\b/i.test(clause);
+      unresolved = (proposal && boardClaim) || /^never /i.test(clause);
       if (!unresolved && proposal && clause.length && clause.length < tail.length &&
           !/\b(?:[a-h][1-8]|attacker|defender|recapture|pawn|knight|bishop|rook|queen|king)\b/i.test(clause)) {
         // Skip a non-board aside without moving the last safe cut.
