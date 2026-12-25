@@ -5381,3 +5381,99 @@ for (const fmt of ['full', 'compact']) test(fmt + ' a retained question selects 
     assert.equal(proof.witnesses[0].ply, 1);
   }
 });
+
+for (const store of [x => x, compact]) {
+  test('order binds the two recorded events and their actors in the same game', () => {
+    const prior = store(game(1, 'w', 'e4 a6 Bc4 e6'));
+    const g = game(2, 'b', 'c4 Nf6 d4');
+    const ctx = lineContext(g, { kind: 'reaction', ply: 2 }, { others: [prior] });
+    for (const [left, right, before] of [
+      ['you played 2.Bc4', 'I played 1...a6', false],
+      ['I played 1...a6', 'you played 2.Bc4', true],
+    ]) {
+      for (const word of ['before', 'after']) {
+        const text = 'Last game ' + left + ' ' + word + ' ' + right + '.';
+        assert.equal(verifyText(text, ctx).ok, before === (word === 'before'), text);
+      }
+    }
+    for (const word of ['after', 'before']) {
+      const line = 'What did Black play on move one ' + word + ' c4? Nf6, and this time watch the center.';
+      assert.equal(reverifyLine({ text: line }, ctx).text.includes('Nf6'), word === 'after');
+    }
+  });
+
+  test('a win by resignation is not a checkmate and a game ordinal is not a piece count', () => {
+    const prev = Array.from({ length: 5 }, (_, i) => store(game(i + 1, 'w', i ? 'd4 d5' : 'f3 e5 g4 Qh4#')));
+    prev[0].termination = 'checkmate';
+    const ctx = lineContext(game(6, 'w', 'e4'), { kind: 'intro', ply: 0 }, { others: prev });
+    for (const count of ['one', 'two']) {
+      const intro = 'Five games, five wins for me, and ' + count + ' of those I finished with checkmate.';
+      assert.equal(verifyText(intro, ctx).ok, count === 'one');
+      assert.ok(reverifyLine({ text: intro }, ctx).text.includes('five wins'));
+    }
+    assert.ok(verifyText('Make me work for number six.', ctx).ok);
+    assert.ok(!verifyText('Make me work for number seven.', ctx).ok);
+  });
+
+  test('same numbered move needs the same player, date and action', () => {
+    const g = game(2, 'w', 'd4 d5 Nc3');
+    for (const [moves, side, match] of [['e4 e5 Nc3', 'w', true], ['Nc3 e5 e4', 'w', false], ['e4 e5 Nc3', 'b', false]]) {
+      const ctx = lineContext(g, { kind: 'reaction', ply: 3 }, { others: [store(game(1, side, moves))] });
+      assert.equal(verifyText('Nc3, the same second move as last game.', ctx).ok, match);
+    }
+  });
+}
+
+for (const store of [x => x, compact]) {
+  test('cross-color pawn moves, offers and losses use both boards', () => {
+    const past = game(1, 'w', 'a4 e5 Nc3 d5 Nb5 a6');
+    const g = game(2, 'b', 'e4 a5');
+    const ctx = lineContext(g, { kind: 'reaction', ply: 2 }, { others: [store(past)] });
+    for (const [draft, expected] of [
+      ['You played a4 as White last game, now a5 as Black.', true],
+      ['I played a4 as White last game, now a5 as Black.', false],
+      ['You played b4 as White last game, now a5 as Black.', false],
+      ['You played a4 as Black last game, now a5 as White.', false],
+      ['1...a5 shows up every game.', false],
+      ['1...a5 shows up every game you play as Black.', true],
+    ]) assert.equal(verifyText(draft, ctx).ok, expected, draft);
+    const rec = game(2, 'w', 'e4 e5 Nf3 a6 Nxe5');
+    const prior = game(1, 'w', 'e4 d5 Nf3 d4 Ne5');
+    const position = lineContext(rec, { kind: 'reaction', ply: 5 }, { others: [store(prior)] });
+    assert.ok(!verifyText('Knights landing where a pawn can take them have shown up in every game.', position).ok);
+  });
+
+  test('an uncastled run ends at a short game, including when the seats change', () => {
+    const score = 'a3 a6 b3 b6 c3 c6 d3 d6 e3 e6 f3 f6 g3 g6 h3 h6 a4 a5 b4 b5';
+    const rec = game(3, 'w', score);
+    const others = [game(1, 'w', 'a4 a5'), game(2, 'b', score)].map(store);
+    const ctx = lineContext(rec, { kind: 'review', ply: 20 }, { others });
+    for (const ordinal of ['second', 'third']) {
+      const raw = 'You reached move ten uncastled for the ' + ordinal + ' game running.';
+      const v = verifyText(raw, ctx);
+      assert.equal(v.ok, ordinal === 'second', JSON.stringify(v.checked));
+      if (v.ok) assert.deepEqual(v.checked.find(c => c.witnesses?.length === 2).witnesses.map(w => w.ply), [19, 20]);
+    }
+  });
+
+  test('exposure on landing is not necessarily a loss', () => {
+    const line = 'e4 c6 Nc3 d5 Nb5 e5';
+    const g = game(2, 'w', line + ' Nc7+');
+    const ctx = lineContext(g, { kind: 'review', ply: 7 }, { others: [store(game(1, 'w', line))] });
+    for (const [word, truth] of [['have shown up', true], ['have cost you', false]]) {
+      const v = verifyText('Knights landing where a pawn can take them ' + word + ' in every game.', ctx);
+      assert.equal(v.ok, truth, JSON.stringify(v.checked));
+    }
+  });
+}
+
+test('a universal defense needs each game, and a count inside advice is not a past event', () => {
+  const old = game(1, 'w', 'e4 e5 Nf3');
+  const g = game(2, 'b', 'e4 c5');
+  for (const prior of [old, compact(old)]) {
+    const ctx = lineContext(g, { kind: 'reaction', ply: 2 }, { others: [prior] });
+    assert.equal(verifyText("Missing my threats shows up in every one of our games.", ctx).ok, false);
+    assert.equal(verifyText('Last game you played 2.Nf3; before you move a piece twice, ask why.', ctx).ok, true);
+    assert.equal(verifyText('Last game you played 2.Nf3; you hung a bishop twice.', ctx).ok, false);
+  }
+});
