@@ -103,19 +103,20 @@ function confirmsCapture(turn, predicate, voss) {
     (!predicate.groups.target || turn.uci.slice(2, 4) === predicate.groups.target);
 }
 
-export function effectChecks(text, { counts = new Set(), turn, history, positions, voss, refs, links }, add) {
+export function effectChecks(text, { relations, counts = new Set(), turn, history, positions, voss, refs, links }, add) {
   if (!turn?.fenAfter || !turn.fenBefore || !turn.uci) return;
   const context = { turn, history, positions, voss, links };
   const record = (m, ok, via, edit, event = turn, outcomes) => {
     // A named count may also be recognized by a shorter history
     // predicate. One occurrence owns one count, even with a modifier.
+    if (ok && m.relation) relations?.push([m.index, m.index + m[0].length]);
     if (m.count) counts.add(m.index + m[0].length);
     const { claim, denied } = proposition(text, m);
     ok = !!ok && !denied;
     add(claim[0], event, { ok, span: [claim.index, claim.index + claim[0].length],
       // The dated continuation already proves this exact relation.
       ...(ok && m.separate && { coordinated: true }),
-      ...(ok && m.capture && { proposedCapture: m.capture }),
+      ...(ok && (m.capture || m.proposedPiece) && { proposedToken: m.capture || m.proposedPiece }),
       ...(outcomes && { outcomes }), ...(ok ? { via } : { why: 'unsupported board consequence' }) });
   };
   branchChecks(text, context, record);

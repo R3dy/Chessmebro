@@ -1089,3 +1089,91 @@ test('an undated review can locate the attack board from either subject, not the
     }
   }
 });
+
+test('a separate predicate after a recapture reason gets its own proof', () => {
+  const ctx = play('6k1/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1', 'Kf8');
+  const lead = 'My Bc4 hits your f7 pawn, and your king guards it but cannot recapture there';
+  for (const why of ['', ' because of Ne5']) {
+    for (const [tail, valid] of [
+      ['and your knight on c6 attacks e5', true], ['but my knight on e5 attacks c6', true],
+      ['and my knight on b1 also guards d2', true], ['and your knight on c6 attacks e4', false],
+      ['but my knight on e5 attacks c5', false], ['and my knight on b1 guards e2', false],
+    ]) {
+      const text = lead + why + ', ' + tail + '.';
+      const result = scrubText(text, ctx);
+      assert.equal(result.text, valid ? text : lead + why + '.', text);
+      const clause = tail.slice(4);
+      assert.equal(result.checks.filter(c => c.ok && c.span && text.slice(...c.span) === clause).length, +valid);
+    }
+  }
+  assert.equal(scrubText(lead + ' because of Ne5 and Nb1.', ctx).text, lead + ' because of Ne5.');
+});
+
+test('a named hypothetical governs subsequent facts independently of its reason', () => {
+  const ctx = play('3q2k1/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1', 'Kf8');
+  const lead = 'My Bc4 hits your f7 pawn, and my Ne5 hits it, but ';
+  for (const why of ['', ' because of Bc4']) {
+    const start = lead + 'after Nxf7, your king cannot recapture there' + why;
+    for (const [clause, valid, witness] of [
+      ['now it has one attacker', true, 'f8'], ['now it has two attackers', false],
+      ['my knight on e5 attacks c6', false], ['my knight on f7 attacks d8', true, 'f7'],
+      ['my knight on e5 guards c4', false], ['your knight on f7 attacks d8', false],
+      ['my bishop on c4 covers f7', true, 'c4'], ['now it has one defender', true, 'c4'],
+      ['my Ne5 hits your knight on c6', false], ['my Nf7 hits your queen on d8', true, 'f7'],
+      ['now your f7 pawn has one attacker', false], ['now my f7 knight has one defender', true, 'c4'],
+      ['back in the original position, it has two attackers', true, 'e5'],
+      ['back in the original position, it has one attacker', false],
+    ]) {
+      const text = start + ', and ' + clause + '.';
+      const result = scrubText(text, ctx);
+      assert.equal(result.text, valid ? text : start + '.', text);
+      if (valid) assert.ok(result.checks.some(c => c.ok && c.span && text.slice(...c.span).endsWith(clause.split(', ').at(-1)) &&
+        c.via.includes(witness)), text);
+    }
+  }
+  for (const [san, expected] of [['Nxf7', 'c4'], ['Bxf7', 'e5']]) {
+    const text = lead + 'after 2.' + san + ', your king cannot recapture there, and it has one defender.';
+    const result = scrubText(text, ctx);
+    assert.equal(result.text, text);
+    assert.ok(result.checks.some(c => c.ok && c.via.includes('defenders from ' + expected)));
+    assert.ok(!scrubText(text.replace('2.', '8.'), ctx).text.includes('one defender'));
+  }
+});
+
+test('intact reaction and linked review use the same capture and independent witnesses on upgrade', async () => {
+  const { reverifyRecord } = await import('../server/saved-lines.js');
+  const startFen = '3q2k1/5pp1/2n5/4N3/2B5/8/3P4/1N4K1 b - - 0 1';
+  const ctx = play(startFen, 'Kf8 Bxf7');
+  const claim = 'My Bc4 hits your f7 pawn, and your king guards it but cannot recapture there because of Ne5';
+  const line = 'My Bc4 hits your f7 pawn, but after 2.Nxf7, your king cannot recapture there';
+  for (const [lead, tail, valid] of [
+    [claim, 'your knight on c6 attacks e5', true], [claim, 'your knight on c6 attacks e4', false],
+    [line, 'now it has one attacker', true], [line, 'now it has two attackers', false],
+    [line, 'my knight on f7 attacks d8', true], [line, 'my knight on e5 attacks c6', false],
+  ]) {
+    const text = lead + ', and ' + tail + '.';
+    const expected = valid ? text : lead + '.';
+    const game = { aiColor: 'w', moves: ctx.history, startFen, humanMoves: [], decisions: [],
+      transcript: [{ speaker: 'ai', kind: 'reaction', ply: 1, text, verification: {} }],
+      review: { keyMoments: [{ ply: 1, comment: text }] } };
+    reverifyRecord(game, {});
+    assert.equal(game.transcript[0].text, expected, text);
+    assert.equal(game.review.keyMoments[0].comment, expected, text);
+    assert.equal(reverifyRecord(game, {}), 0);
+  }
+});
+
+test('a Black alternative uses the right move number and the resulting colors', () => {
+  const ctx = play('6k1/8/8/2b5/4n3/8/5PP1/3Q2K1 w - - 9 12', 'Kf1', 'b');
+  const lead = 'My Bc5 hits your f2 pawn, but ';
+  const start = lead + 'after 12...Nxf2, your king cannot recapture there because of Bc5';
+  for (const [tail, valid] of [
+    ['my knight on f2 attacks d1', true], ['my knight on e4 attacks c3', false],
+    ['my f2 knight has one defender', true], ['your f2 knight has one defender', false],
+    ['it has two attackers', false], ['it has one attacker', true],
+  ]) {
+    const s = start + ', and ' + tail + '.';
+    assert.equal(scrubText(s, ctx).text, valid ? s : start + '.', s);
+  }
+  assert.equal(scrubText(start.replace('12...', '12.') + '.', ctx).text, 'My Bc5 hits your f2 pawn.');
+});
