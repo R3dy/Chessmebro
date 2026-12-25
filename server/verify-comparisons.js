@@ -1619,6 +1619,9 @@ const rescue = /\b(?:to|in order to) rescue (?:the|your) (knight|bishop|rook|que
 // A turn identifies the mover. A board half also constrains the
 // destination, which can differ from the mover's own half.
 const location = /(?:always )?on (my|your) (turns?|side(?: of the board)?|half of the board)/;
+const inclusion = 'including game (' + NW + ')';
+const leadInclusion = new RegExp('\\b' + inclusion + ', $', 'i');
+const tailEmphasis = new RegExp('^, (?:without exception|' + inclusion + ')', 'i');
 const leadLocation = new RegExp('\\b' + location.source + ',? $', 'i');
 const tailLocation = new RegExp('^,? ' + location.source + '\\b', 'i');
 const observer = /^(?:I (?:notice|think|(?:can )?see)(?: that)?|as you can see,|you know,) $/i;
@@ -1628,8 +1631,10 @@ function seriesScope(text, match, actor) {
   const after = text.slice(match.index + match[0].length);
   const lead = leadLocation.exec(before);
   const tail = tailLocation.exec(after);
-  const start = lead?.index ?? match.index;
-  const end = match.index + match[0].length + (tail?.[0].length || 0);
+  const included = leadInclusion.exec(before);
+  const trailing = tailEmphasis.exec(after);
+  const start = lead?.index ?? included?.index ?? match.index;
+  const end = match.index + match[0].length + ((tail || trailing)?.[0].length || 0);
   const prefix = text.slice(0, start).split(/[.!?;]/).at(-1).trimStart();
   const suffix = text.slice(end).replace(seriesAdvice, '');
   if (prefix && !observer.test(prefix) && !/^(?:remember,|didn['’]t (?:see|expect) (?:it|that)(?: coming)?, but) $/i.test(prefix)) return;
@@ -1640,7 +1645,9 @@ function seriesScope(text, match, actor) {
   const place = lead || tail;
   const owner = place && (/^your$/i.test(place[1]) ? 'you' : 'I');
   if (lead && tail || owner && actor && owner.toLowerCase() !== actor.toLowerCase()) return;
-  return { index: start, 0: text.slice(start, end), actor: actor || owner, half: place && !/^turn/i.test(place[2]) };
+  if (included && trailing) return;
+  return { index: start, 0: text.slice(start, end), actor: actor || owner, half: place && !/^turn/i.test(place[2]),
+    included: numOf(included?.[1] || trailing?.[1]) };
 }
 
 function seriesEvidence(text, facts, replay) {
@@ -1670,6 +1677,7 @@ function seriesEvidence(text, facts, replay) {
   const labels = walk && [walk[5], ...walk[4].match(/\d+\.{1,3}K[a-h][1-8][+#]?/g).reverse()];
   const witnesses = [];
   const ok = valid && /^(?:you|I)$/i.test(actor) && group.length > 0 &&
+    (scope.included == null || group.some(g => g.num === scope.included)) &&
     (repeat || group[0] === facts.current) &&
     (!walk || group.length === numOf(walk[1]) && group.length === numOf(walk[3]) && group.length === labels.length) &&
     (!lost || group.length === numOf(lost.groups.size) && (!lost.groups.ordinal || group.length === all.length && numOf(lost.groups.ordinal) === group.length)) &&

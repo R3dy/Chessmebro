@@ -6060,6 +6060,28 @@ for (const store of [x => x, compact]) {
     assert.equal(review.keyMoments[0].comment, comment);
   });
 
+  test('series scope checks named dates against the actual seats and rolling window', () => {
+    const others = [store(game(1, 'b', 'e4 c6')), store(game(2, 'w', 'd4 e5 Kd2'))];
+    const ctx = lineContext(game(3, 'b', 'e4 c6'), { kind: 'reaction', ply: 2 }, { others });
+    const head = '1...c6 appears every game you play as Black';
+    for (const [tail, ok] of [['without exception', true], ['including game one', true], ['including game two', false]]) {
+      const text = head + ', ' + tail + '.';
+      const line = reverifyLine({ text }, ctx);
+      assert.equal(line.text, ok ? text : '', text);
+      const proof = line.verification.checks.find(c => c.ok && c.kind === 'count');
+      if (ok) {
+        assert.equal(proof.token, text.slice(0, -1));
+        assert.deepEqual(proof.witnesses.map(w => w.game), [3, 1]);
+      } else assert.equal(proof, undefined);
+    }
+    const rolling = lineContext(game(3, 'w', 'e4 c6 Ke2'), { kind: 'reaction', ply: 3 }, { others });
+    for (const date of ['one', 'two']) {
+      const text = 'Including game ' + date + ", you've now given up castling in each of the last two games.";
+      const line = reverifyLine({ text }, rolling);
+      assert.equal(line.text, date === 'two' ? text : '', text);
+    }
+  });
+
   test('series scope proves the board half on every date for either actor', () => {
     for (const side of ['w', 'b']) {
       const actor = side === 'b' ? 'you' : 'I';
