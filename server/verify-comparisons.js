@@ -563,14 +563,18 @@ function replyInterval(events, pair, { limitMs, operator, fromFirst }) {
 }
 
 const moveAdvice = /^((?:(\d+)(\.{3}|\.)\s*)?((?:[a-h](?:x[a-h])?[1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]|O-O(?:-O)?)[+#]?))(?=$|[.!?,;:—–…(\s])/i;
-// Read SAN independently of the phrasing after it. A removed answer
-// can leave a separate instruction, but never its punctuation or aside.
+// A dependent predicate cannot stand after cutting its SAN. Detach
+// only a complete instruction, with or without a conversational aside.
+const instruction = /(?:protect|guard) your king|keep your king safe|watch your kingside|(?:watch|check|mind) (?:the|this|that) (?:center|file|diagonal|rank|square)|develop your knights|get those rooks out|remember to castle/;
+const command = '(?:(?:this time|now) )?(?:' + instruction.source + ')[.!]?';
+const independentAdvice = new RegExp('^' + command + '$', 'i');
+const seriesAdvice = new RegExp(', (?:so |and |but )?(' + command + ')$', 'i');
 function answerAdvice(text, match) {
   const rest = text.slice(match[0].length)
     .replace(/^[\s,;:—–.!?…]+/, '')
     .replace(/^(?:\([^)]*\)|of course|naturally|obviously|as expected|indeed)(?:[\s,;:—–.!?…]+|$)/i, '')
-    .replace(/^(?:and|but) /i, '');
-  return rest.replace(/^./, c => c.toUpperCase());
+    .replace(/^(?:and|but|so) /i, '');
+  return independentAdvice.test(rest) ? rest.replace(/^./, c => c.toUpperCase()) : '';
 }
 
 function advisedTurn(text, replay, link, previous, facts) {
@@ -582,7 +586,7 @@ function advisedTurn(text, replay, link, previous, facts) {
   // Older saves may already have lost the question. For a standalone
   // answer, withhold a recorded move that occurs only beyond this board.
   // A repeated SAN with a visible occurrence is not uniquely in the future.
-  if (link && !previous && /^(?:$|\s*[,;:—–.!?…(])/.test(text.slice(token.length))) {
+  if (link && asked === undefined && /^(?:$|\s*[,;:—–.!?…(]| (?:was|is|or)\b)/i.test(text.slice(token.length))) {
     const index = replay.current.findIndex(m => m.san === san &&
       (!number || (m.color === (dots === '.' ? 'w' : 'b') && Number(m.before.split(' ')[5]) === Number(number))));
     if (index >= link.ply) return { token, advice, ok: false };
@@ -1524,17 +1528,20 @@ function patternChecks(text, facts, replay, games) {
 // A result and the way it was obtained are different predicates. Resolve
 // the subset against the same completed games as the enclosing score.
 const subsetAmount = String.raw`(?:(?<negative>not|no) )?(?:(?<comparison>at least|at most|more than|less than|fewer than|over|under|exactly|only|just|merely|all) )?(?<amount>both|neither|none|all|${NW})`;
-const subsetSubject = String.raw`\b${subsetAmount}(?: of (?:those(?: games)?|them)| games?)? `;
-const subsetPredicate = /(?:(?<actor>I|you) (?:finished|ended|won) (?:with|by) |(?:(?:was|were) (?:won )?|ended )?(?:in |by |with |a )?)(?<method>(?:check)?mates?|resignations?)(?!-)(?: for (?<winner>you|me))?\b/;
+const subsetSubject = String.raw`\b${subsetAmount}(?: of (?:those(?: games?| wins?)?|them)| games?| wins?)? `;
+const subsetPredicate = /(?:(?<actor>I|you) (?<verb>finished|ended|won|lost) (?:with|by) |(?:(?:was|were) (?:won )?|ended )?(?:in |by |with |a )?)(?<method>(?:check)?mates?|resignations?)(?!-)(?: for (?<winner>you|me))?\b/;
 // Also detect an unsupported result continuation. It must not inherit
 // the receipt for a preceding, independently verifiable predicate.
-const resultSubset = new RegExp(subsetSubject + '(?:' + subsetPredicate.source +
+const otherResult = /\b(?:(?:I|you) won )?the other(?: one)? (?:(?:was|ended) )?(?:also )?(?:a |by |in )?(?:checkmate|mate|resignation)\b|\bso was the other(?: one)?\b/;
+const resultSubset = new RegExp(otherResult.source + '|' + subsetSubject + '(?:' + subsetPredicate.source +
   String.raw`|(?:was|were|came|finished|ended|won|lost|you|I|went|resulted) [^,;.!?—–]*?\b(?:wins?|victor(?:y|ies)|loss(?:es)?|won|lost|resigned|resignations?|(?:check)?mates?|draws?|stalemates?)\b)`, 'i');
 
 function subsetCount(match, claim, complete, facts) {
-  const { negative, comparison, amount, actor, winner, method } = match.groups;
+  const { negative, comparison, amount, actor, verb, winner, method } = match.groups;
   if (!method) return receipt(match, false, 'count');
-  const owners = [actor, winner].filter(Boolean).map(x => /^you$/i.test(x));
+  const owners = [];
+  if (actor) owners.push(/^you$/i.test(actor) !== /^lost$/i.test(verb));
+  if (winner) owners.push(/^you$/i.test(winner));
   const games = claim.games.filter(r => methodOf(r) === (/mate/i.test(method) ? 'mate' : 'resignation'));
   const total = claim.games.length, actual = games.length;
   const pair = /^(?:both|neither)$/i.test(amount);
@@ -1558,11 +1565,12 @@ function* resultClauses(text, claims, facts) {
   // A dated window has its own independent result check. Do not
   // reinterpret its cardinal as a subset of the preceding score.
   const windows = [...occurrences(text, mates)];
-  let end = 0, claim, index = 0;
+  let end = 0, claim, single, index = 0;
   for (const match of occurrences(text, resultSubset)) {
     if (windows.some(w => w.index < match.index && w.index + w[0].length >= match.index + match[0].length)) continue;
     while (index < claims.length && claims[index].match.index < match.index) {
       claim = claims[index++];
+      single = undefined;
       end = claim.match.index + claim.match[0].length;
     }
     if (!claim && !/\bof (?:them|those)\b/i.test(match[0])) continue;
@@ -1571,7 +1579,22 @@ function* resultClauses(text, claims, facts) {
     const tail = text.slice(match.index + match[0].length);
     const complete = /^\s*(?:[,;:—–]\s*)?(?:(?:and|but|yet|though|although) )?$/i.test(gap) &&
       /^(?:\s*[.!?,;:—–]|$| (?:and|but|yet) )/i.test(tail);
-    const check = claim ? subsetCount(match, claim, complete, facts) : receipt(match, false, 'count');
+    let check;
+    if (claim && !match.groups.amount) {
+      // "The other" is determinate only after identifying one game
+      // of a pair. A repeated method must hold on the remaining date.
+      const remaining = single && claim.games.length === 2 && claim.games.find(r => r !== single);
+      const method = /^so /i.test(match[0]) ? single && methodOf(single) : /mate$/i.test(match[0]) ? 'mate' : 'resignation';
+      const actor = /^(I|you) won /i.exec(match[0]);
+      check = receipt(match, complete && remaining && methodOf(remaining) === method &&
+        (!actor || /^you$/i.test(actor[1]) === claim.winner), 'count');
+      if (check.ok) check.witnesses = [{ game: facts.current.num - remaining.ago, mate: remaining.mate, humanWon: remaining.human }];
+    } else {
+      check = claim ? subsetCount(match, claim, complete, facts) : receipt(match, false, 'count');
+    }
+    single = check.ok && check.witnesses.length === 1 && numOf(match.groups.amount) === 1 &&
+      !match.groups.negative && (!match.groups.comparison || /^(?:only|just|exactly)$/i.test(match.groups.comparison)) &&
+      claim.games.find(r => facts.current.num - r.ago === check.witnesses[0].game);
     yield { check, cut: end };
     end = match.index + match[0].length;
   }
@@ -1593,24 +1616,28 @@ const landing = /\b(knight|bishop|rook|queen)s landing where a pawn can take the
 const analogy = /\b(\d+)(\.{3}|\.)(K[a-h][1-8]) fork (is a carbon copy of|echoes) (\d+)(\.{3}|\.)(K[a-h][1-8]) in game (\w+)/i;
 const rescue = /\b(?:to|in order to) rescue (?:the|your) (knight|bishop|rook|queen)\b/i;
 
-// A following clause can introduce a separate observation. A relative
-// clause or a seat, date or exclusion still qualifies this series.
+// A turn identifies the mover. A board half also constrains the
+// destination, which can differ from the mover's own half.
+const location = /(?:always )?on (my|your) (turns?|side(?: of the board)?|half of the board)/;
+const leadLocation = new RegExp('\\b' + location.source + ',? $', 'i');
+const tailLocation = new RegExp('^,? ' + location.source + '\\b', 'i');
+const observer = /^(?:I (?:notice|think|(?:can )?see)(?: that)?|as you can see,|you know,) $/i;
+
 function seriesScope(text, match, actor) {
   const before = text.slice(0, match.index);
   const after = text.slice(match.index + match[0].length);
-  const leadTurn = /\b(?:always )?on (my|your) turns?,? $/i.exec(before);
-  const tailTurn = /^,? (?:always )?on (my|your) turns?\b/i.exec(after);
-  const start = leadTurn?.index ?? match.index;
-  const end = match.index + match[0].length + (tailTurn?.[0].length || 0);
-  const lead = text.slice(0, start).split(/[.!?;]/).at(-1);
-  const tail = text.slice(end).split(/[.!?;]/)[0];
-  const restriction = /\b(?:white|black|whenever|when|always|including|excluding|except|only|games?|turns?|sides?|players?|my|your|I|you|every time|each time)\b/i;
-  if (restriction.test(lead) || restriction.test(tail) ||
-      !/^(?: now)?(?:$|, (?!even |all |as |with |playing |before |after |not |where |that |in which |\w+ play))/i.test(tail)) return;
-  const turn = leadTurn || tailTurn;
-  const owner = turn && (/^your$/i.test(turn[1]) ? 'you' : 'I');
-  if (leadTurn && tailTurn || owner && actor && owner.toLowerCase() !== actor.toLowerCase()) return;
-  return { index: start, 0: text.slice(start, end), actor: actor || owner };
+  const lead = leadLocation.exec(before);
+  const tail = tailLocation.exec(after);
+  const start = lead?.index ?? match.index;
+  const end = match.index + match[0].length + (tail?.[0].length || 0);
+  const prefix = text.slice(0, start).split(/[.!?;]/).at(-1).trimStart();
+  const suffix = text.slice(end).replace(seriesAdvice, '');
+  if (prefix && !observer.test(prefix) && !/^(?:remember,|didn['’]t (?:see|expect) (?:it|that)(?: coming)?, but) $/i.test(prefix)) return;
+  if (!/^(?: now)?(?:, huh)?[.!?]?$/i.test(suffix)) return;
+  const place = lead || tail;
+  const owner = place && (/^your$/i.test(place[1]) ? 'you' : 'I');
+  if (lead && tail || owner && actor && owner.toLowerCase() !== actor.toLowerCase()) return;
+  return { index: start, 0: text.slice(start, end), actor: actor || owner, half: place && !/^turn/i.test(place[2]) };
 }
 
 function seriesEvidence(text, facts, replay) {
@@ -1672,7 +1699,8 @@ function seriesEvidence(text, facts, replay) {
         const label = move.before.split(' ')[5] + (move.color === 'w' ? '.' : '...') + move.san;
         if (walk && (i ? label : move.san) !== labels[i]) return false;
       }
-      if (g === facts.current && /\b(?:now|just)\b/i.test(text) && move !== moves.at(-1)) return false;
+      if (scope.half && (Number(move.to[1]) <= 4) !== (move.color === 'w')) return false;
+      if (g === facts.current && /\b(?:now|just)\b/i.test(text.replace(seriesAdvice, '')) && move !== moves.at(-1)) return false;
       witnesses.push(witness(g, move));
       return true;
     });
@@ -1720,6 +1748,11 @@ function narrowHistory(text, facts, replay) {
     text = text.replace(/(\bevery game) (you|I) play as (White|Black)(,? (?:(?:but )?only )?(?:whenever|when|every time) \2 play (?:as )?\3)\b/i, '$1$4');
     text = text.replace(/(\bevery game )((?:you|I) play as (?:White|Black)) ((?:that|where|when|in which) \2)\b/i, '$1$3');
   }
+  if (recurring.test(text) || rights.test(text)) {
+    // An embedded assertion is not an imperative or evidence for
+    // the series. Recheck the independent prefix on its own.
+    text = text.replace(/, (?:and )?remember that .+$/i, '.');
+  }
   const scope = seriesEvidence(text, facts, replay);
   if (!scope || scope.ok) return text;
   const color = facts.current.humanColor === 'w' ? 'White' : 'Black';
@@ -1739,7 +1772,9 @@ function narrowHistory(text, facts, replay) {
   if (window?.groups.ordinal && numOf(window.groups.ordinal) === numOf(window.groups.size)) {
     candidate = text.replace(window[0], window[0].replace(/for the \w+ time in/i, 'in each of the last'));
   }
-  return seriesEvidence(candidate, facts, replay)?.ok ? candidate : text;
+  if (seriesEvidence(candidate, facts, replay)?.ok) return candidate;
+  const advice = (repeat || window) && seriesAdvice.exec(text);
+  return advice ? advice[1].replace(/^./, c => c.toUpperCase()) : text;
 }
 
 // A position frequency is a count of games, not of pieces or plies.
@@ -2563,7 +2598,10 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
     const claims = resultClaims(text, readResults ? readResults() : results(past?.callbacks, history, review));
     for (const { check, cut } of resultClauses(text, claims, past?.callbacks)) {
       if (!check.ok) {
-        if (cut) text = text.slice(0, cut) + '.';
+        if (cut) {
+          const advice = seriesAdvice.exec(text);
+          text = text.slice(0, cut) + (advice?.[0] || '.');
+        }
         break;
       }
     }
@@ -2573,6 +2611,13 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   text = narrowObservation(text, history, voss, engine);
   // An impossible numbered premise can remove the question itself.
   // Do not reinterpret its answer as an independent live announcement.
+  // Earlier saves may have dropped only the SAN. A dependent fragment
+  // has no subject. A complete check claim still needs a checking turn.
+  if (link && /^(?:was (?:my move|the answer)|which gave check|with check|is what I played)[.!]?$/i.test(text)) return '';
+  if (link && /^I gave check[.!]?$/i.test(text)) {
+    const move = (replay || evidence(past?.callbacks, history)).current[link.ply - 1];
+    if (move?.color !== voss || !/[+#]$/.test(move.san)) return '';
+  }
   const answer = moveAdvice.exec(text);
   if (answer && cut?.endsWith('?') && (link || answerAdvice(text, answer)) && moveQuestion(cut, past?.callbacks) !== undefined) {
     // A saved rejection can predate this verifier. Keep the answer
@@ -2584,6 +2629,14 @@ export function phraseStreak(text, { past, history = [], review, readResults, vo
   if (answer) {
     const advised = advisedTurn(text, replay || evidence(past?.callbacks, history), link, previous, past?.callbacks);
     if (advised && !advised.ok) text = advised.advice;
+    else if (/, (?:and I gave check|which gave check|with check)[.!]?$/i.test(text)) {
+      // An accurate SAN can still be followed by a false check or
+      // speaker attribution. Resolve the same turn as the answer.
+      const move = advised?.move ?? (replay || evidence(past?.callbacks, history)).current.at(link ? link.ply - 1 : -1);
+      const human = advised?.game?.humanColor ?? past?.callbacks?.current?.humanColor;
+      if (move?.san !== answer[4] || !/[+#]$/.test(move.san) ||
+          (/and I gave check/i.test(text) && move.color === human)) text = answer[1] + '.';
+    }
   }
   // An extra minor for a pawn need not be an extra knight specifically.
   // Preserve the plan only if that army really has a surplus minor.

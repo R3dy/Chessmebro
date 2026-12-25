@@ -5982,6 +5982,120 @@ for (const store of [x => x, compact]) {
     }
   });
 
+  test('successive predicates resolve the loser and the other win within the streak', () => {
+    for (const resigned of [3, 4]) {
+      const others = ['w', 'b', 'w', 'w'].map((side, i) => store(i + 1 === resigned ? game(i + 1, side, 'e4 c5')
+        : { ...game(i + 1, side, 'f3 e5 g4 Qh4#'), termination: 'checkmate' }));
+      const ctx = lineContext(game(5, 'w', 'c4'), { kind: 'intro', ply: 0 }, { others });
+      const score = 'Two straight wins for me', mate = 7 - resigned;
+      for (const [first, tail, ids] of [
+        ['one of them was a resignation', ' and so was the other', [resigned]],
+        ['one of them was a checkmate', ' and the other was also a checkmate', [mate]],
+        ['one of them was a resignation', ' and the other was a checkmate', [resigned, mate]],
+        ['one of them was a resignation', ', one of them was a checkmate', [resigned, mate]],
+        ['one of them you lost by resignation', '', [resigned]],
+        ['', 'one of them I lost by resignation', []],
+        ['', 'both wins were resignations', []],
+        ['', 'both wins were checkmates', []],
+      ]) {
+        const text = score + ', ' + first + tail + '. Protect your king.';
+        const line = reverifyLine({ text }, ctx);
+        const expected = score + (first ? ', ' + first : '') + (ids.length === 2 ? tail : '') + '. Protect your king.';
+        assert.equal(line.text, expected, text);
+        const checks = line.verification.checks.filter(c => c.ok && c.witnesses);
+        assert.deepEqual(checks.flatMap(c => c.witnesses.map(w => w.game)), ids, text);
+        for (const c of checks) assert.equal(expected.slice(...c.span), c.token);
+      }
+      for (const text of ['One resignation.', 'Both resignations.', 'Two checkmates.']) {
+        assert.ok(!verifyText(text, ctx).checked.some(c => c.ok && c.witnesses));
+      }
+    }
+  });
+
+  test('SAN answers stay bounded after an unrelated sentence without leaving dependent fragments', async () => {
+    const { checkReview } = await import('../server/verify-review.js');
+    for (const san of ['Nf3', 'Qxd7+']) {
+      const g = game(2, 'b', 'd4 e5 dxe5 Nc6 ' + san);
+      const ctx = lineContext(g, { kind: 'review', ply: 5 }, { others: [store(game(1, 'w', 'e4 e5'))] });
+      for (const fragment of ['Was my move.', 'I gave check.']) {
+        const comment = 'Keep calm. ' + fragment;
+        const review = { keyMoments: [4, 5].map(ply => ({ ply, comment })) };
+        checkReview(review, ctx);
+        assert.equal(review.keyMoments[0].comment, 'Keep calm.');
+        assert.equal(review.keyMoments[1].comment, fragment.startsWith('I') && san.endsWith('+') ? comment : 'Keep calm.');
+      }
+      const question = 'What did White play on move three after the move 2...Nc6? ';
+      for (const lead of ['', 'Keep calm. ']) for (const ask of ['', question]) {
+        for (const [suffix, advice] of [[' was my move.', ''], [', and I gave check.', ''], [', and watch the file.', 'Watch the file.']]) {
+          const text = lead + ask + san + suffix;
+          const review = { keyMoments: [4, 5].map(ply => ({ ply, comment: text })) };
+          for (let pass = 0; pass < 2; pass++) {
+            checkReview(review, ctx);
+            assert.equal(review.keyMoments[0].comment, (lead + advice).trim(), text);
+            const atFive = review.keyMoments[1].comment;
+            assert.ok(atFive.includes(san), text);
+            assert.equal(atFive.includes('I gave check'), suffix.includes('gave check') && san.endsWith('+'));
+          }
+        }
+      }
+    }
+  });
+
+  test('series scope proves the board half on every date for either actor', () => {
+    for (const side of ['w', 'b']) {
+      const actor = side === 'b' ? 'you' : 'I';
+      const owner = side === 'b' ? 'your' : 'my';
+      const g = game(4, side, 'c4 c5 g3 h5');
+      const others = [game(1, side, 'e4 e5 d4 h5'), game(2, g.aiColor, 'e4 e6 d4 d5'),
+        game(3, side, 'e4 e5 d4 h5')].map(store);
+      const core = '2...h5 shows up every game ' + actor + ' play as Black';
+      for (const whose of ['your', 'my', 'our']) for (const place of ['turn', 'side', 'side of the board', 'half of the board']) {
+        const text = 'On ' + whose + ' ' + place + ', ' + core + '.';
+        const entry = { kind: 'reaction', ply: 4, text, speaker: 'ai', verification: {} };
+        const record = { ...g, transcript: [entry], verifiedWith: 'obsolete' };
+        reverifyRecord(record, { others });
+        const line = record.transcript[0];
+        assert.equal(line.text, whose === owner ? text : '', text);
+        const proof = line.verification.checks.find(c => c.ok && c.kind === 'count');
+        assert.equal(proof?.token, whose === owner ? text.slice(0, -1) : undefined);
+        if (proof) assert.deepEqual(proof.witnesses.map(w => [w.game, w.ply, w.to]), [[4, 4, 'h5'], [3, 4, 'h5'], [1, 4, 'h5']]);
+      }
+    }
+    // The same player can push beyond the halfway line.
+    const ctx = lineContext(game(1, 'b', 'e4 h5 d4 h4'), { kind: 'reaction', ply: 4 });
+    const crossed = 'On your side of the board, 2...h4 appears every game you play as Black.';
+    assert.equal(reverifyLine({ text: crossed }, ctx).text, '');
+  });
+
+  test('series scope separates observation and advice from the actor and window', () => {
+    const g = game(3, 'w', 'e4 c6 Ke2 d5 Nf3');
+    const others = [store(game(1, 'b', 'e4 d5')), store(game(2, 'w', 'd4 e5 Kd2'))];
+    const core = "you've now given up castling for the second time in two games, always with White";
+    const rolling = core.replace('for the second time in', 'in each of the last');
+    for (const ply of [3, 5]) {
+      const ctx = lineContext(g, { kind: 'reaction', ply }, { others });
+      for (const prefix of ['On your side of the board, ', 'I notice ', 'As you can see, ', 'I can see that ']) {
+        for (const advice of [', so protect your king.', ', so keep your king safe.', ', and now protect your king.']) {
+          const text = prefix + core + advice;
+          const line = reverifyLine({ text }, ctx);
+          const keep = ply === 3;
+          assert.equal(line.text, keep ? prefix + rolling + advice : advice.replace(/^, (so |and )?(.)/, (_, join, c) => c.toUpperCase()), text);
+          const proof = line.verification.checks.find(c => c.ok && c.kind === 'count');
+          assert.equal(proof?.token, keep ? (prefix.startsWith('On ') ? prefix : '') + rolling : undefined);
+          if (proof) {
+            assert.equal(line.text.slice(...proof.span), proof.token);
+            assert.deepEqual(proof.witnesses.map(w => [w.game, w.to]), [[3, 'e2'], [2, 'd2']]);
+          }
+        }
+      }
+      for (const lead of ['On my side of the board, ', 'On our side, ', 'Including game one, ', 'As Black, I notice ']) {
+        assert.equal(reverifyLine({ text: lead + core + ', so protect your king.' }, ctx).text, 'Protect your king.');
+      }
+      const embedded = 'I notice ' + core + ', and remember that you played Black in both games.';
+      assert.equal(reverifyLine({ text: embedded }, ctx).text, ply === 3 ? 'I notice ' + rolling + '.' : '');
+    }
+  });
+
   test('series scope binds immediate rights loss and the entire game window', () => {
     const g = game(3, 'w', 'e4 c6 Ke2 d5 Nf3');
     const others = [store(game(1, 'b', 'e4 d5')), store(game(2, 'w', 'd4 e5 Kd2'))];
