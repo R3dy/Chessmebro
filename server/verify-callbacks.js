@@ -1723,7 +1723,7 @@ function claimChecks(text, facts, history, voss, fens = [], scoped, present, rep
   const positions = positionChecks(text, games, facts, history, namedGames);
   const offers = exposureChecks(text, facts, games, history);
   // A dated victim need not have moved on its exposure turn.
-  const examples = comparisons.filter(c => /^including /i.test(c.token));
+  const examples = comparisons.filter(c => c.kind === 'board event' || /^including /i.test(c.token));
   // A verified collection owns its entire quantity. In "every single
   // one in those four games", one is a pronoun, not a second tally.
   const quantities = [...positions, ...offers, ...comparisons].filter(p => p.kind === 'count');

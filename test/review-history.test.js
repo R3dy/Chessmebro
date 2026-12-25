@@ -5736,3 +5736,77 @@ for (const store of [x => x, compact]) {
     }
   });
 }
+
+for (const store of [x => x, compact]) {
+  test('complete assertions include the mate comparison and its winner', () => {
+    const games = ['e4 c5', 'f3 e5 g4 Qh4#', 'f4 e6 g4 Qh4#'].map((moves, i) =>
+      store({ ...game(i + 1, 'w', moves), termination: i ? 'checkmate' : 'resignation' }));
+    const context = () => lineContext(game(4, 'b', 'c4'), { kind: 'intro', ply: 0 }, { others: games });
+    const head = 'Three games, three wins for me';
+    const ctx = context();
+    for (const [amount, ok] of [['fewer than two', false], ['more than two', false], ['not two', false],
+      ['exactly two', true], ['at most two', true], ['at least one', true], ['not fewer than two', true],
+      ['no more than one', false], ['more than one', true], ['not more than two', true]]) {
+      for (const tail of ['of those I won by mate', 'of them were checkmates']) {
+        const clause = amount + ' ' + tail, text = head + ', and ' + clause + '.';
+        const proof = verifyText(text, ctx);
+        assert.equal(proof.ok, ok, text);
+        assert.equal(reverifyLine({ text }, ctx).text, ok ? text : head + '.', text);
+        const subset = proof.checked.find(c => c.token.includes('of th'));
+        assert.equal(text.slice(...subset.span), clause);
+        assert.equal(subset.ok, ok);
+      }
+    }
+    const text = head + ', and two of them were checkmates for you.';
+    assert.equal(reverifyLine({ text }, ctx).text, head + '.');
+    games[1].result = null;
+    assert.equal(verifyText(head + ', and at least one of them was a checkmate.', context()).ok, false);
+  });
+
+  test('complete assertions keep relative subjects and seat modifiers', () => {
+    for (const side of ['w', 'b']) {
+      const ctx = lineContext(game(2, side, 'e4 a6 Ke2'), { kind: 'reaction', ply: 3 },
+        { others: [store(game(1, side === 'w' ? 'b' : 'w', 'd4 c5 Kd2'))] });
+      for (const owner of ['I', 'you']) for (const join of ['that', 'where', 'in which']) {
+        const text = '1...a6 appears every game ' + join + ' ' + owner + ' play with the black pieces.';
+        assert.equal(reverifyLine({ text }, ctx).text || '', (owner === 'you') === (side === 'b') ? text : '', text);
+      }
+      const same = lineContext(game(2, side, 'e4 a6 Ke2'), { kind: 'reaction', ply: 3 },
+        { others: [store(game(1, side, 'd4 c5 Kd2'))] });
+      const claim = (side === 'w' ? "You've" : "I've") + ' given up castling in each of the last two games';
+      for (const color of ['White', 'Black']) for (const text of ['With ' + color + ', ' + claim,
+        claim + ' with the ' + color + ' pieces', claim + ' playing ' + color]) {
+        const proof = verifyText(text + '.', same);
+        assert.equal(proof.ok, color === 'White', text);
+        assert.equal(proof.checked.find(c => c.kind === 'count')?.token, text);
+      }
+    }
+  });
+
+  test('complete assertions distinguish later board events from conversational asides', async () => {
+    const { checkReview } = await import('../server/verify-review.js');
+    for (const last of ['Qa4+', 'Nf3']) {
+      const g = game(1, 'b', 'c4 d5 cxd5 Nf6 ' + last);
+      const ctx = lineContext(game(2, 'w', 'e4 e5'), { kind: 'review', ply: 2 }, { others: [store(g)] });
+      for (const [action, ok] of [['I forget', true], ['we go on', true], ['I gave check', last === 'Qa4+'],
+        ['White gave check on move three', last === 'Qa4+'], ['you gave check', false],
+        ['I took your bishop', false], ['I castled', false], ['I won material', false]]) {
+        const text = 'Last game, what did Black play on move two after 1.c4, before ' + action + '? Nf6, and this time watch the file.';
+        const line = reverifyLine({ text }, ctx);
+        assert.equal(line.text.includes('Nf6'), ok, text);
+        assert.match(line.text, /watch the file/);
+        if (ok && action.includes('check')) {
+          const c = verifyText(text, ctx).checked.find(c => c.token === 'Nf6');
+          assert.deepEqual(c.witnesses.map(w => [w.game, w.ply]), [[1, 4], [1, 5]]);
+          const review = { keyMoments: [{ ply: 4, comment: text.slice(11) }] };
+          checkReview(review, lineContext(g, { kind: 'review', ply: 5 }));
+          assert.doesNotMatch(review.keyMoments[0]?.comment || '', /Nf6/);
+        }
+      }
+      for (const phrase of ['the move 2...Nf6', '2...Nf6 was played', 'the move 3...Nf6']) {
+        const text = 'Last game, what did Black play on move one before ' + phrase + '? d5, and this time watch the file.';
+        assert.equal(reverifyLine({ text }, ctx).text.includes('d5'), !phrase.includes('3...'), text);
+      }
+    }
+  });
+}

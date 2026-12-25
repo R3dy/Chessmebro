@@ -218,7 +218,7 @@ function replyObject(clause) {
   // A stranded preposition asks for the object itself.
   const ordered = /(?:before|after)$/i.test(relation[0]);
   if (!ordered && /^(?:[?,]|on move\b|as (?:White|Black)\b|with\b)/i.test(tail)) return { clause };
-  const object = /^(?:(White's|Black's|my|your|(?:White|Black|I|you) played)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?=\s*(?:[?,]|on move\b|with\b|in (?:reply|response|return)\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
+  const object = /^(?:the move )?(?:(White's|Black's|my|your|(?:White|Black|I|you) played)\s+)?(?:(\d+)(\.{3}|\.)\s*)?([KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?)(?: was played)?(?=\s*(?:[?,]|on move\b|with\b|in (?:reply|response|return)\b|as (?:White|Black)\b|(?:what|which)\b))/i.exec(tail);
   if (!object || /\b(?:or|and)\b/i.test(clause)) return null;
   const [, owner, number, dots, san] = object;
   const before = clause.slice(0, relation.index);
@@ -356,8 +356,19 @@ function replyTiming(body) {
 // A detached clause with its own subject need not describe a board
 // event. Restrict this to the edges of a question. Leave dates, move
 // tokens, actions and game references for the ordinary premise checks.
-const conversation = /(?:^|, )before (?:I|we|you) ([a-z ]+)(?:,\s*(?=(?:in (?:reply|response|return), )?(?:what|which)\b)|(?=\?$))/gi;
-const eventWords = /\b(?:play\w*|mov(?!e on\b)\w*|push\w*|repl\w*|answer\w*|respond\w*|castl\w*|captur\w*|take\w*|game|turn|clock|time)\b/i;
+// Only detached discourse predicates can be omitted. Other clauses
+// need an event in the same score, or remain for the parser to reject.
+const conversation = /(?:^|, )before (?:I|we|you) (?:forget|continue|go on|move on|leave)(?:,\s*(?=(?:in (?:reply|response|return), )?(?:what|which)\b)|(?=\?$))/gi;
+const laterAction = /(?:^|,? )before (I|you|White|Black) (gave check|castled|(?:took|captured) (my|your|the) (pawn|knight|bishop|rook|queen))(?: on move (\w+))?(?=\?$|, (?:what|which)\b)/i;
+
+function matchesAction(m, action, game) {
+  const [, actor, verb, owner, piece, date] = action;
+  if (m.color !== namedSide(actor, game.humanColor) || date && numOf(date) !== Number(m.before.split(' ')[5])) return false;
+  if (piece) return type(m.captured) === piece.toLowerCase() &&
+    (/^the$/i.test(owner) || namedSide(owner, game.humanColor) === other(m.color));
+  return /^castled$/i.test(verb) ? /^O-O/.test(m.san) : /[+#]$/.test(m.san);
+}
+
 function moveQuestion(previous, facts) {
   if (!previous?.endsWith('?') || !moveInquiry.test(previous)) return;
   const excluded = questionAlternative(previous);
@@ -370,8 +381,9 @@ function moveQuestion(previous, facts) {
   if (!timing) return null;
   const { clause: untimed, limit } = timing;
   const adjacent = nextTurn.test(untimed);
-  const question = untimed.replace(nextTurn, '')
-    .replace(conversation, (intro, clause) => eventWords.test(clause) ? intro : '')
+  const later = laterAction.exec(untimed);
+  const question = untimed.replace(laterAction, '').replace(nextTurn, '')
+    .replace(conversation, '')
     .replace(/\bafter all(?=\s*[,?])/gi, '')
     .replace(/’/g, "'").replace(/\s+/g, ' ').replace(/ ([?,])/g, '$1');
   const [number, extraDate] = question.matchAll(askedMove);
@@ -455,7 +467,7 @@ function moveQuestion(previous, facts) {
   // A dated action has its own anchor. Plain before/after constrains
   // order only. A response, next move or timed reply needs adjacency.
   const precedence = turn && premise?.ordered && !action.role && !adjacent && !limit && !/\bnext\b/i.test(clause);
-  return { game, side, premise, excluded, limit, precedence, role: premise ? 'reply' : action.role, number: turn, latest };
+  return { game, side, premise, excluded, limit, precedence, later, current: game === facts.current, role: premise ? 'reply' : action.role, number: turn, latest };
 }
 
 function matchesTurn(move, { number, dots }) {
@@ -476,6 +488,18 @@ function validContrast(move, excluded) {
 }
 
 function selectTurn(asked, moves, date, side, link) {
+  // A linked field can only cite events already visible on its board.
+  if (asked?.current && (asked.later || asked.premise?.following) && link !== undefined) {
+    if (!link || !moves?.[link.ply - 1] || moves[link.ply - 1].after !== link.fenAfter) return;
+    moves = moves.slice(0, link.ply);
+  }
+  const pair = requestedTurn(asked, moves, date, side, link);
+  if (!pair || !asked?.later) return pair;
+  const later = moves.slice(moves.indexOf(pair.move) + 1).find(m => matchesAction(m, asked.later, asked.game));
+  if (later) return { ...pair, later };
+}
+
+function requestedTurn(asked, moves, date, side, link) {
   let move;
   if (date) move = moves?.find(m => m.color === side && Number(m.before.split(' ')[5]) === date);
   else if (asked?.premise && !asked.latest) {
@@ -556,7 +580,7 @@ function advisedTurn(text, replay, link, previous, facts) {
   const interval = limit && replyInterval(game === facts.current ? replay.history : game.rec?.moves, pair, limit);
   const ok = (!limit || !!interval) && !!move && move.san === san && validContrast(move, asked?.excluded) &&
     (!number || (color === move.color && Number(number) === Number(move.before.split(' ')[5])));
-  return { token, game, move, advice, ok, interval };
+  return { token, game, move, advice, ok, interval, later: pair?.later };
 }
 
 function openingChecks(text, facts, replay, link, previous) {
@@ -569,12 +593,21 @@ function openingChecks(text, facts, replay, link, previous) {
   if (question && responseCue.test(question)) {
     const excluded = questionAlternative(question);
     const tokens = [...question.matchAll(/\b\d+\.{1,3}\s*[KQRBN]?[a-h]?[1-8]?x?[a-h][1-8][+#]?/g)].filter(t => t.index !== excluded?.start);
-    if (tokens.length) {
+    const condition = laterAction.exec(question);
+    if (tokens.length || condition) {
       const asked = moveQuestion(question, facts);
-      if (asked?.premise || asked === null) {
+      if (asked?.premise || condition || asked === null) {
         const game = asked?.game;
         const moves = game === facts.current ? replay.current : game && replay.game(game);
-        const event = asked && selectTurn(asked, moves, asked.number, asked.side, link)?.event;
+        const pair = asked && selectTurn(asked, moves, asked.number, asked.side, link);
+        const event = pair?.event;
+        if (condition) {
+          const start = condition.index + condition[0].search(/before/i);
+          const end = condition.index + condition[0].length;
+          checks.push({ token: question.slice(start, end), span: [start, end], kind: 'board event',
+            ok: !!pair?.later, via: pair?.later ? game === facts.current ? 'game record' : 'earlier game record' : null,
+            ...(pair?.later && { witnesses: [witness(game, pair.later)] }) });
+        }
         for (const { 0: token, index } of tokens) {
           const ok = tokens.length === 1 && !!event && !!asked.premise.number;
           checks.push({ token, span: [index, index + token.length], kind: 'move', ok,
@@ -586,11 +619,11 @@ function openingChecks(text, facts, replay, link, previous) {
   }
   const advised = advisedTurn(text.slice(lead.length), replay, link, lead.trim() || previous, facts);
   if (advised) {
-    const { token, game, move, ok, interval } = advised;
+    const { token, game, move, ok, interval, later } = advised;
     const kind = move?.before.split(' ')[5] === '1' ? 'opening' : 'move';
     checks.push({ token, span: [lead.length, lead.length + token.length], kind, ok,
       via: ok ? game === facts.current ? 'game record' : 'earlier game record' : null,
-      ...(ok && interval && { interval }), ...(ok && { witnesses: [witness(game, move)] }) });
+      ...(ok && interval && { interval }), ...(ok && { witnesses: [move, later].filter(Boolean).map(m => witness(game, m)) }) });
   }
   if (checks.length) return checks;
   // A repeated opening habit belongs to the human in each game. A piece
@@ -1452,13 +1485,26 @@ function patternChecks(text, facts, replay, games) {
 
 // A result and the way it was obtained are different predicates. Resolve
 // the subset against the same completed games as the enclosing score.
-const mateSubset = new RegExp(String.raw`\b(${NW}) of (?:those|them) (?:(I|you) (?:finished|ended|won) (?:with|by) (?:check)?mate|(?:was|were) (?:a )?(?:check)?mates?)\b`, 'i');
+const mateSubset = new RegExp(String.raw`\b(?:(?<negative>not|no) )?(?:(?<comparison>at least|at most|more than|less than|fewer than|over|under|exactly|only|just|merely|all) )?(?<amount>${NW}) of (?:those(?: games)?|them) (?:(?<actor>I|you) (?:finished|ended|won) (?:with|by) (?:check)?mate|(?:(?:was|were) (?:a )?|ended in )(?:check)?mates?)(?: for (?<winner>you|me))?\b`, 'i');
 function mateCount(match, { list }, facts) {
-  const score = /\bwins? for (me|you)\b/i.exec(match.input.slice(0, match.index));
-  const owner = match[2] || score?.[1];
-  const agrees = !score || !match[2] || /^you$/i.test(score[1]) === /^you$/i.test(match[2]);
-  const games = list.filter(r => (!owner || r.human === /^you$/i.test(owner)) && r.mate);
-  const c = receipt(match, agrees && list.length && games.length === numOf(match[1]) && numOf(match[1]) <= COUNT_CAP, 'count');
+  const prefix = match.input.slice(0, match.index);
+  const score = resultClaims(prefix, { list }).filter(c => /^wins?$/i.test(c.noun)).at(-1);
+  const { negative, comparison, amount, actor, winner } = match.groups;
+  const owners = [actor, winner].filter(Boolean).map(x => /^you$/i.test(x));
+  if (score) owners.push(score.human);
+  const games = list.filter(r => r.mate && (!owners.length || owners[0] === r.human));
+  const n = numOf(amount), actual = games.length;
+  const op = comparison?.toLowerCase();
+  const holds = op === 'at least' ? actual >= n : op === 'at most' ? actual <= n :
+    op === 'more than' || op === 'over' ? actual > n :
+    op === 'less than' || op === 'fewer than' || op === 'under' ? actual < n :
+    op === 'all' ? actual === n && list.length === n :
+    negative && !op && n === 1 ? actual > 0 : actual === n;
+  // Don't certify an inner count if another modifier was left outside.
+  const complete = /(?:^|[,;]|\bwins?(?: for (?:me|you))?)\s*(?:(?:and|but|yet) )?$/i.test(prefix);
+  const tail = match.input.slice(match.index + match[0].length);
+  const c = receipt(match, /^(?:[.!?,;]|$)/.test(tail) && complete && (!score || score.ok) && owners.every(x => x === owners[0]) && list.length &&
+    n <= COUNT_CAP && (negative ? !holds : holds), 'count');
   if (c.ok) c.witnesses = games.map(r => ({ game: facts.current.num - r.ago, mate: true, humanWon: r.human }));
   return c;
 }
@@ -1472,11 +1518,19 @@ const exposed = /\b(your|my) (knight|bishop|rook|queen) (?:walked|moved|went|jum
 // Scope a series to the player's seat only when all of the cited dates
 // match in that order. Never infer that a move was made in skipped games.
 const walks = new RegExp(String.raw`\b(${NW}) games(?: as (White|Black))?, (${NW}) king walks: ((?:\d+\.{1,3}K[a-h][1-8][+#]?, (?:then )?)+)and now (K[a-h][1-8])\b`, 'i');
-const recurring = /\b(\d+)(\.{3}|\.)([a-h][1-8]) (?:shows up|appears) every game(?: (?:([a-z]+) play(?:s)? )?as (White|Black))?\b/i;
-const rights = new RegExp(String.raw`\b(?:as (?<before>White|Black),? )?(?:(?<owner>you|I)(?:['’]ve| have)? (?:now )?)?given up castling(?: as (?<middle>White|Black))? (?:for the (?<ordinal>${OW}) time in|in each of the last) (?<size>${NW}) games(?:,? as (?<after>White|Black))?\b`, 'i');
+const seatPhrase = String.raw`(?:as|with|playing(?: as| with)?) (?:the )?`;
+const recurring = /\b(\d+)(\.{3}|\.)([a-h][1-8]) (?:shows up|appears) every game(?: (?:that |where |when |in which )?(?:([a-z]+) (?:have )?play(?:ed|s)? )?(?:(?:as|with) )?(?:the )?(White|Black)(?: pieces)?)?\b/i;
+const rights = new RegExp(String.raw`\b(?:${seatPhrase}(?<before>White|Black)(?: pieces)?,? )?(?:(?<owner>you|I)(?:['’]ve| have)? (?:now |also |already )?)?given up castling(?: ${seatPhrase}(?<middle>White|Black)(?: pieces)?)? (?:for the (?<ordinal>${OW}) time in|in each of the last) (?<size>${NW}) games(?:,? (?:all )?${seatPhrase}(?<after>White|Black)(?: pieces)?)?\b`, 'i');
 const landing = /\b(knight|bishop|rook|queen)s landing where a pawn can take them (have cost you|have shown up|have been a risk) in every game\b/i;
 const analogy = /\b(\d+)(\.{3}|\.)(K[a-h][1-8]) fork (is a carbon copy of|echoes) (\d+)(\.{3}|\.)(K[a-h][1-8]) in game (\w+)/i;
 const rescue = /\b(?:to|in order to) rescue (?:the|your) (knight|bishop|rook|queen)\b/i;
+
+// A following clause can introduce a separate observation. A relative
+// clause or a seat, date or exclusion still qualifies this series.
+function completeSeries(text, match) {
+  const tail = text.slice(match.index + match[0].length);
+  return /^(?: now)?(?:$|[.!?;]|, (?!even |all |as |with |playing |before |after |not |except |when |where |that |in which |\w+ play))/i.test(tail);
+}
 
 function seriesEvidence(text, facts, replay) {
   const walk = walks.exec(text), repeat = recurring.exec(text), lost = rights.exec(text), risk = landing.exec(text);
@@ -1490,8 +1544,7 @@ function seriesEvidence(text, facts, replay) {
   const play = g => g === facts.current ? replay.current : replay.game(g);
   // An unparsed second subject (including a contradictory older rewrite)
   // cannot be covered by the first owner's receipt.
-  const tail = text.slice(match.index + match[0].length);
-  if ((lost || repeat) && /^,? (?:as |[a-z]+ (?:also )?play(?:s)?\b)/i.test(tail)) return receipt(match, false, 'count');
+  if ((lost || repeat) && !completeSeries(text, match)) return receipt(match, false, 'count');
   const actor = lost ? lost.groups.owner : repeat?.[4] || 'you';
   const seat = walk?.[2] || repeat?.[5];
   const side = g => /^you$/i.test(actor) ? g.humanColor : other(g.humanColor);
@@ -1585,7 +1638,7 @@ function narrowHistory(text, facts, replay) {
   let candidate = text;
   if (walks.test(text)) candidate = text.replace(/ games, /i, ' games as ' + color + ', ');
   const repeat = recurring.exec(text);
-  if (repeat && !repeat[5]) candidate = text.replace(repeat[0], repeat[0] + ' you play as ' + color);
+  if (repeat && !repeat[5] && completeSeries(text, repeat)) candidate = text.replace(repeat[0], repeat[0] + ' you play as ' + color);
   if (landing.test(text)) candidate = text.replace(/have cost you/i, 'have been a risk');
   const window = rights.exec(text);
   if (window?.groups.ordinal && numOf(window.groups.ordinal) === numOf(window.groups.size)) {
