@@ -255,11 +255,17 @@ function questionAction(clause, timed, premise) {
     if (/\bmove (?:that|which)\b/i.test(clause) && !/\b(?:White|Black|I|you) played\b/i.test(clause)) return null;
     return {};
   }
+  let words = clause.slice(subject.index + subject[0].length).trim();
   if (strict && subject.index) {
     const prefix = clause.slice(0, subject.index).trim();
-    if (direct || !/^(?:what|which)(?: was the)?(?: opening| first| last)?$/i.test(prefix)) return null;
+    if (direct) {
+      if (!/^in (?:reply|response|return)$/i.test(prefix)) return null;
+      words = prefix + ' ' + words;
+    } else if (!/^(?:what|which)(?: was the)?(?: opening| first| last)?$/i.test(prefix)) return null;
   }
-  const words = clause.slice(subject.index + subject[0].length).trim();
+  // A response modifier before the question or the verb must pass
+  // the same action, adjacency and duplicate checks as one after it.
+  if (response) words = words.replace(/^(in (?:reply|response|return)) (.+)$/i, '$2 $1');
   // A reply already requires an adjacent move. Accept "next"
   // as an adverb of the action, never as an arbitrary time qualifier.
   // Both currentMoves and verifiedGame replay the actual legal move.

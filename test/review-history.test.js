@@ -4642,6 +4642,67 @@ for (const fmt of ['full', 'compact']) test(fmt + ' counting advice asserts no n
   }
 });
 
+for (const format of ['full', 'compact']) test(format + ' dated reply modifiers follow the action across word orders', () => {
+  for (const human of ['w', 'b']) {
+    const rec = game(2, human, 'd4 e5 dxe5 Nc6');
+    const prior = game(1, 'w', 'd4 c5');
+    const others = [format === 'full' ? prior : compact(prior)];
+    const start = Date.parse('2026-01-01T00:00:00Z');
+    rec.moves.slice(0, 2).forEach((m, i) => { m.at = new Date(start + i * 1000).toISOString(); });
+    const ctx = lineContext(rec, { kind: 'review', ply: 4 }, { others });
+    const actor = human === 'b' ? 'you' : 'I';
+    function check(previous, san, expected, elapsed) {
+      const answer = san + ', and this time watch the file.';
+      const result = verifyText(answer, { ...ctx, previous });
+      const message = previous + ' ' + san;
+      assert.equal(result.ok, !!expected, message);
+      assert.deepEqual(result.checked.filter(c => c.ok).map(c => [
+        c.witnesses?.[0]?.game, c.witnesses?.[0]?.ply, c.token, c.span, c.interval?.elapsedMs,
+      ]), expected ? [[...expected, san, [0, san.length], elapsed]] : [], message);
+    }
+    for (const relation of ['in reply', 'in response', 'in return']) {
+      const front = relation[0].toUpperCase() + relation.slice(1);
+      for (const [who, date, san, wrong, expected] of [
+        [actor, 'on move one', 'e5', 'c5', [2, 2]],
+        ['White', 'on move two', 'dxe5', 'c4', [2, 3]],
+        ['Black', 'on move two', 'Nc6', 'Nf6', [2, 4]],
+        ['Black', 'in game one on move one', 'c5', 'e5', [1, 2]],
+        ['White', 'on move one', 'd4', 'e4', null],
+      ]) {
+        const action = 'what did ' + who + ' play';
+        for (const question of [
+          front + ', ' + action + ' ' + date,
+          'what did ' + who + ', ' + relation + ', play ' + date,
+          date + ', ' + relation + ', ' + action,
+          action + ' ' + relation + ' ' + date,
+          action + ' ' + date + ' ' + relation,
+        ]) {
+          check(question + '?', san, expected);
+          check(question + '?', wrong, null);
+        }
+      }
+      const q = front + ', what did Black play on move one';
+      check(q + ' after d4 within 1s?', 'e5', [2, 2], 1000);
+      for (const suffix of [' after e4', ' under 1s', ' within 1s from game creation', ' as White',
+        ' illegally', ' with check', ' on move two', ' in response']) check(q + suffix + '?', 'e5', null);
+      check(front + ' with check, what did Black play on move one?', 'e5', null);
+      check(front + ', what did Black illegally play on move one?', 'e5', null);
+    }
+    check('What did White play on move one?', 'd4', [2, 1]);
+    check('In reply to d4, what did Black play on move one?', 'e5', [2, 2]);
+    check('In reply to e4, what did Black play on move one?', 'e5', null);
+    check('In reply, what did Black play in game three on move one?', 'e5', null);
+    const incomplete = lineContext(game(2, human, 'd4'), { kind: 'review', ply: 1 }, { others });
+    const absent = verifyText('e5, and this time watch the file.', {
+      ...incomplete, previous: 'In reply, what did Black play on move one?',
+    });
+    assert.equal(absent.ok, false);
+    assert.ok(!absent.checked.some(c => c.ok));
+    const saved = reverifyLine({ text: 'In response, what did Black play on move one? c5, and this time watch the file.' }, ctx);
+    assert.equal(saved.text, 'In response, what did Black play on move one? This time watch the file.');
+  }
+});
+
 test('dated reply checks a capture or piece move once on its recorded turn', () => {
   for (const human of ['w', 'b']) {
     const rec = game(1, human, 'd4 e5 dxe5 Nc6');
