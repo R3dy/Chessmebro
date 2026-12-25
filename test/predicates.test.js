@@ -1481,3 +1481,30 @@ test('independent imperatives do not extend the fork receipt', () => {
     assert.ok(result.checks.some(c => c.ok && c.token === fork && text.slice(...c.span) === fork));
   }
 });
+
+test('review fields reuse legal moves locally while checking each claim independently', t => {
+  const ctx = { ...play('3q2kr/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8 Bxf7'), review: true };
+  const start = 'My Bc4 hits your f7 pawn, but after Nxf7, your king cannot recapture there, and my knight is now attacking ';
+  const fork = start + 'both d8 and h8.';
+  const contrast = start + 'either d8 or c3, but not both.';
+  const draft = { headline: fork, summary: contrast, keyMoments: [{ ply: 1, comment: fork.replace('.', ' but not the former.') }],
+    strengths: [{ refs: [{ ply: 1 }], text: contrast }] };
+  const original = structuredClone(ctx.history);
+  const moves = Chess.prototype.moves, calls = [];
+  t.mock.method(Chess.prototype, 'moves', function (options) {
+    if (options?.verbose) calls.push([this.fen(), options.piece]);
+    return moves.call(this, options);
+  });
+  for (let i = 0; i < 2; i++) {
+    calls.length = 0;
+    const r = structuredClone(draft);
+    checkReview(r, ctx);
+    assert.deepEqual([r.headline, r.summary, r.keyMoments[0].comment, r.strengths[0].text], [fork, contrast, fork, contrast]);
+    assert.equal(r.keyMoments[0].ply, 1);
+    assert.equal(r.strengths[0].refs[0].ply, 1);
+    assert.deepEqual(ctx.history, original);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0][0], ctx.history[0].fenAfter);
+    assert.notEqual(calls[1][0], calls[0][0]);
+  }
+});

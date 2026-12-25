@@ -2072,10 +2072,9 @@ export function narrowTarget(text, previous) {
   return text.replace(/^(different pawn this time, same )free knight(?=,)/i, '$1knight target');
 }
 
-export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous, cut) {
+export function phraseStreak(text, { past, history = [], review, readResults, voss, engine, replay, reviewLinks }, link, previous, cut, positions = boardEvidence()) {
   text = recordedObservation(text, history, voss, review, reviewLinks);
   text = narrowOrder(text, history, voss, reviewLinks);
-  const positions = boardEvidence();
   const turn = history.at(-1);
   if (!review || /\b(?:only|one) square\b/i.test(text)) {
     branchChecks(text, { turn, history, positions, voss, links: reviewLinks }, (m, ok, via, edit) => {
