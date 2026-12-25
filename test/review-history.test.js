@@ -5822,3 +5822,122 @@ test('upgrade keeps one supported relative clause only when both subjects and se
     }
   }
 });
+
+for (const store of [x => x, compact]) {
+  test('scoped outcomes keep their own streak, method, winner and denominator', () => {
+    function intro(all) {
+      const others = ['w', 'b', 'w', 'w'].map((side, i) => store(!all && i === 2
+        ? game(i + 1, side, 'e4 c5')
+        : { ...game(i + 1, side, 'f3 e5 g4 Qh4#'), termination: 'checkmate' }));
+      return lineContext(game(5, 'b', 'c4'), { kind: 'intro', ply: 0 }, { others });
+    }
+    for (const [head, all, cases] of [
+      ['Two straight wins for me', false, [['more than one'], ['at most one', [4]], ['exactly one', [4]]]],
+      ['Two straight losses for you', false, [['more than one'], ['exactly one', [4]]]],
+      ['Four games, three wins for me', true, [['all three', [4, 3, 1]], ['not all three']]],
+      ['Four games, three losses for you', true, [['all three', [4, 3, 1]], ['not all three']]],
+      ['One win for me by resignation', false, [['one'], ['at most one', []]]],
+      ['I won two straight games', false, [['more than one'], ['exactly one', [4]]]],
+    ]) {
+      const ctx = intro(all);
+      for (const [amount, ids] of cases) {
+        const clause = amount + ' of them ' + (amount.endsWith('one') ? 'was a checkmate' : 'were checkmates');
+        const text = head + ', and ' + clause + '.';
+        const verdict = verifyText(text, ctx);
+        assert.equal(verdict.ok, !!ids, text);
+        const check = verdict.checked.find(c => c.token === clause);
+        assert.equal(check.ok, !!ids);
+        assert.deepEqual(check.witnesses?.map(w => w.game), ids);
+        assert.equal(reverifyLine({ text }, ctx).text, ids ? text : head + '.', text);
+      }
+    }
+    const ctx = intro(false), head = 'Two straight losses for you';
+    const truePart = head + ', and one of them I won by mate';
+    for (const text of [head + ' — more than one of them was a checkmate.',
+      head + ', and one of them you won by mate.', truePart + ', but two of them were checkmates.']) {
+      assert.equal(verifyText(text, ctx).ok, false, text);
+      assert.equal(reverifyLine({ text: text + ' Protect your king.' }, ctx).text,
+        (text.startsWith(truePart) ? truePart : head) + '. Protect your king.', text);
+    }
+  });
+
+  test('scoped outcomes keep a single recurring subject across saved rewrites', () => {
+    const ctx = lineContext(game(2, 'b', 'e4 c6'), { kind: 'reaction', ply: 2 },
+      { others: [store(game(1, 'w', 'e4 d5'))] });
+    const head = '1...c6 appears every game';
+    for (const join of [', whenever ', ', but only when ']) for (const actor of ['I', 'you']) {
+      const tail = join + actor + ' play Black';
+      for (const prefix of [head, head + ' you play as Black']) {
+        const line = reverifyLine({ text: prefix + tail + '.' }, ctx);
+        assert.equal(line.text || '', actor === 'you' ? head + tail + '.' : '');
+        const proof = line.verification.checks.find(c => c.ok && c.kind === 'count');
+        assert.equal(proof?.token, actor === 'you' ? head + tail : undefined);
+      }
+    }
+  });
+
+  test('scoped outcomes prove the full castling seat before narrowing the window', () => {
+    const ctx = lineContext(game(3, 'w', 'e4 c6 Ke2'), { kind: 'reaction', ply: 3 },
+      { others: [store(game(1, 'b', 'e4 d5')), store(game(2, 'w', 'd4 e5 Kd2'))] });
+    const head = "you've now given up castling for the second time in two games";
+    for (const seat of ['Black', 'White']) for (const text of ['As the ' + seat + ' player, ' + head,
+      head + ', always with ' + seat, head + ', every time with ' + seat]) {
+      const line = reverifyLine({ text: text + '.' }, ctx);
+      const expected = text.replace('for the second time in', 'in each of the last');
+      assert.equal(line.text || '', seat === 'White' ? expected + '.' : '', text);
+      const proof = line.verification.checks.find(c => c.ok && c.kind === 'count');
+      assert.equal(proof?.token, seat === 'White' ? expected : undefined);
+    }
+  });
+}
+
+test('linked questions require visible anchors, answers and checks at the cited board', async () => {
+  const { checkReview } = await import('../server/verify-review.js');
+  for (const last of ['Qxd7+', 'Nf3']) {
+    const g = game(1, 'b', 'd4 e5 dxe5 Nc6 ' + last);
+    const ctx = lineContext(g, { kind: 'review', ply: 5 });
+    for (const phrase of ['', ' after 2...Nc6', ' after the move 2...Nc6', ' after 2...Nc6 was played',
+      ' after Nc6']) {
+      const text = 'What did White play on move three' + phrase + '? ' + last + ', and this time watch the file.';
+      const review = { summary: text, keyMoments: [3, 4, 5].map(ply => ({ ply, comment: text })) };
+      checkReview(review, ctx);
+      assert.equal(review.summary, text);
+      for (const { ply, comment } of review.keyMoments) {
+        assert.equal(comment.includes(last), ply === 5, text);
+        assert.match(comment, /watch the file/);
+        if (ply === 3) assert.doesNotMatch(comment, /Nc6/);
+      }
+    }
+    const text = 'What did Black play on move two after 1.d4, before I gave check? Nc6, and this time watch the file.';
+    const review = { keyMoments: [4, 5].map(ply => ({ ply, comment: text })) };
+    checkReview(review, ctx);
+    assert.deepEqual(review.keyMoments.map(m => m.comment),
+      ['This time watch the file.', last === 'Qxd7+' ? text : 'This time watch the file.']);
+  }
+});
+
+test('linked questions require the same cutoff for standalone SAN and all linked fields', async () => {
+  const { checkReview } = await import('../server/verify-review.js');
+  for (const last of ['Nf3', 'Qxd7+']) {
+    const g = game(1, 'b', 'd4 e5 dxe5 Nc6 ' + last);
+    const ctx = lineContext(g, { kind: 'review', ply: 5 });
+    for (const phrase of ['after Nc6', 'after the move 2...Nc6', 'after 2...Nc6 was played']) {
+      const text = 'What did White play ' + phrase + '? ' + last + '.';
+      for (const ply of [3, 4, 5]) {
+        const refs = [{ ply }];
+        const raw = verifyText(text, { ...ctx, reviewLinks: refs });
+        assert.equal(raw.ok, ply === 5, text);
+        assert.ok(!raw.checked.some(c => c.ok && c.token === last && ply < 5));
+        assert.ok(!raw.checked.some(c => c.ok && c.token.includes('Nc6') && ply < 4));
+        const review = { summary: text, strengths: [{ text, refs }], keyMoments: [{ ply, comment: text }],
+          improvements: [{ focus: text, why: text, habit: text, refs }] };
+        checkReview(review, ctx);
+        assert.equal(review.summary, text);
+        const { focus, why, habit } = review.improvements[0];
+        for (const field of [review.strengths[0].text, review.keyMoments[0].comment, focus, why, habit]) {
+          assert.equal(field, ply === 5 ? text : '', text);
+        }
+      }
+    }
+  }
+});

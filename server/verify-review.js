@@ -2,7 +2,7 @@ import { nameAfterCut } from './verify-position.js';
 import { parrySubjects } from './verify-history.js';
 import { matchesRankSubject, rankSubjects, parryDetail, rankPly, repeatedParries } from './verify-choices.js';
 import { defenseRate, mentionsTally } from './verify-tallies.js';
-import { mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
+import { moveQuestionField, mentionsResults, repeatedOffer, narrowTarget, phraseStreak, withResults } from './verify-comparisons.js';
 // The written review ranges over many positions. Only send sentences about
 // game history through the callback gate. The final board alone cannot
 // validate the prose attached to an arbitrary earlier ply of this game.
@@ -114,6 +114,7 @@ export function checkReview(review, ctx) {
       const narrower = praise && linked?.label === praise[1] && (linked.color === voss) === (praise[2] === 'I')
         ? named.replace(/only .+?(?=,? and )/, "engine's top choice") : named;
       let sentence = phraseStreak(narrower, { ...ctx, reviewLinks: links }, adviceLink, previous, previousCut);
+      if (!sentence) continue;
       sentence = reviewDetail(raw, sentence, links);
       // A separately named group can fail without discrediting the
       // earlier, individually dated move. Check the retained prefix anew.
@@ -155,7 +156,7 @@ export function checkReview(review, ctx) {
       if (datedExamples && (mentionsHistory(text.slice(examples + 1), past) ||
           !verifyText(sentence.slice(0, examples), ctx).ok ||
           resolved.refs.some(r => r.t.numbered && (!r.move || r.invalid)))) continue;
-      if (!datedExamples && mentionsHistory(text, past)) {
+      if (!datedExamples && (mentionsHistory(text, past) || moveQuestionField(text))) {
         // Full speech verification also checks the current clauses.
         const verdict = verifyText(sentence, { ...ctx, previous, priorPly, reviewTurn: subject, reviewLinks });
         if (!verdict.ok) continue;
