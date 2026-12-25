@@ -5477,3 +5477,103 @@ test('a universal defense needs each game, and a count inside advice is not a pa
     assert.equal(verifyText('Last game you played 2.Nf3; you hung a bishop twice.', ctx).ok, false);
   }
 });
+
+test('a run counts consecutive games through this turn, or an explicit earlier window', () => {
+  const line = 'a3 a6 b3 b6 c3 c6 d3 d6 e3 e6 f3 f6 g3 g6 h3 h6 a4 a5 b4 b5';
+  for (const store of [g => g, compact]) {
+    const ctx = lineContext(game(3, 'w', line), { kind: 'review', ply: 20 },
+      { others: [game(1, 'w', 'a3'), game(2, 'b', line)].map(store) });
+    assert.equal(verifyText('You reached move ten uncastled for the second game running in earlier games.', ctx).ok, false);
+    const now = game(3, 'w', 'e4 d5 Nc3');
+    for (const [score, ok] of [['e4 e5 Nc3', true], ['d4 d5 Nf3', false]]) {
+      const reaction = lineContext(now, { kind: 'reaction', ply: 3 },
+        { others: [game(1, 'w', 'a3'), game(2, 'w', score)].map(store) });
+      assert.equal(verifyText('That knight jumps to c3 for the second game running.', reaction).ok, ok);
+    }
+    const empty = lineContext(game(1, 'w', 'e4 d5 Nc3'), { kind: 'reaction', ply: 3 }, { others: [] });
+    assert.equal(verifyText('Nc3, the same second move as last game.', empty).ok, false);
+  }
+});
+
+test('recurring defenses require real opportunities and outcomes in different games', () => {
+  function make(n, stopped) {
+    const g = game(n, 'w', 'e4 d5 ' + (stopped ? 'e5 c5' : 'a3 dxe4'));
+    const h = g.humanMoves[1];
+    h.tags = [stopped ? { tag: 'parried_threat', detail: h.label + ' dealt with my threat of dxe4' }
+      : { tag: 'missed_threat', detail: 'I was threatening dxe4; it still works' }];
+    return g;
+  }
+  for (const store of [g => g, compact]) for (const a of [true, false]) for (const b of [true, false]) {
+    const ctx = lineContext(make(2, b), { kind: 'review', ply: 4 }, { others: [store(make(1, a))] });
+    assert.equal(verifyText("You've parried threats across our games.", ctx).ok, a && b);
+    assert.equal(verifyText("Missing my threats shows up in every one of our games.", ctx).ok, !a && !b);
+    assert.equal(verifyText("Never missing my threats shows up in every one of our games.", ctx).ok, false);
+  }
+});
+
+test('the same kind of exposure can involve different pieces and attackers', () => {
+  const prior = game(1, 'w', 'e4 c6 Bb5');
+  const g = game(2, 'b', 'c4 e6 d3 Nf6 h3 Ne4');
+  for (const old of [prior, compact(prior)]) {
+    const ctx = lineContext(g, { kind: 'reaction', ply: 6 }, { others: [old] });
+    for (const [square, truth] of [['b5', true], ['a5', false]]) {
+      const s = 'Your knight moved to e4, where my d3 pawn can take it, the same way your bishop moved to ' + square + ' last game.';
+      const v = verifyText(s, ctx);
+      assert.equal(v.ok, truth, JSON.stringify(v.checked));
+      assert.ok(!verifyText(s.replace('my d3', 'your d3'), ctx).ok);
+    }
+  }
+});
+
+test('home-piece majorities use complete dated boards, not just a game count', () => {
+  const home = 'e4 e5 Nf3 Nc6', away = 'e4 e5 Bc4 Nc6';
+  for (const store of [g => g, compact]) for (const second of [home, away]) {
+    const others = [home, second, away].map((line, i) => store(game(i + 1, 'w', line)));
+    const ctx = lineContext(game(4, 'b', 'd4'), { kind: 'intro', ply: 0 }, { others });
+    for (const word of ['more', 'less']) {
+      const s = "In all three of our games you've hit move two with your king in the center, and your bishops at home " + word + ' often than not.';
+      const v = verifyText(s, ctx);
+      assert.equal(v.ok, (word === 'more') === (second === home), JSON.stringify(v.checked));
+    }
+  }
+});
+
+test('count a repeated journey in each game rather than counting the dated SAN', () => {
+  const old = game(1, 'b', 'e4 Nc6 d4 Nb4');
+  for (const prior of [old, compact(old)]) {
+    const g = game(2, 'w', 'Nf3 d5 Ng5');
+    const ctx = lineContext(g, { kind: 'reaction', ply: 3 }, { others: [prior] });
+    for (const n of ['two', 'three']) {
+      const s = 'Just like 2...Nb4 last game, one piece out twice while ' + n + ' sit at home.';
+      const v = verifyText(s, ctx);
+      assert.equal(v.ok, n === 'three', JSON.stringify(v.checked));
+      assert.ok(!v.checked.some(c => c.ok && c.token === 'twice'));
+    }
+  }
+});
+
+test('a thematic fork can have different targets and a different attacking square', () => {
+  const old = game(1, 'w', 'Ke1 Nc2+', undefined, '7k/8/8/8/1Q6/4n3/8/3K4 w - - 0 1');
+  const now = game(2, 'w', 'Ke1 Nf3+', undefined, 'k7/8/8/8/3n3Q/8/8/3K4 w - - 0 1');
+  for (const prior of [old, compact(old)]) {
+    const ctx = lineContext(now, { kind: 'review', ply: 2 }, { others: [prior] });
+    const s = 'The 1.Ke1 fork is a carbon copy of 1.Ke1 in game 1.';
+    assert.equal(verifyText(s, ctx).ok, false);
+    assert.ok(verifyText(s.replace('is a carbon copy of', 'echoes'), ctx).ok);
+    assert.ok(!verifyText(s.replace('is a carbon copy of 1.', 'echoes 2.'), ctx).ok);
+  }
+});
+
+test('a later analogy cannot date the current capture or supply check', () => {
+  const past = game(1, 'w', 'e4 c6 Bb5 cxb5');
+  const now = game(2, 'w', 'd4 a6 Bg5 h6 Bh4 g5 Bg3 h5 Bf4 gxf4');
+  for (const old of [past, compact(past)]) {
+    const ctx = lineContext(now, { kind: 'review', ply: 10 }, { others: [old] });
+    const sentence = '5.Bf4 handed me the bishop, and that is the same pattern as the bishop on b5 last game.';
+    const v = verifyText(sentence, ctx);
+    assert.ok(v.ok, JSON.stringify(v.checked));
+    assert.ok(v.checked.some(c => c.token === 'handed me the bishop' && c.via === 'game record'));
+    assert.ok(!verifyText(sentence.replace('bishop,', 'bishop with check,'), ctx).ok);
+    assert.ok(!verifyText(sentence.replace('b5 last', 'b4 last'), ctx).ok);
+  }
+});

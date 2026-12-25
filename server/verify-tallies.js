@@ -997,13 +997,19 @@ function supported(m, events) {
   return stopped === upper && n === stopped;
 }
 
+const endingRun = new RegExp(String.raw`\b(you|I) reached move (10|ten) uncastled for the (${OW}) game (?:running|straight|in a row)\b`, 'i');
+
 export function tallyChecks(text, facts, history, replay = evidence(facts, history), windowFor, dated = new Map(), moves = new Map()) {
   const out = defenseHistory(text, facts, history, replay);
-  const ending = new RegExp(String.raw`\b(you|I) reached move (10|ten) uncastled for the (${OW}) game (?:running|straight|in a row)\b`, 'i').exec(text);
+  const ending = endingRun.exec(text);
+  if (ending && !facts?.current) return [...out, receipt(ending, false)];
   if (ending) {
+    const earlierOnly = /\b(?:previous|prior|earlier|past) games\b|\bbefore (?:this|today|now)\b/i.test(text);
+    const invalid = /\b(?:not|never|neither)\b|n't\b/i.test(text);
+    // Split at the requested deadline, independent of later castling.
     const turn = numOf(ending[2]), n = numOf(ending[3]), witnesses = [];
-    let known = completeHistory(facts);
-    for (const g of [facts.current, ...facts.games]) {
+    let known = !invalid && completeHistory(facts);
+    for (const g of earlierOnly ? facts.games : [facts.current, ...facts.games]) {
       const moves = g === facts.current ? replay.current : replay.game(g);
       if (!moves) { known = false; break; }
       const side = /^you$/i.test(ending[1]) ? g.humanColor : (g.humanColor === 'w' ? 'b' : 'w');
@@ -1068,13 +1074,13 @@ function defenseHistory(text, facts, history, replay) {
   if (realization || rate) return [receipt(realization || rate, false)];
   const match = misses || parries;
   if (!match) return [];
+  if (!facts?.games || /\b(?:never|not|neither|no|earlier games only)\b|n't\b/i.test(text)) return [receipt(match, false)];
   const rows = defenseTotals(facts, history, replay, undefined, []);
   const games = [...facts.games, facts.current];
   const witnesses = [];
   for (const [i, row] of (rows || []).entries()) {
     const game = games[i];
-    const moves = game === facts.current ? replay.current : replay.game(game);
-    const event = row.find(e => misses ? e.san && moves[e.ply]?.san.replace(/[+#]$/, '') === e.san.replace(/[+#]$/, '') : e.stopped);
+    const event = row.find(e => misses ? e.missed : e.stopped);
     if (event) witnesses.push({ game: game.num, ...event });
   }
   const c = receipt(match, games.length > 1 && (misses ? witnesses.length === games.length : witnesses.length >= 2));

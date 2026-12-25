@@ -1206,6 +1206,8 @@ const adviceTail = new RegExp('[,;:]\\s*(?:so )?(?:' + [
   /before (?:any |a |the )?(?:\w+ ){0,2}(?:push|move|capture), (?:ask|check) what (?:my|the) (?:last )?move threatens/,
 ].map(r => r.source).join('|') + ')[.!]?$', 'i');
 
+const minorTrips = new RegExp(String.raw`\bone piece out (twice|thrice) while (${NW}) (?:sit|stay) at home\b`, 'i');
+
 function datedComparisons(text, toks, games, facts, replay, link) {
   const out = [], current = facts.current;
   const prior = games.length === 1 && !games[0].disputed ? games[0] : null;
@@ -1310,6 +1312,40 @@ function datedComparisons(text, toks, games, facts, replay, link) {
       /^my$/i.test(parked[2]) && /^you$/i.test(parked[5]) && here.color === current.humanColor &&
       norm(here.san) === parked[1], 'repeat', here && [witness(current, here)]);
   }
+  const outing = minorTrips.exec(text);
+  if (outing && games.length) {
+    const named = toks.filter(t => t.num && t.start < outing.index);
+    const t = named.length === 1 && named[0];
+    const number = t && t.num * 2 - Number(t.color === 'w');
+    const priorMoves = past();
+    const earlier = priorMoves?.[number - 1];
+    const here = live();
+    const agrees = (moves, human) => {
+      const move = moves.at(-1);
+      if (!move || !['n', 'b'].includes(move.piece) || move.color !== human ||
+          tripNumber(moves, moves.length) !== (/twice/i.test(outing[1]) ? 2 : 3)) return false;
+      const board = new Chess(move.after);
+      const rank = human === 'w' ? '1' : '8';
+      const home = [...'bcfg'].filter(f => {
+        const sq = f + rank, piece = board.get(sq);
+        return piece?.color === human && piece.type === ('bg'.includes(f) ? 'n' : 'b') && !moves.some(m => m.from === sq);
+      });
+      return home.length === numOf(outing[2]);
+    };
+    add(outing, earlier, earlier && norm(earlier.san) === t.san && earlier.piece === here?.piece &&
+      agrees(priorMoves.slice(0, number), prior.humanColor) && agrees(replay.current, current.humanColor),
+      'count', here && [witness(current, here)]);
+  }
+  // The analogy dates the second victim, not the first handover.
+  const gift = /\b(\d+)(\.{3}|\.)(\S+) (?:handed|gave) me (?:the|a|your) (knight|bishop|rook|queen)( with check)?, (?:and )?(?:that's|that is) the same (?:shape|pattern) as (?:the|your) (knight|bishop|rook|queen) on ([a-h][1-8]) last game\b/i.exec(text);
+  if (gift) {
+    const ply = 2 * Number(gift[1]) - Number(gift[2] === '.');
+    const m = replay.current[ply - 1], take = replay.current[ply];
+    const old = past()?.find(x => x.color !== prior.humanColor && x.to === gift[7] && type(x.captured) === gift[6]);
+    add(gift, old, m && m.color === current.humanColor && norm(m.san) === gift[3] &&
+      take?.to === m.to && type(take.captured) === gift[4] && gift[4] === gift[6] &&
+      (!gift[5] || /[+#]$/.test(take.san)), 'earlier position', take && [witness(current, m), witness(current, take)]);
+  }
   const trips = /\b(knight|bishop|queen|rook) (?:hopping|moving|jumping) (twice|thrice) while (.+?) (?:sit|stay) at home\b/i.exec(text);
   if (trips && toks.length && games.length) {
     const t = toks[0], index = t.num * 2 - (t.color === 'w' ? 2 : 1);
@@ -1399,12 +1435,13 @@ function patternChecks(text, facts, replay, games) {
 const mateSubset = new RegExp(String.raw`\b(${NW}) of (?:those|them) (I|you) (?:finished|ended|won) (?:with|by) (?:check)?mate\b`, 'i');
 function mateCount(match, { list }, facts) {
   const games = list.filter(r => r.human === /^you$/i.test(match[2]) && r.mate);
-  const c = receipt(match, list.length && games.length === numOf(match[1]), 'count');
+  const c = receipt(match, list.length && games.length === numOf(match[1]) && numOf(match[1]) <= COUNT_CAP, 'count');
   if (c.ok) c.witnesses = games.map(r => ({ game: facts.current.num - r.ago, mate: true, humanWon: r.human }));
   return c;
 }
 
 const ordered = /\b(you|I) played (\d+)(\.{3}|\.)(\S+) (before|after) (you|I) played (\d+)(\.{3}|\.)([KQRBNa-h][a-h1-8x=QRBN+#]*)/i;
+const runningMove = new RegExp(String.raw`\b(?:(?:your|that|the) )(knight|bishop|rook|queen) (?:moves|jumps|goes|lands) (?:to|on) ([a-h][1-8]) for the (${OW}) game (?:running|in a row|straight)\b`, 'i');
 const repeatedTurn = new RegExp(String.raw`\b(?:exact )?same (${OW}) move as last game\b`, 'i');
 const swapped = /\b(you|I) (?:played|pushed|shoved) ([a-h][1-8]) as (White|Black) last game,? now ([a-h][1-8]) as (White|Black)\b/i;
 const exposed = /\b(your|my) (knight|bishop|rook|queen) (?:walked|moved|went|jumped|returned)(?: back)? (?:to|on) ([a-h][1-8]), (?:right )?where (my|your) ([a-h][1-8]) pawn (?:is waiting to (?:eat|take) it|can (?:take|capture) it), (?:the )?same way (your|my) (knight|bishop|rook|queen) (?:strolled|moved|went|walked) (?:to|on|onto) ([a-h][1-8]) last game\b/i;
@@ -1414,7 +1451,7 @@ const exposed = /\b(your|my) (knight|bishop|rook|queen) (?:walked|moved|went|jum
 const walks = new RegExp(String.raw`\b(${NW}) games(?: as (White|Black))?, (${NW}) king walks: ((?:\d+\.{1,3}K[a-h][1-8][+#]?, (?:then )?)+)and now (K[a-h][1-8])\b`, 'i');
 const recurring = /\b(\d+)(\.{3}|\.)([a-h][1-8]) (?:shows up|appears) every game(?: (?:you play )?as (White|Black))?/i;
 const rights = new RegExp(String.raw`\bgiven up castling (?:for the (${OW}) time in|in each of the last) (${NW}) games\b`, 'i');
-const landing = /\b(knight|bishop|rook|queen)s landing where a pawn can take them (have cost you|have shown up) in every game\b/i;
+const landing = /\b(knight|bishop|rook|queen)s landing where a pawn can take them (have cost you|have shown up|have been a risk) in every game\b/i;
 const analogy = /\b(\d+)(\.{3}|\.)(K[a-h][1-8]) fork (is a carbon copy of|echoes) (\d+)(\.{3}|\.)(K[a-h][1-8]) in game (\w+)/i;
 const rescue = /\b(?:to|in order to) rescue (?:the|your) (knight|bishop|rook|queen)\b/i;
 
@@ -1422,6 +1459,10 @@ function seriesEvidence(text, facts, replay) {
   const walk = walks.exec(text), repeat = recurring.exec(text), lost = rights.exec(text), risk = landing.exec(text);
   const match = walk || repeat || lost || risk;
   if (!match) return;
+  const lead = text.slice(0, match.index).split(/[,;:]/).at(-1);
+  if (/\b(?:not|never)\b|n't\b/i.test(lead) || /\b(?:earlier|prior|previous) games only\b/i.test(text)) {
+    return receipt(match, false, 'count');
+  }
   const all = [facts.current, ...facts.games];
   const play = g => g === facts.current ? replay.current : replay.game(g);
   const seat = walk?.[2] || repeat?.[4];
@@ -1490,7 +1531,7 @@ function narrowHistory(text, facts, replay) {
   if (rate.test(text)) return "You've parried threats across our games.";
   // Separate a concrete capture from advice about what to do in future.
   const lesson = /^Same lesson (I (?:took|captured) (?:the|your) \w+ on [a-h][1-8]) for (\w+ games ago): (after you [^:]+)$/i.exec(text);
-  if (lesson) return lesson[1] + ' ' + lesson[2] + '. ' + lesson[3].replace(/^after/i, 'After');
+  if (lesson) return lesson[1] + ' ' + lesson[2] + '; ' + lesson[3];
   if (rescue.test(text) && text.match(REF_RE) && /\b(?:your|my) king\b/i.test(text)) {
     return text.replace(rescue, '').replace(/ ,/, ',');
   }
@@ -1501,8 +1542,8 @@ function narrowHistory(text, facts, replay) {
   const color = facts.current.humanColor === 'w' ? 'White' : 'Black';
   let candidate = text;
   if (walks.test(text)) candidate = text.replace(/ games, /i, ' games as ' + color + ', ');
-  if (recurring.test(text)) candidate = text.replace(/every game(?! as )/i, 'every game you play as ' + color);
-  if (landing.test(text)) candidate = text.replace(/have cost you/i, 'have shown up');
+  if (recurring.test(text)) candidate = text.replace(/every game(?! (?:you play )?as )/i, 'every game you play as ' + color);
+  if (landing.test(text)) candidate = text.replace(/have cost you/i, 'have been a risk');
   const window = rights.exec(text);
   if (window?.[1] && numOf(window[1]) === numOf(window[2])) {
     candidate = text.replace(window[0], 'given up castling in each of the last ' + window[2] + ' games');
@@ -1510,8 +1551,38 @@ function narrowHistory(text, facts, replay) {
   return seriesEvidence(candidate, facts, replay)?.ok ? candidate : text;
 }
 
+// A position frequency is a count of games, not of pieces or plies.
+const homeRate = new RegExp(String.raw`\ball (${NW}) of our games (you|I)(?:'ve| have) (?:hit|reached) move (${NW}) with (your|my) king (?:still )?(?:sitting )?in the (?:middle|center)(?: of the board)?, and (your|my) bishops (?:still )?at home (more|less) often than not\b`, 'i');
+function homeFrequency(match, facts, replay) {
+  const witnesses = [];
+  const n = numOf(match[1]), turn = numOf(match[3]), human = /^you/i.test(match[2]);
+  const known = n <= COUNT_CAP && completeHistory(facts) && facts.games.length === n &&
+    [match[4], match[5]].every(owner => /^your/i.test(owner) === human) && facts.games.every(g => {
+      const moves = replay.game(g);
+      const side = human ? g.humanColor : other(g.humanColor);
+      const ply = 2 * turn - Number(side === 'w');
+      const m = moves?.[ply - 1];
+      if (!m || m.color !== side) return false;
+      const board = new Chess(m.after);
+      const [king] = board.findPiece({ type: 'k', color: side });
+      if (!/^[de]/.test(king)) return false;
+      const home = ['c', 'f'].every(file => {
+        const square = file + (side === 'w' ? '1' : '8');
+        const piece = board.get(square);
+        return piece?.type === 'b' && piece.color === side && !moves.slice(0, ply).some(x => x.from === square);
+      });
+      witnesses.push({ ...witness(g, m), king, home });
+      return true;
+    });
+  const both = witnesses.filter(w => w.home).length;
+  const ok = known && (/more/i.test(match[6]) ? 2 * both > n : 2 * both < n);
+  return { ...receipt(match, ok, 'count'), ...(ok && { witnesses }) };
+}
+
 function scopedComparisons(text, games, facts, replay) {
   const out = [], current = facts.current;
+  const home = homeRate.exec(text);
+  if (home) out.push(homeFrequency(home, facts, replay));
   const series = seriesEvidence(text, facts, replay);
   if (series) out.push(series);
   const fork = analogy.exec(text);
@@ -1521,7 +1592,8 @@ function scopedComparisons(text, games, facts, replay) {
   const prior = games.length === 1 ? games[0] : undefined;
   const side = (g, who) => /^you/i.test(who) ? g.humanColor : other(g.humanColor);
   function pair(match, a, b, ok, second = current) {
-    const c = receipt(match, ok && a && b && !prior.disputed);
+    const denied = /\b(?:not|never)\b|n't\b/i.test(text.slice(0, match.index).split(/[,;:]/).at(-1));
+    const c = receipt(match, !denied && ok && a && b && prior && !prior.disputed);
     if (c.ok) c.witnesses = [witness(prior, a), witness(second, b)];
     out.push(c);
   }
@@ -1541,6 +1613,22 @@ function scopedComparisons(text, games, facts, replay) {
     const then = prior && replay.game(prior)?.[2 * Number(march[3]) - (march[4] === '.' ? 2 : 1)];
     pair(march, then, here, then && then.san === march[5] && then.color === side(prior, march[1]) &&
       here?.piece === 'k' && here.to === march[2] && here.color === side(current, march[1]));
+  }
+  const streak = runningMove.exec(text);
+  if (streak) {
+    const n = numOf(streak[3]), witnesses = [];
+    const qualifies = (m, g) => m.color === g.humanColor && type(m.piece) === streak[1].toLowerCase() && m.to === streak[2];
+    let known = completeHistory(facts);
+    for (const g of [current, ...facts.games]) {
+      const turns = g === current ? replay.current.slice(-1) : replay.game(g);
+      if (!turns?.length) { known = false; break; }
+      const m = turns.find(m => qualifies(m, g));
+      if (!m) break;
+      witnesses.push(witness(g, m));
+    }
+    const c = receipt(streak, known && n <= COUNT_CAP && n === witnesses.length, 'count');
+    if (c.ok) c.witnesses = witnesses;
+    out.push(c);
   }
   const repeat = repeatedTurn.exec(text);
   const swap = swapped.exec(text);
@@ -1567,7 +1655,7 @@ function scopedComparisons(text, games, facts, replay) {
         !replay.current.some(m => m.from === sq)), 'position'));
     }
     pair(repeat, earlier, here, replay.current.length === ply && here?.color === current.humanColor &&
-      earlier?.color === prior.humanColor && earlier.lan === here.lan && earlier.san === here.san);
+      earlier && earlier.color === prior.humanColor && earlier.lan === here.lan && earlier.san === here.san);
   }
   if (swap) {
     const then = moves?.find(m => m.san === swap[2] && m.color === side(prior, swap[1]));
