@@ -1002,3 +1002,90 @@ test('an implicit take after a guard requires the same legal reply as a recaptur
     }
   }
 });
+
+test('the named capture chooses the reply board regardless of attacker or object order', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  for (const order of [['Bc4', 'Ne5'], ['Ne5', 'Bc4']]) {
+    for (const object of ['it', 'your f7 pawn']) {
+      const lead = 'My ' + order[0] + ' hits your f7 pawn, and my ' + order[1] + ' hits ' + object;
+      for (const [piece, move, witness, wrong] of [['knight', 'Nxf7', 'Bc4', 'Ne5'], ['bishop', 'Bxf7', 'Ne5', 'Bc4']]) {
+        for (const name of ['my ' + piece, 'on f7 after ' + move]) {
+          const reply = 'your king cannot recapture ' + name;
+          const start = lead + ', but ' + reply;
+          const sentence = start + ' because of ' + witness + '.';
+          const proof = scrubText(sentence, ctx);
+          assert.equal(proof.text, sentence);
+          assert.ok(proof.checks.some(c => c.token === reply && c.ok && c.via.startsWith(move) &&
+            sentence.slice(...c.span) === reply));
+          assert.ok(proof.checks.some(c => c.ok && c.token.endsWith(witness) && c.via.includes(witness.slice(1))));
+          assert.equal(scrubText(start + ' because of ' + wrong + '.', ctx).text, start + '.');
+        }
+      }
+      for (const name of ['my bishop after Nxf7', 'my knight after Bxf7', 'your knight', 'on f7 after Qxf7']) {
+        assert.equal(scrubText(lead + ', but your king cannot recapture ' + name + '.', ctx).text, lead + '.');
+      }
+    }
+  }
+});
+
+test('a count carried through a guard still requires the right target, side and quantity', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const lead = 'My Bc4 hits your f7 pawn, and your king guards it';
+  for (const subject of ['now it', 'it', 'now f7']) {
+    for (const [count, ok] of [['two attackers', true], ['one defender', true],
+      ['three attackers', false], ['no defenders', false]]) {
+      const text = lead + ', and ' + subject + ' has ' + count + '.';
+      const result = scrubText(text, ctx);
+      assert.equal(result.text, ok ? text : lead + '.');
+      assert.equal(result.checks.filter(c => c.ok && c.token.includes(count)).length, +ok);
+    }
+  }
+});
+
+test('every reason must still cover the destination after the named capture', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const lead = 'My Bc4 hits your f7 pawn, and your king guards it, but cannot recapture there';
+  for (const reason of ['of Ne5', 'of my knight on e5', 'my knight on e5 covers f7']) {
+    const text = lead + ' because ' + reason;
+    assert.equal(scrubText(text + '.', ctx).text, text + '.');
+    for (const more of [' and Nb1', ' and Bc4', ' and my knight on b1', ' and f8']) {
+      assert.equal(scrubText(text + more + '.', ctx).text, text + '.');
+    }
+  }
+  const both = play('6k1/5pp1/8/4N1N1/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const valid = lead + ' because of Ne5 and Ng5.';
+  assert.equal(scrubText(valid, both).text, valid);
+  assert.equal(scrubText(lead.replace('there', 'my knight') + '.', both).text, lead.split(', but')[0] + '.');
+  const open = play('6k1/5pp1/8/8/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const yes = lead.replace('cannot recapture there', 'can recapture my bishop after Bxf7') + '.';
+  assert.equal(scrubText(yes, open).text, yes);
+  assert.equal(scrubText(yes, ctx).text, lead.split(', but')[0] + '.');
+});
+
+test('a fronted capture still owns each reason and an inverted count still names its target', () => {
+  const ctx = play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8');
+  const start = 'My Bc4 hits your f7 pawn, and your king guards it';
+  const reply = start + ', but after Nxf7, your king cannot recapture there';
+  for (const [suffix, keep] of [[' because of Bc4', true], [' because of Ne5', false]]) {
+    const out = scrubText(reply + suffix + '.', ctx);
+    assert.equal(out.text, reply + (keep ? suffix : '') + '.');
+    assert.ok(out.checks.some(c => c.ok && c.via.startsWith('Nxf7')));
+  }
+  for (const count of ['only one piece attacks it', 'three pieces attack it', 'two pieces attack it']) {
+    const s = start + ', and ' + count + '.';
+    assert.equal(scrubText(s, ctx).text, count.startsWith('two') ? s : start + '.');
+  }
+});
+
+test('an undated review can locate the attack board from either subject, not the proposed capture', () => {
+  const ctx = { ...play('6k1/5pp1/8/4N3/2B5/8/8/1N4K1 b - - 0 1', 'Kf8 Bxf7'), review: true };
+  for (const second of ['my Bc4 hits it', 'my Bc4 hits your f7 pawn', 'so does my bishop on c4']) {
+    const stem = 'My Ne5 hits your f7 pawn, and ' + second + ', but your king cannot recapture ';
+    for (const tail of ['my bishop because of Ne5', 'on f7 after Nxf7 because of Bc4']) {
+      const text = stem + tail + '.';
+      const result = scrubText(text, ctx);
+      assert.equal(result.text, text);
+      assert.ok(result.checks.some(c => c.ok && c.ply === 1 && c.via.startsWith(tail.startsWith('my') ? 'Bxf7' : 'Nxf7')));
+    }
+  }
+});

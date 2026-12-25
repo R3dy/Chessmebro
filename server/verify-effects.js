@@ -115,6 +115,7 @@ export function effectChecks(text, { counts = new Set(), turn, history, position
     add(claim[0], event, { ok, span: [claim.index, claim.index + claim[0].length],
       // The dated continuation already proves this exact relation.
       ...(ok && m.separate && { coordinated: true }),
+      ...(ok && m.capture && { proposedCapture: m.capture }),
       ...(outcomes && { outcomes }), ...(ok ? { via } : { why: 'unsupported board consequence' }) });
   };
   branchChecks(text, context, record);

@@ -234,6 +234,11 @@ export function verifyText(text0, { [reviewMoves]: shared, readResults, replay, 
       bad.push(t.raw);
       continue;
     }
+    // The named capture in a reply is a proposal on the attack board.
+    // Its dated receipt already covers this occurrence, even in a review
+    // where the final position or move history does not contain it.
+    if (more.checked.some(c => c.proposedCapture === t.raw && c.span[0] <= tokenStart &&
+        c.span[1] >= tokenStart + t.raw.length)) continue;
     const predicted = more.checked.some(c => c.prediction === t.raw);
     const span = scoped.size || live || predicted ? { span: [tokenStart, t.index + t.token.length] } : {};
     const step = steps.get(t.index);
