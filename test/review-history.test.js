@@ -5810,3 +5810,15 @@ for (const store of [x => x, compact]) {
     }
   });
 }
+
+test('upgrade keeps one supported relative clause only when both subjects and seats agree', () => {
+  for (const store of [x => x, compact]) {
+    const ctx = lineContext(game(2, 'b', 'e4 c6'), { kind: 'reaction', ply: 2 },
+      { others: [store(game(1, 'w', 'e4 d5'))] });
+    const prefix = '1...c6 appears every game ';
+    for (const tail of ['that you play as Black', 'that I play as Black', 'that you play as White']) {
+      const text = prefix + 'you play as Black ' + tail + '.';
+      assert.equal(reverifyLine({ text }, ctx).text || '', tail === 'that you play as Black' ? prefix + tail + '.' : '');
+    }
+  }
+});

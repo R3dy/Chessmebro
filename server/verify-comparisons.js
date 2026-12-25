@@ -1632,6 +1632,11 @@ function narrowHistory(text, facts, replay) {
   }
   const fork = analogy.exec(text);
   if (fork && !forkEvidence(fork, facts, replay).ok) return text.replace(fork[4], 'echoes');
+  // Older saved text could prepend a seat to an existing relative
+  // clause. Collapse only a verbatim repeat, then prove the remainder.
+  if (recurring.test(text)) {
+    text = text.replace(/(\bevery game )((?:you|I) play as (?:White|Black)) ((?:that|where|when|in which) \2)\b/i, '$1$3');
+  }
   const scope = seriesEvidence(text, facts, replay);
   if (!scope || scope.ok) return text;
   const color = facts.current.humanColor === 'w' ? 'White' : 'Black';
